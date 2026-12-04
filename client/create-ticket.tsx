@@ -6,6 +6,8 @@ import { useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { createIssueRpc, quickCreateRpc, usableAgentsRpc } from "../shared/contracts";
 import { useMe } from "./assignee-chips";
+import { ProjectOptions, useProjects } from "./field-editors";
+import { ValueDropdown } from "./value-dropdown";
 import { updateViewPrefs, useViewPrefs } from "./view-prefs";
 
 type Mode = "agent" | "manual";
@@ -45,7 +47,9 @@ function CreateTicketForm({ theme, project, onClose, onCreated }: Omit<CreateTic
     agents.find((candidate) => candidate.id === (pickedAgentId ?? savedAgentId)) ??
     agents.find((candidate) => me?.agentIds.includes(candidate.id)) ??
     agents[0];
-  const projectId = project?.id ?? null;
+  const [projectId, setProjectId] = useState(project?.id ?? null);
+  const [choosingProject, setChoosingProject] = useState(false);
+  const projectTitle = useProjects().find((candidate) => candidate.id === projectId)?.title ?? (projectId === project?.id ? project?.label : undefined);
 
   const quickCreate = useRpc(quickCreateRpc);
   const createIssue = useRpc(createIssueRpc);
@@ -107,7 +111,26 @@ function CreateTicketForm({ theme, project, onClose, onCreated }: Omit<CreateTic
         <Chip label="Agent writes it" selected={mode === "agent"} onPress={() => setMode("agent")} />
         <Chip label="Write it myself" selected={mode === "manual"} onPress={() => setMode("manual")} />
       </View>
-      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{project ? `Project: ${project.label}` : "No project"}</Text>
+      <View style={{ flexDirection: "row" }}>
+        <ValueDropdown
+          theme={theme}
+          icon="Folder"
+          accessibilityLabel="Choose project"
+          value={projectId ? (projectTitle ?? "Project") : "No project"}
+          open={choosingProject}
+          onPress={() => setChoosingProject(!choosingProject)}
+        />
+      </View>
+      {choosingProject && (
+        <ProjectOptions
+          theme={theme}
+          selectedId={projectId}
+          onPick={(picked) => {
+            setProjectId(picked);
+            setChoosingProject(false);
+          }}
+        />
+      )}
       {mode === "agent" ? (
         <>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>

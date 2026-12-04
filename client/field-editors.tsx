@@ -167,12 +167,25 @@ export function LabelsEditor({ theme, issue }: EditorProps) {
   );
 }
 
-export function ProjectEditor({ theme, issue, onDone }: EditorProps) {
+export function useProjects() {
   const getTree = useRpc(treeRpc);
   const tree = useQuery({ queryKey: ["multica", "tree"], queryFn: () => getTree({}), staleTime: 60_000 });
-  const change = useIssueChange(issue.id, onDone);
+  return tree.data ? [...tree.data.folders.flatMap((folder) => folder.projects), ...tree.data.unfiled] : [];
+}
+
+export function ProjectOptions({
+  theme,
+  selectedId,
+  disabled,
+  onPick,
+}: {
+  theme: PluginTheme;
+  selectedId: string | null;
+  disabled?: boolean;
+  onPick(projectId: string | null): void;
+}) {
+  const projects = useProjects();
   const [query, setQuery] = useState("");
-  const projects = tree.data ? [...tree.data.folders.flatMap((folder) => folder.projects), ...tree.data.unfiled] : [];
   const matches = rankByName(projects, query, (project) => project.title).slice(0, MAX_SUGGESTIONS);
   return (
     <View style={{ gap: 8 }}>
@@ -183,16 +196,26 @@ export function ProjectEditor({ theme, issue, onDone }: EditorProps) {
             key={project.id}
             theme={theme}
             label={project.title}
-            selected={issue.projectId === project.id}
-            disabled={change.isPending}
-            onPress={() => change.mutate({ kind: "project", projectId: project.id })}
+            selected={selectedId === project.id}
+            disabled={disabled}
+            onPress={() => onPick(project.id)}
           />
         ))}
-        {issue.projectId && !query && (
-          <Option theme={theme} label="No project" selected={false} disabled={change.isPending} onPress={() => change.mutate({ kind: "project", projectId: null })} />
-        )}
+        {selectedId && !query && <Option theme={theme} label="No project" selected={false} disabled={disabled} onPress={() => onPick(null)} />}
       </Options>
     </View>
+  );
+}
+
+export function ProjectEditor({ theme, issue, onDone }: EditorProps) {
+  const change = useIssueChange(issue.id, onDone);
+  return (
+    <ProjectOptions
+      theme={theme}
+      selectedId={issue.projectId}
+      disabled={change.isPending}
+      onPick={(projectId) => change.mutate({ kind: "project", projectId })}
+    />
   );
 }
 
