@@ -33,7 +33,7 @@ const issues = [
 
 test("defaults to me, my agents, and unassigned tickets I or my agents created", () => {
   const shown = issues.filter((issue) => matchesAssignees(issue, DEFAULT_ASSIGNEE_FILTER, me)).map((issue) => issue.id);
-  assert.deepEqual(shown, ["mine", "free", "my-agent", "free-from-my-agent"]);
+  assert.deepEqual(shown, ["mine", "free", "free-from-my-agent", "my-agent"]);
 });
 
 test("unassigned tickets created by anyone else sit behind their own chip", () => {
