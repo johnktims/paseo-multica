@@ -4,13 +4,15 @@ import { Loading, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Switch, Text, View, type LayoutChangeEvent } from "react-native";
-import { inboxCountRpc, agentsRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts";
+import { type IssueCard, setStatusRpc as setIssueStatusRpc, statusesRpc, inboxCountRpc, agentsRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts";
 import { AgentsView } from "./agents-view";
 import { AssigneeChips, useAssigneeFilter, useMe } from "./assignee-chips";
 import { BoardView } from "./board-view";
 import { formatTime } from "./format";
 import { OmniSearch } from "./omni-search";
 import { StarIcon } from "./star";
+import { statusForColumn } from "./statuses";
+import { COLUMN_LABELS } from "./board";
 import { INBOX_SCOPE } from "./issue-screen";
 import { parseSelection, Picker, projectIdsFor, selectionKey, selectionLabel, type Selection } from "./picker";
 import { updateViewPrefs, useViewPrefs } from "./view-prefs";
@@ -31,6 +33,8 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   const getIssues = useRpc(issuesRpc);
   const getAgents = useRpc(agentsRpc);
   const getInboxCount = useRpc(inboxCountRpc);
+  const listStatuses = useRpc(statusesRpc);
+  const setIssueStatus = useRpc(setIssueStatusRpc);
   const inboxCount = useQuery({ queryKey: ["multica", "inbox-count"], queryFn: () => getInboxCount({}), refetchInterval: 60_000 });
   const getPins = useRpc(pinsRpc);
   const setPin = useRpc(setPinRpc);
@@ -83,6 +87,30 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   function openSearchResult(issueId: string) {
     updateViewPrefs({ lastTicket: { issueId, scope: "all" } });
     openScreen({ screenId: "issue", params: { issueId, scope: "all" } });
+  }
+
+  async function moveToColumn(issue: IssueCard, category: string) {
+    const statuses = await queryClient.fetchQuery({
+      queryKey: ["multica", "statuses", issue.projectId],
+      queryFn: () => listStatuses({ projectId: issue.projectId }),
+      staleTime: 5 * 60_000,
+    });
+    const key = statusForColumn(statuses, category);
+    if (!key) {
+      toast.error(`This project's workflow has no ${COLUMN_LABELS[category] ?? category} status.`);
+      return;
+    }
+    const name = statuses.find((status) => status.key === key)?.name ?? key;
+    const issuesKey = ["multica", "issues", selectionKey(selection)];
+    queryClient.setQueryData<IssueCard[]>(issuesKey, (current) =>
+      current?.map((card) => (card.id === issue.id ? { ...card, statusCategory: category, statusKey: key, statusName: name } : card)),
+    );
+    try {
+      await setIssueStatus({ issueId: issue.id, status: key });
+    } catch (error) {
+      toast.error(`Couldn't move ${issue.identifier}: ${(error as Error).message}`);
+    }
+    void queryClient.invalidateQueries({ queryKey: issuesKey });
   }
 
   function openInbox() {
@@ -234,7 +262,14 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
         issues.data && me && visibleIssues ? (
           <>
             <AssigneeChips theme={theme} issues={issues.data} me={me} />
-            <BoardView theme={theme} compact={layout.compact} issues={visibleIssues} showDone={showDone} onOpenIssue={openIssue} />
+            <BoardView
+              theme={theme}
+              compact={layout.compact}
+              issues={visibleIssues}
+              showDone={showDone}
+              onOpenIssue={openIssue}
+              onMoveToColumn={(issue, category) => void moveToColumn(issue, category)}
+            />
           </>
         ) : (
           !error && <Loading />

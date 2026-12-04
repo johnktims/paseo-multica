@@ -14,3 +14,7 @@ export function orderStatuses<T extends WorkflowStatus>(statuses: T[]): T[] {
   };
   return [...statuses].sort((a, b) => rank(a.category) - rank(b.category) || a.position - b.position);
 }
+
+export function statusForColumn(statuses: WorkflowStatus[], category: string): string | null {
+  return orderStatuses(statuses).find((status) => status.category === category)?.key ?? null;
+}
