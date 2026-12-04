@@ -6,6 +6,7 @@ import { Text, View } from "react-native";
 import { issueRpc } from "../shared/contracts";
 import { formatTime } from "./format";
 import { IssueChat, type BackgroundSending } from "./issue-chat";
+import { TicketDetails } from "./ticket-details";
 import { TicketPrs } from "./ticket-prs";
 
 interface IssueDetailProps {
@@ -29,6 +30,7 @@ export function IssueDetail({ theme, issueId, onRevealComposer, onScrollToView, 
       {query.error && <Text style={{ color: colors.statusDanger }}>{query.error.message}</Text>}
       {issue && (
         <>
+          <TicketDetails theme={theme} issue={issue} wide={true} />
           <TicketPrs theme={theme} issueId={issue.id} onOpenPr={onOpenPr} />
           {issue.description ? <Markdown>{issue.description}</Markdown> : null}
           <Text style={{ color: colors.foreground, fontWeight: "600" }}>Recent runs</Text>

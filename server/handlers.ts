@@ -4,6 +4,7 @@ import { summarizeRuns, toRun, usableAgents, type InvocableAgent, type RawRun } 
 import { fetchFolders, listPinnedProjectIds, setProjectPin } from "./api.ts";
 import { runMultica, runMulticaExact, runMulticaWithStdin } from "./cli.ts";
 import { buildThreads } from "./comments.ts";
+import { buildDetails, type RawDetailsIssue } from "./details.ts";
 import { assignArgs, groupInbox, inboxActionArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
 import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
 
@@ -86,11 +87,21 @@ export async function getIssues({ projectIds }: RpcInput<typeof issuesRpc>): Pro
 
 export async function getIssue({ id }: RpcInput<typeof issueRpc>): Promise<RpcOutput<typeof issueRpc>> {
   const agentList = listAgents();
-  const [issue, runs, people, agents] = await Promise.all([
-    runMultica(["issue", "get", id]) as Promise<RawIssue>,
+  const issueRequest = runMultica(["issue", "get", id]) as Promise<RawIssue & RawDetailsIssue & { parent_issue_id: string | null }>;
+  const optional = <T,>(request: Promise<T>, fallback: T) => request.catch(() => fallback);
+  const [issue, runs, people, agents, children, propertyDefinitions, parent, project] = await Promise.all([
+    issueRequest,
     runMultica(["issue", "runs", id]) as Promise<RawRun[] | null>,
     loadPeople(agentList),
     mentionableAgents(agentList),
+    optional(runMultica(["issue", "children", id]) as Promise<{ total?: number }>, { total: 0 }),
+    optional(runMultica(["property", "list"]) as Promise<{ id: string; name: string }[]>, []),
+    issueRequest.then((raw) =>
+      raw.parent_issue_id ? optional(runMultica(["issue", "get", raw.parent_issue_id]) as Promise<RawIssue | null>, null) : null,
+    ),
+    issueRequest.then((raw) =>
+      raw.project_id ? optional(runMultica(["project", "get", raw.project_id]) as Promise<{ title: string } | null>, null) : null,
+    ),
   ]);
   const issueNames = new Map([[issue.id, { identifier: issue.identifier, title: issue.title }]]);
   const recentRuns = [...(runs ?? [])]
@@ -102,6 +113,13 @@ export async function getIssue({ id }: RpcInput<typeof issueRpc>): Promise<RpcOu
     description: issue.description ?? "",
     runs: recentRuns,
     agents,
+    details: buildDetails(issue, {
+      people,
+      projectTitle: project?.title ?? null,
+      parent: parent ? { id: parent.id, identifier: parent.identifier, title: parent.title } : null,
+      subIssues: children.total ?? 0,
+      propertyNames: new Map((propertyDefinitions ?? []).map((definition) => [definition.id, definition.name])),
+    }),
   };
 }
 

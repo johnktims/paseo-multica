@@ -83,6 +83,21 @@ export const issueRpc = defineRpc({
     description: z.string(),
     runs: z.array(run),
     agents: z.array(z.object({ id: z.string(), name: z.string() })),
+    details: z.object({
+      labels: z.array(z.object({ name: z.string(), color: z.string() })),
+      project: z.string().nullable(),
+      parent: z.object({ id: z.string(), identifier: z.string(), title: z.string() }).nullable(),
+      subIssues: z.number(),
+      blockedBy: z.array(z.object({ identifier: z.string(), status: z.string() })),
+      blocking: z.array(z.object({ identifier: z.string(), status: z.string() })),
+      dueDate: z.string().nullable(),
+      startDate: z.string().nullable(),
+      stage: z.number().nullable(),
+      createdBy: z.string().nullable(),
+      createdAt: z.string(),
+      updatedAt: z.string(),
+      properties: z.array(z.object({ name: z.string(), value: z.string() })),
+    }),
   }),
 });
 
