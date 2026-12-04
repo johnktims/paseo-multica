@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { prDetailRpc } from "../shared/contracts";
 import { formatTime } from "./format";
+import { CheckRow } from "./job-view";
 import { ActionPanel } from "./pr-actions";
 import { DiffFiles } from "./pr-diff";
 import { availablePanels, TITLES, type PanelKind } from "./pr-panels";
@@ -139,19 +140,7 @@ export function PrScreen({ theme, layout, params }: PluginScreenProps) {
           </>
         )}
         {tab === "checks" &&
-          checks.map((check, index) => (
-            <Pressable
-              key={`${check.name}-${index}`}
-              accessibilityRole={check.url ? "link" : undefined}
-              disabled={!check.url}
-              onPress={() => check.url && void openExternalUrl(check.url)}
-              style={{ flexDirection: "row", gap: 8, alignItems: "center" }}
-            >
-              <Text style={{ color: check.result === "passed" ? colors.statusSuccess : check.result === "failed" ? colors.statusDanger : colors.statusWarning }}>●</Text>
-              <Text style={{ flex: 1, color: colors.foreground }}>{check.name}</Text>
-              <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{check.result}</Text>
-            </Pressable>
-          ))}
+          checks.map((check, index) => <CheckRow key={`${check.name}-${index}`} theme={theme} repo={summary.repo} check={check} />)}
         {tab === "conversation" && (
           <>
             {body ? (

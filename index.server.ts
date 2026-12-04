@@ -1,7 +1,8 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { getJobSteps, getStepLog } from "./server/jobs";
 import { getPrDetail, getTicketPrs, previewPrAction, runPrAction } from "./server/prs";
 import { addComment, assignIssue, listStatuses, setStatus, whoami, getAgents, getComments, getIssue, getIssues, getPins, getTree, setPin } from "./server/handlers";
-import { prActRpc, prDetailRpc, prPreviewRpc, ticketPrsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "./shared/contracts";
+import { jobStepsRpc, stepLogRpc, prActRpc, prDetailRpc, prPreviewRpc, ticketPrsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "./shared/contracts";
 
 export default function contribute(server: PluginServerContext) {
   server.handle(treeRpc, getTree);
@@ -20,5 +21,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(prDetailRpc, getPrDetail);
   server.handle(prPreviewRpc, previewPrAction);
   server.handle(prActRpc, runPrAction);
+  server.handle(jobStepsRpc, getJobSteps);
+  server.handle(stepLogRpc, getStepLog);
   return () => {};
 }

@@ -1,3 +1,5 @@
+import { jobIdFromUrl } from "./job-logs.ts";
+
 export interface PrRef {
   owner: string;
   name: string;
@@ -90,11 +92,12 @@ function checkResult(check: RawCheck): CheckResult {
   return "pending";
 }
 
-export function summarizeChecks(raw: RawCheck[]): { passed: number; failed: number; pending: number; checks: { name: string; result: CheckResult; url: string | null }[] } {
+export function summarizeChecks(raw: RawCheck[]): { passed: number; failed: number; pending: number; checks: { name: string; result: CheckResult; url: string | null; jobId: number | null }[] } {
   const checks = raw.map((check) => ({
     name: check.name ?? check.context ?? "check",
     result: checkResult(check),
     url: check.detailsUrl ?? check.targetUrl ?? null,
+    jobId: check.__typename === "CheckRun" ? jobIdFromUrl(check.detailsUrl) : null,
   }));
   const count = (result: CheckResult) => checks.filter((check) => check.result === result).length;
   return { passed: count("passed"), failed: count("failed"), pending: count("pending"), checks };

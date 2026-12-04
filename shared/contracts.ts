@@ -211,7 +211,7 @@ export const prDetailRpc = defineRpc({
   output: z.object({
     summary: prSummary,
     body: z.string(),
-    checks: z.array(z.object({ name: z.string(), result: z.enum(["passed", "failed", "pending"]), url: z.string().nullable() })),
+    checks: z.array(z.object({ name: z.string(), result: z.enum(["passed", "failed", "pending"]), url: z.string().nullable(), jobId: z.number().nullable() })),
     files: z.array(diffFile),
     truncated: z.boolean(),
     conversation: z.array(z.object({ author: z.string(), body: z.string(), at: z.string(), kind: z.string() })),
@@ -228,4 +228,20 @@ export const prActRpc = defineRpc({
   name: "multica.pr.act",
   input: prActionInput,
   output: z.object({ message: z.string() }),
+});
+
+export const jobStepsRpc = defineRpc({
+  name: "multica.job.steps",
+  input: z.object({ repo: z.string(), jobId: z.number() }),
+  output: z.object({
+    status: z.string(),
+    conclusion: z.string().nullable(),
+    steps: z.array(z.object({ number: z.number(), name: z.string(), status: z.string(), conclusion: z.string().nullable(), seconds: z.number().nullable() })),
+  }),
+});
+
+export const stepLogRpc = defineRpc({
+  name: "multica.job.step-log",
+  input: z.object({ repo: z.string(), jobId: z.number(), step: z.number(), before: z.number().nullable() }),
+  output: z.object({ lines: z.array(z.string()), start: z.number(), total: z.number() }),
 });

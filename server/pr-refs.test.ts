@@ -45,5 +45,5 @@ test("summarizes check runs and status contexts into passed, failed, and pending
     { passed: summary.passed, failed: summary.failed, pending: summary.pending },
     { passed: 2, failed: 1, pending: 2 },
   );
-  assert.deepEqual(summary.checks.find((c) => c.name === "lint"), { name: "lint", result: "failed", url: null });
+  assert.deepEqual(summary.checks.find((c) => c.name === "lint"), { name: "lint", result: "failed", url: null, jobId: null });
 });
