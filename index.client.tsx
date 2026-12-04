@@ -1,0 +1,25 @@
+import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { SidebarRow } from "@getpaseo/plugin/client/ui";
+import { IssueScreen } from "./client/issue-screen";
+import { MulticaScreen } from "./client/screen";
+
+function MulticaItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
+  return (
+    <SidebarRow
+      icon="LayoutDashboard"
+      active={currentScreen !== null}
+      onPress={() => openScreen({ screenId: "board" })}
+    />
+  );
+}
+
+export default function contribute(client: PluginClientContext) {
+  client.addScreen({
+    id: "board",
+    title: "Multica",
+    Component: (props) => <MulticaScreen {...props} openScreen={client.openScreen} />,
+  });
+  client.addScreen({ id: "issue", title: "Ticket", Component: IssueScreen });
+  client.addSidebarHeaderItem({ id: "board", title: "Multica", Component: MulticaItem });
+  return () => {};
+}

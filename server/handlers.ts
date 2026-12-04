@@ -1,0 +1,168 @@
+import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
+import type { addCommentRpc, agentsRpc, assignRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import { summarizeRuns, toRun, type RawRun } from "./agents.ts";
+import { fetchFolders, listPinnedProjectIds, setProjectPin } from "./api.ts";
+import { runMultica, runMulticaWithStdin } from "./cli.ts";
+import { buildThreads } from "./comments.ts";
+import { assignArgs, listIssues, toCard, type RawIssue } from "./issues.ts";
+import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
+
+interface RawAgent {
+  id: string;
+  name: string;
+  runtime_id: string;
+}
+
+interface RawComment {
+  id: string;
+  parent_id: string | null;
+  created_at: string;
+  author_type: string;
+  author_id: string;
+  content: string;
+}
+
+interface RawMember {
+  id: string;
+  user_id: string;
+  name: string;
+}
+
+const RECENT_RUNS_PER_AGENT = "20";
+const RUNS_IN_ISSUE_DETAIL = 5;
+
+async function listAgents(): Promise<RawAgent[]> {
+  return (await runMultica(["agent", "list"])) as RawAgent[];
+}
+
+async function loadPeople(agentList: Promise<RawAgent[]> = listAgents()): Promise<Map<string, string>> {
+  const [agents, members] = await Promise.all([
+    agentList,
+    runMultica(["workspace", "member", "list"]) as Promise<RawMember[]>,
+  ]);
+  const people = new Map<string, string>();
+  for (const agent of agents) people.set(agent.id, agent.name);
+  for (const member of members) {
+    people.set(member.id, member.name);
+    people.set(member.user_id, member.name);
+  }
+  return people;
+}
+
+export async function getTree(_: RpcInput<typeof treeRpc>): Promise<RpcOutput<typeof treeRpc>> {
+  const [projects, folders] = await Promise.all([
+    runMultica(["project", "list"]) as Promise<RawProject[]>,
+    fetchFolders().then(
+      (raw): [RawFolders, null] => [raw, null],
+      (error: Error): [null, string] => [null, error.message],
+    ),
+  ]);
+  const [raw, error] = folders;
+  return buildTree(projects, raw, error);
+}
+
+export async function getIssues({ projectIds }: RpcInput<typeof issuesRpc>): Promise<RpcOutput<typeof issuesRpc>> {
+  const [people, pages] = await Promise.all([
+    loadPeople(),
+    projectIds === null
+      ? listIssues(runMultica, null).then((issues) => [issues])
+      : Promise.all(projectIds.map((id) => listIssues(runMultica, id))),
+  ]);
+  return pages.flat().map((issue) => toCard(issue, people));
+}
+
+export async function getIssue({ id }: RpcInput<typeof issueRpc>): Promise<RpcOutput<typeof issueRpc>> {
+  const agentList = listAgents();
+  const [issue, runs, people, agents] = await Promise.all([
+    runMultica(["issue", "get", id]) as Promise<RawIssue>,
+    runMultica(["issue", "runs", id]) as Promise<RawRun[] | null>,
+    loadPeople(agentList),
+    agentList,
+  ]);
+  const issueNames = new Map([[issue.id, { identifier: issue.identifier, title: issue.title }]]);
+  const recentRuns = [...(runs ?? [])]
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .slice(0, RUNS_IN_ISSUE_DETAIL)
+    .map((run) => toRun(run, people.get(run.agent_id ?? "") ?? "Unknown agent", issueNames));
+  return {
+    ...toCard(issue, people),
+    description: issue.description ?? "",
+    runs: recentRuns,
+    assigneeId: issue.assignee_id,
+    agents: agents.map((agent) => ({ id: agent.id, name: agent.name })).sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+export async function getAgents(_: RpcInput<typeof agentsRpc>): Promise<RpcOutput<typeof agentsRpc>> {
+  const [agents, runtimes, issues] = await Promise.all([
+    listAgents(),
+    runMultica(["runtime", "list"]) as Promise<{ id: string; status: string }[]>,
+    listIssues(runMultica, null),
+  ]);
+  const onlineRuntimes = new Set(runtimes.filter((r) => r.status === "online").map((r) => r.id));
+  const issueNames = new Map(issues.map((issue) => [issue.id, { identifier: issue.identifier, title: issue.title }]));
+  return Promise.all(
+    agents.map(async (agent) => {
+      const runs = ((await runMultica(["agent", "tasks", agent.id, "--limit", RECENT_RUNS_PER_AGENT])) ?? []) as RawRun[];
+      const { working, activeRuns, lastRun } = summarizeRuns(runs);
+      return {
+        id: agent.id,
+        name: agent.name,
+        runtimeOnline: onlineRuntimes.has(agent.runtime_id),
+        working,
+        activeRuns: activeRuns.map((run) => toRun(run, agent.name, issueNames)),
+        lastRun: lastRun ? toRun(lastRun, agent.name, issueNames) : null,
+      };
+    }),
+  );
+}
+
+export async function getComments({ issueId }: RpcInput<typeof commentsRpc>): Promise<RpcOutput<typeof commentsRpc>> {
+  const agentList = listAgents();
+  const [agents, people, comments, activeRuns] = await Promise.all([
+    agentList,
+    loadPeople(agentList),
+    runMultica(["issue", "comment", "list", issueId]) as Promise<RawComment[] | null>,
+    runMultica(["issue", "runs", issueId, "--active"]) as Promise<RawRun[] | null>,
+  ]);
+  const toComment = (raw: RawComment) => ({
+    id: raw.id,
+    authorName: people.get(raw.author_id) ?? (raw.author_type === "agent" ? "Agent" : "Member"),
+    authorIsAgent: raw.author_type === "agent",
+    content: raw.content,
+    createdAt: raw.created_at,
+  });
+  const threads = buildThreads(comments ?? []).map(({ root, replies }) => ({
+    root: toComment(root),
+    replies: replies.map(toComment),
+  }));
+  const workingAgents = [...new Set((activeRuns ?? []).map((run) => people.get(run.agent_id ?? "") ?? "Agent"))];
+  return {
+    threads,
+    workingAgents,
+    agents: agents.map((agent) => ({ id: agent.id, name: agent.name })).sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+export async function addComment({ issueId, content, parentId }: RpcInput<typeof addCommentRpc>): Promise<RpcOutput<typeof addCommentRpc>> {
+  if (!content.trim()) throw new Error("A comment needs some text.");
+  const args = ["issue", "comment", "add", issueId, "--content-stdin"];
+  if (parentId) args.push("--parent", parentId);
+  const created = (await runMulticaWithStdin(args, content)) as { id: string };
+  return { id: created.id };
+}
+
+export async function getPins(_: RpcInput<typeof pinsRpc>): Promise<RpcOutput<typeof pinsRpc>> {
+  return { projectIds: await listPinnedProjectIds() };
+}
+
+export async function setPin({ projectId, pinned }: RpcInput<typeof setPinRpc>): Promise<RpcOutput<typeof setPinRpc>> {
+  await setProjectPin(projectId, pinned);
+  return { projectIds: await listPinnedProjectIds() };
+}
+
+export async function assignIssue({ issueId, agentId }: RpcInput<typeof assignRpc>): Promise<RpcOutput<typeof assignRpc>> {
+  await runMultica(assignArgs(issueId, agentId));
+  const [issue, people] = await Promise.all([runMultica(["issue", "get", issueId]) as Promise<RawIssue>, loadPeople()]);
+  return { assigneeName: toCard(issue, people).assigneeName };
+}
