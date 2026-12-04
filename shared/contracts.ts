@@ -156,3 +156,76 @@ export const setStatusRpc = defineRpc({
   input: z.object({ issueId: z.string(), status: z.string() }),
   output: z.object({ ok: z.boolean() }),
 });
+
+const prSummary = z.object({
+  repo: z.string(),
+  number: z.number(),
+  title: z.string(),
+  url: z.string(),
+  state: z.string(),
+  isDraft: z.boolean(),
+  additions: z.number(),
+  deletions: z.number(),
+  changedFiles: z.number(),
+  reviewDecision: z.string().nullable(),
+  mergeStateStatus: z.string().nullable(),
+  checks: z.object({ passed: z.number(), failed: z.number(), pending: z.number() }),
+  canAdminMerge: z.boolean(),
+  canEnableAutoMerge: z.boolean(),
+  canDisableAutoMerge: z.boolean(),
+  autoMergeOn: z.boolean(),
+  mergeMethod: z.string(),
+  headSha: z.string(),
+  error: z.string().nullable(),
+});
+
+const diffFile = z.object({
+  path: z.string(),
+  additions: z.number(),
+  deletions: z.number(),
+  truncated: z.boolean(),
+  lines: z.array(z.object({ kind: z.enum(["add", "del", "ctx"]), no: z.number().nullable(), text: z.string() })),
+});
+
+const prActionInput = z.object({
+  repo: z.string(),
+  number: z.number(),
+  action: z.enum(["approve", "changes", "admin_merge", "auto_on", "auto_off", "comment"]),
+  body: z.string(),
+  inline: z.object({ path: z.string(), line: z.number() }).nullable(),
+});
+
+export type PrSummary = z.infer<typeof prSummary>;
+export type DiffFileView = z.infer<typeof diffFile>;
+export type PrActionInput = z.infer<typeof prActionInput>;
+
+export const ticketPrsRpc = defineRpc({
+  name: "multica.ticket.prs",
+  input: z.object({ issueId: z.string() }),
+  output: z.array(prSummary),
+});
+
+export const prDetailRpc = defineRpc({
+  name: "multica.pr.detail",
+  input: z.object({ repo: z.string(), number: z.number() }),
+  output: z.object({
+    summary: prSummary,
+    body: z.string(),
+    checks: z.array(z.object({ name: z.string(), result: z.enum(["passed", "failed", "pending"]), url: z.string().nullable() })),
+    files: z.array(diffFile),
+    truncated: z.boolean(),
+    conversation: z.array(z.object({ author: z.string(), body: z.string(), at: z.string(), kind: z.string() })),
+  }),
+});
+
+export const prPreviewRpc = defineRpc({
+  name: "multica.pr.preview",
+  input: prActionInput,
+  output: z.object({ command: z.string() }),
+});
+
+export const prActRpc = defineRpc({
+  name: "multica.pr.act",
+  input: prActionInput,
+  output: z.object({ message: z.string() }),
+});
