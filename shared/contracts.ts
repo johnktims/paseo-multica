@@ -266,3 +266,18 @@ export const viewSettings = defineSettings({
 });
 
 export type ViewPrefs = z.infer<typeof viewSettings.schema>;
+
+export const searchRpc = defineRpc({
+  name: "multica.search",
+  input: z.object({ query: z.string().min(1).max(200) }),
+  output: z.array(
+    z.object({
+      id: z.string(),
+      identifier: z.string(),
+      title: z.string(),
+      statusCategory: z.string(),
+      statusName: z.string(),
+      matchSource: z.string().nullable(),
+    }),
+  ),
+});

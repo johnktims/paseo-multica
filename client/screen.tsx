@@ -3,17 +3,19 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Loading, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Switch, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, Switch, Text, View, type LayoutChangeEvent } from "react-native";
 import { agentsRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts";
 import { AgentsView } from "./agents-view";
 import { AssigneeChips, useAssigneeFilter, useMe } from "./assignee-chips";
 import { BoardView } from "./board-view";
 import { formatTime } from "./format";
+import { OmniSearch } from "./omni-search";
 import { StarIcon } from "./star";
 import { parseSelection, Picker, projectIdsFor, selectionKey, selectionLabel, type Selection } from "./picker";
 import { updateViewPrefs, useViewPrefs } from "./view-prefs";
 
 const REFRESH_INTERVAL_MS = 30_000;
+const SEARCH_BAR_ROOM = 64;
 
 type Tab = "board" | "agents";
 
@@ -32,6 +34,11 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   const queryClient = useQueryClient();
   const toast = useToast();
   const scrollRef = useRef<ScrollView>(null);
+  const searchHidden = useRef(false);
+  const searchBarHeight = useRef(0);
+  const contentHeight = useRef(0);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [viewportHeight, setViewportHeight] = useState(0);
 
   const pins = useQuery({ queryKey: ["multica", "pins"], queryFn: () => getPins({}), refetchInterval: REFRESH_INTERVAL_MS });
   const pinnedIds = new Set(pins.data?.projectIds ?? []);
@@ -61,6 +68,19 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   const active = tab === "board" ? issues : agents;
   const error = tree.error ?? active.error;
   const refreshing = active.isRefetching || tree.isRefetching;
+
+  function hideSearchOnce() {
+    const offset = (layout.compact ? 12 : 24) + searchBarHeight.current;
+    if (searchHidden.current || !scrollRef.current || searchBarHeight.current === 0 || viewportHeight === 0) return;
+    if (contentHeight.current < viewportHeight + offset) return;
+    scrollRef.current.scrollTo({ y: offset, animated: false });
+    searchHidden.current = true;
+  }
+
+  function openSearchResult(issueId: string) {
+    updateViewPrefs({ lastTicket: { issueId, scope: "all" } });
+    openScreen({ screenId: "issue", params: { issueId, scope: "all" } });
+  }
 
   function openIssue(issueId: string) {
     const scope = selectionKey(selection);
@@ -100,9 +120,19 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
       keyboardShouldPersistTaps="handled"
       automaticallyAdjustKeyboardInsets
       style={{ flex: 1, backgroundColor: colors.surface0 }}
-      contentContainerStyle={{ padding: layout.compact ? 12 : 24 }}
+      contentContainerStyle={{ padding: layout.compact ? 12 : 24, gap: 12, minHeight: viewportHeight + SEARCH_BAR_ROOM }}
+      onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
+      onContentSizeChange={(_width, height) => {
+        contentHeight.current = height;
+        hideSearchOnce();
+      }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.foregroundMuted} />}
     >
+      <OmniSearch theme={theme} query={searchQuery} onQuery={setSearchQuery} onOpen={openSearchResult} onBarLayout={(event: LayoutChangeEvent) => {
+          searchBarHeight.current = event.nativeEvent.layout.height;
+          hideSearchOnce();
+        }} />
+      {!searchQuery && (
       <View style={{ gap: 12 }}>
       <View style={{ flexDirection: layout.compact ? "column" : "row", gap: 12, alignItems: layout.compact ? "stretch" : "flex-start" }}>
         <View style={{ flexDirection: "row", alignItems: "flex-start", flex: layout.compact ? undefined : 1, maxWidth: layout.compact ? undefined : 470 }}>
@@ -193,6 +223,7 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
         !error && <Loading />
       )}
       </View>
+      )}
     </ScrollView>
   );
 }

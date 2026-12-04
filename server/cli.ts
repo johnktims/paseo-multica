@@ -4,9 +4,13 @@ import { existsSync } from "node:fs";
 const HOMEBREW_MULTICA = "/opt/homebrew/bin/multica";
 const multicaBinary = existsSync(HOMEBREW_MULTICA) ? HOMEBREW_MULTICA : "multica";
 
-export async function runMultica(args: string[]): Promise<unknown> {
+export function runMultica(args: string[]): Promise<unknown> {
+  return runMulticaExact([...args, "--output", "json"]);
+}
+
+export async function runMulticaExact(args: string[]): Promise<unknown> {
   try {
-    const { stdout } = await execCommand(multicaBinary, [...args, "--output", "json"], {
+    const { stdout } = await execCommand(multicaBinary, args, {
       timeout: 30_000,
       maxBuffer: 32 * 1024 * 1024,
     });

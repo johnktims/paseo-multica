@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assignArgs, listIssues } from "./issues.ts";
+import { assignArgs, listIssues, searchArgs } from "./issues.ts";
 
 test("pages until has_more is false", async () => {
   const calls: string[][] = [];
@@ -19,4 +19,8 @@ test("pages until has_more is false", async () => {
 test("assigns by agent id, or unassigns when no agent is given", () => {
   assert.deepEqual(assignArgs("ABC-1", "agent-uuid"), ["issue", "assign", "ABC-1", "--to-id", "agent-uuid"]);
   assert.deepEqual(assignArgs("ABC-1", null), ["issue", "assign", "ABC-1", "--unassign"]);
+});
+
+test("search passes the query after -- so it can never be read as a flag", () => {
+  assert.deepEqual(searchArgs("-h renovate"), ["issue", "search", "--include-closed", "--limit", "20", "--output", "json", "--", "-h renovate"]);
 });

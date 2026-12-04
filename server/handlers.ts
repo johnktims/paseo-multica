@@ -1,10 +1,10 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import type { searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { summarizeRuns, toRun, usableAgents, type InvocableAgent, type RawRun } from "./agents.ts";
 import { fetchFolders, listPinnedProjectIds, setProjectPin } from "./api.ts";
-import { runMultica, runMulticaWithStdin } from "./cli.ts";
+import { runMultica, runMulticaExact, runMulticaWithStdin } from "./cli.ts";
 import { buildThreads } from "./comments.ts";
-import { assignArgs, listIssues, toCard, type RawIssue } from "./issues.ts";
+import { assignArgs, listIssues, searchArgs, toCard, type RawIssue } from "./issues.ts";
 import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
 
 interface RawAgent extends InvocableAgent {
@@ -208,4 +208,16 @@ export async function listStatuses({ projectId }: RpcInput<typeof statusesRpc>):
 export async function setStatus({ issueId, status }: RpcInput<typeof setStatusRpc>): Promise<RpcOutput<typeof setStatusRpc>> {
   await runMultica(["issue", "status", issueId, status]);
   return { ok: true };
+}
+
+export async function searchIssues({ query }: RpcInput<typeof searchRpc>): Promise<RpcOutput<typeof searchRpc>> {
+  const result = (await runMulticaExact(searchArgs(query.trim()))) as { issues: (RawIssue & { match_source?: string })[] } | null;
+  return (result?.issues ?? []).map((issue) => ({
+    id: issue.id,
+    identifier: issue.identifier,
+    title: issue.title,
+    statusCategory: issue.status_category,
+    statusName: issue.status_name || issue.status,
+    matchSource: issue.match_source ?? null,
+  }));
 }

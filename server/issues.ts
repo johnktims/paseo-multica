@@ -57,3 +57,9 @@ export function toCard(issue: RawIssue, people: Map<string, string>): IssueCard 
 export function assignArgs(issueId: string, agentId: string | null): string[] {
   return agentId ? ["issue", "assign", issueId, "--to-id", agentId] : ["issue", "assign", issueId, "--unassign"];
 }
+
+const SEARCH_LIMIT = "20";
+
+export function searchArgs(query: string): string[] {
+  return ["issue", "search", "--include-closed", "--limit", SEARCH_LIMIT, "--output", "json", "--", query];
+}
