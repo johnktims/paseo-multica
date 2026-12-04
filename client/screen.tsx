@@ -10,7 +10,8 @@ import { AssigneeChips, useAssigneeFilter, useMe } from "./assignee-chips";
 import { BoardView } from "./board-view";
 import { formatTime } from "./format";
 import { StarIcon } from "./star";
-import { Picker, projectIdsFor, selectionKey, selectionLabel, type Selection } from "./picker";
+import { parseSelection, Picker, projectIdsFor, selectionKey, selectionLabel, type Selection } from "./picker";
+import { updateViewPrefs, useViewPrefs } from "./view-prefs";
 
 const REFRESH_INTERVAL_MS = 30_000;
 
@@ -18,7 +19,8 @@ type Tab = "board" | "agents";
 
 export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void }) {
   const { colors } = theme;
-  const [selection, setSelection] = useState<Selection>({ kind: "all" });
+  const prefs = useViewPrefs();
+  const selection = parseSelection(prefs.prefs.selection);
   const [tab, setTab] = useState<Tab>("board");
   const [showDone, setShowDone] = useState(false);
 
@@ -44,7 +46,7 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   const issues = useQuery({
     queryKey: ["multica", "issues", selectionKey(selection)],
     queryFn: () => getIssues({ projectIds: projectIds ?? null }),
-    enabled: projectIds !== undefined && tab === "board",
+    enabled: projectIds !== undefined && tab === "board" && prefs.ready,
     refetchInterval: REFRESH_INTERVAL_MS,
   });
   const agents = useQuery({
@@ -61,11 +63,13 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   const refreshing = active.isRefetching || tree.isRefetching;
 
   function openIssue(issueId: string) {
-    openScreen({ screenId: "issue", params: { issueId, scope: selectionKey(selection) } });
+    const scope = selectionKey(selection);
+    updateViewPrefs({ lastTicket: { issueId, scope } });
+    openScreen({ screenId: "issue", params: { issueId, scope } });
   }
 
   function select(next: Selection) {
-    setSelection(next);
+    updateViewPrefs({ selection: selectionKey(next), lastTicket: null });
     setTab("board");
   }
 

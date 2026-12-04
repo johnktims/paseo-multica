@@ -3,15 +3,15 @@ import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { IssueScreen } from "./client/issue-screen";
 import { PrScreen } from "./client/pr-screen";
 import { MulticaScreen } from "./client/screen";
+import { useViewPrefs } from "./client/view-prefs";
 
 function MulticaItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
-  return (
-    <SidebarRow
-      icon="LayoutDashboard"
-      active={currentScreen !== null}
-      onPress={() => openScreen({ screenId: "board" })}
-    />
-  );
+  const { lastTicket } = useViewPrefs().prefs;
+  function open() {
+    openScreen({ screenId: "board" });
+    if (!currentScreen && lastTicket) openScreen({ screenId: "issue", params: lastTicket });
+  }
+  return <SidebarRow icon="LayoutDashboard" active={currentScreen !== null} onPress={open} />;
 }
 
 export default function contribute(client: PluginClientContext) {

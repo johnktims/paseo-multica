@@ -8,6 +8,7 @@ import type { QueuedReply } from "./issue-chat";
 import { parseSelection, projectIdsFor, selectionKey } from "./picker";
 import { QueueView } from "./queue-view";
 import { sendInBackground } from "./session";
+import { useViewPrefs } from "./view-prefs";
 
 export function IssueScreen({ theme, layout, params, openScreen }: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void }) {
   const selection = parseSelection(params.scope);
@@ -17,6 +18,7 @@ export function IssueScreen({ theme, layout, params, openScreen }: PluginScreenP
   const queryClient = useQueryClient();
   const toast = useToast();
 
+  const prefs = useViewPrefs();
   const tree = useQuery({ queryKey: ["multica", "tree"], queryFn: () => getTree({}) });
   const projectIds = tree.data ? projectIdsFor(tree.data, selection) : undefined;
   const issues = useQuery({
@@ -36,9 +38,10 @@ export function IssueScreen({ theme, layout, params, openScreen }: PluginScreenP
 
   const error = tree.error ?? issues.error;
 
-  if (params.issueId && issues.data) {
+  if (params.issueId && issues.data && prefs.ready) {
     return (
       <QueueView
+        scope={selectionKey(selection)}
         theme={theme}
         issues={issues.data}
         initialIssueId={params.issueId}

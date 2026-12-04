@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Pressable, ScrollView, Text } from "react-native";
 import { whoamiRpc, type IssueCard } from "../shared/contracts";
 import { assigneeOptions, matchesAssignees, type Me } from "./assignee-filter";
-import { toggleAssignee, useSession } from "./session";
+import { updateViewPrefs, useViewPrefs } from "./view-prefs";
 
 export function useMe(): Me | undefined {
   const whoami = useRpc(whoamiRpc);
@@ -12,14 +12,14 @@ export function useMe(): Me | undefined {
 }
 
 export function useAssigneeFilter(issues: IssueCard[] | undefined, me: Me | undefined, alwaysKeep?: string): IssueCard[] | undefined {
-  const { assignees } = useSession();
+  const { assignees } = useViewPrefs().prefs;
   if (!issues || !me) return undefined;
   return issues.filter((issue) => issue.id === alwaysKeep || matchesAssignees(issue, assignees, me));
 }
 
 export function AssigneeChips({ theme, issues, me, onToggle }: { theme: PluginTheme; issues: IssueCard[]; me: Me; onToggle?(): void }) {
   const { colors } = theme;
-  const { assignees } = useSession();
+  const { assignees } = useViewPrefs().prefs;
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
       {assigneeOptions(issues, me).map((option) => {
@@ -31,7 +31,7 @@ export function AssigneeChips({ theme, issues, me, onToggle }: { theme: PluginTh
             accessibilityLabel={`Assignee ${option.label}`}
             accessibilityState={{ checked: selected }}
             onPress={() => {
-              toggleAssignee(option.key);
+              updateViewPrefs({ assignees: selected ? assignees.filter((key) => key !== option.key) : [...assignees, option.key] });
               onToggle?.();
             }}
             style={{

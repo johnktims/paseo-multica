@@ -11,19 +11,21 @@ import { scrollToView } from "./scroll";
 import { TicketHeader } from "./ticket-header";
 import { buildQueue, categoriesIncluding, QUEUE_ORDER, queuePages } from "./queue";
 import { AssigneeChips, useAssigneeFilter, useMe } from "./assignee-chips";
-import { setQueueCategories, useSession } from "./session";
+import { useSession } from "./session";
+import { updateViewPrefs, useViewPrefs } from "./view-prefs";
 
 interface QueueViewProps {
   theme: PluginTheme;
   issues: IssueCard[];
   initialIssueId: string;
+  scope: string;
   onSendReply(reply: QueuedReply): void;
   compact: boolean;
   onRefresh(): Promise<unknown>;
   onOpenPr(repo: string, number: number, issueId: string): void;
 }
 
-export function QueueView({ theme, issues, initialIssueId, onSendReply, compact, onRefresh, onOpenPr }: QueueViewProps) {
+export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, compact, onRefresh, onOpenPr }: QueueViewProps) {
   const { colors } = theme;
   const scrollRef = useRef<ScrollView>(null);
   const contentRef = useRef<View>(null);
@@ -31,7 +33,8 @@ export function QueueView({ theme, issues, initialIssueId, onSendReply, compact,
   const onScrollToView = (target: View) => scrollToView(scrollRef, contentRef, target);
   const queryClient = useQueryClient();
   const [refreshing, setRefreshing] = useState(false);
-  const { categories: savedCategories, pendingSends, failedReplies } = useSession();
+  const { pendingSends, failedReplies } = useSession();
+  const savedCategories = useViewPrefs().prefs.categories;
   const [categories, setCategories] = useState<string[]>(() =>
     categoriesIncluding(savedCategories, issues.find((issue) => issue.id === initialIssueId)?.statusCategory),
   );
@@ -59,12 +62,15 @@ export function QueueView({ theme, issues, initialIssueId, onSendReply, compact,
 
   function moveTo(next: number) {
     if (!frozen) setFrozen(queue);
-    setPosition(Math.max(0, Math.min(next, queue.length)));
+    const clamped = Math.max(0, Math.min(next, queue.length));
+    setPosition(clamped);
+    const ticket = queue[clamped];
+    if (ticket) updateViewPrefs({ lastTicket: { issueId: ticket.id, scope } });
   }
 
   function restart(nextCategories = categories) {
     setCategories(nextCategories);
-    setQueueCategories(nextCategories);
+    updateViewPrefs({ categories: nextCategories });
     setFrozen(null);
     setPosition(0);
   }

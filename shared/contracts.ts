@@ -1,4 +1,4 @@
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 
 const projectSummary = z.object({
@@ -245,3 +245,24 @@ export const stepLogRpc = defineRpc({
   input: z.object({ repo: z.string(), jobId: z.number(), step: z.number(), before: z.number().nullable() }),
   output: z.object({ lines: z.array(z.string()), start: z.number(), total: z.number() }),
 });
+
+export const VIEW_DEFAULTS = {
+  selection: "all",
+  assignees: ["me", "my-agents", "unassigned-mine"],
+  categories: ["in_progress", "todo"],
+  lastTicket: null as { issueId: string; scope: string } | null,
+};
+
+export const viewSettings = defineSettings({
+  id: "view",
+  scope: "device",
+  version: 1,
+  schema: z.object({
+    selection: z.string().default(VIEW_DEFAULTS.selection),
+    assignees: z.array(z.string()).default(VIEW_DEFAULTS.assignees),
+    categories: z.array(z.string()).default(VIEW_DEFAULTS.categories),
+    lastTicket: z.object({ issueId: z.string(), scope: z.string() }).nullable().default(null),
+  }),
+});
+
+export type ViewPrefs = z.infer<typeof viewSettings.schema>;
