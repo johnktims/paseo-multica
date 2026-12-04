@@ -1,10 +1,10 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import type { inboxActionRpc, inboxCountRpc, inboxQueueRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { summarizeRuns, toRun, usableAgents, type InvocableAgent, type RawRun } from "./agents.ts";
 import { fetchFolders, listPinnedProjectIds, setProjectPin } from "./api.ts";
 import { runMultica, runMulticaExact, runMulticaWithStdin } from "./cli.ts";
 import { buildThreads } from "./comments.ts";
-import { assignArgs, listIssues, searchArgs, toCard, type RawIssue } from "./issues.ts";
+import { assignArgs, groupInbox, inboxActionArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
 import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
 
 interface RawAgent extends InvocableAgent {
@@ -220,4 +220,31 @@ export async function searchIssues({ query }: RpcInput<typeof searchRpc>): Promi
     statusName: issue.status_name || issue.status,
     matchSource: issue.match_source ?? null,
   }));
+}
+
+const INBOX_LIMIT = 30;
+
+export async function getInboxQueue(_: RpcInput<typeof inboxQueueRpc>): Promise<RpcOutput<typeof inboxQueueRpc>> {
+  const [notifications, people] = await Promise.all([
+    runMultica(["inbox", "list", "--unread"]) as Promise<RawNotification[] | null>,
+    loadPeople(),
+  ]);
+  const entries = groupInbox(notifications ?? []).slice(0, INBOX_LIMIT);
+  const issues = await Promise.all(
+    entries.map((entry) => (runMultica(["issue", "get", entry.issueId]) as Promise<RawIssue>).catch(() => null)),
+  );
+  return entries.flatMap((entry, index) => {
+    const issue = issues[index];
+    return issue ? [{ card: toCard(issue, people), notificationId: entry.notificationId, at: entry.at, from: entry.from, fromAgent: entry.fromAgent, summary: entry.summary }] : [];
+  });
+}
+
+export async function runInboxAction({ issueId, notificationId, action, until }: RpcInput<typeof inboxActionRpc>): Promise<RpcOutput<typeof inboxActionRpc>> {
+  await runMultica(inboxActionArgs(issueId, notificationId, action, until));
+  return { ok: true };
+}
+
+export async function getInboxCount(_: RpcInput<typeof inboxCountRpc>): Promise<RpcOutput<typeof inboxCountRpc>> {
+  const count = (await runMultica(["inbox", "count"])) as { unread: number };
+  return { unread: count.unread };
 }

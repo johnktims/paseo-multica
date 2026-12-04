@@ -63,3 +63,54 @@ const SEARCH_LIMIT = "20";
 export function searchArgs(query: string): string[] {
   return ["issue", "search", "--include-closed", "--limit", SEARCH_LIMIT, "--output", "json", "--", query];
 }
+
+export interface RawNotification {
+  id: string;
+  issue_id: string | null;
+  created_at: string;
+  actor_type: string | null;
+  actor: string | null;
+  summary: string | null;
+}
+
+export interface InboxEntry {
+  issueId: string;
+  notificationId: string;
+  at: string;
+  from: string;
+  fromAgent: boolean;
+  summary: string;
+}
+
+function actorName(notification: RawNotification): string {
+  const name = notification.actor?.split(":").slice(1).join(":").trim();
+  return name || (notification.actor_type === "agent" ? "Agent" : "Someone");
+}
+
+export function groupInbox(notifications: RawNotification[]): InboxEntry[] {
+  const newest = new Map<string, RawNotification>();
+  for (const notification of notifications) {
+    if (!notification.issue_id) continue;
+    const current = newest.get(notification.issue_id);
+    if (!current || notification.created_at > current.created_at) newest.set(notification.issue_id, notification);
+  }
+  return [...newest.values()]
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .map((notification) => ({
+      issueId: notification.issue_id!,
+      notificationId: notification.id,
+      at: notification.created_at,
+      from: actorName(notification),
+      fromAgent: notification.actor_type === "agent",
+      summary: notification.summary ?? "",
+    }));
+}
+
+export type InboxAction = "read" | "done" | "snooze";
+
+export function inboxActionArgs(issueId: string, notificationId: string, action: InboxAction, until: string | null): string[] {
+  if (action === "read") return ["inbox", "read", "--issue", issueId];
+  if (action === "done") return ["inbox", "archive", notificationId];
+  if (!until) throw new Error("Snooze needs a time");
+  return ["inbox", "snooze", notificationId, "--until", until];
+}

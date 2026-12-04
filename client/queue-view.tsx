@@ -3,12 +3,13 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
-import type { IssueCard } from "../shared/contracts";
+import type { InboxQueueEntry, IssueCard } from "../shared/contracts";
 import { COLUMN_LABELS } from "./board";
 import type { QueuedReply } from "./issue-chat";
 import { IssueDetail } from "./issue-detail";
 import { scrollToView } from "./scroll";
 import { TicketHeader } from "./ticket-header";
+import { InboxStrip, type InboxMove } from "./inbox-strip";
 import { buildQueue, categoriesIncluding, QUEUE_ORDER, queuePages } from "./queue";
 import { AssigneeChips, useAssigneeFilter, useMe } from "./assignee-chips";
 import { useSession } from "./session";
@@ -23,9 +24,10 @@ interface QueueViewProps {
   compact: boolean;
   onRefresh(): Promise<unknown>;
   onOpenPr(repo: string, number: number, issueId: string): void;
+  inbox?: { entries: InboxQueueEntry[]; onMove(entry: InboxQueueEntry, move: InboxMove): void };
 }
 
-export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, compact, onRefresh, onOpenPr }: QueueViewProps) {
+export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, compact, onRefresh, onOpenPr, inbox }: QueueViewProps) {
   const { colors } = theme;
   const scrollRef = useRef<ScrollView>(null);
   const contentRef = useRef<View>(null);
@@ -42,7 +44,8 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
   const [position, setPosition] = useState<number | null>(null);
   const me = useMe();
   const assigned = useAssigneeFilter(issues, me, initialIssueId) ?? [];
-  const queue = frozen ?? buildQueue(assigned, categories);
+  const queue = frozen ?? (inbox ? inbox.entries.map((entry) => entry.card) : buildQueue(assigned, categories));
+  const inboxEntry = (issueId: string | undefined) => inbox?.entries.find((entry) => entry.card.id === issueId);
   const index = Math.min(
     position ??
       Math.max(
@@ -150,6 +153,17 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
           <Arrow direction={1} />
         </View>
         {current && <TicketHeader theme={theme} ticket={current} />}
+        {current && inbox && inboxEntry(current.id) && (
+          <InboxStrip
+            key={current.id}
+            theme={theme}
+            entry={inboxEntry(current.id)!}
+            onMove={(move) => {
+              inbox.onMove(inboxEntry(current.id)!, move);
+              moveTo(index + 1);
+            }}
+          />
+        )}
       </View>
       <ScrollView
         ref={scrollRef}
@@ -160,7 +174,8 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
         contentContainerStyle={{ padding: compact ? 12 : 24 }}
       >
         <View ref={contentRef} style={{ gap: 12 }}>
-          {me && <AssigneeChips theme={theme} issues={issues} me={me} onToggle={() => restart()} />}
+          {!inbox && me && <AssigneeChips theme={theme} issues={issues} me={me} onToggle={() => restart()} />}
+          {!inbox && (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
             {QUEUE_ORDER.map((category) => {
               const selected = categories.includes(category);
@@ -184,6 +199,7 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
               );
             })}
           </View>
+          )}
           <View onLayout={(event) => setPageWidth(event.nativeEvent.layout.width)}>
             {pageWidth > 0 && (
               <ScrollView
@@ -225,7 +241,7 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
                     ) : (
                       <View style={{ alignItems: "center", gap: 12, paddingVertical: 32 }}>
                         <Text style={{ color: colors.foreground, fontSize: 16 }}>
-                          {queue.length === 0 ? "Nothing matches the selected statuses." : "You're through the queue."}
+                          {queue.length === 0 ? (inbox ? "Nothing is waiting on you." : "Nothing matches the selected statuses.") : "You're through the queue."}
                         </Text>
                         <Pressable
                           accessibilityRole="button"

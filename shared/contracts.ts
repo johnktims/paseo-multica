@@ -281,3 +281,30 @@ export const searchRpc = defineRpc({
     }),
   ),
 });
+
+export const inboxQueueRpc = defineRpc({
+  name: "multica.inbox.queue",
+  input: z.object({}),
+  output: z.array(
+    z.object({ card: issueCard, notificationId: z.string(), at: z.string(), from: z.string(), fromAgent: z.boolean(), summary: z.string() }),
+  ),
+});
+
+export const inboxActionRpc = defineRpc({
+  name: "multica.inbox.action",
+  input: z.object({
+    issueId: z.string(),
+    notificationId: z.string(),
+    action: z.enum(["read", "done", "snooze"]),
+    until: z.enum(["3h", "tomorrow", "1w"]).nullable(),
+  }),
+  output: z.object({ ok: z.boolean() }),
+});
+
+export const inboxCountRpc = defineRpc({
+  name: "multica.inbox.count",
+  input: z.object({}),
+  output: z.object({ unread: z.number() }),
+});
+
+export type InboxQueueEntry = z.infer<typeof inboxQueueRpc.output>[number];

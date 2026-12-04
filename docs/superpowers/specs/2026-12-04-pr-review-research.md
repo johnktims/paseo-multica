@@ -37,3 +37,16 @@ The Reviews plugin (`paseo-review`) runs everything through `gh`:
 - Approve, request changes, admin merge, auto-merge, and PR comments write to GitHub as the `gh` user. Each takes two taps and shows the exact command first.
 - Admin merge only shows when GitHub reports `viewerCanMergeAsAdmin`.
 - The prototype was tested read-only: listing PRs, diffs, checks, and conversation. The write actions were not run against real PRs.
+
+---
+
+# Inbox queue (decided 2026-12-04)
+
+- Source: the user's unread Multica inbox (`multica inbox list --unread`), one entry per ticket, keyed by its newest notification. It is synced with the Multica web app.
+- Order: newest notification first (the user's choice). Each entry shows how long it has waited and who it's from.
+- It opens in the existing ticket screen (arrows, swipe, background send) with a fixed list instead of status and assignee chips. The list is frozen when the queue opens.
+- Reply: posts in the background, marks that ticket's notifications read (`inbox read --issue`), and jumps to the next ticket.
+- Skip: arrows or swipe. The ticket stays unread and sinks as others get newer replies.
+- Done: archives the ticket's notifications (`inbox archive <id>`) until something new arrives.
+- Snooze: 3 hours, tomorrow (9:00), or 1 week (`inbox snooze <id> --until ...`).
+- Entry: an Inbox button with the unread count on the board. The sidebar's resume also covers the inbox queue, through the saved scope `inbox`.

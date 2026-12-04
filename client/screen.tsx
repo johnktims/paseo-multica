@@ -4,13 +4,14 @@ import { Loading, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Switch, Text, View, type LayoutChangeEvent } from "react-native";
-import { agentsRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts";
+import { inboxCountRpc, agentsRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts";
 import { AgentsView } from "./agents-view";
 import { AssigneeChips, useAssigneeFilter, useMe } from "./assignee-chips";
 import { BoardView } from "./board-view";
 import { formatTime } from "./format";
 import { OmniSearch } from "./omni-search";
 import { StarIcon } from "./star";
+import { INBOX_SCOPE } from "./issue-screen";
 import { parseSelection, Picker, projectIdsFor, selectionKey, selectionLabel, type Selection } from "./picker";
 import { updateViewPrefs, useViewPrefs } from "./view-prefs";
 
@@ -29,6 +30,8 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   const getTree = useRpc(treeRpc);
   const getIssues = useRpc(issuesRpc);
   const getAgents = useRpc(agentsRpc);
+  const getInboxCount = useRpc(inboxCountRpc);
+  const inboxCount = useQuery({ queryKey: ["multica", "inbox-count"], queryFn: () => getInboxCount({}), refetchInterval: 60_000 });
   const getPins = useRpc(pinsRpc);
   const setPin = useRpc(setPinRpc);
   const queryClient = useQueryClient();
@@ -80,6 +83,12 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   function openSearchResult(issueId: string) {
     updateViewPrefs({ lastTicket: { issueId, scope: "all" } });
     openScreen({ screenId: "issue", params: { issueId, scope: "all" } });
+  }
+
+  function openInbox() {
+    updateViewPrefs({ lastTicket: { issueId: "", scope: INBOX_SCOPE } });
+    void queryClient.invalidateQueries({ queryKey: ["multica", "inbox-queue"] });
+    openScreen({ screenId: "issue", params: { issueId: "", scope: INBOX_SCOPE } });
   }
 
   function openIssue(issueId: string) {
@@ -160,6 +169,19 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <TabButton value="board" label="Board" />
           <TabButton value="agents" label="Agents" />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Open inbox, ${inboxCount.data?.unread ?? 0} unread`}
+            onPress={openInbox}
+            style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6 }}
+          >
+            <Text style={{ color: colors.foregroundMuted }}>Inbox</Text>
+            {(inboxCount.data?.unread ?? 0) > 0 && (
+              <View style={{ minWidth: 20, paddingHorizontal: 6, borderRadius: 999, backgroundColor: colors.accent, alignItems: "center" }}>
+                <Text style={{ color: colors.accentForeground, fontSize: 12, fontWeight: "700" }}>{inboxCount.data?.unread}</Text>
+              </View>
+            )}
+          </Pressable>
           {tab === "board" && (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginLeft: 8 }}>
               <Text style={{ color: colors.foregroundMuted }}>Done</Text>
