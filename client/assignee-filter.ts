@@ -5,7 +5,7 @@ export interface Me {
   agentIds: string[];
 }
 
-export const DEFAULT_ASSIGNEE_FILTER = ["me", "unassigned-mine"];
+export const DEFAULT_ASSIGNEE_FILTER = ["me", "my-agents", "unassigned-mine"];
 
 export function matchesAssignees(issue: IssueCard, selected: string[], me: Me): boolean {
   if (!issue.assigneeId) {
