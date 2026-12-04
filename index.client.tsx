@@ -1,6 +1,7 @@
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { IssueScreen } from "./client/issue-screen";
+import { PrScreen } from "./client/pr-screen";
 import { MulticaScreen } from "./client/screen";
 
 function MulticaItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
@@ -19,7 +20,12 @@ export default function contribute(client: PluginClientContext) {
     title: "Multica",
     Component: (props) => <MulticaScreen {...props} openScreen={client.openScreen} />,
   });
-  client.addScreen({ id: "issue", title: "Ticket", Component: IssueScreen });
+  client.addScreen({
+    id: "issue",
+    title: "Ticket",
+    Component: (props) => <IssueScreen {...props} openScreen={client.openScreen} />,
+  });
+  client.addScreen({ id: "pr", title: "Pull request", Component: PrScreen });
   client.addSidebarHeaderItem({ id: "board", title: "Multica", Component: MulticaItem });
   return () => {};
 }

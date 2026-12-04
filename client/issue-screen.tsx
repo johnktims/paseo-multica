@@ -1,4 +1,4 @@
-import type { PluginScreenProps } from "@getpaseo/plugin/client";
+import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Loading, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -9,7 +9,7 @@ import { parseSelection, projectIdsFor, selectionKey } from "./picker";
 import { QueueView } from "./queue-view";
 import { sendInBackground } from "./session";
 
-export function IssueScreen({ theme, layout, params }: PluginScreenProps) {
+export function IssueScreen({ theme, layout, params, openScreen }: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void }) {
   const selection = parseSelection(params.scope);
   const getTree = useRpc(treeRpc);
   const getIssues = useRpc(issuesRpc);
@@ -45,6 +45,7 @@ export function IssueScreen({ theme, layout, params }: PluginScreenProps) {
         onSendReply={sendReply}
         compact={layout.compact}
         onRefresh={() => void issues.refetch()}
+        onOpenPr={(repo, number, issueId) => openScreen({ screenId: "pr", params: { repo, number: String(number), issueId } })}
       />
     );
   }

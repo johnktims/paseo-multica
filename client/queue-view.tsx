@@ -19,9 +19,10 @@ interface QueueViewProps {
   onSendReply(reply: QueuedReply): void;
   compact: boolean;
   onRefresh(): void;
+  onOpenPr(repo: string, number: number, issueId: string): void;
 }
 
-export function QueueView({ theme, issues, initialIssueId, onSendReply, compact, onRefresh }: QueueViewProps) {
+export function QueueView({ theme, issues, initialIssueId, onSendReply, compact, onRefresh, onOpenPr }: QueueViewProps) {
   const { colors } = theme;
   const scrollRef = useRef<ScrollView>(null);
   const contentRef = useRef<View>(null);
@@ -190,6 +191,7 @@ export function QueueView({ theme, issues, initialIssueId, onSendReply, compact,
                       <Preview slot={slot} />
                     ) : current ? (
                       <IssueDetail
+                        onOpenPr={(repo, number) => onOpenPr(repo, number, current.id)}
                         key={current.id}
                         theme={theme}
                         issueId={current.id}

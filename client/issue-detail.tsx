@@ -6,6 +6,7 @@ import { Text, View } from "react-native";
 import { issueRpc } from "../shared/contracts";
 import { formatTime } from "./format";
 import { IssueChat, type BackgroundSending } from "./issue-chat";
+import { TicketPrs } from "./ticket-prs";
 
 interface IssueDetailProps {
   theme: PluginTheme;
@@ -13,9 +14,10 @@ interface IssueDetailProps {
   onRevealComposer(): void;
   onScrollToView(target: View): void;
   background?: BackgroundSending;
+  onOpenPr(repo: string, number: number): void;
 }
 
-export function IssueDetail({ theme, issueId, onRevealComposer, onScrollToView, background }: IssueDetailProps) {
+export function IssueDetail({ theme, issueId, onRevealComposer, onScrollToView, background, onOpenPr }: IssueDetailProps) {
   const { colors } = theme;
   const getIssue = useRpc(issueRpc);
   const query = useQuery({ queryKey: ["multica", "issue", issueId], queryFn: () => getIssue({ id: issueId }) });
@@ -27,6 +29,7 @@ export function IssueDetail({ theme, issueId, onRevealComposer, onScrollToView, 
       {query.error && <Text style={{ color: colors.statusDanger }}>{query.error.message}</Text>}
       {issue && (
         <>
+          <TicketPrs theme={theme} issueId={issue.id} onOpenPr={onOpenPr} />
           {issue.description ? <Markdown>{issue.description}</Markdown> : null}
           <Text style={{ color: colors.foreground, fontWeight: "600" }}>Recent runs</Text>
           {issue.runs.length === 0 && <Text style={{ color: colors.foregroundMuted }}>No runs yet.</Text>}
