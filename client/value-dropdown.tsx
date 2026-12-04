@@ -6,18 +6,18 @@ interface ValueDropdownProps {
   theme: PluginTheme;
   value: string;
   accessibilityLabel: string;
+  icon: string;
   open: boolean;
-  busy: boolean;
   onPress(): void;
 }
 
-export function ValueDropdown({ theme, value, accessibilityLabel, open, busy, onPress }: ValueDropdownProps) {
+export function ValueDropdown({ theme, value, accessibilityLabel, icon, open, onPress }: ValueDropdownProps) {
   const { colors } = theme;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ expanded: open, busy }}
+      accessibilityState={{ expanded: open }}
       onPress={onPress}
       hitSlop={4}
       style={({ pressed }) => ({
@@ -33,8 +33,9 @@ export function ValueDropdown({ theme, value, accessibilityLabel, open, busy, on
         backgroundColor: pressed ? colors.surface2 : colors.surface1,
       })}
     >
+      <Icon name={icon} size={14} color={colors.foregroundMuted} />
       <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground }}>
-        {busy ? "Saving…" : value}
+        {value}
       </Text>
       <Icon name={open ? "ChevronUp" : "ChevronDown"} size={16} color={colors.foregroundMuted} />
     </Pressable>

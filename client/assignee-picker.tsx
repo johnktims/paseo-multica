@@ -2,30 +2,27 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { assignRpc } from "../shared/contracts";
-import { ValueDropdown } from "./value-dropdown";
 
-interface AssigneePickerProps {
+interface AssigneeOptionsProps {
   theme: PluginTheme;
   issueId: string;
   statusCategory: string;
   assigneeId: string | null;
-  assigneeName: string | null;
   agents: { id: string; name: string }[];
+  onDone(): void;
 }
 
-export function AssigneePicker({ theme, issueId, statusCategory, assigneeId, assigneeName, agents }: AssigneePickerProps) {
+export function AssigneeOptions({ theme, issueId, statusCategory, assigneeId, agents, onDone }: AssigneeOptionsProps) {
   const { colors } = theme;
   const assign = useRpc(assignRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [open, setOpen] = useState(false);
   const mutation = useMutation({
     mutationFn: (agentId: string | null) => assign({ issueId, agentId }),
     onSuccess: () => {
-      setOpen(false);
+      onDone();
       void queryClient.invalidateQueries({ queryKey: ["multica"] });
     },
     onError: (failure: Error) => toast.error(`Assign failed: ${failure.message}`),
@@ -55,32 +52,18 @@ export function AssigneePicker({ theme, issueId, statusCategory, assigneeId, ass
 
   return (
     <View style={{ gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Text style={{ width: 72, color: colors.foregroundMuted }}>Assignee</Text>
-        <ValueDropdown
-          theme={theme}
-          accessibilityLabel="Change assignee"
-          value={assigneeName ?? "Unassigned"}
-          open={open}
-          busy={mutation.isPending}
-          onPress={() => setOpen(!open)}
-        />
+      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+        {statusCategory === "backlog"
+          ? "This ticket is in Backlog, so the agent starts when it leaves Backlog."
+          : "The agent starts working as soon as you assign it."}
+      </Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        {agents.map((agent) => (
+          <Option key={agent.id} label={agent.name} agentId={agent.id} />
+        ))}
+        {assigneeId && <Option label="Unassign" agentId={null} />}
       </View>
-      {open && (
-        <>
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
-            {statusCategory === "backlog"
-              ? "This ticket is in Backlog, so the agent starts when it leaves Backlog."
-              : "The agent starts working as soon as you assign it."}
-          </Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-            {agents.map((agent) => (
-              <Option key={agent.id} label={agent.name} agentId={agent.id} />
-            ))}
-            {assigneeId && <Option label="Unassign" agentId={null} />}
-          </View>
-        </>
-      )}
+      {mutation.isPending && <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Saving…</Text>}
     </View>
   );
 }
