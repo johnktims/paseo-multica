@@ -1,6 +1,6 @@
 export interface RawDetailsIssue {
-  labels?: { name: string; color: string }[] | null;
-  blocked_by?: { identifier: string; status: string }[] | null;
+  labels?: { id: string; name: string; color: string }[] | null;
+  blocked_by?: { id: string; identifier: string; status: string; via?: string }[] | null;
   blocking?: { identifier: string; status: string }[] | null;
   due_date?: string | null;
   start_date?: string | null;
@@ -28,11 +28,11 @@ function propertyValue(value: unknown): string | null {
 
 export function buildDetails(issue: RawDetailsIssue, extras: DetailsExtras) {
   return {
-    labels: (issue.labels ?? []).map((label) => ({ name: label.name, color: label.color })),
+    labels: (issue.labels ?? []).map((label) => ({ id: label.id, name: label.name, color: label.color })),
     project: extras.projectTitle,
     parent: extras.parent,
     subIssues: extras.subIssues,
-    blockedBy: (issue.blocked_by ?? []).map((item) => ({ identifier: item.identifier, status: item.status })),
+    blockedBy: (issue.blocked_by ?? []).map((item) => ({ id: item.id, identifier: item.identifier, status: item.status, manual: item.via === "manual" })),
     blocking: (issue.blocking ?? []).map((item) => ({ identifier: item.identifier, status: item.status })),
     dueDate: issue.due_date ?? null,
     startDate: issue.start_date ?? null,

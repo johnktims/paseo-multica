@@ -1,9 +1,19 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useState, type ReactNode } from "react";
-import { Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import type { issueRpc } from "../shared/contracts";
 import { COLUMN_LABELS } from "./board";
 import { formatTime } from "./format";
+import {
+  BlockedByEditor,
+  DateEditor,
+  LabelsEditor,
+  ParentEditor,
+  PRIORITY_LABELS,
+  PriorityEditor,
+  ProjectEditor,
+  type EditableField,
+} from "./field-editors";
 
 type Issue = (typeof issueRpc)["output"]["_output"];
 
@@ -34,10 +44,12 @@ function Chip({ theme, label, color }: { theme: PluginTheme; label: string; colo
 export function TicketDetails({ theme, issue, wide }: { theme: PluginTheme; issue: Issue; wide: boolean }) {
   const { colors } = theme;
   const [width, setWidth] = useState(0);
+  const [editing, setEditing] = useState<EditableField | null>(null);
   const { details } = issue;
   const twoColumns = wide && width > 520;
-  const rows: [string, ReactNode][] = [];
+  const rows: [string, ReactNode, EditableField?][] = [];
   const text = (value: string) => <Text style={{ color: colors.foreground, fontSize: 13 }}>{value}</Text>;
+  const empty = (value: string) => <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>{value}</Text>;
   const chips = (items: { label: string; color?: string }[]) => (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
       {items.map((item) => (
@@ -46,34 +58,78 @@ export function TicketDetails({ theme, issue, wide }: { theme: PluginTheme; issu
     </View>
   );
 
-  if (issue.priority !== "none") rows.push(["Priority", text(issue.priority)]);
-  if (details.labels.length) rows.push(["Labels", chips(details.labels.map((label) => ({ label: label.name, color: label.color })))]);
-  if (details.project) rows.push(["Project", text(details.project)]);
-  if (details.parent) rows.push(["Parent", text(`${details.parent.identifier} ${details.parent.title}`)]);
+  rows.push(["Priority", issue.priority !== "none" ? text(PRIORITY_LABELS[issue.priority] ?? issue.priority) : empty("Set priority"), "priority"]);
+  rows.push([
+    "Labels",
+    details.labels.length ? chips(details.labels.map((label) => ({ label: label.name, color: label.color }))) : empty("Add labels"),
+    "labels",
+  ]);
+  rows.push(["Project", details.project ? text(details.project) : empty("No project"), "project"]);
+  rows.push(["Parent", details.parent ? text(`${details.parent.identifier} ${details.parent.title}`) : empty("No parent"), "parent"]);
   if (details.subIssues > 0) rows.push(["Sub-issues", text(String(details.subIssues))]);
-  if (details.blockedBy.length)
-    rows.push(["Blocked by", chips(details.blockedBy.map((item) => ({ label: `${item.identifier} · ${STATUS_LABELS[item.status] ?? item.status}` })))]);
+  rows.push([
+    "Blocked by",
+    details.blockedBy.length
+      ? chips(details.blockedBy.map((item) => ({ label: `${item.identifier} · ${STATUS_LABELS[item.status] ?? item.status}` })))
+      : empty("Nothing"),
+    "blockedBy",
+  ]);
   if (details.blocking.length)
     rows.push(["Blocking", chips(details.blocking.map((item) => ({ label: `${item.identifier} · ${STATUS_LABELS[item.status] ?? item.status}` })))]);
   if (details.stage !== null) rows.push(["Stage", text(String(details.stage))]);
-  if (details.startDate) rows.push(["Start", text(details.startDate)]);
-  if (details.dueDate) rows.push(["Due", text(details.dueDate)]);
+  rows.push(["Start", details.startDate ? text(details.startDate) : empty("No start date"), "startDate"]);
+  rows.push(["Due", details.dueDate ? text(details.dueDate) : empty("No due date"), "dueDate"]);
   for (const property of details.properties) rows.push([property.name, text(property.value)]);
   if (details.createdBy) rows.push(["Created by", text(details.createdBy)]);
   rows.push(["Created", text(formatTime(details.createdAt))]);
   rows.push(["Updated", text(formatTime(details.updatedAt))]);
 
+  const editorProps = { theme, issue, onDone: () => setEditing(null) };
+  const editorLabel = rows.find(([, , field]) => field === editing)?.[0];
+
   return (
-    <View
-      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
-      style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 8, columnGap: 16, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.border }}
-    >
-      {rows.map(([label, value]) => (
-        <View key={label} style={{ width: twoColumns ? "47%" : "100%", flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-          <Text style={{ width: 84, color: colors.foregroundMuted, fontSize: 13 }}>{label}</Text>
-          <View style={{ flex: 1 }}>{value}</View>
+    <View style={{ gap: 8 }}>
+      <View
+        onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+        style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 8, columnGap: 16, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.border }}
+      >
+        {rows.map(([label, value, field]) => (
+          <View key={label} style={{ width: twoColumns ? "47%" : "100%", flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+            <Text style={{ width: 84, color: colors.foregroundMuted, fontSize: 13 }}>{label}</Text>
+            {field ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Change ${label.toLowerCase()}`}
+                accessibilityState={{ expanded: editing === field }}
+                onPress={() => setEditing(editing === field ? null : field)}
+                hitSlop={4}
+                style={({ pressed }) => ({ flex: 1, borderRadius: 4, backgroundColor: editing === field || pressed ? colors.surface2 : "transparent" })}
+              >
+                {value}
+              </Pressable>
+            ) : (
+              <View style={{ flex: 1 }}>{value}</View>
+            )}
+          </View>
+        ))}
+      </View>
+      {editing && (
+        <View style={{ gap: 8, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.accent }}>
+          <View style={{ flexDirection: "row", alignItems: "center" }}>
+            <Text style={{ flex: 1, color: colors.foreground, fontWeight: "600" }}>{editorLabel}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Close ${editorLabel?.toLowerCase()} editor`} onPress={() => setEditing(null)} hitSlop={8}>
+              <Text style={{ color: colors.accent }}>Done</Text>
+            </Pressable>
+          </View>
+          {editing === "priority" && <PriorityEditor {...editorProps} />}
+          {editing === "labels" && <LabelsEditor {...editorProps} />}
+          {editing === "project" && <ProjectEditor {...editorProps} />}
+          {editing === "parent" && <ParentEditor {...editorProps} />}
+          {editing === "blockedBy" && <BlockedByEditor {...editorProps} />}
+          {editing === "startDate" && <DateEditor key="startDate" {...editorProps} field="startDate" />}
+          {editing === "dueDate" && <DateEditor key="dueDate" {...editorProps} field="dueDate" />}
         </View>
-      ))}
+      )}
     </View>
   );
 }

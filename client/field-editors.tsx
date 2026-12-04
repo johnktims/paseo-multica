@@ -1,0 +1,340 @@
+import type { PluginTheme } from "@getpaseo/plugin";
+import { useRpc } from "@getpaseo/plugin/client";
+import { Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState, type ReactNode } from "react";
+import { Pressable, Text, TextInput, View } from "react-native";
+import { labelsRpc, PRIORITIES, searchRpc, treeRpc, updateIssueRpc, type IssueChange, type issueRpc } from "../shared/contracts";
+import { fuzzyScore } from "./fuzzy";
+
+type Issue = (typeof issueRpc)["output"]["_output"];
+
+export type EditableField = "priority" | "labels" | "project" | "parent" | "blockedBy" | "startDate" | "dueDate";
+
+export const PRIORITY_LABELS: Record<string, string> = { none: "No priority", urgent: "Urgent", high: "High", medium: "Medium", low: "Low" };
+
+const MAX_SUGGESTIONS = 8;
+const SEARCH_DELAY_MS = 300;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+interface EditorProps {
+  theme: PluginTheme;
+  issue: Issue;
+  onDone(): void;
+}
+
+function useIssueChange(issueId: string, onSuccess?: () => void) {
+  const update = useRpc(updateIssueRpc);
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  return useMutation({
+    mutationFn: (change: IssueChange) => update({ issueId, change }),
+    onSuccess: () => {
+      onSuccess?.();
+      void queryClient.invalidateQueries({ queryKey: ["multica"] });
+    },
+    onError: (failure: Error) => toast.error(`Update failed: ${failure.message}`),
+  });
+}
+
+function rankByName<T>(items: T[], query: string, name: (item: T) => string): T[] {
+  if (!query.trim()) return items;
+  return items
+    .map((item) => ({ item, score: fuzzyScore(query, name(item)) }))
+    .filter((entry): entry is { item: T; score: number } => entry.score !== null)
+    .sort((a, b) => b.score - a.score)
+    .map((entry) => entry.item);
+}
+
+function Option({
+  theme,
+  label,
+  selected,
+  color,
+  disabled,
+  onPress,
+}: {
+  theme: PluginTheme;
+  label: string;
+  selected: boolean;
+  color?: string;
+  disabled?: boolean;
+  onPress(): void;
+}) {
+  const { colors } = theme;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected, disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: selected ? colors.accent : colors.border,
+        backgroundColor: selected ? colors.surface2 : colors.surface1,
+        opacity: disabled ? 0.5 : 1,
+      }}
+    >
+      {color && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} />}
+      <Text style={{ color: colors.foreground }}>{label}</Text>
+      {selected && <Icon name="Check" size={14} color={colors.accent} />}
+    </Pressable>
+  );
+}
+
+function FilterInput({ theme, value, onChange, placeholder }: { theme: PluginTheme; value: string; onChange(text: string): void; placeholder: string }) {
+  const { colors } = theme;
+  return (
+    <TextInput
+      accessibilityLabel={placeholder}
+      placeholder={placeholder}
+      placeholderTextColor={colors.foregroundMuted}
+      value={value}
+      onChangeText={onChange}
+      autoFocus
+      autoCapitalize="none"
+      autoCorrect={false}
+      style={{
+        color: colors.foreground,
+        borderWidth: 1,
+        borderColor: colors.border,
+        borderRadius: 6,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+        backgroundColor: colors.surface1,
+      }}
+    />
+  );
+}
+
+function Options({ children }: { children: ReactNode }) {
+  return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{children}</View>;
+}
+
+export function PriorityEditor({ theme, issue, onDone }: EditorProps) {
+  const change = useIssueChange(issue.id, onDone);
+  return (
+    <Options>
+      {PRIORITIES.map((priority) => (
+        <Option
+          key={priority}
+          theme={theme}
+          label={PRIORITY_LABELS[priority]}
+          selected={issue.priority === priority}
+          disabled={change.isPending}
+          onPress={() => change.mutate({ kind: "priority", value: priority })}
+        />
+      ))}
+    </Options>
+  );
+}
+
+export function LabelsEditor({ theme, issue }: EditorProps) {
+  const listLabels = useRpc(labelsRpc);
+  const labels = useQuery({ queryKey: ["multica", "labels"], queryFn: () => listLabels({}), staleTime: 5 * 60_000 });
+  const change = useIssueChange(issue.id);
+  const [query, setQuery] = useState("");
+  const applied = new Set(issue.details.labels.map((label) => label.id));
+  const matches = rankByName(labels.data ?? [], query, (label) => label.name).slice(0, MAX_SUGGESTIONS * 2);
+  return (
+    <View style={{ gap: 8 }}>
+      <FilterInput theme={theme} value={query} onChange={setQuery} placeholder="Filter labels" />
+      <Options>
+        {matches.map((label) => {
+          const on = applied.has(label.id);
+          return (
+            <Option
+              key={label.id}
+              theme={theme}
+              label={label.name}
+              color={label.color}
+              selected={on}
+              disabled={change.isPending}
+              onPress={() => change.mutate({ kind: on ? "removeLabel" : "addLabel", labelId: label.id })}
+            />
+          );
+        })}
+      </Options>
+      {labels.data && matches.length === 0 && <Text style={{ color: theme.colors.foregroundMuted }}>No labels match.</Text>}
+    </View>
+  );
+}
+
+export function ProjectEditor({ theme, issue, onDone }: EditorProps) {
+  const getTree = useRpc(treeRpc);
+  const tree = useQuery({ queryKey: ["multica", "tree"], queryFn: () => getTree({}), staleTime: 60_000 });
+  const change = useIssueChange(issue.id, onDone);
+  const [query, setQuery] = useState("");
+  const projects = tree.data ? [...tree.data.folders.flatMap((folder) => folder.projects), ...tree.data.unfiled] : [];
+  const matches = rankByName(projects, query, (project) => project.title).slice(0, MAX_SUGGESTIONS);
+  return (
+    <View style={{ gap: 8 }}>
+      <FilterInput theme={theme} value={query} onChange={setQuery} placeholder="Find a project" />
+      <Options>
+        {matches.map((project) => (
+          <Option
+            key={project.id}
+            theme={theme}
+            label={project.title}
+            selected={issue.projectId === project.id}
+            disabled={change.isPending}
+            onPress={() => change.mutate({ kind: "project", projectId: project.id })}
+          />
+        ))}
+        {issue.projectId && !query && (
+          <Option theme={theme} label="No project" selected={false} disabled={change.isPending} onPress={() => change.mutate({ kind: "project", projectId: null })} />
+        )}
+      </Options>
+    </View>
+  );
+}
+
+function useIssueSearch(excludeIds: string[]) {
+  const search = useRpc(searchRpc);
+  const [text, setText] = useState("");
+  const [term, setTerm] = useState("");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const results = useQuery({
+    queryKey: ["multica", "search", term],
+    queryFn: () => search({ query: term }),
+    enabled: term.length > 0,
+    staleTime: 30_000,
+  });
+  function change(next: string) {
+    setText(next);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setTerm(next.trim()), SEARCH_DELAY_MS);
+  }
+  const matches = (results.data ?? []).filter((result) => !excludeIds.includes(result.id)).slice(0, MAX_SUGGESTIONS);
+  return { text, change, matches, searching: results.isFetching };
+}
+
+function IssueResults({
+  theme,
+  matches,
+  disabled,
+  onPick,
+}: {
+  theme: PluginTheme;
+  matches: { id: string; identifier: string; title: string }[];
+  disabled: boolean;
+  onPick(id: string): void;
+}) {
+  const { colors } = theme;
+  return (
+    <View style={{ gap: 4 }}>
+      {matches.map((match) => (
+        <Pressable
+          key={match.id}
+          accessibilityRole="button"
+          accessibilityLabel={`${match.identifier} ${match.title}`}
+          disabled={disabled}
+          onPress={() => onPick(match.id)}
+          style={({ pressed }) => ({ flexDirection: "row", gap: 8, paddingVertical: 6, paddingHorizontal: 8, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+        >
+          <Text style={{ color: colors.foregroundMuted }}>{match.identifier}</Text>
+          <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground }}>
+            {match.title}
+          </Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+export function ParentEditor({ theme, issue, onDone }: EditorProps) {
+  const change = useIssueChange(issue.id, onDone);
+  const search = useIssueSearch([issue.id, issue.details.parent?.id ?? ""]);
+  return (
+    <View style={{ gap: 8 }}>
+      <FilterInput theme={theme} value={search.text} onChange={search.change} placeholder="Search tickets by title or ID" />
+      <IssueResults theme={theme} matches={search.matches} disabled={change.isPending} onPick={(parentId) => change.mutate({ kind: "parent", parentId })} />
+      {issue.details.parent && !search.text && (
+        <Options>
+          <Option theme={theme} label="Remove parent" selected={false} disabled={change.isPending} onPress={() => change.mutate({ kind: "parent", parentId: null })} />
+        </Options>
+      )}
+    </View>
+  );
+}
+
+export function BlockedByEditor({ theme, issue }: EditorProps) {
+  const { colors } = theme;
+  const change = useIssueChange(issue.id);
+  const search = useIssueSearch([issue.id, ...issue.details.blockedBy.map((blocker) => blocker.id)]);
+  return (
+    <View style={{ gap: 8 }}>
+      {issue.details.blockedBy.length > 0 && (
+        <Options>
+          {issue.details.blockedBy.map((blocker) =>
+            blocker.manual ? (
+              <Pressable
+                key={blocker.id}
+                accessibilityRole="button"
+                accessibilityLabel={`Remove blocker ${blocker.identifier}`}
+                disabled={change.isPending}
+                onPress={() => change.mutate({ kind: "removeBlocker", issueId: blocker.id })}
+                style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}
+              >
+                <Text style={{ color: colors.foreground }}>{blocker.identifier}</Text>
+                <Icon name="X" size={14} color={colors.foregroundMuted} />
+              </Pressable>
+            ) : (
+              <View key={blocker.id} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: colors.border }}>
+                <Text style={{ color: colors.foregroundMuted }}>{blocker.identifier} · from stage</Text>
+              </View>
+            ),
+          )}
+        </Options>
+      )}
+      <FilterInput theme={theme} value={search.text} onChange={search.change} placeholder="Add a blocker: search tickets" />
+      <IssueResults theme={theme} matches={search.matches} disabled={change.isPending} onPick={(issueId) => change.mutate({ kind: "addBlocker", issueId })} />
+    </View>
+  );
+}
+
+function calendarDay(offsetDays: number): string {
+  const date = new Date(Date.now() + offsetDays * DAY_MS);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+export function DateEditor({ theme, issue, onDone, field }: EditorProps & { field: "startDate" | "dueDate" }) {
+  const { colors } = theme;
+  const current = field === "dueDate" ? issue.details.dueDate : issue.details.startDate;
+  const change = useIssueChange(issue.id, onDone);
+  const [text, setText] = useState(current ?? "");
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(text.trim()) && !Number.isNaN(Date.parse(text.trim()));
+  const save = (value: string | null) => change.mutate({ kind: field, value });
+  return (
+    <View style={{ gap: 8 }}>
+      <Options>
+        <Option theme={theme} label="Today" selected={false} disabled={change.isPending} onPress={() => save(calendarDay(0))} />
+        <Option theme={theme} label="Tomorrow" selected={false} disabled={change.isPending} onPress={() => save(calendarDay(1))} />
+        <Option theme={theme} label="In a week" selected={false} disabled={change.isPending} onPress={() => save(calendarDay(7))} />
+        {current && <Option theme={theme} label="Clear" selected={false} disabled={change.isPending} onPress={() => save(null)} />}
+      </Options>
+      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+        <View style={{ flex: 1 }}>
+          <FilterInput theme={theme} value={text} onChange={setText} placeholder="YYYY-MM-DD" />
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: !valid || change.isPending }}
+          disabled={!valid || change.isPending}
+          onPress={() => save(text.trim())}
+          style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6, backgroundColor: valid ? colors.accent : colors.surface2 }}
+        >
+          <Text style={{ color: valid ? colors.accentForeground : colors.foregroundMuted }}>Set</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}

@@ -1,11 +1,11 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxQueueRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import type { labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxQueueRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { summarizeRuns, toRun, usableAgents, type InvocableAgent, type RawRun } from "./agents.ts";
 import { fetchFolders, listPinnedProjectIds, multicaApi, setProjectPin } from "./api.ts";
 import { runMultica, runMulticaExact, runMulticaWithStdin } from "./cli.ts";
 import { buildThreads } from "./comments.ts";
 import { buildDetails, type RawDetailsIssue } from "./details.ts";
-import { assignArgs, groupInbox, inboxActionArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
+import { updateArgs, assignArgs, groupInbox, inboxActionArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
 import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
 
 interface RawAgent extends InvocableAgent {
@@ -282,4 +282,14 @@ export async function createIssue({ title, description, projectId }: RpcInput<ty
     description.trim() ? await runMulticaWithStdin([...args, "--description-stdin"], description) : await runMultica(args)
   ) as { id: string; identifier: string };
   return { id: issue.id, identifier: issue.identifier };
+}
+
+export async function updateIssue({ issueId, change }: RpcInput<typeof updateIssueRpc>): Promise<RpcOutput<typeof updateIssueRpc>> {
+  await runMultica(updateArgs(issueId, change));
+  return { ok: true };
+}
+
+export async function listLabels(_: RpcInput<typeof labelsRpc>): Promise<RpcOutput<typeof labelsRpc>> {
+  const labels = (await runMultica(["label", "list"])) as { id: string; name: string; color: string }[];
+  return labels.map(({ id, name, color }) => ({ id, name, color })).sort((a, b) => a.name.localeCompare(b.name));
 }

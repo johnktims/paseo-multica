@@ -1,4 +1,4 @@
-import type { IssueCard } from "../shared/contracts.ts";
+import type { IssueCard, IssueChange } from "../shared/contracts.ts";
 
 export type RunMultica = (args: string[]) => Promise<unknown>;
 
@@ -52,6 +52,30 @@ export function toCard(issue: RawIssue, people: Map<string, string>): IssueCard 
     projectId: issue.project_id,
     lastActivityAt: issue.last_activity_at ?? null,
   };
+}
+
+export function updateArgs(issueId: string, change: IssueChange): string[] {
+  const update = (flag: string, value: string | null) => ["issue", "update", issueId, "--no-start", `--${flag}=${value ?? ""}`];
+  switch (change.kind) {
+    case "priority":
+      return update("priority", change.value);
+    case "project":
+      return update("project", change.projectId);
+    case "parent":
+      return update("parent", change.parentId);
+    case "dueDate":
+      return update("due-date", change.value);
+    case "startDate":
+      return update("start-date", change.value);
+    case "addBlocker":
+      return update("blocked-by", change.issueId);
+    case "removeBlocker":
+      return update("remove-blocked-by", change.issueId);
+    case "addLabel":
+      return ["issue", "label", "add", issueId, change.labelId];
+    case "removeLabel":
+      return ["issue", "label", "remove", issueId, change.labelId];
+  }
 }
 
 export function assignArgs(issueId: string, agentId: string | null): string[] {

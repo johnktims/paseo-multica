@@ -1,8 +1,8 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { getJobSteps, getStepLog } from "./server/jobs";
 import { getPrDetail, getTicketPrs, previewPrAction, runPrAction } from "./server/prs";
-import { createIssue, getUsableAgents, quickCreate, getInboxCount, getInboxQueue, runInboxAction, searchIssues, addComment, assignIssue, listStatuses, setStatus, whoami, getAgents, getComments, getIssue, getIssues, getPins, getTree, setPin } from "./server/handlers";
-import { createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxQueueRpc, searchRpc, jobStepsRpc, stepLogRpc, prActRpc, prDetailRpc, prPreviewRpc, ticketPrsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "./shared/contracts";
+import { listLabels, updateIssue, createIssue, getUsableAgents, quickCreate, getInboxCount, getInboxQueue, runInboxAction, searchIssues, addComment, assignIssue, listStatuses, setStatus, whoami, getAgents, getComments, getIssue, getIssues, getPins, getTree, setPin } from "./server/handlers";
+import { labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxQueueRpc, searchRpc, jobStepsRpc, stepLogRpc, prActRpc, prDetailRpc, prPreviewRpc, ticketPrsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "./shared/contracts";
 
 export default function contribute(server: PluginServerContext) {
   server.handle(treeRpc, getTree);
@@ -30,5 +30,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(usableAgentsRpc, getUsableAgents);
   server.handle(quickCreateRpc, quickCreate);
   server.handle(createIssueRpc, createIssue);
+  server.handle(updateIssueRpc, updateIssue);
+  server.handle(labelsRpc, listLabels);
   return () => {};
 }

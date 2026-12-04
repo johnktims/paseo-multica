@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assignArgs, groupInbox, inboxActionArgs, listIssues, searchArgs } from "./issues.ts";
+import { assignArgs, groupInbox, inboxActionArgs, listIssues, searchArgs, updateArgs } from "./issues.ts";
 
 test("pages until has_more is false", async () => {
   const calls: string[][] = [];
@@ -43,4 +43,20 @@ test("inbox actions map to Multica's own read, archive, and snooze", () => {
   assert.deepEqual(inboxActionArgs("issue-1", "n1", "done", null), ["inbox", "archive", "n1"]);
   assert.deepEqual(inboxActionArgs("issue-1", "n1", "snooze", "tomorrow"), ["inbox", "snooze", "n1", "--until", "tomorrow"]);
   assert.throws(() => inboxActionArgs("issue-1", "n1", "snooze", null), /needs a time/);
+});
+
+test("field edits never start an agent run, and an empty value clears the field", () => {
+  assert.deepEqual(updateArgs("ABC-1", { kind: "priority", value: "high" }), ["issue", "update", "ABC-1", "--no-start", "--priority=high"]);
+  assert.deepEqual(updateArgs("ABC-1", { kind: "dueDate", value: "2026-12-10" }), ["issue", "update", "ABC-1", "--no-start", "--due-date=2026-12-10"]);
+  assert.deepEqual(updateArgs("ABC-1", { kind: "dueDate", value: null }), ["issue", "update", "ABC-1", "--no-start", "--due-date="]);
+  assert.deepEqual(updateArgs("ABC-1", { kind: "startDate", value: null }), ["issue", "update", "ABC-1", "--no-start", "--start-date="]);
+  assert.deepEqual(updateArgs("ABC-1", { kind: "parent", parentId: null }), ["issue", "update", "ABC-1", "--no-start", "--parent="]);
+  assert.deepEqual(updateArgs("ABC-1", { kind: "project", projectId: "p1" }), ["issue", "update", "ABC-1", "--no-start", "--project=p1"]);
+  assert.deepEqual(updateArgs("ABC-1", { kind: "addBlocker", issueId: "ABC-2" }), ["issue", "update", "ABC-1", "--no-start", "--blocked-by=ABC-2"]);
+  assert.deepEqual(updateArgs("ABC-1", { kind: "removeBlocker", issueId: "ABC-2" }), ["issue", "update", "ABC-1", "--no-start", "--remove-blocked-by=ABC-2"]);
+});
+
+test("labels are attached and removed by id", () => {
+  assert.deepEqual(updateArgs("ABC-1", { kind: "addLabel", labelId: "l1" }), ["issue", "label", "add", "ABC-1", "l1"]);
+  assert.deepEqual(updateArgs("ABC-1", { kind: "removeLabel", labelId: "l1" }), ["issue", "label", "remove", "ABC-1", "l1"]);
 });

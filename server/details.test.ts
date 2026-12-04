@@ -4,7 +4,10 @@ import { buildDetails } from "./details.ts";
 
 const issue = {
   labels: [{ id: "l1", name: "bug", color: "#f97316" }],
-  blocked_by: [{ identifier: "ABC-1", status: "in_progress" }],
+  blocked_by: [
+    { id: "b1", identifier: "ABC-1", status: "in_progress", via: "manual" },
+    { id: "b2", identifier: "ABC-2", status: "todo", via: "stage" },
+  ],
   blocking: [],
   due_date: "2026-12-10",
   start_date: null,
@@ -23,8 +26,11 @@ test("maps a ticket's raw fields to the details panel, naming people and custom 
     subIssues: 3,
     propertyNames: new Map([["p-size", "Size"]]),
   });
-  assert.deepEqual(details.labels, [{ name: "bug", color: "#f97316" }]);
-  assert.deepEqual(details.blockedBy, [{ identifier: "ABC-1", status: "in_progress" }]);
+  assert.deepEqual(details.labels, [{ id: "l1", name: "bug", color: "#f97316" }]);
+  assert.deepEqual(details.blockedBy, [
+    { id: "b1", identifier: "ABC-1", status: "in_progress", manual: true },
+    { id: "b2", identifier: "ABC-2", status: "todo", manual: false },
+  ]);
   assert.equal(details.createdBy, "Sam");
   assert.equal(details.project, "Infra");
   assert.equal(details.subIssues, 3);

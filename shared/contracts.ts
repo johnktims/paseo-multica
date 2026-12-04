@@ -84,11 +84,11 @@ export const issueRpc = defineRpc({
     runs: z.array(run),
     agents: z.array(z.object({ id: z.string(), name: z.string() })),
     details: z.object({
-      labels: z.array(z.object({ name: z.string(), color: z.string() })),
+      labels: z.array(z.object({ id: z.string(), name: z.string(), color: z.string() })),
       project: z.string().nullable(),
       parent: z.object({ id: z.string(), identifier: z.string(), title: z.string() }).nullable(),
       subIssues: z.number(),
-      blockedBy: z.array(z.object({ identifier: z.string(), status: z.string() })),
+      blockedBy: z.array(z.object({ id: z.string(), identifier: z.string(), status: z.string(), manual: z.boolean() })),
       blocking: z.array(z.object({ identifier: z.string(), status: z.string() })),
       dueDate: z.string().nullable(),
       startDate: z.string().nullable(),
@@ -342,4 +342,35 @@ export const createIssueRpc = defineRpc({
   name: "multica.issue.create",
   input: z.object({ title: z.string().trim().min(1).max(500), description: z.string().max(20000), projectId: z.string().nullable() }),
   output: z.object({ id: z.string(), identifier: z.string() }),
+});
+
+export const PRIORITIES = ["none", "urgent", "high", "medium", "low"] as const;
+
+const recordId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/);
+const calendarDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+const issueChange = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("priority"), value: z.enum(PRIORITIES) }),
+  z.object({ kind: z.literal("project"), projectId: recordId.nullable() }),
+  z.object({ kind: z.literal("parent"), parentId: recordId.nullable() }),
+  z.object({ kind: z.literal("dueDate"), value: calendarDay.nullable() }),
+  z.object({ kind: z.literal("startDate"), value: calendarDay.nullable() }),
+  z.object({ kind: z.literal("addLabel"), labelId: recordId }),
+  z.object({ kind: z.literal("removeLabel"), labelId: recordId }),
+  z.object({ kind: z.literal("addBlocker"), issueId: recordId }),
+  z.object({ kind: z.literal("removeBlocker"), issueId: recordId }),
+]);
+
+export type IssueChange = z.infer<typeof issueChange>;
+
+export const updateIssueRpc = defineRpc({
+  name: "multica.issue.update",
+  input: z.object({ issueId: recordId, change: issueChange }),
+  output: z.object({ ok: z.boolean() }),
+});
+
+export const labelsRpc = defineRpc({
+  name: "multica.labels",
+  input: z.object({}),
+  output: z.array(z.object({ id: z.string(), name: z.string(), color: z.string() })),
 });
