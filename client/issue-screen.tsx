@@ -1,32 +1,59 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { useRef } from "react";
-import { ScrollView, Text, View } from "react-native";
-import { IssueDetail } from "./issue-detail";
-import { scrollToView } from "./scroll";
+import { useRpc } from "@getpaseo/plugin/client";
+import { Loading, useToast } from "@getpaseo/plugin/client/ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Text, View } from "react-native";
+import { addCommentRpc, issuesRpc, treeRpc } from "../shared/contracts";
+import type { QueuedReply } from "./issue-chat";
+import { parseSelection, projectIdsFor, selectionKey } from "./picker";
+import { QueueView } from "./queue-view";
+import { sendInBackground } from "./session";
 
 export function IssueScreen({ theme, layout, params }: PluginScreenProps) {
-  const scrollRef = useRef<ScrollView>(null);
-  const contentRef = useRef<View>(null);
+  const selection = parseSelection(params.scope);
+  const getTree = useRpc(treeRpc);
+  const getIssues = useRpc(issuesRpc);
+  const postComment = useRpc(addCommentRpc);
+  const queryClient = useQueryClient();
+  const toast = useToast();
+
+  const tree = useQuery({ queryKey: ["multica", "tree"], queryFn: () => getTree({}) });
+  const projectIds = tree.data ? projectIdsFor(tree.data, selection) : undefined;
+  const issues = useQuery({
+    queryKey: ["multica", "issues", selectionKey(selection)],
+    queryFn: () => getIssues({ projectIds: projectIds ?? null }),
+    enabled: projectIds !== undefined,
+  });
+
+  function sendReply(reply: QueuedReply) {
+    sendInBackground(
+      reply,
+      () => postComment({ issueId: reply.issueId, content: reply.content, parentId: reply.parentId }),
+      (message) => toast.error(`A reply didn't send: ${message}`),
+      () => void queryClient.invalidateQueries({ queryKey: ["multica", "comments", reply.issueId] }),
+    );
+  }
+
+  const error = tree.error ?? issues.error;
+
+  if (params.issueId && issues.data) {
+    return (
+      <QueueView
+        theme={theme}
+        issues={issues.data}
+        initialIssueId={params.issueId}
+        onSendReply={sendReply}
+        compact={layout.compact}
+        onRefresh={() => void issues.refetch()}
+      />
+    );
+  }
+
   return (
-    <ScrollView
-      ref={scrollRef}
-      keyboardShouldPersistTaps="handled"
-      automaticallyAdjustKeyboardInsets
-      style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
-      contentContainerStyle={{ padding: layout.compact ? 12 : 24 }}
-    >
-      <View ref={contentRef} style={{ gap: 12 }}>
-      {params.issueId ? (
-        <IssueDetail
-          theme={theme}
-          issueId={params.issueId}
-          onRevealComposer={() => scrollRef.current?.scrollToEnd({ animated: true })}
-          onScrollToView={(target) => scrollToView(scrollRef, contentRef, target)}
-        />
-      ) : (
-        <Text style={{ color: theme.colors.statusDanger }}>No ticket selected.</Text>
-      )}
-      </View>
-    </ScrollView>
+    <View style={{ flex: 1, padding: layout.compact ? 12 : 24, gap: 12, backgroundColor: theme.colors.surface0 }}>
+      {error && <Text style={{ color: theme.colors.statusDanger }}>{error.message}</Text>}
+      {!params.issueId && <Text style={{ color: theme.colors.statusDanger }}>No ticket selected.</Text>}
+      {params.issueId && !error && <Loading />}
+    </View>
   );
 }

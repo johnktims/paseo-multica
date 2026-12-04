@@ -15,3 +15,7 @@ export function queuePages(index: number, length: number): { slots: number[]; cu
   const slots = [index - 1, index, index + 1].filter((slot) => slot >= 0 && slot <= length);
   return { slots, currentPage: slots.indexOf(index) };
 }
+
+export function categoriesIncluding(categories: string[], category: string | undefined): string[] {
+  return !category || categories.includes(category) ? categories : [...categories, category];
+}

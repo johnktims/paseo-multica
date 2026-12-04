@@ -21,6 +21,12 @@ function descendantFolderIds(tree: Tree, folderId: string): string[] {
   return [folderId, ...children.flatMap((child) => descendantFolderIds(tree, child.id))];
 }
 
+export function parseSelection(key: string | undefined): Selection {
+  const [kind, id] = (key ?? "all").split(/:(.+)/);
+  if ((kind === "folder" || kind === "project") && id) return { kind, id };
+  return { kind: "all" };
+}
+
 export function projectIdsFor(tree: Tree, selection: Selection): string[] | null {
   if (selection.kind === "all") return null;
   if (selection.kind === "project") return [selection.id];

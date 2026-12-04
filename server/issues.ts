@@ -13,6 +13,7 @@ export interface RawIssue {
   priority: string;
   assignee_id: string | null;
   assignee_type: string | null;
+  creator_id: string | null;
   blocked_count: number;
   project_id: string | null;
   last_activity_at: string | null;
@@ -41,8 +42,12 @@ export function toCard(issue: RawIssue, people: Map<string, string>): IssueCard 
     title: issue.title,
     statusCategory: issue.status_category,
     statusName: issue.status_name || issue.status,
+    statusKey: issue.status,
     priority: issue.priority,
     assigneeName,
+    assigneeId: issue.assignee_id,
+    assigneeType: issue.assignee_type,
+    creatorId: issue.creator_id ?? null,
     blockedCount: issue.blocked_count ?? 0,
     projectId: issue.project_id,
     lastActivityAt: issue.last_activity_at ?? null,

@@ -36,3 +36,22 @@ export function toRun(
     summary: run.trigger_summary ?? null,
   };
 }
+
+export interface InvocableAgent {
+  id: string;
+  name: string;
+  owner_id: string;
+  permission_mode: string;
+  invocation_targets?: { target_type: string; target_id: string }[] | null;
+}
+
+export function usableAgents<T extends InvocableAgent>(agents: T[], userId: string): T[] {
+  return agents.filter(
+    (agent) =>
+      agent.owner_id === userId ||
+      (agent.permission_mode === "public_to" &&
+        (agent.invocation_targets ?? []).some(
+          (target) => target.target_type === "workspace" || (target.target_type === "member" && target.target_id === userId),
+        )),
+  );
+}

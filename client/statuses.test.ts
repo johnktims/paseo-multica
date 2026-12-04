@@ -1,0 +1,15 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { orderStatuses } from "./statuses.ts";
+
+test("orders statuses by board category, custom ones after their built-in, cancelled last", () => {
+  const statuses = [
+    { key: "cancelled", name: "Cancelled", category: "cancelled", position: 0 },
+    { key: "drafting", name: "Drafting", category: "in_progress", position: 1 },
+    { key: "done", name: "Done", category: "done", position: 0 },
+    { key: "todo", name: "Todo", category: "todo", position: 0 },
+    { key: "in_progress", name: "In Progress", category: "in_progress", position: 0 },
+    { key: "backlog", name: "Backlog", category: "backlog", position: 0 },
+  ];
+  assert.deepEqual(orderStatuses(statuses).map((s) => s.key), ["backlog", "todo", "in_progress", "drafting", "done", "cancelled"]);
+});

@@ -1,15 +1,13 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { addCommentRpc, agentsRpc, assignRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
-import { summarizeRuns, toRun, type RawRun } from "./agents.ts";
+import type { addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import { summarizeRuns, toRun, usableAgents, type InvocableAgent, type RawRun } from "./agents.ts";
 import { fetchFolders, listPinnedProjectIds, setProjectPin } from "./api.ts";
 import { runMultica, runMulticaWithStdin } from "./cli.ts";
 import { buildThreads } from "./comments.ts";
 import { assignArgs, listIssues, toCard, type RawIssue } from "./issues.ts";
 import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
 
-interface RawAgent {
-  id: string;
-  name: string;
+interface RawAgent extends InvocableAgent {
   runtime_id: string;
 }
 
@@ -33,6 +31,21 @@ const RUNS_IN_ISSUE_DETAIL = 5;
 
 async function listAgents(): Promise<RawAgent[]> {
   return (await runMultica(["agent", "list"])) as RawAgent[];
+}
+
+let myUserId: Promise<string> | null = null;
+
+function currentUserId(): Promise<string> {
+  myUserId ??= (runMultica(["user", "profile", "get"]) as Promise<{ id: string }>).then((profile) => profile.id);
+  myUserId.catch(() => (myUserId = null));
+  return myUserId;
+}
+
+async function mentionableAgents(agentList: Promise<RawAgent[]>): Promise<{ id: string; name: string }[]> {
+  const [agents, userId] = await Promise.all([agentList, currentUserId()]);
+  return usableAgents(agents, userId)
+    .map((agent) => ({ id: agent.id, name: agent.name }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 async function loadPeople(agentList: Promise<RawAgent[]> = listAgents()): Promise<Map<string, string>> {
@@ -77,7 +90,7 @@ export async function getIssue({ id }: RpcInput<typeof issueRpc>): Promise<RpcOu
     runMultica(["issue", "get", id]) as Promise<RawIssue>,
     runMultica(["issue", "runs", id]) as Promise<RawRun[] | null>,
     loadPeople(agentList),
-    agentList,
+    mentionableAgents(agentList),
   ]);
   const issueNames = new Map([[issue.id, { identifier: issue.identifier, title: issue.title }]]);
   const recentRuns = [...(runs ?? [])]
@@ -88,8 +101,7 @@ export async function getIssue({ id }: RpcInput<typeof issueRpc>): Promise<RpcOu
     ...toCard(issue, people),
     description: issue.description ?? "",
     runs: recentRuns,
-    assigneeId: issue.assignee_id,
-    agents: agents.map((agent) => ({ id: agent.id, name: agent.name })).sort((a, b) => a.name.localeCompare(b.name)),
+    agents,
   };
 }
 
@@ -120,7 +132,7 @@ export async function getAgents(_: RpcInput<typeof agentsRpc>): Promise<RpcOutpu
 export async function getComments({ issueId }: RpcInput<typeof commentsRpc>): Promise<RpcOutput<typeof commentsRpc>> {
   const agentList = listAgents();
   const [agents, people, comments, activeRuns] = await Promise.all([
-    agentList,
+    mentionableAgents(agentList),
     loadPeople(agentList),
     runMultica(["issue", "comment", "list", issueId]) as Promise<RawComment[] | null>,
     runMultica(["issue", "runs", issueId, "--active"]) as Promise<RawRun[] | null>,
@@ -140,7 +152,7 @@ export async function getComments({ issueId }: RpcInput<typeof commentsRpc>): Pr
   return {
     threads,
     workingAgents,
-    agents: agents.map((agent) => ({ id: agent.id, name: agent.name })).sort((a, b) => a.name.localeCompare(b.name)),
+    agents,
   };
 }
 
@@ -165,4 +177,35 @@ export async function assignIssue({ issueId, agentId }: RpcInput<typeof assignRp
   await runMultica(assignArgs(issueId, agentId));
   const [issue, people] = await Promise.all([runMultica(["issue", "get", issueId]) as Promise<RawIssue>, loadPeople()]);
   return { assigneeName: toCard(issue, people).assigneeName };
+}
+
+export async function whoami(_: RpcInput<typeof whoamiRpc>): Promise<RpcOutput<typeof whoamiRpc>> {
+  const [userId, agents] = await Promise.all([currentUserId(), listAgents()]);
+  return { userId, agentIds: agents.filter((agent) => agent.owner_id === userId).map((agent) => agent.id) };
+}
+
+interface WorkflowSteps {
+  steps: { status_key: string }[];
+}
+
+async function workflowStatusKeys(projectId: string | null): Promise<Set<string>> {
+  const workflow = projectId
+    ? ((await runMultica(["project", "workflow", "get", projectId])) as { workflow: WorkflowSteps }).workflow
+    : ((await runMultica(["workflow", "get", "default"])) as WorkflowSteps);
+  return new Set(workflow.steps.map((step) => step.status_key));
+}
+
+export async function listStatuses({ projectId }: RpcInput<typeof statusesRpc>): Promise<RpcOutput<typeof statusesRpc>> {
+  const [catalog, allowed] = await Promise.all([
+    runMultica(["issue-status", "list"]) as Promise<{ key: string; name: string; category: string; position: number; archived_at: string | null }[]>,
+    workflowStatusKeys(projectId),
+  ]);
+  return catalog
+    .filter((status) => !status.archived_at && allowed.has(status.key))
+    .map(({ key, name, category, position }) => ({ key, name, category, position }));
+}
+
+export async function setStatus({ issueId, status }: RpcInput<typeof setStatusRpc>): Promise<RpcOutput<typeof setStatusRpc>> {
+  await runMultica(["issue", "status", issueId, status]);
+  return { ok: true };
 }

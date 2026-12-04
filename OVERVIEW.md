@@ -14,13 +14,15 @@ The plugin server runs the `multica` CLI on the daemon machine with JSON output.
 ## Capabilities and limits
 
 - Picker: Multica project folders (nested when Multica nests them), projects in each folder sorted by last activity, Unfiled projects, and All issues. Choosing a folder shows the issues of every project in it.
+- Assignee filter: multi-select chips on the board and ticket screen (Me, My agents, Unassigned · mine for tickets you or your agents created, Unassigned · others, and every other assignee in view), defaulting to Me and Unassigned · mine.
 - Board: one column per status category. Custom statuses appear on the card. Done is hidden behind a toggle, and Cancelled is never shown.
 - Agents: every active run per agent, or the latest finished run, plus an offline mark when the agent's runtime is offline.
 - Search: a box in the picker fuzzy-matches folder and project names.
 - Favorites: a star pins a project in Multica (the same per-user pins as the Multica web app), and a chip row switches projects in one tap.
 - Conversation: an issue shows its comment threads. You can comment, reply in a thread, or mention an agent. Multica routes the comment: top-level comments go to the assignee agent, replies stay with the thread's agent, and mentions go to the named agent. The view refreshes every 5 seconds while an agent works on the issue.
-- Queue: one ticket at a time from the current selection, filtered by status chips (In Progress and To Do by default) and ordered by status, then newest activity. Swipe or use the arrows to move. Sending a reply jumps to the next ticket while the comment posts in the background. A failed reply stays in that ticket's composer with the error.
-- Tickets open on their own screen, so back returns to the board, and they scroll to the newest comment.
-- Assignment: the ticket view can assign an agent or unassign. Multica starts the agent right away unless the ticket is in Backlog.
-- Writes: comments, assignment, and project pins, as the logged-in CLI user. No status changes or settings. Only the CLI's default workspace is shown.
+- Ticket screen: tapping a ticket opens it on its own screen (back returns to the board), scrolled to the newest comment. Swipe or use the arrows to move through tickets from the same selection, filtered by status chips (In Progress and To Do by default, plus the tapped ticket's status) and ordered by status, then newest activity. Sending a reply jumps to the next ticket while the comment posts in the background. A failed reply stays in that ticket's composer with the error. The ticket's ID, status, title, assignee, and arrows stay pinned at the top while the body scrolls.
+- Mentions: typing @ in a reply suggests the agents you can invoke (your own, plus shared agents that target you or the workspace), and picking one inserts the mention.
+- Status: the ticket header can change the status to any status in the ticket's project workflow.
+- Assignment: the ticket header can assign one of the agents you can invoke, or unassign. Multica starts the agent right away unless the ticket is in Backlog.
+- Writes: comments, status, assignment, and project pins, as the logged-in CLI user. No settings. Only the CLI's default workspace is shown.
 - If the folder call fails, the picker lists every project as unfiled and shows the error.

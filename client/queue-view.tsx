@@ -6,35 +6,44 @@ import type { IssueCard } from "../shared/contracts";
 import { COLUMN_LABELS } from "./board";
 import type { QueuedReply } from "./issue-chat";
 import { IssueDetail } from "./issue-detail";
-import { buildQueue, DEFAULT_QUEUE_CATEGORIES, QUEUE_ORDER, queuePages } from "./queue";
+import { scrollToView } from "./scroll";
+import { TicketHeader } from "./ticket-header";
+import { buildQueue, categoriesIncluding, QUEUE_ORDER, queuePages } from "./queue";
+import { AssigneeChips, useAssigneeFilter, useMe } from "./assignee-chips";
+import { setQueueCategories, useSession } from "./session";
 
 interface QueueViewProps {
   theme: PluginTheme;
   issues: IssueCard[];
-  pendingSends: number;
-  failedReplies: Map<string, QueuedReply & { error: string }>;
-  sendInBackground(reply: QueuedReply): void;
-  onRevealComposer(): void;
-  onScrollToView(target: View): void;
+  initialIssueId: string;
+  onSendReply(reply: QueuedReply): void;
+  compact: boolean;
   onRefresh(): void;
 }
 
-export function QueueView({
-  theme,
-  issues,
-  pendingSends,
-  failedReplies,
-  sendInBackground,
-  onRevealComposer,
-  onScrollToView,
-  onRefresh,
-}: QueueViewProps) {
+export function QueueView({ theme, issues, initialIssueId, onSendReply, compact, onRefresh }: QueueViewProps) {
   const { colors } = theme;
-  const [categories, setCategories] = useState<string[]>(DEFAULT_QUEUE_CATEGORIES);
+  const scrollRef = useRef<ScrollView>(null);
+  const contentRef = useRef<View>(null);
+  const onRevealComposer = () => scrollRef.current?.scrollToEnd({ animated: true });
+  const onScrollToView = (target: View) => scrollToView(scrollRef, contentRef, target);
+  const { categories: savedCategories, pendingSends, failedReplies } = useSession();
+  const [categories, setCategories] = useState<string[]>(() =>
+    categoriesIncluding(savedCategories, issues.find((issue) => issue.id === initialIssueId)?.statusCategory),
+  );
   const [frozen, setFrozen] = useState<IssueCard[] | null>(null);
-  const [position, setPosition] = useState(0);
-  const queue = frozen ?? buildQueue(issues, categories);
-  const index = Math.min(position, queue.length);
+  const [position, setPosition] = useState<number | null>(null);
+  const me = useMe();
+  const assigned = useAssigneeFilter(issues, me, initialIssueId) ?? [];
+  const queue = frozen ?? buildQueue(assigned, categories);
+  const index = Math.min(
+    position ??
+      Math.max(
+        0,
+        queue.findIndex((issue) => issue.id === initialIssueId),
+      ),
+    queue.length,
+  );
   const current = queue[index];
 
   function moveTo(next: number) {
@@ -44,6 +53,7 @@ export function QueueView({
 
   function restart(nextCategories = categories) {
     setCategories(nextCategories);
+    setQueueCategories(nextCategories);
     setFrozen(null);
     setPosition(0);
   }
@@ -103,99 +113,120 @@ export function QueueView({
   }
 
   return (
-    <View style={{ gap: 12 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-        {QUEUE_ORDER.map((category) => {
-          const selected = categories.includes(category);
-          return (
-            <Pressable
-              key={category}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: selected }}
-              onPress={() => toggleCategory(category)}
-              style={{
-                paddingHorizontal: 10,
-                paddingVertical: 6,
-                borderRadius: 999,
-                borderWidth: 1,
-                borderColor: selected ? colors.accent : colors.border,
-                backgroundColor: selected ? colors.accent : colors.surface1,
-              }}
-            >
-              <Text style={{ color: selected ? colors.accentForeground : colors.foreground }}>{COLUMN_LABELS[category]}</Text>
-            </Pressable>
-          );
-        })}
+    <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
+      <View
+        style={{
+          gap: 8,
+          paddingHorizontal: compact ? 12 : 24,
+          paddingVertical: 10,
+          borderBottomWidth: 1,
+          borderBottomColor: colors.border,
+          backgroundColor: colors.surface0,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          <Arrow direction={-1} />
+          <Text style={{ flex: 1, textAlign: "center", color: colors.foreground }}>
+            {queue.length === 0 ? "No tickets" : current ? `${index + 1} of ${queue.length}` : `Done · ${queue.length} of ${queue.length}`}
+            {pendingSends > 0 ? <Text style={{ color: colors.foregroundMuted }}>{`  ·  Sending ${pendingSends}…`}</Text> : null}
+          </Text>
+          <Arrow direction={1} />
+        </View>
+        {current && <TicketHeader theme={theme} ticket={current} />}
       </View>
-
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-        <Arrow direction={-1} />
-        <Text style={{ flex: 1, textAlign: "center", color: colors.foreground }}>
-          {queue.length === 0 ? "No tickets" : current ? `${index + 1} of ${queue.length}` : `Done · ${queue.length} of ${queue.length}`}
-          {pendingSends > 0 ? <Text style={{ color: colors.foregroundMuted }}>{`  ·  Sending ${pendingSends}…`}</Text> : null}
-        </Text>
-        <Arrow direction={1} />
-      </View>
-
-      <View onLayout={(event) => setPageWidth(event.nativeEvent.layout.width)}>
-        {pageWidth > 0 && (
-          <ScrollView
-            key={pagerKey}
-            horizontal
-            pagingEnabled
-            directionalLockEnabled
-            nestedScrollEnabled
-            showsHorizontalScrollIndicator={false}
-            contentOffset={{ x: pages.currentPage * pageWidth, y: 0 }}
-            ref={pagerRef}
-            onLayout={showCurrentPage}
-            onContentSizeChange={showCurrentPage}
-            onMomentumScrollEnd={(event) => settle(event.nativeEvent.contentOffset.x)}
-            onScroll={(event) => settleOnPageBoundary(event.nativeEvent.contentOffset.x)}
-            scrollEventThrottle={32}
-            contentContainerStyle={{ alignItems: "flex-start" }}
-          >
-            {pages.slots.map((slot) => (
-              <View key={slot} style={{ width: pageWidth }}>
-                {slot !== index ? (
-                  <Preview slot={slot} />
-                ) : current ? (
-                  <IssueDetail
-                    key={current.id}
-                    theme={theme}
-                    issueId={current.id}
-                    onRevealComposer={onRevealComposer}
-                    onScrollToView={onScrollToView}
-                    background={{
-                      failed: failedReplies.get(current.id),
-                      send: (reply) => {
-                        sendInBackground(reply);
-                        moveTo(index + 1);
-                      },
-                    }}
-                  />
-                ) : (
-                  <View style={{ alignItems: "center", gap: 12, paddingVertical: 32 }}>
-                    <Text style={{ color: colors.foreground, fontSize: 16 }}>
-                      {queue.length === 0 ? "Nothing matches the selected statuses." : "You're through the queue."}
-                    </Text>
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => {
-                        onRefresh();
-                        restart();
-                      }}
-                      style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6, backgroundColor: colors.accent }}
-                    >
-                      <Text style={{ color: colors.accentForeground }}>Refresh queue</Text>
-                    </Pressable>
+      <ScrollView
+        ref={scrollRef}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+        style={{ flex: 1 }}
+        contentContainerStyle={{ padding: compact ? 12 : 24 }}
+      >
+        <View ref={contentRef} style={{ gap: 12 }}>
+          {me && <AssigneeChips theme={theme} issues={issues} me={me} onToggle={() => restart()} />}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            {QUEUE_ORDER.map((category) => {
+              const selected = categories.includes(category);
+              return (
+                <Pressable
+                  key={category}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: selected }}
+                  onPress={() => toggleCategory(category)}
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                    borderRadius: 999,
+                    borderWidth: 1,
+                    borderColor: selected ? colors.accent : colors.border,
+                    backgroundColor: selected ? colors.accent : colors.surface1,
+                  }}
+                >
+                  <Text style={{ color: selected ? colors.accentForeground : colors.foreground }}>{COLUMN_LABELS[category]}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <View onLayout={(event) => setPageWidth(event.nativeEvent.layout.width)}>
+            {pageWidth > 0 && (
+              <ScrollView
+                key={pagerKey}
+                horizontal
+                pagingEnabled
+                directionalLockEnabled
+                nestedScrollEnabled
+                showsHorizontalScrollIndicator={false}
+                contentOffset={{ x: pages.currentPage * pageWidth, y: 0 }}
+                ref={pagerRef}
+                onLayout={showCurrentPage}
+                onContentSizeChange={showCurrentPage}
+                onMomentumScrollEnd={(event) => settle(event.nativeEvent.contentOffset.x)}
+                onScroll={(event) => settleOnPageBoundary(event.nativeEvent.contentOffset.x)}
+                scrollEventThrottle={32}
+                contentContainerStyle={{ alignItems: "flex-start" }}
+              >
+                {pages.slots.map((slot) => (
+                  <View key={slot} style={{ width: pageWidth }}>
+                    {slot !== index ? (
+                      <Preview slot={slot} />
+                    ) : current ? (
+                      <IssueDetail
+                        key={current.id}
+                        theme={theme}
+                        issueId={current.id}
+                        onRevealComposer={onRevealComposer}
+                        onScrollToView={onScrollToView}
+                        background={{
+                          failed: failedReplies.get(current.id),
+                          send: (reply) => {
+                            onSendReply(reply);
+                            moveTo(index + 1);
+                          },
+                        }}
+                      />
+                    ) : (
+                      <View style={{ alignItems: "center", gap: 12, paddingVertical: 32 }}>
+                        <Text style={{ color: colors.foreground, fontSize: 16 }}>
+                          {queue.length === 0 ? "Nothing matches the selected statuses." : "You're through the queue."}
+                        </Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => {
+                            onRefresh();
+                            restart();
+                          }}
+                          style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6, backgroundColor: colors.accent }}
+                        >
+                          <Text style={{ color: colors.accentForeground }}>Refresh queue</Text>
+                        </Pressable>
+                      </View>
+                    )}
                   </View>
-                )}
-              </View>
-            ))}
-          </ScrollView>
-        )}
-      </View>
+                ))}
+              </ScrollView>
+            )}
+          </View>
+        </View>
+      </ScrollView>
     </View>
   );
 }

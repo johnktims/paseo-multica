@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Keyboard, Pressable, Text, TextInput, View, type EmitterSubscription } from "react-native";
 import { addCommentRpc, commentsRpc, type Comment } from "../shared/contracts";
+import { applyMention, mentionQuery, mentionSuggestions } from "./mention";
 import { newestCommentId } from "./newest";
 import { formatTime } from "./format";
 
@@ -31,10 +32,6 @@ interface IssueChatProps {
   background?: BackgroundSending;
 }
 
-export function mentionLink(agent: { id: string; name: string }): string {
-  return `[@${agent.name}](mention://agent/${agent.id}) `;
-}
-
 export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, background }: IssueChatProps) {
   const { colors } = theme;
   const getComments = useRpc(commentsRpc);
@@ -46,7 +43,6 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
   const [replyTarget, setReplyTarget] = useState<{ id: string; authorName: string } | null>(
     failed?.parentId ? { id: failed.parentId, authorName: failed.parentAuthor ?? "thread" } : null,
   );
-  const [choosingAgent, setChoosingAgent] = useState(false);
   const inputRef = useRef<TextInput>(null);
   const keyboardShown = useRef<EmitterSubscription | null>(null);
   const newestRef = useRef<View>(null);
@@ -120,6 +116,8 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
   const data = comments.data;
   const newestId = data ? newestCommentId(data.threads) : null;
   const canSend = draft.trim().length > 0 && !send.isPending;
+  const query = mentionQuery(draft);
+  const suggestions = query !== null && data ? mentionSuggestions(data.agents, query) : [];
 
   return (
     <View style={{ gap: 12 }}>
@@ -160,6 +158,24 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
             </Pressable>
           </View>
         )}
+        {suggestions.length > 0 && (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            {suggestions.map((agent) => (
+              <Pressable
+                key={agent.id}
+                accessibilityRole="button"
+                accessibilityLabel={`Mention ${agent.name}`}
+                onPress={() => {
+                  setDraft(applyMention(draft, agent));
+                  inputRef.current?.focus();
+                }}
+                style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: colors.surface2 }}
+              >
+                <Text style={{ color: colors.foreground }}>@{agent.name}</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
         <TextInput
           ref={inputRef}
           accessibilityLabel={replyTarget ? "Reply" : "Comment"}
@@ -172,25 +188,15 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
           multiline
           style={{ minHeight: 72, color: colors.foreground, textAlignVertical: "top" }}
         />
-        {choosingAgent && data && (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-            {data.agents.map((agent) => (
-              <Pressable
-                key={agent.id}
-                accessibilityRole="button"
-                onPress={() => {
-                  setDraft(`${draft}${draft && !draft.endsWith(" ") ? " " : ""}${mentionLink(agent)}`);
-                  setChoosingAgent(false);
-                }}
-                style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: colors.surface2 }}
-              >
-                <Text style={{ color: colors.foreground }}>@{agent.name}</Text>
-              </Pressable>
-            ))}
-          </View>
-        )}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Mention an agent" onPress={() => setChoosingAgent(!choosingAgent)}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Mention an agent"
+            onPress={() => {
+              setDraft(`${draft}${draft && !/\s$/.test(draft) ? " " : ""}@`);
+              inputRef.current?.focus();
+            }}
+          >
             <Text style={{ color: colors.accent }}>@ Agent</Text>
           </Pressable>
           <View style={{ flex: 1 }} />

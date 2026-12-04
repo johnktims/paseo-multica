@@ -27,8 +27,12 @@ const issueCard = z.object({
   title: z.string(),
   statusCategory: z.string(),
   statusName: z.string(),
+  statusKey: z.string(),
   priority: z.string(),
   assigneeName: z.string().nullable(),
+  assigneeId: z.string().nullable(),
+  assigneeType: z.string().nullable(),
+  creatorId: z.string().nullable(),
   blockedCount: z.number(),
   projectId: z.string().nullable(),
   lastActivityAt: z.string().nullable(),
@@ -78,7 +82,6 @@ export const issueRpc = defineRpc({
   output: issueCard.extend({
     description: z.string(),
     runs: z.array(run),
-    assigneeId: z.string().nullable(),
     agents: z.array(z.object({ id: z.string(), name: z.string() })),
   }),
 });
@@ -134,4 +137,22 @@ export const assignRpc = defineRpc({
   name: "multica.issue.assign",
   input: z.object({ issueId: z.string(), agentId: z.string().nullable() }),
   output: z.object({ assigneeName: z.string().nullable() }),
+});
+
+export const whoamiRpc = defineRpc({
+  name: "multica.whoami",
+  input: z.object({}),
+  output: z.object({ userId: z.string(), agentIds: z.array(z.string()) }),
+});
+
+export const statusesRpc = defineRpc({
+  name: "multica.statuses",
+  input: z.object({ projectId: z.string().nullable() }),
+  output: z.array(z.object({ key: z.string(), name: z.string(), category: z.string(), position: z.number() })),
+});
+
+export const setStatusRpc = defineRpc({
+  name: "multica.issue.status",
+  input: z.object({ issueId: z.string(), status: z.string() }),
+  output: z.object({ ok: z.boolean() }),
 });

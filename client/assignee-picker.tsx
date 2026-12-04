@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { assignRpc } from "../shared/contracts";
+import { ValueDropdown } from "./value-dropdown";
 
 interface AssigneePickerProps {
   theme: PluginTheme;
@@ -55,11 +56,15 @@ export function AssigneePicker({ theme, issueId, statusCategory, assigneeId, ass
   return (
     <View style={{ gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Text style={{ color: colors.foregroundMuted }}>Assignee</Text>
-        <Text style={{ flex: 1, color: colors.foreground }}>{assigneeName ?? "Unassigned"}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Change assignee" onPress={() => setOpen(!open)}>
-          <Text style={{ color: colors.accent }}>{mutation.isPending ? "Assigning..." : open ? "Close" : "Assign"}</Text>
-        </Pressable>
+        <Text style={{ width: 72, color: colors.foregroundMuted }}>Assignee</Text>
+        <ValueDropdown
+          theme={theme}
+          accessibilityLabel="Change assignee"
+          value={assigneeName ?? "Unassigned"}
+          open={open}
+          busy={mutation.isPending}
+          onPress={() => setOpen(!open)}
+        />
       </View>
       {open && (
         <>

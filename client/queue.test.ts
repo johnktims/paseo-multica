@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { IssueCard } from "../shared/contracts.ts";
-import { buildQueue, queuePages } from "./queue.ts";
+import { buildQueue, categoriesIncluding, queuePages } from "./queue.ts";
 
 const card = (id: string, statusCategory: string, lastActivityAt: string): IssueCard => ({
   id,
@@ -9,8 +9,12 @@ const card = (id: string, statusCategory: string, lastActivityAt: string): Issue
   title: id,
   statusCategory,
   statusName: statusCategory,
+  statusKey: "todo",
   priority: "none",
   assigneeName: null,
+  assigneeId: null,
+  assigneeType: null,
+  creatorId: null,
   blockedCount: 0,
   projectId: null,
   lastActivityAt,
@@ -50,4 +54,9 @@ test("a swipe that lands on a neighbor page moves to that slot", () => {
   const pages = queuePages(1, 3);
   assert.equal(pages.slots[1 + 1], 2);
   assert.equal(pages.slots[Math.round(0.02)], 0);
+});
+
+test("opening a ticket whose status is not selected adds that status so the ticket stays in the queue", () => {
+  assert.deepEqual(categoriesIncluding(["in_progress", "todo"], "backlog"), ["in_progress", "todo", "backlog"]);
+  assert.deepEqual(categoriesIncluding(["in_progress", "todo"], "todo"), ["in_progress", "todo"]);
 });

@@ -4,11 +4,9 @@ import { Loading, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Switch, Text, View } from "react-native";
-import { addCommentRpc, agentsRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts";
-import type { QueuedReply } from "./issue-chat";
-import { QueueView } from "./queue-view";
-import { scrollToView } from "./scroll";
+import { agentsRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts";
 import { AgentsView } from "./agents-view";
+import { AssigneeChips, useAssigneeFilter, useMe } from "./assignee-chips";
 import { BoardView } from "./board-view";
 import { formatTime } from "./format";
 import { StarIcon } from "./star";
@@ -16,7 +14,7 @@ import { Picker, projectIdsFor, selectionKey, selectionLabel, type Selection } f
 
 const REFRESH_INTERVAL_MS = 30_000;
 
-type Tab = "board" | "queue" | "agents";
+type Tab = "board" | "agents";
 
 export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void }) {
   const { colors } = theme;
@@ -31,31 +29,7 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   const setPin = useRpc(setPinRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
-  const postComment = useRpc(addCommentRpc);
   const scrollRef = useRef<ScrollView>(null);
-  const contentRef = useRef<View>(null);
-  const [pendingSends, setPendingSends] = useState(0);
-  const [failedReplies, setFailedReplies] = useState<Map<string, QueuedReply & { error: string }>>(new Map());
-
-  function updateFailedReplies(change: (next: Map<string, QueuedReply & { error: string }>) => void) {
-    setFailedReplies((previous) => {
-      const next = new Map(previous);
-      change(next);
-      return next;
-    });
-  }
-
-  function sendInBackground(reply: QueuedReply) {
-    setPendingSends((count) => count + 1);
-    updateFailedReplies((next) => next.delete(reply.issueId));
-    postComment({ issueId: reply.issueId, content: reply.content, parentId: reply.parentId })
-      .then(() => queryClient.invalidateQueries({ queryKey: ["multica", "comments", reply.issueId] }))
-      .catch((failure: Error) => {
-        updateFailedReplies((next) => next.set(reply.issueId, { ...reply, error: failure.message }));
-        toast.error(`A reply didn't send: ${failure.message}`);
-      })
-      .finally(() => setPendingSends((count) => count - 1));
-  }
 
   const pins = useQuery({ queryKey: ["multica", "pins"], queryFn: () => getPins({}), refetchInterval: REFRESH_INTERVAL_MS });
   const pinnedIds = new Set(pins.data?.projectIds ?? []);
@@ -70,7 +44,7 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   const issues = useQuery({
     queryKey: ["multica", "issues", selectionKey(selection)],
     queryFn: () => getIssues({ projectIds: projectIds ?? null }),
-    enabled: projectIds !== undefined && tab !== "agents",
+    enabled: projectIds !== undefined && tab === "board",
     refetchInterval: REFRESH_INTERVAL_MS,
   });
   const agents = useQuery({
@@ -80,12 +54,14 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
     refetchInterval: REFRESH_INTERVAL_MS,
   });
 
-  const active = tab === "agents" ? agents : issues;
+  const me = useMe();
+  const visibleIssues = useAssigneeFilter(issues.data, me);
+  const active = tab === "board" ? issues : agents;
   const error = tree.error ?? active.error;
   const refreshing = active.isRefetching || tree.isRefetching;
 
   function openIssue(issueId: string) {
-    openScreen({ screenId: "issue", params: { issueId } });
+    openScreen({ screenId: "issue", params: { issueId, scope: selectionKey(selection) } });
   }
 
   function select(next: Selection) {
@@ -123,7 +99,7 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
       contentContainerStyle={{ padding: layout.compact ? 12 : 24 }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.foregroundMuted} />}
     >
-      <View ref={contentRef} style={{ gap: 12 }}>
+      <View style={{ gap: 12 }}>
       <View style={{ flexDirection: layout.compact ? "column" : "row", gap: 12, alignItems: layout.compact ? "stretch" : "flex-start" }}>
         <View style={{ flexDirection: "row", alignItems: "flex-start", flex: layout.compact ? undefined : 1, maxWidth: layout.compact ? undefined : 470 }}>
           <View style={{ flex: 1 }}>
@@ -149,7 +125,6 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <TabButton value="board" label="Board" />
-          <TabButton value="queue" label="Queue" />
           <TabButton value="agents" label="Agents" />
           {tab === "board" && (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginLeft: 8 }}>
@@ -200,23 +175,11 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
       )}
 
       {tab === "board" ? (
-        issues.data ? (
-          <BoardView theme={theme} compact={layout.compact} issues={issues.data} showDone={showDone} onOpenIssue={openIssue} />
-        ) : (
-          !error && <Loading />
-        )
-      ) : tab === "queue" ? (
-        issues.data ? (
-          <QueueView
-            theme={theme}
-            issues={issues.data}
-            pendingSends={pendingSends}
-            failedReplies={failedReplies}
-            sendInBackground={sendInBackground}
-            onRevealComposer={() => scrollRef.current?.scrollToEnd({ animated: true })}
-            onScrollToView={(target) => scrollToView(scrollRef, contentRef, target)}
-            onRefresh={() => void issues.refetch()}
-          />
+        issues.data && me && visibleIssues ? (
+          <>
+            <AssigneeChips theme={theme} issues={issues.data} me={me} />
+            <BoardView theme={theme} compact={layout.compact} issues={visibleIssues} showDone={showDone} onOpenIssue={openIssue} />
+          </>
         ) : (
           !error && <Loading />
         )

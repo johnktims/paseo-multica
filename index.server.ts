@@ -1,6 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { addComment, assignIssue, getAgents, getComments, getIssue, getIssues, getPins, getTree, setPin } from "./server/handlers";
-import { addCommentRpc, agentsRpc, assignRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "./shared/contracts";
+import { addComment, assignIssue, listStatuses, setStatus, whoami, getAgents, getComments, getIssue, getIssues, getPins, getTree, setPin } from "./server/handlers";
+import { addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "./shared/contracts";
 
 export default function contribute(server: PluginServerContext) {
   server.handle(treeRpc, getTree);
@@ -12,5 +12,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(pinsRpc, getPins);
   server.handle(setPinRpc, setPin);
   server.handle(assignRpc, assignIssue);
+  server.handle(whoamiRpc, whoami);
+  server.handle(statusesRpc, listStatuses);
+  server.handle(setStatusRpc, setStatus);
   return () => {};
 }

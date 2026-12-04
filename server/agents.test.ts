@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { summarizeRuns } from "./agents.ts";
+import { summarizeRuns, usableAgents } from "./agents.ts";
 
 const run = (id: string, status: string, createdAt: string) => ({ id, status, created_at: createdAt });
 
@@ -23,4 +23,26 @@ test("idle agent shows its latest finished run", () => {
   assert.equal(summary.working, false);
   assert.deepEqual(summary.activeRuns, []);
   assert.equal(summary.lastRun?.id, "new");
+});
+
+test("usable agents are your own plus shared agents that target you or the whole workspace", () => {
+  const me = "me";
+  const agent = (id: string, owner: string, mode: string, targets: { target_type: string; target_id: string }[] = []) => ({
+    id,
+    name: id,
+    owner_id: owner,
+    permission_mode: mode,
+    invocation_targets: targets,
+  });
+  const usable = usableAgents(
+    [
+      agent("mine", me, "private"),
+      agent("someone-private", "other", "private"),
+      agent("shared-with-me", "other", "public_to", [{ target_type: "member", target_id: me }]),
+      agent("shared-with-workspace", "other", "public_to", [{ target_type: "workspace", target_id: "ws" }]),
+      agent("shared-with-someone-else", "other", "public_to", [{ target_type: "member", target_id: "third" }]),
+    ],
+    me,
+  );
+  assert.deepEqual(usable.map((a) => a.id), ["mine", "shared-with-me", "shared-with-workspace"]);
 });
