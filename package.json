@@ -17,7 +17,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test server/*.test.ts client/*.test.ts",
-    "prepare": "git config core.hooksPath .githooks || true"
+    "prepare": "git config core.hooksPath .githooks || true",
+    "compat": "sh scripts/compat.sh"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.18.2",

@@ -2,11 +2,12 @@ import { readFile } from "node:fs/promises";
 import { request } from "node:https";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { getCACertificates } from "node:tls";
+import * as tls from "node:tls";
 import type { RawFolders } from "./tree.ts";
 
 const REQUEST_TIMEOUT_MS = 15_000;
-const trustedCertificates = [...getCACertificates("default"), ...getCACertificates("system")];
+const trustedCertificates =
+  typeof tls.getCACertificates === "function" ? [...tls.getCACertificates("default"), ...tls.getCACertificates("system")] : undefined;
 
 interface MulticaConfig {
   server_url: string;
