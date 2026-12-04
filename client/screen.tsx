@@ -1,6 +1,6 @@
 import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
-import { Loading, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Switch, Text, View, type LayoutChangeEvent } from "react-native";
@@ -8,6 +8,7 @@ import { type IssueCard, setStatusRpc as setIssueStatusRpc, statusesRpc, inboxCo
 import { AgentsView } from "./agents-view";
 import { AssigneeChips, useAssigneeFilter, useMe } from "./assignee-chips";
 import { BoardView } from "./board-view";
+import { CreateTicketDialog } from "./create-ticket";
 import { formatTime } from "./format";
 import { OmniSearch } from "./omni-search";
 import { StarIcon } from "./star";
@@ -48,6 +49,7 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   const [searchQuery, setSearchQuery] = useState("");
   const [viewportHeight, setViewportHeight] = useState(0);
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
+  const [creating, setCreating] = useState(false);
 
   function showTicket(target: DialogTarget) {
     updateViewPrefs({ lastTicket: target });
@@ -214,6 +216,14 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
               </View>
             )}
           </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="New ticket"
+            onPress={() => setCreating(true)}
+            style={{ padding: 6, borderRadius: 6 }}
+          >
+            <Icon name="Plus" size={18} color={colors.foregroundMuted} />
+          </Pressable>
           {tab === "board" && (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginLeft: 8 }}>
               <Text style={{ color: colors.foregroundMuted }}>Done</Text>
@@ -286,6 +296,13 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
       </View>
       )}
       <TicketDialog theme={theme} target={dialog} onClose={() => setDialog(null)} openScreen={openScreen} />
+      <CreateTicketDialog
+        theme={theme}
+        open={creating}
+        project={selection.kind === "project" && tree.data ? { id: selection.id, label: selectionLabel(tree.data, selection) } : null}
+        onClose={() => setCreating(false)}
+        onCreated={(issueId) => showTicket({ issueId, scope: "all" })}
+      />
     </ScrollView>
   );
 }

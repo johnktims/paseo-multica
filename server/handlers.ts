@@ -1,7 +1,7 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { inboxActionRpc, inboxCountRpc, inboxQueueRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import type { createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxQueueRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { summarizeRuns, toRun, usableAgents, type InvocableAgent, type RawRun } from "./agents.ts";
-import { fetchFolders, listPinnedProjectIds, setProjectPin } from "./api.ts";
+import { fetchFolders, listPinnedProjectIds, multicaApi, setProjectPin } from "./api.ts";
 import { runMultica, runMulticaExact, runMulticaWithStdin } from "./cli.ts";
 import { buildThreads } from "./comments.ts";
 import { buildDetails, type RawDetailsIssue } from "./details.ts";
@@ -265,4 +265,21 @@ export async function runInboxAction({ issueId, notificationId, action, until }:
 export async function getInboxCount(_: RpcInput<typeof inboxCountRpc>): Promise<RpcOutput<typeof inboxCountRpc>> {
   const count = (await runMultica(["inbox", "count"])) as { unread: number };
   return { unread: count.unread };
+}
+
+export function getUsableAgents(_: RpcInput<typeof usableAgentsRpc>): Promise<RpcOutput<typeof usableAgentsRpc>> {
+  return mentionableAgents(listAgents());
+}
+
+export async function quickCreate({ agentId, prompt, projectId }: RpcInput<typeof quickCreateRpc>): Promise<RpcOutput<typeof quickCreateRpc>> {
+  await multicaApi("POST", "/api/issues/quick-create", { agent_id: agentId, prompt, ...(projectId ? { project_id: projectId } : {}) });
+  return { ok: true };
+}
+
+export async function createIssue({ title, description, projectId }: RpcInput<typeof createIssueRpc>): Promise<RpcOutput<typeof createIssueRpc>> {
+  const args = ["issue", "create", `--title=${title}`, ...(projectId ? [`--project=${projectId}`] : [])];
+  const issue = (
+    description.trim() ? await runMulticaWithStdin([...args, "--description-stdin"], description) : await runMultica(args)
+  ) as { id: string; identifier: string };
+  return { id: issue.id, identifier: issue.identifier };
 }

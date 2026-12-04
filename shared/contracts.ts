@@ -266,6 +266,7 @@ export const VIEW_DEFAULTS = {
   assignees: ["me", "my-agents", "unassigned-mine"],
   categories: ["in_progress", "todo"],
   lastTicket: null as { issueId: string; scope: string } | null,
+  quickCreateAgentId: null as string | null,
 };
 
 export const viewSettings = defineSettings({
@@ -277,6 +278,7 @@ export const viewSettings = defineSettings({
     assignees: z.array(z.string()).default(VIEW_DEFAULTS.assignees),
     categories: z.array(z.string()).default(VIEW_DEFAULTS.categories),
     lastTicket: z.object({ issueId: z.string(), scope: z.string() }).nullable().default(null),
+    quickCreateAgentId: z.string().nullable().default(null),
   }),
 });
 
@@ -323,3 +325,21 @@ export const inboxCountRpc = defineRpc({
 });
 
 export type InboxQueueEntry = z.infer<typeof inboxQueueRpc.output>[number];
+
+export const usableAgentsRpc = defineRpc({
+  name: "multica.agents.usable",
+  input: z.object({}),
+  output: z.array(z.object({ id: z.string(), name: z.string() })),
+});
+
+export const quickCreateRpc = defineRpc({
+  name: "multica.issue.quick-create",
+  input: z.object({ agentId: z.string(), prompt: z.string().trim().min(1).max(4000), projectId: z.string().nullable() }),
+  output: z.object({ ok: z.boolean() }),
+});
+
+export const createIssueRpc = defineRpc({
+  name: "multica.issue.create",
+  input: z.object({ title: z.string().trim().min(1).max(500), description: z.string().max(20000), projectId: z.string().nullable() }),
+  output: z.object({ id: z.string(), identifier: z.string() }),
+});

@@ -1,0 +1,164 @@
+import type { PluginTheme } from "@getpaseo/plugin";
+import { useRpc } from "@getpaseo/plugin/client";
+import { Modal, useToast } from "@getpaseo/plugin/client/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { Pressable, Text, TextInput, View } from "react-native";
+import { createIssueRpc, quickCreateRpc, usableAgentsRpc } from "../shared/contracts";
+import { useMe } from "./assignee-chips";
+import { updateViewPrefs, useViewPrefs } from "./view-prefs";
+
+type Mode = "agent" | "manual";
+
+interface CreateTicketDialogProps {
+  theme: PluginTheme;
+  open: boolean;
+  project: { id: string; label: string } | null;
+  onClose(): void;
+  onCreated(issueId: string): void;
+}
+
+export function CreateTicketDialog({ theme, open, project, onClose, onCreated }: CreateTicketDialogProps) {
+  return (
+    <Modal title="New ticket" open={open} onOpenChange={(next) => !next && onClose()}>
+      <Modal.Content style={{ backgroundColor: theme.colors.surface0 }}>
+        {open && <CreateTicketForm theme={theme} project={project} onClose={onClose} onCreated={onCreated} />}
+      </Modal.Content>
+    </Modal>
+  );
+}
+
+function CreateTicketForm({ theme, project, onClose, onCreated }: Omit<CreateTicketDialogProps, "open">) {
+  const { colors } = theme;
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const savedAgentId = useViewPrefs().prefs.quickCreateAgentId;
+  const listAgents = useRpc(usableAgentsRpc);
+  const agents = useQuery({ queryKey: ["multica", "usable-agents"], queryFn: () => listAgents({}), staleTime: 5 * 60_000 }).data ?? [];
+  const [mode, setMode] = useState<Mode>("agent");
+  const [pickedAgentId, setPickedAgentId] = useState<string | null>(null);
+  const [prompt, setPrompt] = useState("");
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const me = useMe();
+  const agent =
+    agents.find((candidate) => candidate.id === (pickedAgentId ?? savedAgentId)) ??
+    agents.find((candidate) => me?.agentIds.includes(candidate.id)) ??
+    agents[0];
+  const projectId = project?.id ?? null;
+
+  const quickCreate = useRpc(quickCreateRpc);
+  const createIssue = useRpc(createIssueRpc);
+  const send = useMutation({
+    mutationFn: async () => {
+      if (mode === "manual") return createIssue({ title, description, projectId });
+      await quickCreate({ agentId: agent!.id, prompt, projectId });
+      updateViewPrefs({ quickCreateAgentId: agent!.id });
+      return null;
+    },
+    onSuccess: (created) => {
+      void queryClient.invalidateQueries({ queryKey: ["multica"] });
+      onClose();
+      if (created) {
+        toast.show(`Created ${created.identifier}`, { variant: "success" });
+        onCreated(created.id);
+      } else {
+        toast.show(`${agent!.name} is writing the ticket. It will show up in your inbox.`, { variant: "success" });
+      }
+    },
+    onError: (failure: Error) => toast.error(`Couldn't create the ticket: ${failure.message}`),
+  });
+  const ready = mode === "manual" ? title.trim().length > 0 : Boolean(agent) && prompt.trim().length > 0;
+  const canSubmit = ready && !send.isPending;
+
+  const inputStyle = {
+    color: colors.foreground,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    backgroundColor: colors.surface1,
+  };
+
+  function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress(): void }) {
+    return (
+      <Pressable
+        accessibilityRole="radio"
+        accessibilityState={{ checked: selected }}
+        onPress={onPress}
+        style={{
+          paddingHorizontal: 10,
+          paddingVertical: 6,
+          borderRadius: 999,
+          borderWidth: 1,
+          borderColor: selected ? colors.accent : colors.border,
+          backgroundColor: selected ? colors.accent : colors.surface1,
+        }}
+      >
+        <Text style={{ color: selected ? colors.accentForeground : colors.foreground }}>{label}</Text>
+      </Pressable>
+    );
+  }
+
+  return (
+    <View style={{ gap: 12 }}>
+      <View style={{ flexDirection: "row", gap: 6 }}>
+        <Chip label="Agent writes it" selected={mode === "agent"} onPress={() => setMode("agent")} />
+        <Chip label="Write it myself" selected={mode === "manual"} onPress={() => setMode("manual")} />
+      </View>
+      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{project ? `Project: ${project.label}` : "No project"}</Text>
+      {mode === "agent" ? (
+        <>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            {agents.map((candidate) => (
+              <Chip key={candidate.id} label={candidate.name} selected={candidate.id === agent?.id} onPress={() => setPickedAgentId(candidate.id)} />
+            ))}
+          </View>
+          <TextInput
+            accessibilityLabel="What the ticket is about"
+            placeholder="What should the ticket cover?"
+            placeholderTextColor={colors.foregroundMuted}
+            value={prompt}
+            onChangeText={setPrompt}
+            multiline
+            autoFocus
+            style={{ ...inputStyle, minHeight: 96, textAlignVertical: "top" }}
+          />
+        </>
+      ) : (
+        <>
+          <TextInput
+            accessibilityLabel="Title"
+            placeholder="Title"
+            placeholderTextColor={colors.foregroundMuted}
+            value={title}
+            onChangeText={setTitle}
+            autoFocus
+            style={inputStyle}
+          />
+          <TextInput
+            accessibilityLabel="Description"
+            placeholder="Description (optional)"
+            placeholderTextColor={colors.foregroundMuted}
+            value={description}
+            onChangeText={setDescription}
+            multiline
+            style={{ ...inputStyle, minHeight: 96, textAlignVertical: "top" }}
+          />
+        </>
+      )}
+      <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: !canSubmit }}
+          disabled={!canSubmit}
+          onPress={() => send.mutate()}
+          style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6, backgroundColor: canSubmit ? colors.accent : colors.surface2 }}
+        >
+          <Text style={{ color: canSubmit ? colors.accentForeground : colors.foregroundMuted }}>{send.isPending ? "Creating..." : "Create"}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}

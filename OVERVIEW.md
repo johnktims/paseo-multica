@@ -20,8 +20,8 @@ The plugin server runs the `multica` CLI on the daemon machine with JSON output.
 - Assignee filter: multi-select chips on the board and ticket screen (Me, My agents, Unassigned · mine for tickets you or your agents created, Unassigned · others, and every other assignee in view), defaulting to Me, My agents, and Unassigned · mine.
 - Remembers your place on each device: the selected project or folder, the status and assignee chips, and the last ticket you were on. Opening Multica from the sidebar returns to that ticket, with the board behind it.
 - Board: one column per status category. On wide screens you can drag a card to another column, which sets the ticket to that category's first status in its project workflow. Custom statuses appear on the card. Done is hidden behind a toggle, and Cancelled is never shown.
+- New ticket: the + button on the board opens a form. By default you pick one of your agents and describe the ticket in a sentence, and Multica's Quick Create has that agent write it. The result arrives in your inbox. The last agent you picked is remembered on each device. "Write it myself" takes a title and an optional description and opens the new ticket. Either way the ticket goes in the selected project, if one is selected.
 - Agents: every active run per agent, or the latest finished run, plus an offline mark when the agent's runtime is offline.
-- Inbox: the board's Inbox button, with the unread count, opens a queue of tickets with an unread reply in your Multica inbox, newest reply first. Each shows who replied and how long ago. Replying marks it read and moves to the next ticket. Skipping leaves it unread. Done archives its notifications, and Snooze hides it for 3 hours, until tomorrow, or for a week. All of these use Multica's own inbox state, so the web app stays in sync.
 - Search: a box in the picker fuzzy-matches folder and project names.
 - Favorites: a star pins a project in Multica (the same per-user pins as the Multica web app), and a chip row switches projects in one tap.
 - Conversation: an issue shows its comment threads. You can comment, reply in a thread, or mention an agent. Multica routes the comment: top-level comments go to the assignee agent, replies stay with the thread's agent, and mentions go to the named agent. The view refreshes every 5 seconds while an agent works on the issue.
@@ -30,5 +30,5 @@ The plugin server runs the `multica` CLI on the daemon machine with JSON output.
 - Details: each ticket shows the fields it has, like Multica's own view: priority, labels, project, parent, sub-issues, blocked by and blocking with their status, stage, start and due dates, custom properties, who created it, and when it was created and updated.
 - Status: the ticket header can change the status to any status in the ticket's project workflow.
 - Assignment: the ticket header can assign one of the agents you can invoke, or unassign. Multica starts the agent right away unless the ticket is in Backlog.
-- Writes: comments, status, assignment, and project pins, as the logged-in CLI user. No settings. Only the CLI's default workspace is shown.
+- Writes: new tickets, comments, status, assignment, and project pins, as the logged-in CLI user. No settings. Only the CLI's default workspace is shown.
 - If the folder call fails, the picker lists every project as unfiled and shows the error.
