@@ -13,7 +13,8 @@ import { OmniSearch } from "./omni-search";
 import { StarIcon } from "./star";
 import { statusForColumn } from "./statuses";
 import { COLUMN_LABELS } from "./board";
-import { INBOX_SCOPE } from "./issue-screen";
+import { INBOX_SCOPE } from "./ticket-queue";
+import { TicketDialog, type DialogTarget } from "./ticket-dialog";
 import { parseSelection, Picker, projectIdsFor, selectionKey, selectionLabel, type Selection } from "./picker";
 import { updateViewPrefs, useViewPrefs } from "./view-prefs";
 
@@ -46,6 +47,13 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   const contentHeight = useRef(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [viewportHeight, setViewportHeight] = useState(0);
+  const [dialog, setDialog] = useState<DialogTarget | null>(null);
+
+  function showTicket(target: DialogTarget) {
+    updateViewPrefs({ lastTicket: target });
+    if (layout.compact) openScreen({ screenId: "issue", params: { ...target } });
+    else setDialog(target);
+  }
 
   const pins = useQuery({ queryKey: ["multica", "pins"], queryFn: () => getPins({}), refetchInterval: REFRESH_INTERVAL_MS });
   const pinnedIds = new Set(pins.data?.projectIds ?? []);
@@ -85,8 +93,7 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   }
 
   function openSearchResult(issueId: string) {
-    updateViewPrefs({ lastTicket: { issueId, scope: "all" } });
-    openScreen({ screenId: "issue", params: { issueId, scope: "all" } });
+    showTicket({ issueId, scope: "all" });
   }
 
   async function moveToColumn(issue: IssueCard, category: string) {
@@ -114,15 +121,12 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   }
 
   function openInbox() {
-    updateViewPrefs({ lastTicket: { issueId: "", scope: INBOX_SCOPE } });
     void queryClient.invalidateQueries({ queryKey: ["multica", "inbox-queue"] });
-    openScreen({ screenId: "issue", params: { issueId: "", scope: INBOX_SCOPE } });
+    showTicket({ issueId: "", scope: INBOX_SCOPE });
   }
 
   function openIssue(issueId: string) {
-    const scope = selectionKey(selection);
-    updateViewPrefs({ lastTicket: { issueId, scope } });
-    openScreen({ screenId: "issue", params: { issueId, scope } });
+    showTicket({ issueId, scope: selectionKey(selection) });
   }
 
   function select(next: Selection) {
@@ -281,6 +285,7 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
       )}
       </View>
       )}
+      <TicketDialog theme={theme} target={dialog} onClose={() => setDialog(null)} openScreen={openScreen} />
     </ScrollView>
   );
 }
