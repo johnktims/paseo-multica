@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { IssueCard } from "../shared/contracts.ts";
-import { buildQueue, categoriesIncluding, queuePages } from "./queue.ts";
+import { buildQueue, categoriesIncluding, queuePages, wrapIndex } from "./queue.ts";
 
 const card = (id: string, statusCategory: string, lastActivityAt: string): IssueCard => ({
   id,
@@ -44,16 +44,18 @@ test("includes only the selected statuses, in queue order regardless of selectio
   assert.deepEqual(buildQueue(issues, []), []);
 });
 
-test("pages hold the previous, current, and next slot, with the end of the queue as a final slot", () => {
-  assert.deepEqual(queuePages(0, 3), { slots: [0, 1], currentPage: 0 });
-  assert.deepEqual(queuePages(1, 3), { slots: [0, 1, 2], currentPage: 1 });
-  assert.deepEqual(queuePages(3, 3), { slots: [2, 3], currentPage: 1 });
+test("pages wrap around, so the slot after the last ticket is the first", () => {
+  assert.deepEqual(queuePages(0, 3), { slots: [2, 0, 1], currentPage: 1 });
+  assert.deepEqual(queuePages(2, 3), { slots: [1, 2, 0], currentPage: 1 });
+  assert.deepEqual(queuePages(0, 1), { slots: [0], currentPage: 0 });
+  assert.deepEqual(queuePages(0, 0), { slots: [], currentPage: 0 });
 });
 
-test("a swipe that lands on a neighbor page moves to that slot", () => {
-  const pages = queuePages(1, 3);
-  assert.equal(pages.slots[1 + 1], 2);
-  assert.equal(pages.slots[Math.round(0.02)], 0);
+test("moving past either end wraps to the other end", () => {
+  assert.equal(wrapIndex(3, 3), 0);
+  assert.equal(wrapIndex(-1, 3), 2);
+  assert.equal(wrapIndex(1, 3), 1);
+  assert.equal(wrapIndex(5, 0), 0);
 });
 
 test("opening a ticket whose status is not selected adds that status so the ticket stays in the queue", () => {

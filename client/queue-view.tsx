@@ -10,7 +10,7 @@ import { IssueDetail } from "./issue-detail";
 import { scrollToView } from "./scroll";
 import { TicketHeader } from "./ticket-header";
 import { InboxStrip, type InboxMove } from "./inbox-strip";
-import { buildQueue, categoriesIncluding, QUEUE_ORDER, queuePages } from "./queue";
+import { buildQueue, categoriesIncluding, QUEUE_ORDER, queuePages, wrapIndex } from "./queue";
 import { AssigneeChips, useAssigneeFilter, useMe } from "./assignee-chips";
 import { useSession } from "./session";
 import { updateViewPrefs, useViewPrefs } from "./view-prefs";
@@ -52,7 +52,7 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
         0,
         queue.findIndex((issue) => issue.id === initialIssueId),
       ),
-    queue.length,
+    Math.max(0, queue.length - 1),
   );
   const current = queue[index];
 
@@ -65,9 +65,9 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
 
   function moveTo(next: number) {
     if (!frozen) setFrozen(queue);
-    const clamped = Math.max(0, Math.min(next, queue.length));
-    setPosition(clamped);
-    const ticket = queue[clamped];
+    const wrapped = wrapIndex(next, queue.length);
+    setPosition(wrapped);
+    const ticket = queue[wrapped];
     if (ticket) updateViewPrefs({ lastTicket: { issueId: ticket.id, scope } });
   }
 
@@ -100,24 +100,23 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
 
   function settle(offsetX: number) {
     if (pageWidth === 0 || positionedPager.current !== pagerKey) return;
-    const landed = pages.slots[Math.round(offsetX / pageWidth)];
-    if (landed !== undefined && landed !== index) moveTo(landed);
+    const page = Math.round(offsetX / pageWidth);
+    const landed = pages.slots[page];
+    if (landed !== undefined && page !== pages.currentPage) moveTo(landed);
   }
 
   function Preview({ slot }: { slot: number }) {
     const issue = queue[slot];
     return (
       <View style={{ padding: 12, borderRadius: 8, backgroundColor: colors.surface1, gap: 4 }}>
-        <Text style={{ color: colors.foregroundMuted }}>{issue ? issue.identifier : "End of queue"}</Text>
-        <Text style={{ color: colors.foreground, fontSize: 18, fontWeight: "600" }}>
-          {issue ? issue.title : "You're through the queue."}
-        </Text>
+        <Text style={{ color: colors.foregroundMuted }}>{issue?.identifier}</Text>
+        <Text style={{ color: colors.foreground, fontSize: 18, fontWeight: "600" }}>{issue?.title}</Text>
       </View>
     );
   }
 
   function Arrow({ direction }: { direction: -1 | 1 }) {
-    const disabled = direction < 0 ? index === 0 : index >= queue.length;
+    const disabled = queue.length <= 1;
     return (
       <Pressable
         accessibilityRole="button"
@@ -147,7 +146,7 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
           <Arrow direction={-1} />
           <Text style={{ flex: 1, textAlign: "center", color: colors.foreground }}>
-            {queue.length === 0 ? "No tickets" : current ? `${index + 1} of ${queue.length}` : `Done · ${queue.length} of ${queue.length}`}
+            {queue.length === 0 ? "No tickets" : `${index + 1} of ${queue.length}`}
             {pendingSends > 0 ? <Text style={{ color: colors.foregroundMuted }}>{`  ·  Sending ${pendingSends}…`}</Text> : null}
           </Text>
           <Arrow direction={1} />
@@ -201,7 +200,24 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
           </View>
           )}
           <View onLayout={(event) => setPageWidth(event.nativeEvent.layout.width)}>
-            {pageWidth > 0 && (
+            {queue.length === 0 && (
+              <View style={{ alignItems: "center", gap: 12, paddingVertical: 32 }}>
+                <Text style={{ color: colors.foreground, fontSize: 16 }}>
+                  {inbox ? "Nothing is waiting on you." : "Nothing matches the selected statuses."}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    onRefresh();
+                    restart();
+                  }}
+                  style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6, backgroundColor: colors.accent }}
+                >
+                  <Text style={{ color: colors.accentForeground }}>Refresh queue</Text>
+                </Pressable>
+              </View>
+            )}
+            {pageWidth > 0 && queue.length > 0 && (
               <ScrollView
                 key={pagerKey}
                 horizontal
@@ -218,11 +234,12 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
                 scrollEventThrottle={32}
                 contentContainerStyle={{ alignItems: "flex-start" }}
               >
-                {pages.slots.map((slot) => (
-                  <View key={slot} style={{ width: pageWidth }}>
-                    {slot !== index ? (
+                {pages.slots.map((slot, page) => (
+                  <View key={page} style={{ width: pageWidth }}>
+                    {page !== pages.currentPage ? (
                       <Preview slot={slot} />
-                    ) : current ? (
+                    ) : (
+                      current && (
                       <IssueDetail
                         onOpenPr={(repo, number) => onOpenPr(repo, number, current.id)}
                         key={current.id}
@@ -238,22 +255,7 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
                           },
                         }}
                       />
-                    ) : (
-                      <View style={{ alignItems: "center", gap: 12, paddingVertical: 32 }}>
-                        <Text style={{ color: colors.foreground, fontSize: 16 }}>
-                          {queue.length === 0 ? (inbox ? "Nothing is waiting on you." : "Nothing matches the selected statuses.") : "You're through the queue."}
-                        </Text>
-                        <Pressable
-                          accessibilityRole="button"
-                          onPress={() => {
-                            onRefresh();
-                            restart();
-                          }}
-                          style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6, backgroundColor: colors.accent }}
-                        >
-                          <Text style={{ color: colors.accentForeground }}>Refresh queue</Text>
-                        </Pressable>
-                      </View>
+                      )
                     )}
                   </View>
                 ))}

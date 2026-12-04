@@ -11,9 +11,14 @@ export function buildQueue(issues: IssueCard[], categories: string[]): IssueCard
     .sort((a, b) => rank(a.statusCategory) - rank(b.statusCategory) || (b.lastActivityAt ?? "").localeCompare(a.lastActivityAt ?? ""));
 }
 
+export function wrapIndex(index: number, length: number): number {
+  return length === 0 ? 0 : ((index % length) + length) % length;
+}
+
 export function queuePages(index: number, length: number): { slots: number[]; currentPage: number } {
-  const slots = [index - 1, index, index + 1].filter((slot) => slot >= 0 && slot <= length);
-  return { slots, currentPage: slots.indexOf(index) };
+  if (length === 0) return { slots: [], currentPage: 0 };
+  if (length === 1) return { slots: [index], currentPage: 0 };
+  return { slots: [wrapIndex(index - 1, length), index, wrapIndex(index + 1, length)], currentPage: 1 };
 }
 
 export function categoriesIncluding(categories: string[], category: string | undefined): string[] {
