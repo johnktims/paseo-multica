@@ -1,7 +1,8 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { useQueryClient } from "@tanstack/react-query";
+import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import type { IssueCard } from "../shared/contracts";
 import { COLUMN_LABELS } from "./board";
 import type { QueuedReply } from "./issue-chat";
@@ -18,7 +19,7 @@ interface QueueViewProps {
   initialIssueId: string;
   onSendReply(reply: QueuedReply): void;
   compact: boolean;
-  onRefresh(): void;
+  onRefresh(): Promise<unknown>;
   onOpenPr(repo: string, number: number, issueId: string): void;
 }
 
@@ -28,6 +29,8 @@ export function QueueView({ theme, issues, initialIssueId, onSendReply, compact,
   const contentRef = useRef<View>(null);
   const onRevealComposer = () => scrollRef.current?.scrollToEnd({ animated: true });
   const onScrollToView = (target: View) => scrollToView(scrollRef, contentRef, target);
+  const queryClient = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
   const { categories: savedCategories, pendingSends, failedReplies } = useSession();
   const [categories, setCategories] = useState<string[]>(() =>
     categoriesIncluding(savedCategories, issues.find((issue) => issue.id === initialIssueId)?.statusCategory),
@@ -46,6 +49,13 @@ export function QueueView({ theme, issues, initialIssueId, onSendReply, compact,
     queue.length,
   );
   const current = queue[index];
+
+  function refreshCurrent() {
+    setRefreshing(true);
+    const id = current?.id;
+    const keys = id ? [["multica", "issue", id], ["multica", "comments", id], ["multica", "ticket-prs", id]] : [];
+    void Promise.all([...keys.map((queryKey) => queryClient.refetchQueries({ queryKey })), onRefresh()]).finally(() => setRefreshing(false));
+  }
 
   function moveTo(next: number) {
     if (!frozen) setFrozen(queue);
@@ -137,6 +147,7 @@ export function QueueView({ theme, issues, initialIssueId, onSendReply, compact,
       </View>
       <ScrollView
         ref={scrollRef}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshCurrent} tintColor={colors.foregroundMuted} />}
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
         style={{ flex: 1 }}

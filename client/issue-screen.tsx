@@ -44,7 +44,7 @@ export function IssueScreen({ theme, layout, params, openScreen }: PluginScreenP
         initialIssueId={params.issueId}
         onSendReply={sendReply}
         compact={layout.compact}
-        onRefresh={() => void issues.refetch()}
+        onRefresh={() => issues.refetch()}
         onOpenPr={(repo, number, issueId) => openScreen({ screenId: "pr", params: { repo, number: String(number), issueId } })}
       />
     );

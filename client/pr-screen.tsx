@@ -3,7 +3,7 @@ import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { Loading, Markdown } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { prDetailRpc } from "../shared/contracts";
 import { formatTime } from "./format";
 import { ActionPanel } from "./pr-actions";
@@ -109,7 +109,13 @@ export function PrScreen({ theme, layout, params }: PluginScreenProps) {
           <TabButton value="conversation" label={`Conversation ${conversation.length}`} />
         </View>
       </View>
-      <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets style={{ flex: 1 }} contentContainerStyle={{ padding: pad, gap: 12 }}>
+      <ScrollView
+        refreshControl={<RefreshControl refreshing={detail.isRefetching} onRefresh={() => void detail.refetch()} tintColor={colors.foregroundMuted} />}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+        style={{ flex: 1 }}
+        contentContainerStyle={{ padding: pad, gap: 12 }}
+      >
         {tab === "files" && (
           <>
             {selectedLine ? (
