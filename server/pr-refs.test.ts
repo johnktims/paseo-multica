@@ -11,7 +11,7 @@ test("finds every PR URL across texts, deduplicated in first-seen order", () => 
   assert.deepEqual(refs.map((r) => `${r.owner}/${r.name}#${r.number}`), ["acme/app#12", "acme/infra#7", "acme/app#13"]);
 });
 
-const pr = { repo: "acme/app", number: 12, headSha: "abc123", canAdminMerge: true, canEnableAutoMerge: false, canDisableAutoMerge: true, mergeMethod: "squash" };
+const pr = { repo: "acme/app", number: 12, headSha: "abc123", isDraft: false, canAdminMerge: true, canEnableAutoMerge: false, canDisableAutoMerge: true, mergeMethod: "squash" };
 
 test("builds the gh command for each review action and refuses what GitHub won't allow", () => {
   assert.deepEqual(prActionArgs(pr, "approve", ""), ["pr", "review", "12", "--repo", "acme/app", "--approve"]);
@@ -47,4 +47,11 @@ test("summarizes check runs and status contexts into passed, skipped, failed, an
   );
   assert.equal(summary.checks.find((c) => c.name === "docs")?.result, "skipped");
   assert.deepEqual(summary.checks.find((c) => c.name === "lint"), { name: "lint", result: "failed", url: null, jobId: null });
+});
+
+test("marks a draft ready for review, or converts a PR back to draft", () => {
+  assert.deepEqual(prActionArgs({ ...pr, isDraft: true }, "ready", ""), ["pr", "ready", "12", "--repo", "acme/app"]);
+  assert.deepEqual(prActionArgs({ ...pr, isDraft: false }, "to_draft", ""), ["pr", "ready", "12", "--repo", "acme/app", "--undo"]);
+  assert.throws(() => prActionArgs({ ...pr, isDraft: false }, "ready", ""), /already ready/);
+  assert.throws(() => prActionArgs({ ...pr, isDraft: true }, "to_draft", ""), /already a draft/);
 });

@@ -10,13 +10,14 @@ export interface ActionablePr {
   repo: string;
   number: number;
   headSha: string;
+  isDraft: boolean;
   canAdminMerge: boolean;
   canEnableAutoMerge: boolean;
   canDisableAutoMerge: boolean;
   mergeMethod: string;
 }
 
-export type PrAction = "approve" | "changes" | "admin_merge" | "auto_on" | "auto_off";
+export type PrAction = "approve" | "changes" | "admin_merge" | "auto_on" | "auto_off" | "ready" | "to_draft";
 export type CommentTarget = { kind: "top" } | { kind: "inline"; path: string; line: number };
 
 const PR_URL = /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/g;
@@ -52,6 +53,12 @@ export function prActionArgs(pr: ActionablePr, action: PrAction, body: string): 
     case "auto_off":
       if (!pr.canDisableAutoMerge) throw new Error("Auto-merge can't be turned off on this PR");
       return ["pr", "merge", ...ref, "--disable-auto"];
+    case "ready":
+      if (!pr.isDraft) throw new Error("This PR is already ready for review");
+      return ["pr", "ready", ...ref];
+    case "to_draft":
+      if (pr.isDraft) throw new Error("This PR is already a draft");
+      return ["pr", "ready", ...ref, "--undo"];
   }
 }
 

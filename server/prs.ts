@@ -149,6 +149,8 @@ const DONE: Record<RpcInput<typeof prActRpc>["action"], string> = {
   admin_merge: "Merged.",
   auto_on: "Auto-merge is on.",
   auto_off: "Auto-merge is off.",
+  ready: "Ready for review.",
+  to_draft: "Converted to draft.",
   comment: "Comment posted.",
 };
 

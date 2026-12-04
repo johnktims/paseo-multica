@@ -190,7 +190,7 @@ const diffFile = z.object({
 const prActionInput = z.object({
   repo: z.string(),
   number: z.number(),
-  action: z.enum(["approve", "changes", "admin_merge", "auto_on", "auto_off", "comment"]),
+  action: z.enum(["approve", "changes", "admin_merge", "auto_on", "auto_off", "ready", "to_draft", "comment"]),
   body: z.string(),
   inline: z.object({ path: z.string(), line: z.number() }).nullable(),
 });
