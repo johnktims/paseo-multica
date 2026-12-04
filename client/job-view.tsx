@@ -8,7 +8,7 @@ import { jobStepsRpc, stepLogRpc } from "../shared/contracts";
 
 const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" });
 
-type Check = { name: string; result: "passed" | "failed" | "pending"; url: string | null; jobId: number | null };
+type Check = { name: string; result: "passed" | "skipped" | "failed" | "pending"; url: string | null; jobId: number | null };
 
 function resultColor(theme: PluginTheme, result: string | null): string {
   const { colors } = theme;

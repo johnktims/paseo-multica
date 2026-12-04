@@ -5,7 +5,7 @@ import { availablePanels } from "./pr-panels.ts";
 
 const pr = (overrides: Partial<PrSummary>): PrSummary => ({
   repo: "acme/app", number: 1, title: "t", url: "u", state: "OPEN", isDraft: false, additions: 0, deletions: 0, changedFiles: 0,
-  reviewDecision: null, mergeStateStatus: null, checks: { passed: 0, failed: 0, pending: 0 }, canAdminMerge: false,
+  reviewDecision: null, mergeStateStatus: null, checks: { passed: 0, skipped: 0, failed: 0, pending: 0 }, canAdminMerge: false,
   canEnableAutoMerge: false, canDisableAutoMerge: false, autoMergeOn: false, mergeMethod: "squash", headSha: "x", error: null, ...overrides,
 });
 

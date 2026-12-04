@@ -33,7 +33,7 @@ test("shows the exact command with shell quoting", () => {
   assert.equal(displayCommand(["pr", "comment", "12", "--body", "it's fine"]), "gh pr comment 12 --body 'it'\\''s fine'");
 });
 
-test("summarizes check runs and status contexts into passed, failed, and pending", () => {
+test("summarizes check runs and status contexts into passed, skipped, failed, and pending", () => {
   const summary = summarizeChecks([
     { __typename: "CheckRun", name: "build", status: "COMPLETED", conclusion: "SUCCESS" },
     { __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "FAILURE" },
@@ -42,8 +42,9 @@ test("summarizes check runs and status contexts into passed, failed, and pending
     { __typename: "StatusContext", context: "ci/legacy", state: "PENDING" },
   ]);
   assert.deepEqual(
-    { passed: summary.passed, failed: summary.failed, pending: summary.pending },
-    { passed: 2, failed: 1, pending: 2 },
+    { passed: summary.passed, skipped: summary.skipped, failed: summary.failed, pending: summary.pending },
+    { passed: 1, skipped: 1, failed: 1, pending: 2 },
   );
+  assert.equal(summary.checks.find((c) => c.name === "docs")?.result, "skipped");
   assert.deepEqual(summary.checks.find((c) => c.name === "lint"), { name: "lint", result: "failed", url: null, jobId: null });
 });

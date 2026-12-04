@@ -169,7 +169,7 @@ const prSummary = z.object({
   changedFiles: z.number(),
   reviewDecision: z.string().nullable(),
   mergeStateStatus: z.string().nullable(),
-  checks: z.object({ passed: z.number(), failed: z.number(), pending: z.number() }),
+  checks: z.object({ passed: z.number(), skipped: z.number(), failed: z.number(), pending: z.number() }),
   canAdminMerge: z.boolean(),
   canEnableAutoMerge: z.boolean(),
   canDisableAutoMerge: z.boolean(),
@@ -211,7 +211,7 @@ export const prDetailRpc = defineRpc({
   output: z.object({
     summary: prSummary,
     body: z.string(),
-    checks: z.array(z.object({ name: z.string(), result: z.enum(["passed", "failed", "pending"]), url: z.string().nullable(), jobId: z.number().nullable() })),
+    checks: z.array(z.object({ name: z.string(), result: z.enum(["passed", "skipped", "failed", "pending"]), url: z.string().nullable(), jobId: z.number().nullable() })),
     files: z.array(diffFile),
     truncated: z.boolean(),
     conversation: z.array(z.object({ author: z.string(), body: z.string(), at: z.string(), kind: z.string() })),

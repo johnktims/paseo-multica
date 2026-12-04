@@ -80,19 +80,20 @@ export interface RawCheck {
   targetUrl?: string | null;
 }
 
-export type CheckResult = "passed" | "failed" | "pending";
+export type CheckResult = "passed" | "skipped" | "failed" | "pending";
 
-const PASSING = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
+const PASSING = new Set(["SUCCESS", "NEUTRAL"]);
 const FAILING = new Set(["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"]);
 
 function checkResult(check: RawCheck): CheckResult {
   const outcome = check.__typename === "CheckRun" ? (check.status === "COMPLETED" ? (check.conclusion ?? "") : "") : (check.state ?? "");
+  if (outcome === "SKIPPED") return "skipped";
   if (PASSING.has(outcome)) return "passed";
   if (FAILING.has(outcome)) return "failed";
   return "pending";
 }
 
-export function summarizeChecks(raw: RawCheck[]): { passed: number; failed: number; pending: number; checks: { name: string; result: CheckResult; url: string | null; jobId: number | null }[] } {
+export function summarizeChecks(raw: RawCheck[]): { passed: number; skipped: number; failed: number; pending: number; checks: { name: string; result: CheckResult; url: string | null; jobId: number | null }[] } {
   const checks = raw.map((check) => ({
     name: check.name ?? check.context ?? "check",
     result: checkResult(check),
@@ -100,5 +101,5 @@ export function summarizeChecks(raw: RawCheck[]): { passed: number; failed: numb
     jobId: check.__typename === "CheckRun" ? jobIdFromUrl(check.detailsUrl) : null,
   }));
   const count = (result: CheckResult) => checks.filter((check) => check.result === result).length;
-  return { passed: count("passed"), failed: count("failed"), pending: count("pending"), checks };
+  return { passed: count("passed"), skipped: count("skipped"), failed: count("failed"), pending: count("pending"), checks };
 }

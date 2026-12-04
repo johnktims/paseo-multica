@@ -44,7 +44,7 @@ function rawChecks(pr: RawPr): RawCheck[] {
 }
 
 function toSummary(pr: RawPr): PrSummary {
-  const { passed, failed, pending } = summarizeChecks(rawChecks(pr));
+  const { passed, skipped, failed, pending } = summarizeChecks(rawChecks(pr));
   return {
     repo: pr.repository.nameWithOwner,
     number: pr.number,
@@ -57,7 +57,7 @@ function toSummary(pr: RawPr): PrSummary {
     changedFiles: pr.changedFiles,
     reviewDecision: pr.reviewDecision || null,
     mergeStateStatus: pr.mergeStateStatus,
-    checks: { passed, failed, pending },
+    checks: { passed, skipped, failed, pending },
     canAdminMerge: pr.viewerCanMergeAsAdmin,
     canEnableAutoMerge: pr.viewerCanEnableAutoMerge,
     canDisableAutoMerge: pr.viewerCanDisableAutoMerge,
@@ -72,7 +72,7 @@ function unavailable(ref: PrRef, message: string): PrSummary {
   return {
     repo: `${ref.owner}/${ref.name}`, number: ref.number, title: "Couldn't load this PR", url: `https://github.com/${ref.owner}/${ref.name}/pull/${ref.number}`,
     state: "UNKNOWN", isDraft: false, additions: 0, deletions: 0, changedFiles: 0, reviewDecision: null, mergeStateStatus: null,
-    checks: { passed: 0, failed: 0, pending: 0 }, canAdminMerge: false, canEnableAutoMerge: false, canDisableAutoMerge: false,
+    checks: { passed: 0, skipped: 0, failed: 0, pending: 0 }, canAdminMerge: false, canEnableAutoMerge: false, canDisableAutoMerge: false,
     autoMergeOn: false, mergeMethod: "squash", headSha: "", error: message,
   };
 }

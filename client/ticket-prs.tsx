@@ -13,10 +13,15 @@ export function prStateLabel(pr: PrSummary): { label: string; tone: "open" | "me
 
 export function ChecksBadge({ theme, checks }: { theme: PluginTheme; checks: PrSummary["checks"] }) {
   const { colors } = theme;
-  if (checks.passed + checks.failed + checks.pending === 0) return null;
+  if (checks.passed + checks.skipped + checks.failed + checks.pending === 0) return null;
   const color = checks.failed > 0 ? colors.statusDanger : checks.pending > 0 ? colors.statusWarning : colors.statusSuccess;
-  const label = checks.failed > 0 ? `${checks.failed} failing` : checks.pending > 0 ? `${checks.pending} running` : "checks pass";
-  return <Text style={{ color, fontSize: 12 }}>● {label}</Text>;
+  const lead = checks.failed > 0 ? `${checks.failed} failing` : checks.pending > 0 ? `${checks.pending} running` : `${checks.passed} passed`;
+  return (
+    <Text style={{ color, fontSize: 12 }}>
+      ● {lead}
+      {checks.skipped > 0 ? <Text style={{ color: colors.foregroundMuted }}>{` · ${checks.skipped} skipped`}</Text> : null}
+    </Text>
+  );
 }
 
 export function TicketPrs({ theme, issueId, onOpenPr }: { theme: PluginTheme; issueId: string; onOpenPr(repo: string, number: number): void }) {
