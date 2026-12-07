@@ -1,0 +1,299 @@
+// A stand-in for the `multica` CLI. It answers the commands the plugin runs, always as JSON,
+// from the state file in store.mjs. Unknown commands fail loudly so gaps are easy to spot.
+import { appendFileSync, readFileSync } from "node:fs";
+import { createIssue, findIssue, load, mutate, nextId } from "./store.mjs";
+
+const BOOLEAN_FLAGS = new Set([
+  "active", "unread", "include-closed", "no-start", "unassign", "content-stdin", "description-stdin", "archived", "snoozed",
+]);
+const ACTIVE = ["queued", "dispatched", "running", "waiting_local_directory"];
+
+function parse(argv) {
+  const positional = [];
+  const flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--") {
+      positional.push(...argv.slice(i + 1));
+      break;
+    }
+    if (arg.startsWith("--")) {
+      const eq = arg.indexOf("=");
+      if (eq !== -1) flags[arg.slice(2, eq)] = arg.slice(eq + 1);
+      else if (BOOLEAN_FLAGS.has(arg.slice(2))) flags[arg.slice(2)] = true;
+      else flags[arg.slice(2)] = argv[++i];
+    } else positional.push(arg);
+  }
+  return { positional, flags };
+}
+
+function readStdin() {
+  try {
+    return readFileSync(0, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+function issueView(state, issue) {
+  const statusOf = (other) => state.issues.find((item) => item.id === other.id);
+  const blockedBy = issue.blocked_by.map((item) => {
+    const other = statusOf(item);
+    return { ...item, identifier: other?.identifier ?? "?", status: other?.status ?? "todo" };
+  });
+  const blocking = state.issues
+    .filter((other) => other.blocked_by.some((item) => item.id === issue.id))
+    .map((other) => ({ id: other.id, identifier: other.identifier, status: other.status }));
+  const openBlockers = blockedBy.filter((item) => item.status !== "done" && item.status !== "cancelled").length;
+  return { ...issue, blocked_by: blockedBy, blocking, blocked_count: openBlockers };
+}
+
+function touch(issue) {
+  issue.updated_at = issue.last_activity_at = new Date().toISOString();
+}
+
+function setStatus(state, issue, key) {
+  const status = state.statuses.find((item) => item.key === key);
+  if (!status) throw new Error(`unknown status "${key}"`);
+  issue.status = status.key;
+  issue.status_name = status.name;
+  issue.status_category = status.category;
+  touch(issue);
+}
+
+function defaultWorkflow(state) {
+  return {
+    id: "workflow-default",
+    workspace_id: state.workspace_id,
+    name: "Default",
+    description: "",
+    is_default: true,
+    owner_id: null,
+    project_ids: state.projects.map((project) => project.id),
+    steps: state.statuses.map((status) => ({ status_key: status.key, handler: { type: "none" }, instructions: "" })),
+  };
+}
+
+function searchIssues(state, query, includeClosed, limit) {
+  const needle = query.toLowerCase();
+  const results = [];
+  for (const issue of state.issues) {
+    if (!includeClosed && (issue.status === "done" || issue.status === "cancelled")) continue;
+    let source = null;
+    if (issue.identifier.toLowerCase() === needle || String(issue.number) === needle) source = "identifier";
+    else if (issue.title.toLowerCase().includes(needle)) source = "title";
+    else if ((issue.description ?? "").toLowerCase().includes(needle)) source = "description";
+    else if (state.comments.some((comment) => comment.issue_id === issue.id && comment.content.toLowerCase().includes(needle))) source = "comment";
+    if (source) results.push({ ...issueView(state, issue), match_source: source });
+  }
+  const rank = { identifier: 0, title: 1, description: 2, comment: 3 };
+  return results.sort((a, b) => rank[a.match_source] - rank[b.match_source]).slice(0, limit);
+}
+
+function activeNotifications(state) {
+  const now = new Date().toISOString();
+  return state.notifications.filter((item) => !item.archived && !(item.snoozed_until && item.snoozed_until > now));
+}
+
+// Accepts what the plugin sends ("3h", "tomorrow", "1w") plus other durations and RFC 3339 times.
+function snoozeUntil(text) {
+  const duration = /^(\d+)([mhdw])$/.exec(text);
+  if (duration) {
+    const unit = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 }[duration[2]];
+    return new Date(Date.now() + Number(duration[1]) * unit).toISOString();
+  }
+  if (text === "tomorrow") {
+    const morning = new Date();
+    morning.setDate(morning.getDate() + 1);
+    morning.setHours(9, 0, 0, 0);
+    return morning.toISOString();
+  }
+  const time = new Date(text);
+  if (Number.isNaN(time.getTime())) throw new Error(`can't parse --until "${text}"`);
+  return time.toISOString();
+}
+
+function run(argv) {
+  const { positional, flags } = parse(argv);
+  const [group, a, b, c] = positional;
+  const command = [group, a].join(" ");
+  const state = load();
+
+  switch (command) {
+    case "user profile":
+      if (b === "get") return state.profile;
+      break;
+    case "workspace member":
+      if (b === "list") return state.members;
+      break;
+    case "agent list":
+      return state.agents;
+    case "agent tasks": {
+      const limit = Number(flags.limit ?? 20);
+      return state.runs
+        .filter((item) => item.agent_id === b)
+        .sort((x, y) => y.created_at.localeCompare(x.created_at))
+        .slice(0, limit);
+    }
+    case "runtime list":
+      return state.runtimes;
+    case "issue-status list":
+      return state.statuses;
+    case "label list":
+      return state.labels;
+    case "property list":
+      return state.properties;
+    case "project list":
+      return state.projects;
+    case "project get": {
+      const project = state.projects.find((item) => item.id === b);
+      if (!project) throw new Error(`project "${b}" not found`);
+      return project;
+    }
+    case "project workflow":
+      if (b === "get") return { project_id: c, uses_default: true, workflow: defaultWorkflow(state) };
+      break;
+    case "workflow get":
+      return defaultWorkflow(state);
+    case "issue list": {
+      const limit = Number(flags.limit ?? 50);
+      const offset = Number(flags.offset ?? 0);
+      const all = state.issues.filter((issue) => !flags.project || issue.project_id === flags.project);
+      const page = all.slice(offset, offset + limit).map((issue) => issueView(state, issue));
+      return { issues: page, total: all.length, limit, offset, has_more: offset + limit < all.length };
+    }
+    case "issue get":
+      return issueView(state, findIssue(state, b));
+    case "issue runs": {
+      const issue = findIssue(state, b);
+      return state.runs.filter((item) => item.issue_id === issue.id && (!flags.active || ACTIVE.includes(item.status)));
+    }
+    case "issue children": {
+      const issue = findIssue(state, b);
+      const children = state.issues.filter((item) => item.parent_issue_id === issue.id).map((item) => issueView(state, item));
+      return { stages: [], unstaged: children, total: children.length };
+    }
+    case "issue pull-requests":
+      findIssue(state, b);
+      return { pull_requests: [], auto_complete: { state: "off", issue_disabled: false, workspace_enabled: false, pull_request_ids: [], target_status: "" } };
+    case "issue search": {
+      const query = positional.slice(2).join(" ");
+      return { issues: searchIssues(state, query, Boolean(flags["include-closed"]), Number(flags.limit ?? 20)) };
+    }
+    case "issue comment":
+      if (b === "list") {
+        const issue = findIssue(state, c);
+        return state.comments.filter((comment) => comment.issue_id === issue.id);
+      }
+      if (b === "add") {
+        const content = flags["content-stdin"] ? readStdin() : String(flags.content ?? "");
+        if (!content.trim()) throw new Error("comment content is empty");
+        return mutate((draft) => {
+          const issue = findIssue(draft, c);
+          const now = new Date().toISOString();
+          const comment = { id: nextId(draft, "71"), issue_id: issue.id, parent_id: flags.parent ?? null, author_type: "member", author_id: draft.me, content, type: "comment", attachments: [], reactions: [], created_at: now, updated_at: now };
+          draft.comments.push(comment);
+          touch(issue);
+          return comment;
+        });
+      }
+      break;
+    case "issue create": {
+      const description = flags["description-stdin"] ? readStdin() : String(flags.description ?? "");
+      return mutate((draft) => createIssue(draft, { title: String(flags.title ?? "Untitled"), description, projectId: flags.project || null, creatorId: draft.me }));
+    }
+    case "issue status":
+      return mutate((draft) => {
+        const issue = findIssue(draft, b);
+        setStatus(draft, issue, c);
+        return issueView(draft, issue);
+      });
+    case "issue assign":
+      return mutate((draft) => {
+        const issue = findIssue(draft, b);
+        if (flags.unassign) {
+          issue.assignee_id = null;
+          issue.assignee_type = null;
+        } else {
+          const agent = draft.agents.find((item) => item.id === flags["to-id"]);
+          const member = draft.members.find((item) => item.user_id === flags["to-id"]);
+          if (!agent && !member) throw new Error(`no agent or member "${flags["to-id"]}"`);
+          issue.assignee_id = flags["to-id"];
+          issue.assignee_type = agent ? "agent" : "member";
+        }
+        touch(issue);
+        return issueView(draft, issue);
+      });
+    case "issue update":
+      return mutate((draft) => {
+        const issue = findIssue(draft, b);
+        const value = (key) => (flags[key] === "" ? null : flags[key]);
+        if ("priority" in flags) issue.priority = flags.priority || "none";
+        if ("project" in flags) issue.project_id = value("project");
+        if ("parent" in flags) issue.parent_issue_id = value("parent") ? findIssue(draft, flags.parent).id : null;
+        if ("due-date" in flags) issue.due_date = value("due-date");
+        if ("start-date" in flags) issue.start_date = value("start-date");
+        if (flags["blocked-by"]) {
+          const blocker = findIssue(draft, flags["blocked-by"]);
+          if (!issue.blocked_by.some((item) => item.id === blocker.id)) issue.blocked_by.push({ id: blocker.id, via: "manual" });
+        }
+        if (flags["remove-blocked-by"]) {
+          const blocker = findIssue(draft, flags["remove-blocked-by"]);
+          issue.blocked_by = issue.blocked_by.filter((item) => item.id !== blocker.id);
+        }
+        touch(issue);
+        return issueView(draft, issue);
+      });
+    case "issue label":
+      return mutate((draft) => {
+        const issue = findIssue(draft, c);
+        const labelId = positional[4];
+        const label = draft.labels.find((item) => item.id === labelId);
+        if (!label) throw new Error(`label "${labelId}" not found`);
+        if (b === "add" && !issue.labels.some((item) => item.id === labelId)) issue.labels.push(label);
+        else if (b === "remove") issue.labels = issue.labels.filter((item) => item.id !== labelId);
+        else if (b !== "add") throw new Error(`unknown label command "${b}"`);
+        touch(issue);
+        return issueView(draft, issue);
+      });
+    case "inbox list": {
+      let items = activeNotifications(state);
+      if (flags.unread) items = items.filter((item) => !item.read);
+      return items.sort((x, y) => y.created_at.localeCompare(x.created_at)).map((item) => ({ ...item, issue_identifier: state.issues.find((issue) => issue.id === item.issue_id)?.identifier ?? "" }));
+    }
+    case "inbox count":
+      return { unread: activeNotifications(state).filter((item) => !item.read).length, workspace_id: state.workspace_id, workspaces: [] };
+    case "inbox read":
+      return mutate((draft) => {
+        const issue = findIssue(draft, flags.issue);
+        for (const item of draft.notifications) if (item.issue_id === issue.id) item.read = true;
+        return { ok: true };
+      });
+    case "inbox archive":
+      return mutate((draft) => {
+        const target = draft.notifications.find((item) => item.id === b);
+        if (!target) throw new Error(`notification "${b}" not found`);
+        for (const item of draft.notifications) if (item.issue_id === target.issue_id) item.archived = true;
+        return { ok: true };
+      });
+    case "inbox snooze":
+      return mutate((draft) => {
+        const target = draft.notifications.find((item) => item.id === b);
+        if (!target) throw new Error(`notification "${b}" not found`);
+        if (!flags.until) throw new Error("--until is required");
+        const until = snoozeUntil(flags.until);
+        for (const item of draft.notifications) if (item.issue_id === target.issue_id) item.snoozed_until = until;
+        return { ok: true };
+      });
+  }
+  throw new Error(`fake multica does not support "${positional.join(" ")}"`);
+}
+
+const argv = process.argv.slice(2);
+if (process.env.FAKE_MULTICA_LOG) appendFileSync(process.env.FAKE_MULTICA_LOG, `${new Date().toISOString()} multica ${argv.join(" ")}\n`);
+try {
+  process.stdout.write(`${JSON.stringify(run(argv))}\n`);
+} catch (error) {
+  process.stderr.write(`${error.message}\n`);
+  process.exitCode = 1;
+}

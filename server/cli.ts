@@ -2,7 +2,8 @@ import { execCommand, spawnProcess } from "@getpaseo/plugin/server";
 import { existsSync } from "node:fs";
 
 const HOMEBREW_MULTICA = "/opt/homebrew/bin/multica";
-const multicaBinary = existsSync(HOMEBREW_MULTICA) ? HOMEBREW_MULTICA : "multica";
+// PASEO_MULTICA_BIN lets the dev harness point the plugin at its fake CLI.
+const multicaBinary = process.env.PASEO_MULTICA_BIN || (existsSync(HOMEBREW_MULTICA) ? HOMEBREW_MULTICA : "multica");
 
 export function runMultica(args: string[]): Promise<unknown> {
   return runMulticaExact([...args, "--output", "json"]);

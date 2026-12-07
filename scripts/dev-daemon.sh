@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# Isolated Paseo daemon for developing this plugin against the fake multica CLI.
+#
+#   scripts/dev-daemon.sh start    # fresh fixtures, daemon + web UI, plugin installed from this tree
+#   scripts/dev-daemon.sh status
+#   scripts/dev-daemon.sh reinstall # reinstall the plugin after code changes
+#   scripts/dev-daemon.sh stop
+#
+# Everything lives in $PASEO_DEV_HOME (default: $TMPDIR/paseo-multica-dev). It never touches
+# ~/.paseo, the daemon on 6767, ~/.multica or a real Multica server.
+# Env: PASEO_DEV_PORT (default: first free port from 6800), KEEP_STATE=1 to keep fixture edits.
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+fake="$repo/scripts/fake-multica"
+home=${PASEO_DEV_HOME:-${TMPDIR:-/tmp}/paseo-multica-dev}
+case "$home" in /*) ;; *) home="$PWD/$home" ;; esac
+if [ "$home" = "$HOME/.paseo" ] || [ "$home" = "$HOME" ]; then
+  echo "refusing to use $home as the dev home" >&2
+  exit 1
+fi
+
+# Never inherit a selector that points the paseo CLI at another daemon.
+unset PASEO_HOST PASEO_PASSWORD
+export PASEO_HOME="$home"
+export FAKE_MULTICA_STATE="$home/fake-multica/state.json"
+export FAKE_MULTICA_LOG="$home/fake-multica/calls.log"
+export PASEO_MULTICA_BIN="$fake/multica"
+export PASEO_MULTICA_CONFIG="$home/fake-multica/config.json"
+export PATH="$fake:$PATH"
+
+alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
+
+free_port() {
+  node -e '
+    const net = require("node:net");
+    const tryPort = (port) => {
+      const server = net.createServer().once("error", () => tryPort(port + 1));
+      server.listen(port, "127.0.0.1", () => server.close(() => console.log(port)));
+    };
+    tryPort(Number(process.argv[1]));' "${1:-6800}"
+}
+
+url() { echo "http://127.0.0.1:$(cat "$home/port")/"; }
+
+paseo_dev() { paseo --home "$home" "$@"; }
+
+install_plugin() {
+  paseo_dev plugin install "$repo" >/dev/null
+  echo "plugin installed from $repo"
+}
+
+start() {
+  if alive "$home/daemon.pid"; then
+    echo "already running: $(url)"
+    exit 0
+  fi
+  mkdir -p "$home/fake-multica"
+  if [ "${KEEP_STATE:-}" != 1 ]; then rm -f "$FAKE_MULTICA_STATE" "$FAKE_MULTICA_LOG"; fi
+
+  port=${PASEO_DEV_PORT:-$(free_port 6800)}
+  if [ "$port" = 6767 ]; then
+    echo "refusing port 6767 (the default daemon port)" >&2
+    exit 1
+  fi
+  echo "$port" >"$home/port"
+  # Plugins are enabled for this home only. Agent providers are off: the harness runs no agents,
+  # and this keeps the sidebar from showing your real accounts' usage in screenshots.
+  # Dictation is off so the daemon doesn't download speech models into the temp home.
+  providers=""
+  for id in claude codex copilot opencode pi omp antigravity muse; do
+    providers="$providers${providers:+, }\"$id\": { \"enabled\": false }"
+  done
+  cat >"$home/config.json" <<JSON
+{
+  "version": 1,
+  "pluginsEnabled": true,
+  "daemon": { "listen": "127.0.0.1:$port", "relay": { "enabled": false } },
+  "agents": { "providers": { $providers } },
+  "features": { "webUi": { "enabled": true }, "dictation": { "enabled": false } }
+}
+JSON
+
+  rm -f "$PASEO_MULTICA_CONFIG"
+  nohup node "$fake/api-server.mjs" --config "$PASEO_MULTICA_CONFIG" >"$home/fake-multica/api.log" 2>&1 &
+  echo $! >"$home/api.pid"
+  for _ in $(seq 50); do [ -f "$PASEO_MULTICA_CONFIG" ] && break; sleep 0.1; done
+  [ -f "$PASEO_MULTICA_CONFIG" ] || { echo "fake API server did not start, see $home/fake-multica/api.log" >&2; exit 1; }
+
+  PASEO_WEB_UI_ENABLED=true PASEO_LISTEN="127.0.0.1:$port" PASEO_RELAY_ENABLED=false \
+    nohup paseo --home "$home" daemon run >"$home/daemon.out" 2>&1 &
+  echo $! >"$home/daemon.pid"
+  for _ in $(seq 120); do
+    curl -fsS "http://127.0.0.1:$port/api/health" >/dev/null 2>&1 && break
+    alive "$home/daemon.pid" || { echo "daemon exited, see $home/daemon.out" >&2; exit 1; }
+    sleep 0.5
+  done
+  curl -fsS "http://127.0.0.1:$port/api/health" >/dev/null || { echo "daemon did not become healthy, see $home/daemon.out" >&2; exit 1; }
+
+  install_plugin
+  echo "dev home: $home"
+  echo "fake multica calls: $FAKE_MULTICA_LOG"
+  echo "web UI: $(url)"
+}
+
+stop() {
+  if alive "$home/daemon.pid"; then
+    paseo_dev daemon stop >/dev/null 2>&1 || true
+    for _ in $(seq 40); do alive "$home/daemon.pid" || break; sleep 0.5; done
+    alive "$home/daemon.pid" && kill "$(cat "$home/daemon.pid")" 2>/dev/null || true
+  fi
+  if alive "$home/api.pid"; then kill "$(cat "$home/api.pid")" 2>/dev/null || true; fi
+  rm -f "$home/daemon.pid" "$home/api.pid"
+  # Anything still holding this home (plugin workers, terminal workers) goes too.
+  pkill -f -- "--paseo-home $home( |$)" 2>/dev/null || true
+  echo "stopped"
+}
+
+status() {
+  if alive "$home/daemon.pid"; then echo "daemon running: $(url) (home $home)"; else echo "daemon stopped"; fi
+  if alive "$home/api.pid"; then echo "fake API running: $(node -p "require('$PASEO_MULTICA_CONFIG').server_url")"; else echo "fake API stopped"; fi
+}
+
+case "${1:-}" in
+  start) start ;;
+  stop) stop ;;
+  status) status ;;
+  reinstall) install_plugin ;;
+  url) url ;;
+  *) echo "usage: $0 start|stop|status|reinstall|url" >&2; exit 2 ;;
+esac

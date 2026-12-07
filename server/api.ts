@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { request } from "node:https";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import * as tls from "node:tls";
@@ -15,19 +16,27 @@ interface MulticaConfig {
   workspace_id: string;
 }
 
+// PASEO_MULTICA_CONFIG lets the dev harness point the plugin at a throwaway config.
+export function configPath(env: NodeJS.ProcessEnv = process.env): string {
+  return env.PASEO_MULTICA_CONFIG || join(homedir(), ".multica", "config.json");
+}
+
 async function readConfig(): Promise<MulticaConfig> {
-  return JSON.parse(await readFile(join(homedir(), ".multica", "config.json"), "utf8")) as MulticaConfig;
+  return JSON.parse(await readFile(configPath(), "utf8")) as MulticaConfig;
 }
 
 export async function multicaApi(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<unknown> {
   const config = await readConfig();
   const payload = body === undefined ? undefined : JSON.stringify(body);
+  const url = `${config.server_url}${path}`;
+  const secure = !url.startsWith("http:");
+  const request = secure ? httpsRequest : httpRequest;
   return new Promise((resolve, reject) => {
     const call = request(
-      `${config.server_url}${path}`,
+      url,
       {
         method,
-        ca: trustedCertificates,
+        ...(secure ? { ca: trustedCertificates } : {}),
         timeout: REQUEST_TIMEOUT_MS,
         headers: {
           Authorization: `Bearer ${config.token}`,

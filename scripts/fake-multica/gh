@@ -1,0 +1,5 @@
+#!/bin/sh
+# The dev harness never talks to GitHub. Fixture tickets link no pull requests, so this only
+# runs if something new starts calling gh; fail clearly instead of reaching the real account.
+echo "gh is disabled in the paseo-multica dev harness" >&2
+exit 1

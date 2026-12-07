@@ -1,0 +1,116 @@
+// Screenshots of the plugin in the dev daemon's web UI, at desktop and phone sizes.
+//
+//   scripts/dev-daemon.sh start
+//   node scripts/screenshot.mjs [--url http://127.0.0.1:6800/] [--out docs/screenshots]
+//
+// Without --url it reads the port of the dev daemon from $PASEO_DEV_HOME (the same default as
+// dev-daemon.sh). Uses the Playwright Chromium build that matches the pinned playwright package.
+// Shots that open the inbox mark nothing read; the script only views. Restart the dev daemon
+// for fresh fixtures before taking a set meant for a PR.
+import { mkdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { chromium } from "playwright";
+
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: "string" } } });
+const home = process.env.PASEO_DEV_HOME || join(process.env.TMPDIR || tmpdir(), "paseo-multica-dev");
+const url = values.url ?? `http://127.0.0.1:${readFileSync(join(home, "port"), "utf8").trim()}/`;
+const out = resolve(values.out ?? join(repo, "docs/screenshots"));
+mkdirSync(out, { recursive: true });
+
+const SIZES = {
+  desktop: { width: 1440, height: 900 },
+  phone: { width: 390, height: 844 },
+};
+const TICKET = /^LUM-1: /;
+
+async function settle(page, ms = 800) {
+  await page.waitForLoadState("networkidle").catch(() => {});
+  await page.waitForTimeout(ms);
+}
+
+// First run in a fresh browser: skip onboarding and allow the plugin, in whatever order they show.
+async function openApp(page, compact) {
+  await page.goto(url);
+  const sidebarItem = page.getByTestId("plugin-sidebar-multica-board");
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    const skip = page.getByText("Skip setup", { exact: true });
+    const allow = page.getByTestId("plugin-execution-approval-allow");
+    if (await skip.isVisible().catch(() => false)) await skip.click({ timeout: 2000 }).catch(() => {});
+    else if (await allow.isVisible().catch(() => false)) await allow.click({ timeout: 2000 }).catch(() => {});
+    else if (compact || (await sidebarItem.isVisible().catch(() => false))) {
+      await page.waitForTimeout(500);
+      if (!(await skip.isVisible().catch(() => false)) && !(await allow.isVisible().catch(() => false))) return;
+    }
+    await page.waitForTimeout(250);
+  }
+  throw new Error("Paseo web UI did not get past onboarding and plugin approval");
+}
+
+async function openBoard(page, compact) {
+  if (compact) {
+    const menu = page.getByTestId("menu-button");
+    if (await menu.isVisible().catch(() => false)) await menu.click();
+  }
+  await page.getByTestId("plugin-sidebar-multica-board").click();
+  // The sidebar reopens the last ticket viewed on this device; go back to the board.
+  const previous = page.getByRole("button", { name: "Previous ticket" });
+  if (await previous.isVisible({ timeout: 3000 }).catch(() => false)) await closeTicket(page, compact);
+  await page.getByText("Updated ", { exact: false }).first().waitFor({ timeout: 30_000 });
+  await settle(page);
+}
+
+async function closeTicket(page, compact) {
+  if (compact) await page.goBack();
+  else await page.keyboard.press("Escape");
+  await settle(page, 500);
+}
+
+async function shoot(page, name) {
+  const path = join(out, `${name}.png`);
+  await page.screenshot({ path });
+  console.log(path);
+}
+
+const browser = await chromium.launch();
+try {
+  for (const [label, viewport] of Object.entries(SIZES)) {
+    const compact = label === "phone";
+    const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+    const page = await context.newPage();
+    await openApp(page, compact);
+    await openBoard(page, compact);
+    await shoot(page, `${label}-board`);
+
+    await page.getByRole("button", { name: "Choose project or folder" }).click();
+    await settle(page, 500);
+    await shoot(page, `${label}-picker`);
+    await page.getByRole("button", { name: "Choose project or folder" }).click();
+    await page.getByPlaceholder("Search folders and projects").waitFor({ state: "hidden", timeout: 5000 });
+    await settle(page, 300);
+
+    await page.getByRole("button", { name: TICKET }).first().click();
+    await page.getByRole("button", { name: "Next ticket" }).waitFor({ timeout: 30_000 });
+    await page.getByText("Understood, timeouts only", { exact: false }).first().waitFor({ timeout: 30_000 });
+    await settle(page);
+    await shoot(page, `${label}-ticket`);
+    await closeTicket(page, compact);
+
+    await page.getByRole("button", { name: /^Open inbox/ }).click();
+    await page.getByRole("button", { name: "Next ticket" }).waitFor({ timeout: 30_000 });
+    await settle(page, 1500);
+    await shoot(page, `${label}-inbox`);
+    await closeTicket(page, compact);
+
+    await page.getByText("Agents", { exact: true }).first().click();
+    await settle(page, 1500);
+    await shoot(page, `${label}-agents`);
+    await context.close();
+  }
+} finally {
+  await browser.close();
+}

@@ -1,0 +1,101 @@
+// Runs the real RPC handlers against the dev harness's fake multica CLI and fake API server,
+// so the fake stays in step with every command and route the plugin uses.
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { after, before, test } from "node:test";
+
+const fake = resolve(import.meta.dirname, "../scripts/fake-multica");
+const dir = mkdtempSync(join(tmpdir(), "fake-multica-test-"));
+let server: ChildProcess;
+let handlers: typeof import("./handlers.ts");
+
+before(async () => {
+  const config = join(dir, "config.json");
+  process.env.FAKE_MULTICA_STATE = join(dir, "state.json");
+  process.env.PASEO_MULTICA_BIN = join(fake, "multica");
+  process.env.PASEO_MULTICA_CONFIG = config;
+  server = spawn(process.execPath, [join(fake, "api-server.mjs"), "--config", config], { stdio: "ignore", env: process.env });
+  for (let i = 0; i < 100 && !existsSync(config); i++) await new Promise((done) => setTimeout(done, 50));
+  handlers = await import("./handlers.ts");
+});
+
+after(() => {
+  server?.kill();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("tree has nested folders, unfiled projects and pins", async () => {
+  const tree = await handlers.getTree({});
+  assert.equal(tree.foldersError, null);
+  assert.ok(tree.folders.some((folder) => folder.parentId !== null));
+  assert.ok(tree.unfiled.length > 0);
+  const pins = await handlers.getPins({});
+  assert.equal(pins.projectIds.length, 1);
+  const added = await handlers.setPin({ projectId: tree.unfiled[0]!.id, pinned: true });
+  assert.equal(added.projectIds.length, 2);
+  const removed = await handlers.setPin({ projectId: tree.unfiled[0]!.id, pinned: false });
+  assert.equal(removed.projectIds.length, 1);
+});
+
+test("board covers every status", async () => {
+  const issues = await handlers.getIssues({ projectIds: null });
+  const categories = new Set(issues.map((issue) => issue.statusCategory));
+  for (const category of ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"]) assert.ok(categories.has(category), category);
+  const statuses = await handlers.listStatuses({ projectId: issues[0]!.projectId });
+  assert.equal(statuses.length, 7);
+});
+
+test("ticket, comments, runs and agents", async () => {
+  const issue = await handlers.getIssue({ id: "LUM-3" });
+  assert.equal(issue.details.parent?.identifier, "LUM-1");
+  assert.ok(issue.runs.length >= 2 && issue.runs.every((run) => run.status !== "running"));
+  const active = await handlers.getComments({ issueId: (await handlers.getIssue({ id: "LUM-1" })).id });
+  assert.ok(active.threads.some((thread) => thread.replies.length > 1));
+  assert.deepEqual(active.workingAgents, ["Builder"]);
+  const agents = await handlers.getAgents({});
+  assert.ok(agents.some((agent) => agent.working) && agents.some((agent) => !agent.runtimeOnline));
+  const me = await handlers.whoami({});
+  assert.equal(me.agentIds.length, 2);
+  assert.equal((await handlers.getUsableAgents({})).length, 3);
+});
+
+test("mutations persist", async () => {
+  const created = await handlers.createIssue({ title: "Harness ticket", description: "From the test", projectId: null });
+  await handlers.addComment({ issueId: created.id, content: "First!", parentId: null });
+  await handlers.setStatus({ issueId: created.id, status: "in_review" });
+  const agents = await handlers.getUsableAgents({});
+  const assigned = await handlers.assignIssue({ issueId: created.id, agentId: agents[0]!.id });
+  assert.equal(assigned.assigneeName, agents[0]!.name);
+  const labels = await handlers.listLabels({});
+  await handlers.updateIssue({ issueId: created.id, change: { kind: "addLabel", labelId: labels[0]!.id } });
+  await handlers.updateIssue({ issueId: created.id, change: { kind: "priority", value: "high" } });
+  await handlers.updateIssue({ issueId: created.id, change: { kind: "addBlocker", issueId: "LUM-5" } });
+  await handlers.updateIssue({ issueId: created.id, change: { kind: "dueDate", value: "2030-01-01" } });
+  const issue = await handlers.getIssue({ id: created.id });
+  assert.equal(issue.statusCategory, "in_review");
+  assert.equal(issue.priority, "high");
+  assert.equal(issue.details.labels.length, 1);
+  assert.equal(issue.details.blockedBy[0]?.identifier, "LUM-5");
+  assert.equal(issue.details.dueDate, "2030-01-01");
+  const comments = await handlers.getComments({ issueId: created.id });
+  assert.equal(comments.threads[0]?.root.content, "First!");
+  const found = await handlers.searchIssues({ query: "Harness ticket" });
+  assert.equal(found[0]?.id, created.id);
+  await handlers.quickCreate({ agentId: agents[0]!.id, prompt: "Write a ticket about flaky tests", projectId: null });
+});
+
+test("inbox read, done and snooze", async () => {
+  const unreadBefore = await handlers.getInboxCount({});
+  const queue = await handlers.getInboxQueue({});
+  assert.ok(queue.length >= 3);
+  const [first, second, third] = queue;
+  await handlers.runInboxAction({ issueId: first!.card.id, notificationId: first!.notificationId, action: "read", until: null });
+  await handlers.runInboxAction({ issueId: second!.card.id, notificationId: second!.notificationId, action: "done", until: null });
+  await handlers.runInboxAction({ issueId: third!.card.id, notificationId: third!.notificationId, action: "snooze", until: "tomorrow" });
+  const remaining = await handlers.getInboxQueue({});
+  assert.equal(remaining.length, queue.length - 3);
+  assert.ok((await handlers.getInboxCount({})).unread < unreadBefore.unread);
+});

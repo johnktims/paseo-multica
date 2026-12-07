@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+// Fake `multica` for the dev harness. See scripts/fake-multica/cli.mjs.
+import("./cli.mjs");
