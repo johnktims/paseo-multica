@@ -14,7 +14,7 @@ import { OmniSearch } from "./omni-search";
 import { StarIcon } from "./star";
 import { statusForColumn } from "./statuses";
 import { COLUMN_LABELS } from "./board";
-import { INBOX_SCOPE } from "./ticket-queue";
+import { INBOX_LIST_SCOPE } from "./ticket-queue";
 import { TicketDialog, type DialogTarget } from "./ticket-dialog";
 import { parseSelection, Picker, projectIdsFor, selectionKey, selectionLabel, type Selection } from "./picker";
 import { updateViewPrefs, useViewPrefs } from "./view-prefs";
@@ -124,7 +124,7 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
 
   function openInbox() {
     void queryClient.invalidateQueries({ queryKey: ["multica", "inbox-queue"] });
-    showTicket({ issueId: "", scope: INBOX_SCOPE });
+    showTicket({ issueId: "", scope: INBOX_LIST_SCOPE });
   }
 
   function openIssue(issueId: string) {

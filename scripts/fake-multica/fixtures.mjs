@@ -121,15 +121,20 @@ const RUNS = [
   [16, "docsBot", "cancelled", 610, 605, "Assigned by Alex Rivera"],
 ];
 
-// [issue, actor, minutesAgo, summary, read, type]
+// [issue, actor, minutesAgo, summary, read, type, extras]
+// extras: severity ("action_required" | "info"), archived, snoozedMinutes (snoozed until then from now)
 const NOTIFICATIONS = [
   [1, "builder", 4, "Understood, timeouts only. Updating the tests now.", false, "comment"],
   [1, "builder", 20, "First pass is done. One question: should a retry also happen on a 502?", false, "comment"],
-  [3, "reviewer", 30, "Yes, pushing a fix for the coupon. Leaving the accessibility note for you.", false, "comment"],
+  [3, "reviewer", 30, "Yes, pushing a fix for the coupon. Leaving the accessibility note for you.", false, "comment", { severity: "action_required" }],
   [6, "docsBot", 12, "Exact identifier matches now rank first.", false, "comment"],
   [15, "priya", 47, "That matches what support is seeing. Thanks!", false, "comment"],
   [12, "sam", 250, "Crash log: NullPointer in CameraPreview.onConfigurationChanged after rotation.", true, "comment"],
   [13, "reviewer", 600, "Status changed to In Review", true, "status_changed"],
+  [8, "builder", 1500, "Assigned to you", true, "assigned"],
+  [10, "sam", 2900, "Can you take a look before the release?", false, "mentioned", { severity: "action_required" }],
+  [16, "docsBot", 4000, "Draft is ready for review.", true, "comment", { archived: true }],
+  [5, "priya", 900, "Pushing this to next sprint, ok?", false, "comment", { snoozedMinutes: 180 }],
 ];
 
 export function seed(now = Date.now()) {
@@ -199,7 +204,7 @@ export function seed(now = Date.now()) {
     runtime_id: ids.runtimeLaptop,
   }));
 
-  const notifications = NOTIFICATIONS.map(([issue, actor, minutesAgo, summary, read, type], index) => ({
+  const notifications = NOTIFICATIONS.map(([issue, actor, minutesAgo, summary, read, type, extras = {}], index) => ({
     id: uuid("91", index + 1),
     issue_id: issueId(issue),
     type,
@@ -207,8 +212,9 @@ export function seed(now = Date.now()) {
     actor: `${PEOPLE[actor][0]}:${nameOf(actor)}`,
     summary,
     read,
-    archived: false,
-    snoozed_until: null,
+    severity: extras.severity ?? "info",
+    archived: extras.archived ?? false,
+    snoozed_until: extras.snoozedMinutes ? new Date(now + extras.snoozedMinutes * 60_000).toISOString() : null,
     created_at: at(minutesAgo),
   }));
 

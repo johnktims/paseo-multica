@@ -3,7 +3,9 @@ import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Loading, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Text, View } from "react-native";
+import { useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import { InboxList } from "./inbox-list-view";
 import { addCommentRpc, inboxActionRpc, inboxQueueRpc, issuesRpc, treeRpc, type InboxQueueEntry } from "../shared/contracts";
 import type { InboxMove } from "./inbox-strip";
 import type { QueuedReply } from "./issue-chat";
@@ -13,6 +15,7 @@ import { sendInBackground } from "./session";
 import { useViewPrefs } from "./view-prefs";
 
 export const INBOX_SCOPE = "inbox";
+export const INBOX_LIST_SCOPE = "inbox-list";
 
 interface TicketQueueProps {
   theme: PluginTheme;
@@ -22,7 +25,38 @@ interface TicketQueueProps {
   openScreen(input: PluginOpenScreenInput): void;
 }
 
-export function TicketQueue({ theme, compact, scope, issueId, openScreen }: TicketQueueProps) {
+export function TicketQueue(props: TicketQueueProps) {
+  return props.scope === INBOX_LIST_SCOPE ? <InboxHost {...props} /> : <TicketQueueBody {...props} />;
+}
+
+// The inbox list opens tickets and the unread queue on their own screen on phones; in the wide
+// dialog it swaps them in place, with a way back.
+function InboxHost({ theme, compact, openScreen }: TicketQueueProps) {
+  const [inList, setInList] = useState<{ scope: string; issueId: string } | null>(null);
+  const go = (target: { scope: string; issueId: string }) => (compact ? openScreen({ screenId: "issue", params: target }) : setInList(target));
+  return inList ? (
+    <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Back to inbox list"
+        onPress={() => setInList(null)}
+        style={{ paddingHorizontal: 24, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: theme.colors.border }}
+      >
+        <Text style={{ color: theme.colors.foregroundMuted }}>‹ Inbox</Text>
+      </Pressable>
+      <TicketQueue theme={theme} compact={compact} scope={inList.scope} issueId={inList.issueId} openScreen={openScreen} />
+    </View>
+  ) : (
+    <InboxList
+      theme={theme}
+      compact={compact}
+      onOpenTicket={(id) => go({ scope: "all", issueId: id })}
+      onWorkThroughUnread={() => go({ scope: INBOX_SCOPE, issueId: "" })}
+    />
+  );
+}
+
+function TicketQueueBody({ theme, compact, scope, issueId, openScreen }: TicketQueueProps) {
   const params = { scope, issueId };
   const layout = { compact };
   const inboxMode = params.scope === INBOX_SCOPE;

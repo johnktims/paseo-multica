@@ -5,7 +5,7 @@
 //
 // Without --url it reads the port of the dev daemon from $PASEO_DEV_HOME (the same default as
 // dev-daemon.sh). Uses the Playwright Chromium build that matches the pinned playwright package.
-// Shots that open the inbox mark nothing read; the script only views. Restart the dev daemon
+// Shots that open the inbox list mark nothing read (rows are not opened); the script only views. Restart the dev daemon
 // for fresh fixtures before taking a set meant for a PR.
 import { mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -123,10 +123,25 @@ try {
     await shoot(page, `${label}-ticket`);
     await closeTicket(page, compact);
 
+    // The inbox list: every item in one list, then a row's actions open, then the queue of unread.
     await page.getByRole("button", { name: /^Open inbox/ }).click();
+    await page.getByRole("button", { name: "Work through unread" }).waitFor({ timeout: 30_000 });
+    await page.getByRole("button", { name: /^LUM-\d+: / }).first().waitFor({ timeout: 30_000 });
+    await settle(page, 1500);
+    await shoot(page, `${label}-inbox-list`);
+    await page.getByRole("button", { name: /^Actions for / }).nth(1).click();
+    await page.getByRole("button", { name: /^Snooze LUM-/ }).first().click();
+    await settle(page, 500);
+    await shoot(page, `${label}-inbox-actions`);
+    await page.getByRole("tab", { name: "Show Archived" }).click();
+    await settle(page, 1500);
+    await shoot(page, `${label}-inbox-archived`);
+    await page.getByRole("tab", { name: "Show Inbox" }).click();
+    await page.getByRole("button", { name: "Work through unread" }).click();
     await page.getByRole("button", { name: "Next ticket" }).waitFor({ timeout: 30_000 });
     await settle(page, 1500);
     await shoot(page, `${label}-inbox`);
+    if (compact) await page.goBack();
     await closeTicket(page, compact);
 
     await page.getByText("Agents", { exact: true }).first().click();

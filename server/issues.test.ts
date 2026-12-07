@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assignArgs, groupInbox, inboxActionArgs, listIssues, searchArgs, updateArgs } from "./issues.ts";
+import { assignArgs, groupInbox, inboxActionArgs, inboxListArgs, listIssues, searchArgs, updateArgs } from "./issues.ts";
 
 test("pages until has_more is false", async () => {
   const calls: string[][] = [];
@@ -59,4 +59,28 @@ test("field edits never start an agent run, and an empty value clears the field"
 test("labels are attached and removed by id", () => {
   assert.deepEqual(updateArgs("ABC-1", { kind: "addLabel", labelId: "l1" }), ["issue", "label", "add", "ABC-1", "l1"]);
   assert.deepEqual(updateArgs("ABC-1", { kind: "removeLabel", labelId: "l1" }), ["issue", "label", "remove", "ABC-1", "l1"]);
+});
+
+test("inbox list covers read items and the snoozed and archived filters", () => {
+  assert.deepEqual(inboxListArgs("inbox"), ["inbox", "list"]);
+  assert.deepEqual(inboxListArgs("snoozed"), ["inbox", "list", "--snoozed"]);
+  assert.deepEqual(inboxListArgs("archived"), ["inbox", "list", "--archived"]);
+  assert.deepEqual(inboxActionArgs("i", "n1", "unread", null), ["inbox", "unread", "n1"]);
+  assert.deepEqual(inboxActionArgs("i", "n1", "unarchive", null), ["inbox", "unarchive", "n1"]);
+  assert.deepEqual(inboxActionArgs("i", "n1", "unsnooze", null), ["inbox", "unsnooze", "n1"]);
+});
+
+test("a ticket is unread while any notification is, and urgent only while an unread one is action_required", () => {
+  const raw = (id: string, issue: string, at: string, read: boolean, severity?: string) => ({
+    id, issue_id: issue, created_at: at, actor_type: "member", actor: "member:Ada", summary: "", read, severity, type: "comment",
+  });
+  const entries = groupInbox([
+    raw("a", "i1", "2026-01-01T10:00:00Z", false, "action_required"),
+    raw("b", "i1", "2026-01-01T11:00:00Z", true),
+    raw("c", "i2", "2026-01-01T09:00:00Z", true, "action_required"),
+  ]);
+  assert.deepEqual(entries.map((entry) => [entry.issueId, entry.notificationId, entry.read, entry.actionRequired]), [
+    ["i1", "b", false, true],
+    ["i2", "c", true, false],
+  ]);
 });

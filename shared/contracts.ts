@@ -309,12 +309,32 @@ export const inboxQueueRpc = defineRpc({
   ),
 });
 
+export const INBOX_FILTERS = ["inbox", "snoozed", "archived"] as const;
+
+export const inboxListRpc = defineRpc({
+  name: "multica.inbox.list",
+  input: z.object({ filter: z.enum(INBOX_FILTERS) }),
+  output: z.array(
+    z.object({
+      card: issueCard,
+      notificationId: z.string(),
+      at: z.string(),
+      from: z.string(),
+      fromAgent: z.boolean(),
+      summary: z.string(),
+      kind: z.string(),
+      read: z.boolean(),
+      actionRequired: z.boolean(),
+    }),
+  ),
+});
+
 export const inboxActionRpc = defineRpc({
   name: "multica.inbox.action",
   input: z.object({
     issueId: z.string(),
     notificationId: z.string(),
-    action: z.enum(["read", "done", "snooze"]),
+    action: z.enum(["read", "unread", "done", "unarchive", "snooze", "unsnooze"]),
     until: z.enum(["3h", "tomorrow", "1w"]).nullable(),
   }),
   output: z.object({ ok: z.boolean() }),
@@ -327,6 +347,7 @@ export const inboxCountRpc = defineRpc({
 });
 
 export type InboxQueueEntry = z.infer<typeof inboxQueueRpc.output>[number];
+export type InboxListEntry = z.infer<typeof inboxListRpc.output>[number];
 
 export const usableAgentsRpc = defineRpc({
   name: "multica.agents.usable",

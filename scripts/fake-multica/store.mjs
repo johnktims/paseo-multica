@@ -69,6 +69,7 @@ export function notify(state, issueId, actorType, actorName, summary, type = "co
     actor: `${actorType}:${actorName}`,
     summary,
     read: false,
+    severity: "info",
     archived: false,
     snoozed_until: null,
     created_at: new Date().toISOString(),

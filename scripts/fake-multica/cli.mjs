@@ -257,7 +257,12 @@ function run(argv) {
         return issueView(draft, issue);
       });
     case "inbox list": {
-      let items = activeNotifications(state);
+      const now = new Date().toISOString();
+      let items = flags.archived
+        ? state.notifications.filter((item) => item.archived)
+        : flags.snoozed
+          ? state.notifications.filter((item) => !item.archived && item.snoozed_until && item.snoozed_until > now)
+          : activeNotifications(state);
       if (flags.unread) items = items.filter((item) => !item.read);
       return items.sort((x, y) => y.created_at.localeCompare(x.created_at)).map((item) => ({ ...item, issue_identifier: state.issues.find((issue) => issue.id === item.issue_id)?.identifier ?? "" }));
     }
@@ -274,6 +279,30 @@ function run(argv) {
         const target = draft.notifications.find((item) => item.id === b);
         if (!target) throw new Error(`notification "${b}" not found`);
         for (const item of draft.notifications) if (item.issue_id === target.issue_id) item.archived = true;
+        return { ok: true };
+      });
+    case "inbox unread":
+      return mutate((draft) => {
+        const target = draft.notifications.find((item) => item.id === b);
+        if (!target) throw new Error(`notification "${b}" not found`);
+        target.read = false;
+        return { ok: true };
+      });
+    case "inbox unarchive":
+      return mutate((draft) => {
+        const target = draft.notifications.find((item) => item.id === b);
+        if (!target) throw new Error(`notification "${b}" not found`);
+        for (const item of draft.notifications) if (item.issue_id === target.issue_id) item.archived = false;
+        return { ok: true };
+      });
+    case "inbox unsnooze":
+      return mutate((draft) => {
+        const target = draft.notifications.find((item) => item.id === b);
+        if (!target) throw new Error(`notification "${b}" not found`);
+        for (const item of draft.notifications) if (item.issue_id === target.issue_id) {
+          item.snoozed_until = null;
+          item.read = false;
+        }
         return { ok: true };
       });
     case "inbox snooze":

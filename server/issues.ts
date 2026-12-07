@@ -92,10 +92,13 @@ export function searchArgs(query: string): string[] {
 export interface RawNotification {
   id: string;
   issue_id: string | null;
+  type?: string | null;
   created_at: string;
   actor_type: string | null;
   actor: string | null;
   summary: string | null;
+  read?: boolean;
+  severity?: string | null;
 }
 
 export interface InboxEntry {
@@ -105,6 +108,9 @@ export interface InboxEntry {
   from: string;
   fromAgent: boolean;
   summary: string;
+  kind: string;
+  read: boolean;
+  actionRequired: boolean;
 }
 
 function actorName(notification: RawNotification): string {
@@ -112,10 +118,18 @@ function actorName(notification: RawNotification): string {
   return name || (notification.actor_type === "agent" ? "Agent" : "Someone");
 }
 
+// One entry per ticket, from its newest notification. The ticket is unread while any of its
+// notifications is, and needs action while an unread one is marked action_required.
 export function groupInbox(notifications: RawNotification[]): InboxEntry[] {
   const newest = new Map<string, RawNotification>();
+  const unread = new Set<string>();
+  const urgent = new Set<string>();
   for (const notification of notifications) {
     if (!notification.issue_id) continue;
+    if (notification.read === false) {
+      unread.add(notification.issue_id);
+      if (notification.severity === "action_required") urgent.add(notification.issue_id);
+    }
     const current = newest.get(notification.issue_id);
     if (!current || notification.created_at > current.created_at) newest.set(notification.issue_id, notification);
   }
@@ -128,14 +142,34 @@ export function groupInbox(notifications: RawNotification[]): InboxEntry[] {
       from: actorName(notification),
       fromAgent: notification.actor_type === "agent",
       summary: notification.summary ?? "",
+      kind: notification.type ?? "",
+      read: !unread.has(notification.issue_id!),
+      actionRequired: urgent.has(notification.issue_id!),
     }));
 }
 
-export type InboxAction = "read" | "done" | "snooze";
+export type InboxFilter = "inbox" | "snoozed" | "archived";
+
+export function inboxListArgs(filter: InboxFilter): string[] {
+  return filter === "inbox" ? ["inbox", "list"] : ["inbox", "list", `--${filter}`];
+}
+
+export type InboxAction = "read" | "unread" | "done" | "unarchive" | "snooze" | "unsnooze";
 
 export function inboxActionArgs(issueId: string, notificationId: string, action: InboxAction, until: string | null): string[] {
-  if (action === "read") return ["inbox", "read", "--issue", issueId];
-  if (action === "done") return ["inbox", "archive", notificationId];
-  if (!until) throw new Error("Snooze needs a time");
-  return ["inbox", "snooze", notificationId, "--until", until];
+  switch (action) {
+    case "read":
+      return ["inbox", "read", "--issue", issueId];
+    case "unread":
+      return ["inbox", "unread", notificationId];
+    case "done":
+      return ["inbox", "archive", notificationId];
+    case "unarchive":
+      return ["inbox", "unarchive", notificationId];
+    case "unsnooze":
+      return ["inbox", "unsnooze", notificationId];
+    case "snooze":
+      if (!until) throw new Error("Snooze needs a time");
+      return ["inbox", "snooze", notificationId, "--until", until];
+  }
 }

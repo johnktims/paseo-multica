@@ -104,3 +104,28 @@ test("inbox read, done and snooze", async () => {
   assert.equal(remaining.length, queue.length - 3);
   assert.ok((await handlers.getInboxCount({})).unread < unreadBefore.unread);
 });
+
+test("inbox list shows read items and the snoozed and archived filters", async () => {
+  const all = await handlers.getInboxList({ filter: "inbox" });
+  assert.ok(all.some((entry) => entry.read) && all.some((entry) => !entry.read));
+  assert.ok(all.some((entry) => entry.actionRequired));
+  assert.deepEqual(all.map((entry) => entry.at), [...all.map((entry) => entry.at)].sort().reverse());
+  const archived = await handlers.getInboxList({ filter: "archived" });
+  assert.ok(archived.length >= 1);
+  const snoozed = await handlers.getInboxList({ filter: "snoozed" });
+  assert.ok(snoozed.length >= 1);
+  const [target] = all.filter((entry) => !entry.read);
+  await handlers.runInboxAction({ issueId: target!.card.id, notificationId: target!.notificationId, action: "read", until: null });
+  const reread = await handlers.getInboxList({ filter: "inbox" });
+  assert.equal(reread.find((entry) => entry.card.id === target!.card.id)?.read, true);
+  await handlers.runInboxAction({ issueId: target!.card.id, notificationId: target!.notificationId, action: "unread", until: null });
+  assert.equal((await handlers.getInboxList({ filter: "inbox" })).find((entry) => entry.card.id === target!.card.id)?.read, false);
+  await handlers.runInboxAction({ issueId: target!.card.id, notificationId: target!.notificationId, action: "done", until: null });
+  assert.equal((await handlers.getInboxList({ filter: "archived" })).some((entry) => entry.card.id === target!.card.id), true);
+  await handlers.runInboxAction({ issueId: target!.card.id, notificationId: target!.notificationId, action: "unarchive", until: null });
+  assert.equal((await handlers.getInboxList({ filter: "inbox" })).some((entry) => entry.card.id === target!.card.id), true);
+  await handlers.runInboxAction({ issueId: target!.card.id, notificationId: target!.notificationId, action: "snooze", until: "3h" });
+  assert.equal((await handlers.getInboxList({ filter: "snoozed" })).some((entry) => entry.card.id === target!.card.id), true);
+  await handlers.runInboxAction({ issueId: target!.card.id, notificationId: target!.notificationId, action: "unsnooze", until: null });
+  assert.equal((await handlers.getInboxList({ filter: "inbox" })).some((entry) => entry.card.id === target!.card.id), true);
+});

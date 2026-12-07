@@ -1,11 +1,11 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxQueueRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import type { labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxQueueRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { activeIssueIds, summarizeRuns, toRun, usableAgents, type InvocableAgent, type RawRun } from "./agents.ts";
 import { fetchFolders, listPinnedProjectIds, multicaApi, setProjectPin } from "./api.ts";
 import { runMultica, runMulticaExact, runMulticaWithStdin } from "./cli.ts";
 import { buildThreads } from "./comments.ts";
 import { buildDetails, type RawDetailsIssue } from "./details.ts";
-import { updateArgs, assignArgs, groupInbox, inboxActionArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
+import { updateArgs, assignArgs, groupInbox, inboxActionArgs, inboxListArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
 import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
 
 interface RawAgent extends InvocableAgent {
@@ -269,6 +269,25 @@ export async function getInboxQueue(_: RpcInput<typeof inboxQueueRpc>): Promise<
   return entries.flatMap((entry, index) => {
     const issue = issues[index];
     return issue ? [{ card: toCard(issue, people), notificationId: entry.notificationId, at: entry.at, from: entry.from, fromAgent: entry.fromAgent, summary: entry.summary }] : [];
+  });
+}
+
+const INBOX_LIST_LIMIT = 60;
+
+export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): Promise<RpcOutput<typeof inboxListRpc>> {
+  const agentList = listAgents();
+  const [notifications, people, active] = await Promise.all([
+    runMultica(inboxListArgs(filter)) as Promise<RawNotification[] | null>,
+    loadPeople(agentList),
+    loadActiveIssueIds(agentList),
+  ]);
+  const entries = groupInbox(notifications ?? []).slice(0, INBOX_LIST_LIMIT);
+  const issues = await Promise.all(
+    entries.map((entry) => (runMultica(["issue", "get", entry.issueId]) as Promise<RawIssue>).catch(() => null)),
+  );
+  return entries.flatMap(({ issueId: _issueId, ...entry }, index) => {
+    const issue = issues[index];
+    return issue ? [{ ...entry, card: toCard(issue, people, active.has(issue.id)) }] : [];
   });
 }
 
