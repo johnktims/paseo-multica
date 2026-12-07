@@ -46,6 +46,11 @@ test("board covers every status", async () => {
   for (const category of ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"]) assert.ok(categories.has(category), category);
   const statuses = await handlers.listStatuses({ projectId: issues[0]!.projectId });
   assert.equal(statuses.length, 7);
+  const running = issues.filter((issue) => issue.active);
+  assert.deepEqual(running.map((issue) => issue.identifier).sort(), ["LUM-1", "LUM-12", "LUM-15", "LUM-6"]);
+  assert.ok(new Set(running.map((issue) => issue.statusCategory)).size >= 2);
+  assert.equal((await handlers.getIssue({ id: "LUM-12" })).active, true);
+  assert.equal((await handlers.getIssue({ id: "LUM-3" })).active, false);
 });
 
 test("ticket, comments, runs and agents", async () => {

@@ -8,6 +8,7 @@ import { AssigneeOptions } from "./assignee-picker";
 import { StatusOptions } from "./status-picker";
 import { ValueDropdown } from "./value-dropdown";
 import { COLUMN_LABELS } from "./board";
+import { Pulse } from "./pulse";
 
 interface TicketHeaderProps {
   theme: PluginTheme;
@@ -33,9 +34,11 @@ export function TicketHeader({ theme, ticket }: TicketHeaderProps) {
         {ticket.identifier}
         {live.priority !== "none" ? ` · ${live.priority}` : ""}
       </Text>
-      <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 16, fontWeight: "600" }}>
-        {ticket.title}
-      </Text>
+      <Pulse active={live.active === true}>
+        <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 16, fontWeight: "600" }}>
+          {ticket.title}
+        </Text>
+      </Pulse>
       <View style={{ flexDirection: "row", gap: 8 }}>
         <ValueDropdown
           theme={theme}

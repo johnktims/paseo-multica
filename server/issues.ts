@@ -32,7 +32,7 @@ export async function listIssues(run: RunMultica, projectId: string | null): Pro
   }
 }
 
-export function toCard(issue: RawIssue, people: Map<string, string>): IssueCard {
+export function toCard(issue: RawIssue, people: Map<string, string>, active = false): IssueCard {
   const assigneeName = issue.assignee_id
     ? (people.get(issue.assignee_id) ?? issue.assignee_type ?? "Unknown")
     : null;
@@ -51,6 +51,7 @@ export function toCard(issue: RawIssue, people: Map<string, string>): IssueCard 
     blockedCount: issue.blocked_count ?? 0,
     projectId: issue.project_id,
     lastActivityAt: issue.last_activity_at ?? null,
+    active,
   };
 }
 

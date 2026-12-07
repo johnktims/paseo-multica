@@ -76,6 +76,28 @@ async function shoot(page, name) {
   console.log(path);
 }
 
+// Two board frames half a pulse apart: the first at the top of the pulse, the second near the bottom.
+// Running titles differ between the frames, other titles do not. Logs the opacities it saw.
+async function shootPulse(page, label) {
+  const title = (name) => page.getByRole("button", { name }).first().getByText(/^(Retry failed|Rank exact|Add a latency)/).first();
+  const opacityOf = (locator) => locator.evaluate((el) => Number(getComputedStyle(el.parentElement).opacity));
+  const running = title(/^LUM-1: /);
+  const idle = title(/^LUM-9: /);
+  await running.evaluate(
+    (el) =>
+      new Promise((done) => {
+        const check = () => (Number(getComputedStyle(el.parentElement).opacity) >= 0.97 ? done() : requestAnimationFrame(check));
+        check();
+      }),
+  );
+  const first = [await opacityOf(running), await opacityOf(idle)];
+  await shoot(page, `${label}-board-pulse-1`);
+  await page.waitForTimeout(1000);
+  const second = [await opacityOf(running), await opacityOf(idle)];
+  await shoot(page, `${label}-board-pulse-2`);
+  console.log(`${label}: running LUM-1 opacity ${first[0]} -> ${second[0]}, idle LUM-9 opacity ${first[1]} -> ${second[1]}`);
+}
+
 const browser = await chromium.launch();
 try {
   for (const [label, viewport] of Object.entries(SIZES)) {
@@ -85,6 +107,7 @@ try {
     await openApp(page, compact);
     await openBoard(page, compact);
     await shoot(page, `${label}-board`);
+    await shootPulse(page, label);
 
     await page.getByRole("button", { name: "Choose project or folder" }).click();
     await settle(page, 500);

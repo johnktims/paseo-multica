@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { summarizeRuns, usableAgents } from "./agents.ts";
+import { activeIssueIds, summarizeRuns, usableAgents } from "./agents.ts";
 
 const run = (id: string, status: string, createdAt: string) => ({ id, status, created_at: createdAt });
 
@@ -45,4 +45,17 @@ test("usable agents are your own plus shared agents that target you or the whole
     me,
   );
   assert.deepEqual(usable.map((a) => a.id), ["mine", "shared-with-me", "shared-with-workspace"]);
+});
+
+test("active issue ids come from queued, dispatched and running runs only", () => {
+  const withIssue = (id: string, status: string, issue: string | null) => ({ ...run(id, status, "2026-12-03T00:00:00Z"), issue_id: issue });
+  const ids = activeIssueIds([
+    withIssue("a", "running", "i1"),
+    withIssue("b", "queued", "i2"),
+    withIssue("c", "dispatched", "i3"),
+    withIssue("d", "completed", "i4"),
+    withIssue("e", "failed", "i1"),
+    withIssue("f", "running", null),
+  ]);
+  assert.deepEqual([...ids].sort(), ["i1", "i2", "i3"]);
 });

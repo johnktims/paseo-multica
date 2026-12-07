@@ -111,6 +111,7 @@ const COMMENTS = [
 const RUNS = [
   [1, "builder", "running", 6, null, "Reply from Sam Okafor"],
   [1, "builder", "completed", 112, 100, "Assigned by Alex Rivera"],
+  [12, "builder", "running", 3, null, "Assigned by Alex Rivera"],
   [6, "docsBot", "running", 14, null, "Triggered by a comment"],
   [15, "reviewer", "queued", 1, null, "Mentioned by Priya Nair"],
   [3, "reviewer", "completed", 34, 29, "Review requested"],

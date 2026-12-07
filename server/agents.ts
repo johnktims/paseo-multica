@@ -12,6 +12,14 @@ export interface RawRun {
   trigger_summary?: string | null;
 }
 
+export function isActiveRun(status: string): boolean {
+  return ACTIVE_RUN_STATUSES.includes(status);
+}
+
+export function activeIssueIds(runs: RawRun[]): Set<string> {
+  return new Set(runs.filter((run) => run.issue_id && isActiveRun(run.status)).map((run) => run.issue_id as string));
+}
+
 export function summarizeRuns<T extends RawRun>(runs: T[]): { working: boolean; activeRuns: T[]; lastRun: T | null } {
   const newestFirst = [...runs].sort((a, b) => b.created_at.localeCompare(a.created_at));
   const activeRuns = newestFirst.filter((run) => ACTIVE_RUN_STATUSES.includes(run.status));

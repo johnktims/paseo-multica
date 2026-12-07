@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { Animated, PanResponder, Pressable, ScrollView, Text, View } from "react-native";
 import type { IssueCard } from "../shared/contracts";
 import { COLUMN_LABELS, groupByCategory } from "./board";
+import { Pulse } from "./pulse";
 
 const DESKTOP_COLUMN_WIDTH = 280;
 const PREFERRED_PHONE_COLUMN = "in_progress";
@@ -97,7 +98,9 @@ function Card({ theme, issue, onPress }: { theme: PluginTheme; issue: IssueCard;
       }}
     >
       <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{issue.identifier}</Text>
-      <Text style={{ color: colors.foreground }}>{issue.title}</Text>
+      <Pulse active={issue.active === true}>
+        <Text style={{ color: colors.foreground }}>{issue.title}</Text>
+      </Pulse>
       <Text style={{ color: issue.blockedCount > 0 ? colors.statusWarning : colors.foregroundMuted, fontSize: 12 }}>
         {details.join(" · ")}
       </Text>

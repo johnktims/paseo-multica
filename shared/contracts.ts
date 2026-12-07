@@ -36,6 +36,8 @@ const issueCard = z.object({
   blockedCount: z.number(),
   projectId: z.string().nullable(),
   lastActivityAt: z.string().nullable(),
+  // True while an agent run on this ticket is queued, dispatched or running.
+  active: z.boolean().optional(),
 });
 
 const run = z.object({
