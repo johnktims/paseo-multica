@@ -1,0 +1,102 @@
+// What to push to the phone for a watcher tick. Pure: no Node or Paseo imports.
+import type { PushMode } from "../../shared/contracts.ts";
+import { actionText } from "../../shared/inbox-text.ts";
+import { actorName, needsAction, type RawNotification } from "../issues.ts";
+
+// Paseo truncates longer text itself; these keep the cut ours.
+const TITLE_LIMIT = 160;
+const BODY_LIMIT = 500;
+// More new tickets than this in one tick become one summary push (Paseo allows a burst of 10).
+export const MAX_PUSHES_PER_TICK = 3;
+// A notification that reappears (unarchived, unsnoozed) is not new. Only ones created after the
+// previous poll, less this margin for clock skew, are pushed.
+const FRESH_MARGIN_MS = 10 * 60_000;
+
+export interface PushSnapshot {
+  notifications: RawNotification[];
+  polledAt: number;
+}
+
+export interface PushOpen {
+  type: "screen";
+  screenId: string;
+  params: Record<string, string>;
+}
+
+export interface PushMessage {
+  title: string;
+  body: string;
+  key: string;
+  open: PushOpen;
+}
+
+export type PushPlan =
+  | { kind: "none" }
+  | { kind: "each"; notifications: RawNotification[] }
+  | { kind: "summary"; notifications: RawNotification[] };
+
+// Unread notifications that were not in the previous snapshot and were created since it.
+// Never anything for the first snapshot after a start.
+export function newUnread(previous: PushSnapshot | null, next: PushSnapshot): RawNotification[] {
+  if (!previous) return [];
+  const known = new Set(previous.notifications.map((notification) => notification.id));
+  const since = previous.polledAt - FRESH_MARGIN_MS;
+  return next.notifications.filter(
+    (notification) =>
+      !known.has(notification.id) &&
+      notification.read === false &&
+      Boolean(notification.issue_id) &&
+      Date.parse(notification.created_at) >= since,
+  );
+}
+
+// `fresh` comes from newUnread, with severities joined on (missing severity: not action required).
+// One push per ticket, from its newest new notification, oldest ticket first.
+export function planPushes(fresh: RawNotification[], mode: PushMode): PushPlan {
+  if (mode === "off") return { kind: "none" };
+  const wanted = mode === "all" ? fresh : fresh.filter(needsAction);
+  const newestPerTicket = new Map<string, RawNotification>();
+  for (const notification of wanted) {
+    const current = newestPerTicket.get(notification.issue_id!);
+    if (!current || notification.created_at > current.created_at) newestPerTicket.set(notification.issue_id!, notification);
+  }
+  const notifications = [...newestPerTicket.values()].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  if (notifications.length === 0) return { kind: "none" };
+  return notifications.length > MAX_PUSHES_PER_TICK ? { kind: "summary", notifications } : { kind: "each", notifications };
+}
+
+function clip(text: string, limit: number): string {
+  const flat = text.trim();
+  return flat.length <= limit ? flat : `${flat.slice(0, limit - 1).trimEnd()}…`;
+}
+
+export interface TicketInfo {
+  identifier: string;
+  title: string;
+}
+
+// "LUM-12 · Reviewer replied", with the ticket title and what was said as the body. Tapping it
+// opens the ticket screen the way the board does.
+export function pushMessage(notification: RawNotification & { issue_identifier?: string | null }, ticket: TicketInfo | null): PushMessage {
+  const identifier = notification.issue_identifier || ticket?.identifier || "Multica";
+  const summary = (notification.summary ?? "").trim();
+  const body = [ticket?.title, summary].filter(Boolean).join("\n") || "New inbox item";
+  return {
+    title: clip(`${identifier} · ${actionText(actorName(notification), notification.type ?? "")}`, TITLE_LIMIT),
+    body: clip(body, BODY_LIMIT),
+    key: notification.id,
+    open: { type: "screen", screenId: "issue", params: { issueId: notification.issue_id!, scope: "all" } },
+  };
+}
+
+// One push for a burst, opening the inbox list.
+export function summaryMessage(notifications: (RawNotification & { issue_identifier?: string | null })[]): PushMessage {
+  const identifiers = notifications.map((notification) => notification.issue_identifier).filter(Boolean) as string[];
+  const newest = notifications[notifications.length - 1]!;
+  return {
+    title: `${notifications.length} new items in your Multica inbox`,
+    body: clip(identifiers.length ? identifiers.join(", ") : "New inbox items", BODY_LIMIT),
+    key: `inbox-summary:${newest.id}`,
+    open: { type: "screen", screenId: "issue", params: { issueId: "", scope: "inbox-list" } },
+  };
+}

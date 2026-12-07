@@ -286,6 +286,24 @@ export const viewSettings = defineSettings({
 
 export type ViewPrefs = z.infer<typeof viewSettings.schema>;
 
+// Phone push for new inbox items, one choice per host (the daemon sends the pushes).
+export const PUSH_MODES = [
+  { value: "action_required", label: "Action required only" },
+  { value: "all", label: "Every new item" },
+  { value: "off", label: "Off" },
+] as const;
+
+export type PushMode = (typeof PUSH_MODES)[number]["value"];
+
+export const pushSettings = defineSettings({
+  id: "push",
+  scope: "host",
+  version: 1,
+  schema: z.object({
+    mode: z.enum(["action_required", "all", "off"]).default("action_required"),
+  }),
+});
+
 export const searchRpc = defineRpc({
   name: "multica.search",
   input: z.object({ query: z.string().min(1).max(200) }),

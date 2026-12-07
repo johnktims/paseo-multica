@@ -125,7 +125,12 @@ export interface InboxEntry {
   actionRequired: boolean;
 }
 
-function actorName(notification: RawNotification): string {
+// Multica's severity for an inbox item; only "action_required" counts. A missing severity does not.
+export function needsAction(notification: RawNotification): boolean {
+  return notification.severity === "action_required";
+}
+
+export function actorName(notification: RawNotification): string {
   const name = notification.actor?.split(":").slice(1).join(":").trim();
   return name || (notification.actor_type === "agent" ? "Agent" : "Someone");
 }
@@ -140,7 +145,7 @@ export function groupInbox(notifications: RawNotification[]): InboxEntry[] {
     if (!notification.issue_id) continue;
     if (notification.read === false) {
       unread.add(notification.issue_id);
-      if (notification.severity === "action_required") urgent.add(notification.issue_id);
+      if (needsAction(notification)) urgent.add(notification.issue_id);
     }
     const current = newest.get(notification.issue_id);
     if (!current || notification.created_at > current.created_at) newest.set(notification.issue_id, notification);

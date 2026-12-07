@@ -1,22 +1,10 @@
 import type { InboxListEntry } from "../shared/contracts.ts";
+import { actionText } from "../shared/inbox-text.ts";
 import { waitedFor } from "./format.ts";
 
 export const FILTER_LABELS = { inbox: "Inbox", snoozed: "Snoozed", archived: "Archived" } as const;
 
-const VERBS: Record<string, string> = {
-  comment: "replied",
-  mentioned: "mentioned you",
-  status_changed: "changed the status",
-  assigned: "assigned it to you",
-  reassigned: "reassigned it",
-  priority_changed: "changed the priority",
-  due_date_changed: "changed the due date",
-  review_requested: "asked for your review",
-};
-
-export function actionText(from: string, kind: string): string {
-  return `${from} ${VERBS[kind] ?? "updated it"}`;
-}
+export { actionText };
 
 export interface InboxRow {
   issueId: string;
