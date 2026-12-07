@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assignArgs, groupInbox, inboxActionArgs, inboxListArgs, listIssues, searchArgs, updateArgs } from "./issues.ts";
+import { assignArgs, groupInbox, inboxActionArgs, inboxListArgs, listIssues, searchArgs, updateArgs, withSeverity } from "./issues.ts";
 
 test("pages until has_more is false", async () => {
   const calls: string[][] = [];
@@ -83,4 +83,11 @@ test("a ticket is unread while any notification is, and urgent only while an unr
     ["i1", "b", false, true],
     ["i2", "c", true, false],
   ]);
+});
+
+test("severity comes from the API rows, matched by notification id", () => {
+  const rows = [{ id: "a", issue_id: "i1", created_at: "x", actor_type: null, actor: null, summary: null }, { id: "b", issue_id: "i2", created_at: "y", actor_type: null, actor: null, summary: null }];
+  const joined = withSeverity(rows, [{ id: "a", severity: "action_required" }, { id: "z", severity: "info" }]);
+  assert.deepEqual(joined.map((row) => row.severity), ["action_required", undefined]);
+  assert.equal(withSeverity(rows, null), rows);
 });

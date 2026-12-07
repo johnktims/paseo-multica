@@ -101,6 +101,18 @@ export interface RawNotification {
   severity?: string | null;
 }
 
+// `multica inbox list --output json` has no severity field; only the HTTP route behind it (GET /api/inbox)
+// does. Joins that route's severities onto the CLI rows by notification id. Rows the route does not
+// return (archived, snoozed) keep no severity.
+export function withSeverity(notifications: RawNotification[], apiItems: unknown): RawNotification[] {
+  if (!Array.isArray(apiItems)) return notifications;
+  const severity = new Map<string, string>();
+  for (const item of apiItems as { id?: unknown; severity?: unknown }[]) {
+    if (typeof item?.id === "string" && typeof item.severity === "string") severity.set(item.id, item.severity);
+  }
+  return notifications.map((notification) => ({ ...notification, severity: severity.get(notification.id) ?? notification.severity }));
+}
+
 export interface InboxEntry {
   issueId: string;
   notificationId: string;

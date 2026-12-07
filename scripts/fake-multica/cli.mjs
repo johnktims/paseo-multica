@@ -263,8 +263,9 @@ function run(argv) {
         : flags.snoozed
           ? state.notifications.filter((item) => !item.archived && item.snoozed_until && item.snoozed_until > now)
           : activeNotifications(state);
+      // Like the real CLI, rows carry no severity; that is only on GET /api/inbox.
       if (flags.unread) items = items.filter((item) => !item.read);
-      return items.sort((x, y) => y.created_at.localeCompare(x.created_at)).map((item) => ({ ...item, issue_identifier: state.issues.find((issue) => issue.id === item.issue_id)?.identifier ?? "" }));
+      return items.sort((x, y) => y.created_at.localeCompare(x.created_at)).map(({ severity: _severity, ...item }) => ({ ...item, issue_identifier: state.issues.find((issue) => issue.id === item.issue_id)?.identifier ?? "" }));
     }
     case "inbox count":
       return { unread: activeNotifications(state).filter((item) => !item.read).length, workspace_id: state.workspace_id, workspaces: [] };

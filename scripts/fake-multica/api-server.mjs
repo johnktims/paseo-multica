@@ -33,6 +33,11 @@ async function route(request) {
     const state = load();
     return [200, { folders: state.folders, filed: state.filed }];
   }
+  if (method === "GET" && url.pathname === "/api/inbox") {
+    // The real route returns active inbox items with a severity of action_required, attention or info.
+    const now = new Date().toISOString();
+    return [200, load().notifications.filter((item) => !item.archived && !(item.snoozed_until && item.snoozed_until > now))];
+  }
   if (method === "GET" && url.pathname === "/api/pins") return [200, load().pins];
   if (method === "POST" && url.pathname === "/api/pins") {
     const { item_type: itemType, item_id: itemId } = await readBody(request);

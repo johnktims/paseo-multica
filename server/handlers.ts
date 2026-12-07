@@ -5,7 +5,7 @@ import { fetchFolders, listPinnedProjectIds, multicaApi, setProjectPin } from ".
 import { runMultica, runMulticaExact, runMulticaWithStdin } from "./cli.ts";
 import { buildThreads } from "./comments.ts";
 import { buildDetails, type RawDetailsIssue } from "./details.ts";
-import { updateArgs, assignArgs, groupInbox, inboxActionArgs, inboxListArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
+import { updateArgs, assignArgs, groupInbox, withSeverity, inboxActionArgs, inboxListArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
 import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
 
 interface RawAgent extends InvocableAgent {
@@ -276,12 +276,13 @@ const INBOX_LIST_LIMIT = 60;
 
 export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): Promise<RpcOutput<typeof inboxListRpc>> {
   const agentList = listAgents();
-  const [notifications, people, active] = await Promise.all([
+  const [rawNotifications, severities, people, active] = await Promise.all([
     runMultica(inboxListArgs(filter)) as Promise<RawNotification[] | null>,
+    multicaApi("GET", "/api/inbox").catch(() => null),
     loadPeople(agentList),
     loadActiveIssueIds(agentList),
   ]);
-  const entries = groupInbox(notifications ?? []).slice(0, INBOX_LIST_LIMIT);
+  const entries = groupInbox(withSeverity(rawNotifications ?? [], severities)).slice(0, INBOX_LIST_LIMIT);
   const issues = await Promise.all(
     entries.map((entry) => (runMultica(["issue", "get", entry.issueId]) as Promise<RawIssue>).catch(() => null)),
   );
@@ -297,8 +298,10 @@ export async function runInboxAction({ issueId, notificationId, action, until }:
 }
 
 export async function getInboxCount(_: RpcInput<typeof inboxCountRpc>): Promise<RpcOutput<typeof inboxCountRpc>> {
-  const count = (await runMultica(["inbox", "count"])) as { unread: number };
-  return { unread: count.unread };
+  // Tickets with something unread, the same unit as the inbox list's "Work through unread". `inbox count`
+  // counts notifications, so a ticket with two unread comments counted twice.
+  const notifications = (await runMultica(["inbox", "list", "--unread"])) as RawNotification[] | null;
+  return { unread: groupInbox(notifications ?? []).filter((entry) => !entry.read).length };
 }
 
 export function getUsableAgents(_: RpcInput<typeof usableAgentsRpc>): Promise<RpcOutput<typeof usableAgentsRpc>> {

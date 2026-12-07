@@ -105,6 +105,12 @@ test("inbox read, done and snooze", async () => {
   assert.ok((await handlers.getInboxCount({})).unread < unreadBefore.unread);
 });
 
+test("the unread count is tickets, and action required comes from the API", async () => {
+  const list = await handlers.getInboxList({ filter: "inbox" });
+  assert.equal((await handlers.getInboxCount({})).unread, list.filter((entry) => !entry.read).length);
+  assert.ok(list.some((entry) => entry.actionRequired));
+});
+
 test("inbox list shows read items and the snoozed and archived filters", async () => {
   const all = await handlers.getInboxList({ filter: "inbox" });
   assert.ok(all.some((entry) => entry.read) && all.some((entry) => !entry.read));

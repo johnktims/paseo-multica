@@ -122,7 +122,7 @@ const RUNS = [
 ];
 
 // [issue, actor, minutesAgo, summary, read, type, extras]
-// extras: severity ("action_required" | "info"), archived, snoozedMinutes (snoozed until then from now)
+// extras: severity ("action_required" | "attention" | "info"; Multica schema), served by the fake API only, not the CLI, archived, snoozedMinutes (snoozed until then from now)
 const NOTIFICATIONS = [
   [1, "builder", 4, "Understood, timeouts only. Updating the tests now.", false, "comment"],
   [1, "builder", 20, "First pass is done. One question: should a retry also happen on a 502?", false, "comment"],

@@ -98,6 +98,26 @@ async function shootPulse(page, label) {
   console.log(`${label}: running LUM-1 opacity ${first[0]} -> ${second[0]}, idle LUM-9 opacity ${first[1]} -> ${second[1]}`);
 }
 
+// The same measurement on the inbox list: the running ticket's row title pulses, an idle one's does not.
+async function measureInboxPulse(page, label) {
+  const title = (name) => page.getByRole("button", { name }).first().getByText(/^(Retry failed|Move status page)/).first();
+  const opacityOf = (locator) => locator.evaluate((el) => Number(getComputedStyle(el.parentElement).opacity));
+  const running = title(/^LUM-1: /);
+  const idle = title(/^LUM-10: /);
+  await running.evaluate(
+    (el) =>
+      new Promise((done) => {
+        const check = () => (Number(getComputedStyle(el.parentElement).opacity) >= 0.97 ? done() : requestAnimationFrame(check));
+        check();
+      }),
+  );
+  const first = [await opacityOf(running), await opacityOf(idle)];
+  await page.waitForTimeout(1000);
+  const second = [await opacityOf(running), await opacityOf(idle)];
+  console.log(`${label}: inbox row LUM-1 opacity ${first[0]} -> ${second[0]}, idle LUM-10 opacity ${first[1]} -> ${second[1]}`);
+  if (!(first[0] >= 0.97 && second[0] < 0.9 && first[1] === 1 && second[1] === 1)) throw new Error(`${label}: inbox row pulse not as expected`);
+}
+
 const browser = await chromium.launch();
 try {
   for (const [label, viewport] of Object.entries(SIZES)) {
@@ -128,6 +148,7 @@ try {
     await page.getByRole("button", { name: "Work through unread" }).waitFor({ timeout: 30_000 });
     await page.getByRole("button", { name: /^LUM-\d+: / }).first().waitFor({ timeout: 30_000 });
     await settle(page, 1500);
+    await measureInboxPulse(page, label);
     await shoot(page, `${label}-inbox-list`);
     await page.getByRole("button", { name: /^Actions for / }).nth(1).click();
     await page.getByRole("button", { name: /^Snooze LUM-/ }).first().click();
