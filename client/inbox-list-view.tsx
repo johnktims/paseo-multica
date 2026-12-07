@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { INBOX_FILTERS, inboxActionRpc, inboxListRpc, type InboxListEntry } from "../shared/contracts";
 import { Pulse } from "./pulse";
+import { useLiveUpdates } from "./live";
 import { afterAction, FILTER_LABELS, toRows, unreadCount, type InboxRow } from "./inbox-list";
 
 type Filter = (typeof INBOX_FILTERS)[number];
@@ -34,7 +35,7 @@ export function InboxList({ theme, compact, onOpenTicket, onWorkThroughUnread }:
   const queryClient = useQueryClient();
   const toast = useToast();
   const key = ["multica", "inbox-list", filter];
-  const list = useQuery({ queryKey: key, queryFn: () => getList({ filter }), refetchInterval: 30_000 });
+  const list = useQuery({ queryKey: key, queryFn: () => getList({ filter }), refetchInterval: useLiveUpdates().live ? false : 30_000 });
   const rows = list.data ? toRows(list.data) : [];
   const unread = unreadCount(rows);
 

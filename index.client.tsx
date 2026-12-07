@@ -1,6 +1,7 @@
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { IssueScreen } from "./client/issue-screen";
+import { connectLive } from "./client/live";
 import { PrScreen } from "./client/pr-screen";
 import { MulticaScreen } from "./client/screen";
 import { INBOX_LIST_SCOPE, INBOX_SCOPE } from "./client/ticket-queue";
@@ -28,5 +29,6 @@ export default function contribute(client: PluginClientContext) {
   });
   client.addScreen({ id: "pr", title: "Pull request", Component: PrScreen });
   client.addSidebarHeaderItem({ id: "board", title: "Multica", Component: MulticaItem });
-  return () => {};
+  const stopLive = connectLive(client);
+  return () => stopLive();
 }

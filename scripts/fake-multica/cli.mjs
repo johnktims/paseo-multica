@@ -158,8 +158,15 @@ function run(argv) {
     case "issue list": {
       const limit = Number(flags.limit ?? 50);
       const offset = Number(flags.offset ?? 0);
-      const all = state.issues.filter((issue) => !flags.project || issue.project_id === flags.project);
-      const page = all.slice(offset, offset + limit).map((issue) => issueView(state, issue));
+      if (Boolean(flags["updated-since"]) !== Boolean(flags["updated-until"])) throw new Error("--updated-since and --updated-until go together");
+      const since = flags["updated-since"] ? new Date(flags["updated-since"]).toISOString() : null;
+      const until = flags["updated-until"] ? new Date(flags["updated-until"]).toISOString() : null;
+      const all = state.issues
+        .filter((issue) => !flags.project || issue.project_id === flags.project)
+        .filter((issue) => !since || (issue.updated_at >= since && issue.updated_at < until));
+      const fields = flags.fields ? String(flags.fields).split(",") : null;
+      const pick = (issue) => (fields ? Object.fromEntries(fields.map((field) => [field, issue[field]])) : issue);
+      const page = all.slice(offset, offset + limit).map((issue) => pick(issueView(state, issue)));
       return { issues: page, total: all.length, limit, offset, has_more: offset + limit < all.length };
     }
     case "issue get":

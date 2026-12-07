@@ -1,4 +1,4 @@
-import { defineRpc, defineSettings } from "@getpaseo/plugin";
+import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
 const projectSummary = z.object({
@@ -396,4 +396,13 @@ export const labelsRpc = defineRpc({
   name: "multica.labels",
   input: z.object({}),
   output: z.array(z.object({ id: z.string(), name: z.string(), color: z.string() })),
+});
+
+// Live updates: the server's watcher (and its mutation handlers) push the topics that changed;
+// clients turn them into query invalidations. Topics: "inbox", "runs", "issues", "issue:<id>".
+// `error` is set while the watcher's polls fail and cleared (null) when they recover.
+export const liveSubscription = defineSubscription({
+  name: "multica.live",
+  input: z.object({}),
+  event: z.object({ topics: z.array(z.string()), error: z.string().nullable().optional() }),
 });

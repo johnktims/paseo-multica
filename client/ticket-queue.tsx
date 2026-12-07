@@ -10,6 +10,7 @@ import { addCommentRpc, inboxActionRpc, inboxQueueRpc, issuesRpc, treeRpc, type 
 import type { InboxMove } from "./inbox-strip";
 import type { QueuedReply } from "./issue-chat";
 import { parseSelection, projectIdsFor, selectionKey } from "./picker";
+import { useLiveUpdates } from "./live";
 import { QueueView } from "./queue-view";
 import { sendInBackground } from "./session";
 import { useViewPrefs } from "./view-prefs";
@@ -26,6 +27,7 @@ interface TicketQueueProps {
 }
 
 export function TicketQueue(props: TicketQueueProps) {
+  useLiveUpdates();
   return props.scope === INBOX_LIST_SCOPE ? <InboxHost {...props} /> : <TicketQueueBody {...props} />;
 }
 

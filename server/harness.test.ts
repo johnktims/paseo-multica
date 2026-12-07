@@ -135,3 +135,21 @@ test("inbox list shows read items and the snoozed and archived filters", async (
   await handlers.runInboxAction({ issueId: target!.card.id, notificationId: target!.notificationId, action: "unsnooze", until: null });
   assert.equal((await handlers.getInboxList({ filter: "inbox" })).some((entry) => entry.card.id === target!.card.id), true);
 });
+
+test("watcher snapshot sees run, inbox and field changes; mutations publish topics", async () => {
+  const { runMultica } = await import("./cli.ts");
+  const { pollSnapshot } = await import("./watch/snapshot.ts");
+  const { diffTopics } = await import("./watch/diff.ts");
+  const hub = await import("./watch/hub.ts");
+  const first = await pollSnapshot(runMultica, null);
+  assert.equal(first.inboxCount, first.inbox.filter((item) => !item.read).length);
+  assert.equal(first.active.length, 4);
+  const published: string[][] = [];
+  const stop = hub.listen((event) => void published.push(event.topics));
+  const target = await handlers.getIssue({ id: "LUM-9" });
+  await handlers.setStatus({ issueId: target.id, status: "in_review" });
+  stop();
+  assert.deepEqual(published, [["issues", `issue:${target.id}`]]);
+  const second = await pollSnapshot(runMultica, first, first.polledAt + 10_000);
+  assert.deepEqual(diffTopics(first, second), [`issue:${target.id}`, "issues"]);
+});

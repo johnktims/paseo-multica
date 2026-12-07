@@ -7,6 +7,8 @@ import { buildThreads } from "./comments.ts";
 import { buildDetails, type RawDetailsIssue } from "./details.ts";
 import { updateArgs, assignArgs, groupInbox, withSeverity, inboxActionArgs, inboxListArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
 import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
+import { issueTopic, TOPICS } from "./watch/diff.ts";
+import { publish } from "./watch/hub.ts";
 
 interface RawAgent extends InvocableAgent {
   runtime_id: string;
@@ -194,6 +196,7 @@ export async function addComment({ issueId, content, parentId }: RpcInput<typeof
   const args = ["issue", "comment", "add", issueId, "--content-stdin"];
   if (parentId) args.push("--parent", parentId);
   const created = (await runMulticaWithStdin(args, content)) as { id: string };
+  publish([issueTopic(issueId)]);
   return { id: created.id };
 }
 
@@ -208,6 +211,7 @@ export async function setPin({ projectId, pinned }: RpcInput<typeof setPinRpc>):
 
 export async function assignIssue({ issueId, agentId }: RpcInput<typeof assignRpc>): Promise<RpcOutput<typeof assignRpc>> {
   await runMultica(assignArgs(issueId, agentId));
+  publish([TOPICS.issues, issueTopic(issueId)]);
   const [issue, people] = await Promise.all([runMultica(["issue", "get", issueId]) as Promise<RawIssue>, loadPeople()]);
   return { assigneeName: toCard(issue, people).assigneeName };
 }
@@ -240,6 +244,7 @@ export async function listStatuses({ projectId }: RpcInput<typeof statusesRpc>):
 
 export async function setStatus({ issueId, status }: RpcInput<typeof setStatusRpc>): Promise<RpcOutput<typeof setStatusRpc>> {
   await runMultica(["issue", "status", issueId, status]);
+  publish([TOPICS.issues, issueTopic(issueId)]);
   return { ok: true };
 }
 
@@ -294,6 +299,7 @@ export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): P
 
 export async function runInboxAction({ issueId, notificationId, action, until }: RpcInput<typeof inboxActionRpc>): Promise<RpcOutput<typeof inboxActionRpc>> {
   await runMultica(inboxActionArgs(issueId, notificationId, action, until));
+  publish([TOPICS.inbox]);
   return { ok: true };
 }
 
@@ -310,6 +316,7 @@ export function getUsableAgents(_: RpcInput<typeof usableAgentsRpc>): Promise<Rp
 
 export async function quickCreate({ agentId, prompt, projectId }: RpcInput<typeof quickCreateRpc>): Promise<RpcOutput<typeof quickCreateRpc>> {
   await multicaApi("POST", "/api/issues/quick-create", { agent_id: agentId, prompt, ...(projectId ? { project_id: projectId } : {}) });
+  publish([TOPICS.issues]);
   return { ok: true };
 }
 
@@ -318,11 +325,13 @@ export async function createIssue({ title, description, projectId }: RpcInput<ty
   const issue = (
     description.trim() ? await runMulticaWithStdin([...args, "--description-stdin"], description) : await runMultica(args)
   ) as { id: string; identifier: string };
+  publish([TOPICS.issues]);
   return { id: issue.id, identifier: issue.identifier };
 }
 
 export async function updateIssue({ issueId, change }: RpcInput<typeof updateIssueRpc>): Promise<RpcOutput<typeof updateIssueRpc>> {
   await runMultica(updateArgs(issueId, change));
+  publish([TOPICS.issues, issueTopic(issueId)]);
   return { ok: true };
 }
 

@@ -8,9 +8,14 @@ import { addCommentRpc, commentsRpc, type Comment } from "../shared/contracts";
 import { applyMention, mentionQuery, mentionSuggestions } from "./mention";
 import { newestCommentId } from "./newest";
 import { formatTime } from "./format";
+import { useLiveUpdates } from "./live";
 
+// Without the live stream: poll, faster while an agent works on the ticket.
 const ACTIVE_REFRESH_MS = 5_000;
 const IDLE_REFRESH_MS = 30_000;
+// With it: comments are not in the watcher's snapshot, so while an agent works on this ticket and
+// its conversation is open, keep a slower refetch. Otherwise `issue:<id>` and inbox topics refresh it.
+const LIVE_ACTIVE_REFRESH_MS = 10_000;
 
 export interface QueuedReply {
   issueId: string;
@@ -74,11 +79,16 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
     onRevealComposer();
   }
 
+  const { live } = useLiveUpdates();
   const queryKey = ["multica", "comments", issueId];
   const comments = useQuery({
     queryKey,
     queryFn: () => getComments({ issueId }),
-    refetchInterval: (query) => ((query.state.data?.workingAgents.length ?? 0) > 0 ? ACTIVE_REFRESH_MS : IDLE_REFRESH_MS),
+    refetchInterval: (query) => {
+      const working = (query.state.data?.workingAgents.length ?? 0) > 0;
+      if (live) return working ? LIVE_ACTIVE_REFRESH_MS : false;
+      return working ? ACTIVE_REFRESH_MS : IDLE_REFRESH_MS;
+    },
   });
   const send = useMutation({
     mutationFn: () => postComment({ issueId, content: draft, parentId: replyTarget?.id ?? null }),

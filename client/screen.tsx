@@ -10,6 +10,7 @@ import { AssigneeChips, useAssigneeFilter, useMe } from "./assignee-chips";
 import { BoardView } from "./board-view";
 import { CreateTicketDialog } from "./create-ticket";
 import { formatTime } from "./format";
+import { useLiveUpdates } from "./live";
 import { OmniSearch } from "./omni-search";
 import { StarIcon } from "./star";
 import { statusForColumn } from "./statuses";
@@ -19,6 +20,7 @@ import { TicketDialog, type DialogTarget } from "./ticket-dialog";
 import { parseSelection, Picker, projectIdsFor, selectionKey, selectionLabel, type Selection } from "./picker";
 import { updateViewPrefs, useViewPrefs } from "./view-prefs";
 
+// Polling only when the host can't stream live updates (see client/live.ts).
 const REFRESH_INTERVAL_MS = 30_000;
 const SEARCH_BAR_ROOM = 64;
 
@@ -31,13 +33,15 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   const [tab, setTab] = useState<Tab>("board");
   const [showDone, setShowDone] = useState(false);
 
+  const liveUpdates = useLiveUpdates();
+  const poll = liveUpdates.live ? false : REFRESH_INTERVAL_MS;
   const getTree = useRpc(treeRpc);
   const getIssues = useRpc(issuesRpc);
   const getAgents = useRpc(agentsRpc);
   const getInboxCount = useRpc(inboxCountRpc);
   const listStatuses = useRpc(statusesRpc);
   const setIssueStatus = useRpc(setIssueStatusRpc);
-  const inboxCount = useQuery({ queryKey: ["multica", "inbox-count"], queryFn: () => getInboxCount({}), refetchInterval: 60_000 });
+  const inboxCount = useQuery({ queryKey: ["multica", "inbox-count"], queryFn: () => getInboxCount({}), refetchInterval: liveUpdates.live ? false : 60_000 });
   const getPins = useRpc(pinsRpc);
   const setPin = useRpc(setPinRpc);
   const queryClient = useQueryClient();
@@ -57,7 +61,7 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
     else setDialog(target);
   }
 
-  const pins = useQuery({ queryKey: ["multica", "pins"], queryFn: () => getPins({}), refetchInterval: REFRESH_INTERVAL_MS });
+  const pins = useQuery({ queryKey: ["multica", "pins"], queryFn: () => getPins({}), refetchInterval: poll });
   const pinnedIds = new Set(pins.data?.projectIds ?? []);
   const togglePin = useMutation({
     mutationFn: (projectId: string) => setPin({ projectId, pinned: !pinnedIds.has(projectId) }),
@@ -65,19 +69,19 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
     onError: (failure: Error) => toast.error(`Favorite failed: ${failure.message}`),
   });
 
-  const tree = useQuery({ queryKey: ["multica", "tree"], queryFn: () => getTree({}), refetchInterval: REFRESH_INTERVAL_MS });
+  const tree = useQuery({ queryKey: ["multica", "tree"], queryFn: () => getTree({}), refetchInterval: poll });
   const projectIds = tree.data ? projectIdsFor(tree.data, selection) : undefined;
   const issues = useQuery({
     queryKey: ["multica", "issues", selectionKey(selection)],
     queryFn: () => getIssues({ projectIds: projectIds ?? null }),
     enabled: projectIds !== undefined && tab === "board" && prefs.ready,
-    refetchInterval: REFRESH_INTERVAL_MS,
+    refetchInterval: poll,
   });
   const agents = useQuery({
     queryKey: ["multica", "agents"],
     queryFn: () => getAgents({}),
     enabled: tab === "agents",
-    refetchInterval: REFRESH_INTERVAL_MS,
+    refetchInterval: poll,
   });
 
   const me = useMe();
@@ -268,7 +272,10 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
         </Text>
       ) : (
         active.dataUpdatedAt > 0 && (
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Updated {formatTime(active.dataUpdatedAt)}</Text>
+          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+            Updated {formatTime(active.dataUpdatedAt)}
+            {liveUpdates.error ? <Text style={{ color: colors.statusWarning }}> · Live updates paused: {liveUpdates.error}</Text> : null}
+          </Text>
         )
       )}
 
