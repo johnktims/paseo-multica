@@ -10,18 +10,21 @@ import { Pressable, Switch, Text, View } from "react-native";
 import { issuesRpc, rapidSettings } from "../shared/contracts";
 import { prGroup } from "../shared/pr-rules";
 import { useAssigneeFilter, useMe } from "./assignee-chips";
-import { useInboxRows } from "./inbox-data";
+import { useInboxActions, useInboxRows } from "./inbox-data";
+import type { HostRow } from "./inbox-list";
 import { usePrList } from "./pr-list";
 import { buildNavigationQueue } from "./queue";
-import { bannerText, nextTicket, previousTicket, rapidOrder, reviewTickets, visit, type RapidItem } from "./rapid";
+import { bannerReducer, bannerText, nextTicket, previousTicket, rapidOrder, reviewTickets, stableOrder, visit, type RapidItem } from "./rapid";
 import { sourceKey, useKey, useRpc, useSource } from "./source";
 import { useViewPrefs } from "./view-prefs";
 
 const JUMP_DELAY_MS = 3_000;
 
-// Kept while the app runs: tickets handled and visited this session, as "<source key>:<issue id>".
+// Kept while the app runs: tickets handled and visited this session, as "<source key>:<issue id>",
+// and each source's order as Next walks it (see stableOrder).
 let handled = new Set<string>();
 let history: string[] = [];
+const walked = new Map<string, RapidItem[]>();
 
 export function useJumpToNext(): { on: boolean; ready: boolean; set(on: boolean): void } {
   const settings = useSettings(rapidSettings);
@@ -35,8 +38,8 @@ export function useJumpToNext(): { on: boolean; ready: boolean; set(on: boolean)
   };
 }
 
-// This source's tickets in rapid order.
-function useRapidOrder(currentId: string | null): RapidItem[] {
+// This source's tickets in rapid order, kept stable across refetches, and its unread inbox rows.
+function useRapidOrder(currentId: string | null): { order: RapidItem[]; unread: HostRow[] } {
   const source = useSource();
   const qk = useKey();
   const getIssues = useRpc(issuesRpc);
@@ -44,11 +47,12 @@ function useRapidOrder(currentId: string | null): RapidItem[] {
   const me = useMe();
   const issues = useQuery({ queryKey: qk("issues", "all"), queryFn: () => getIssues({ projectIds: null }), staleTime: 30_000 });
   const assigned = useAssigneeFilter(issues.data, me, currentId ?? undefined);
-  const inbox = useInboxRows("inbox", [source]).rows;
+  const inboxRows = useInboxRows("inbox", [source]);
+  const inbox = inboxRows.rows;
   const prs = usePrList().data?.rows ?? [];
   const running = (issue: { activity?: { state: string } }) => issue.activity?.state === "running";
   const board = assigned && me ? buildNavigationQueue(assigned, boardView, me, categories, currentId ?? "") : [];
-  return rapidOrder({
+  const fresh = rapidOrder({
     inbox: inbox.map((row) => ({ issueId: row.issueId, identifier: row.identifier, running: row.activity?.state === "running", unread: row.unread, at: row.at })),
     reviews: reviewTickets(
       prs.map((row) => ({ ...row, group: prGroup(row) })),
@@ -56,12 +60,21 @@ function useRapidOrder(currentId: string | null): RapidItem[] {
     ),
     board: board.map((issue) => ({ issueId: issue.id, identifier: issue.identifier, running: running(issue) })),
   });
+  const key = sourceKey(source);
+  // Until the sources have loaded, keep the walked order rather than shrink it to what has arrived.
+  const loaded = Boolean(issues.data) && !inboxRows.loading;
+  const order = loaded ? stableOrder(walked.get(key) ?? [], fresh, currentId) : (walked.get(key) ?? fresh);
+  useEffect(() => {
+    if (loaded) walked.set(key, order);
+  });
+  return { order, unread: inbox.filter((row) => row.unread) };
 }
 
 interface Banner {
   done: string;
   undo?: () => void;
   target: RapidItem | null;
+  for: string | null;
 }
 
 export interface Rapid {
@@ -84,11 +97,25 @@ export function useRapid({ currentId, jump, openBoard }: { currentId: string | n
   const source = useSource();
   const toast = useToast();
   const setting = useJumpToNext();
-  const order = useRapidOrder(currentId);
+  const { order, unread } = useRapidOrder(currentId);
+  const { act } = useInboxActions();
   const [banner, setBanner] = useState<Banner | null>(null);
   const [, rerender] = useState(0);
-  const latestJump = useRef(jump);
-  latestJump.current = jump;
+  // Arriving at an unread inbox item marks it read, the way opening it from the inbox does.
+  const arrive = (issueId: string) => {
+    const row = unread.find((candidate) => candidate.issueId === issueId);
+    if (row) act(row, "read");
+    jump(issueId);
+  };
+  const latestJump = useRef(arrive);
+  latestJump.current = arrive;
+  // The ticket on screen now. An action's callback can arrive after the user moved on; it must not
+  // start a jump from the ticket they left.
+  const shown = useRef(currentId);
+  shown.current = currentId;
+
+  // Moving to another ticket (Next, previous, a sub-issue, the header's arrows) cancels a pending jump.
+  useEffect(() => setBanner((current) => bannerReducer(current, { type: "shown", issueId: currentId }) as Banner | null), [currentId]);
   const prefix = `${sourceKey(source)}:`;
   const handledHere = new Set([...handled].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length)));
 
@@ -115,18 +142,28 @@ export function useRapid({ currentId, jump, openBoard }: { currentId: string | n
     setOn: setting.set,
     next,
     previous,
-    goNext: () => next && jump(next.issueId),
-    goPrevious: () => previous && jump(previous),
-    openBoard,
+    goNext: () => {
+      setBanner(null);
+      if (next) arrive(next.issueId);
+    },
+    goPrevious: () => {
+      setBanner(null);
+      if (previous) jump(previous);
+    },
+    openBoard: () => {
+      setBanner(null);
+      openBoard();
+    },
     handedBack(done, undo) {
       if (currentId) handled = new Set(handled).add(prefix + currentId);
-      if (!setting.on) {
+      const skip = new Set(handledHere);
+      if (currentId) skip.add(currentId);
+      const next = bannerReducer<RapidItem>(null, { type: "handed", actedOn: currentId, shown: shown.current, done, target: setting.on ? nextTicket(order, currentId, skip) : null });
+      if (!setting.on || !next) {
         toast.show(done);
         return;
       }
-      const skip = new Set(handledHere);
-      if (currentId) skip.add(currentId);
-      setBanner({ done, undo, target: nextTicket(order, currentId, skip) });
+      setBanner({ ...next, undo });
     },
     banner,
     stay: () => {
@@ -148,7 +185,7 @@ export function useRapid({ currentId, jump, openBoard }: { currentId: string | n
     goNow: () => {
       const target = banner?.target;
       setBanner(null);
-      if (target) jump(target.issueId);
+      if (target) arrive(target.issueId);
     },
   };
 }

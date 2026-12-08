@@ -28,9 +28,32 @@ export function rapidOrder({ inbox, reviews, board }: RapidSources): RapidItem[]
   return order;
 }
 
-// The first ticket in the order that isn't the current one or already handled.
+// The first ticket after the current one that isn't handled, wrapping around; from a ticket that
+// isn't in the order, the first one. Going by position is what keeps Next moving forward: B → C →
+// D, never B → C → B.
 export function nextTicket(order: RapidItem[], currentId: string | null, handled: ReadonlySet<string>): RapidItem | null {
-  return order.find((item) => item.issueId !== currentId && !handled.has(item.issueId)) ?? null;
+  const at = currentId === null ? -1 : order.findIndex((item) => item.issueId === currentId);
+  for (let step = 1; step <= order.length; step++) {
+    const item = order[(at + step) % order.length]!;
+    if (item.issueId !== currentId && !handled.has(item.issueId)) return item;
+  }
+  return null;
+}
+
+// The order Next walks, kept stable while the session goes on: tickets keep their places when the
+// sources reshuffle (reading an inbox item moves it out of "unread", a refetch reorders the board),
+// so walking forward never revisits one. Tickets that left the sources drop out, except the current
+// one, which stays as the anchor Next counts from. New ones go right after the current ticket, in
+// the sources' order, so fresh work comes up next.
+export function stableOrder(previous: readonly RapidItem[], fresh: readonly RapidItem[], currentId: string | null): RapidItem[] {
+  if (previous.length === 0) return [...fresh];
+  const now = new Map(fresh.map((item) => [item.issueId, item]));
+  const known = new Set(previous.map((item) => item.issueId));
+  const kept = previous.filter((item) => now.has(item.issueId) || item.issueId === currentId).map((item) => now.get(item.issueId) ?? item);
+  const added = fresh.filter((item) => !known.has(item.issueId));
+  if (added.length === 0) return kept;
+  const at = currentId === null ? -1 : kept.findIndex((item) => item.issueId === currentId);
+  return at === -1 ? [...kept, ...added] : [...kept.slice(0, at + 1), ...added, ...kept.slice(at + 1)];
 }
 
 // In Review tickets whose open PR is waiting for the owner's review, in PR list order.
@@ -59,4 +82,28 @@ export function previousTicket(history: string[], currentId: string | null): str
 // What the banner says while it counts down to the jump, or when there is nowhere to go.
 export function bannerText(done: string, next: { identifier: string } | null): string {
   return next ? `${done} Next: ${next.identifier}` : `${done} You're all caught up.`;
+}
+
+// The countdown banner after an action: shown only for the ticket still on screen, and dropped as
+// soon as the user moves to another ticket (so a pending jump never fires from somewhere else).
+export interface BannerState<T> {
+  for: string | null;
+  done: string;
+  target: T | null;
+}
+
+export type BannerEvent<T> =
+  | { type: "handed"; actedOn: string | null; shown: string | null; done: string; target: T | null }
+  | { type: "shown"; issueId: string | null }
+  | { type: "clear" };
+
+export function bannerReducer<T>(state: BannerState<T> | null, event: BannerEvent<T>): BannerState<T> | null {
+  switch (event.type) {
+    case "handed":
+      return event.actedOn === event.shown ? { for: event.actedOn, done: event.done, target: event.target } : state;
+    case "shown":
+      return state && state.for !== event.issueId ? null : state;
+    case "clear":
+      return null;
+  }
 }

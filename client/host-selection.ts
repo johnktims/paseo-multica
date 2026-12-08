@@ -51,16 +51,32 @@ export interface HostButton {
   dot: "ok" | "connecting" | "offline" | "unavailable";
 }
 
+// The cross-host link protocol this build needs (see host-links.ts). Protocol 2 added connections:
+// an older host's server drops the connection from an RPC's input and answers from its default
+// Multica instead, so such a host is shown as unavailable rather than used.
+export const MIN_LINK_PROTOCOL = 2;
+
 // One button per host Paseo knows. A host is usable when it is online and its Multica plugin has
-// registered on this device (see host-links.ts); the host the screen runs on always is.
+// registered on this device (see host-links.ts) with a protocol this build can use; the host the
+// screen runs on always is. `link` gives the registered protocol, or null.
 export function hostButtons(
   hosts: readonly { serverId: string; label: string; status: HostStatus }[],
-  linked: (serverId: string) => boolean,
+  link: (serverId: string) => number | null,
   screenHost: string,
 ): HostButton[] {
   return hosts.map((host) => {
     const own = host.serverId === screenHost;
-    if (own || (host.status === "online" && linked(host.serverId))) {
+    const protocol = link(host.serverId);
+    if (!own && host.status === "online" && protocol !== null && protocol < MIN_LINK_PROTOCOL) {
+      return {
+        id: host.serverId,
+        label: host.label,
+        usable: false,
+        reason: `${host.label} runs an older multica plugin that can't keep connections apart. Update the plugin on ${host.label} to use it from here.`,
+        dot: "unavailable",
+      };
+    }
+    if (own || (host.status === "online" && protocol !== null)) {
       return { id: host.serverId, label: host.label, usable: true, reason: null, dot: "ok" };
     }
     if (host.status === "connecting" || host.status === "idle") {
