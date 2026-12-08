@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALL_HOSTS, boardHost, hostButtons, isSelected, mergeNewestFirst, onlyHost, resolveHosts, toggleHost } from "./host-selection.ts";
+import { ALL_HOSTS, boardHost, hostButtons, sortHostButtons, isSelected, mergeNewestFirst, onlyHost, resolveHosts, toggleHost } from "./host-selection.ts";
 
 const usable = ["a", "b", "c"];
 
@@ -102,4 +102,21 @@ test("merged lists are newest first, tagged with their host", () => {
       ["a", 2],
     ],
   );
+});
+
+test("usable hosts come first, offline ones last, Paseo's order kept within a group", () => {
+  const sorted = sortHostButtons(
+    hostButtons(
+      [
+        { serverId: "off", label: "Off", status: "offline" },
+        { serverId: "bare", label: "Bare", status: "online" },
+        { serverId: "b", label: "B", status: "online" },
+        { serverId: "start", label: "Starting", status: "connecting" },
+        { serverId: "a", label: "A", status: "online" },
+      ],
+      (id) => (id === "a" || id === "b" ? 2 : null),
+      "a",
+    ),
+  );
+  assert.deepEqual(sorted.map((button) => button.id), ["b", "a", "start", "bare", "off"]);
 });

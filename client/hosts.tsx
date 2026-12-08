@@ -7,7 +7,7 @@ import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, ty
 import { useConnectionEdits } from "./connection-edits";
 import { connectionsRpc, DEFAULT_CONNECTION_ID, navSettings } from "../shared/contracts";
 import { linkProtocol, linksVersion, subscribeLinks, transportFor } from "./host-links";
-import { boardHost, hostButtons, onlyHost, resolveHosts, toggleHost, ALL_HOSTS, type HostButton, type HostSelection } from "./host-selection";
+import { boardHost, hostButtons, onlyHost, resolveHosts, sortHostButtons, toggleHost, ALL_HOSTS, type HostButton, type HostSelection } from "./host-selection";
 import { pickConnection, type ConnectionChoice } from "./host-selection";
 import { callOn, keyFor, type Source } from "./source";
 import { updateViewSettings, useViewSettings } from "./view-prefs";
@@ -71,7 +71,7 @@ export function HostsProvider({ screenHost, pin, children }: { screenHost: strin
     const sourceFor = (hostId: string): Source =>
       pin && pin.hostId === hostId ? pin : { hostId, connection: pickConnection(settings.connections[hostId], listOf.get(hostId) ?? null) };
     const known = paseoHosts.some((host) => host.serverId === screenHost) ? paseoHosts : [{ serverId: screenHost, label: "This host", status: "online" as const }, ...paseoHosts];
-    const buttons = hostButtons(known, linkProtocol, screenHost);
+    const buttons = sortHostButtons(hostButtons(known, linkProtocol, screenHost));
     const usable = buttons.filter((button) => button.usable).map((button) => button.id);
     const selection = settings.hostSelection;
     const ids = pin ? [pin.hostId] : showButtons ? resolveHosts(selection, usable, screenHost) : [screenHost];
