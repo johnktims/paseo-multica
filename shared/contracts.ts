@@ -335,7 +335,9 @@ export type ReviewThread = z.infer<typeof reviewThread>;
 
 export const prOpSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("comment"), body: z.string() }),
-  z.object({ kind: z.literal("review"), event: z.enum(["APPROVE", "REQUEST_CHANGES", "COMMENT"]), body: z.string() }),
+  // pendingReviewId: the pending review the client sees. GitHub's reads can lag a moment behind a
+  // new pending review, so the server falls back to it rather than running `gh pr review`.
+  z.object({ kind: z.literal("review"), event: z.enum(["APPROVE", "REQUEST_CHANGES", "COMMENT"]), body: z.string(), pendingReviewId: nodeId.nullable().optional() }),
   z.object({ kind: z.literal("line_comment"), path: filePath, side, line: lineNo, startLine: lineNo.nullable(), body: z.string(), pending: z.boolean() }),
   z.object({ kind: z.literal("reply"), threadId: nodeId, body: z.string() }),
   z.object({ kind: z.literal("resolve"), threadId: nodeId, resolved: z.boolean() }),

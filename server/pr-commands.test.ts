@@ -59,6 +59,10 @@ test("GraphQL mutations for inline comments, ranges, the pending review, threads
   const submit = opCommands({ ...f, pendingReview: { id: "P1", comments: 2 } }, { kind: "review", event: "REQUEST_CHANGES", body: "" })[0];
   assert.match(submit[3], /mutation SubmitReview/);
   assert.ok(submit.includes("event=REQUEST_CHANGES"));
+  // GitHub's read lagged behind a new pending review: the client's id still submits it.
+  const lagged = opCommands(f, { kind: "review", event: "COMMENT", body: "", pendingReviewId: "P2" })[0];
+  assert.match(lagged[3], /mutation SubmitReview/);
+  assert.ok(lagged.includes("review=P2"));
   assert.throws(() => opCommands(f, { kind: "discard_review" }), /no pending review/);
 });
 

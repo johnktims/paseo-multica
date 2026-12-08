@@ -116,11 +116,11 @@ export function availability(facts: Facts): Record<ActionName, Verdict> {
       ? no(closedWhy)
       : conflicting
         ? no("It has conflicts; resolve them on GitHub or locally")
-        : pr.mergeStateStatus !== "BEHIND"
-          ? no("The branch is up to date with the base branch")
-          : viewer.canUpdateBranch
-            ? yes
-            : no("You can't push to this branch"),
+        : viewer.canUpdateBranch
+          ? yes
+          : pr.mergeStateStatus === "BEHIND"
+            ? no("You can't push to this branch")
+            : no("The branch is up to date with the base branch (or the repo doesn't offer updating it)"),
     ready: !open ? no(closedWhy) : !pr.isDraft ? no("It is already ready for review") : viewer.canUpdate ? yes : no("You can't edit this pull request"),
     to_draft: !open ? no(closedWhy) : pr.isDraft ? no("It is already a draft") : viewer.canUpdate ? yes : no("You can't edit this pull request"),
     close: !open ? no(closedWhy) : viewer.canClose ? yes : no("You can't close this pull request"),

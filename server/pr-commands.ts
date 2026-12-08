@@ -61,10 +61,12 @@ export function opCommands(facts: Facts, op: PrOp): string[][] {
       return [["pr", "comment", ...ref, "--body", required(op.body, "a comment")]];
     case "review": {
       const body = op.body.trim();
-      if (op.event === "REQUEST_CHANGES" && !body && !facts.pendingReview?.comments) throw new Error("Say what needs to change");
-      if (op.event === "COMMENT" && !body && !facts.pendingReview?.comments) throw new Error("Write a comment first");
+      const pendingId = facts.pendingReview?.id ?? op.pendingReviewId ?? null;
+      const queued = facts.pendingReview ? facts.pendingReview.comments > 0 : pendingId !== null;
+      if (op.event === "REQUEST_CHANGES" && !body && !queued) throw new Error("Say what needs to change");
+      if (op.event === "COMMENT" && !body && !queued) throw new Error("Write a comment first");
       // With a pending review, GitHub only accepts submitting it, so the queued comments go along.
-      if (facts.pendingReview) return [graphqlArgs(MUTATIONS.submitReview, { review: facts.pendingReview.id, event: op.event, body })];
+      if (pendingId) return [graphqlArgs(MUTATIONS.submitReview, { review: pendingId, event: op.event, body })];
       const flag = op.event === "APPROVE" ? "--approve" : op.event === "REQUEST_CHANGES" ? "--request-changes" : "--comment";
       return [["pr", "review", ...ref, flag, ...(body ? ["--body", body] : [])]];
     }

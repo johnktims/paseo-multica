@@ -168,7 +168,8 @@ function page(state, vars) {
             id: t.id,
             path: t.path,
             line: t.line,
-            startLine: t.startLine,
+            // Like GitHub: a single-line thread reports its own line as the start.
+            startLine: t.startLine ?? t.line,
             originalLine: t.originalLine,
             originalStartLine: t.originalStartLine,
             diffSide: t.side,
