@@ -17,6 +17,7 @@ import { TicketActivity } from "./ticket-activity";
 import { Composer } from "./ticket-composer";
 import { TicketProperties } from "./ticket-properties";
 import { TicketWorkspaces } from "./ticket-workspaces";
+import { TicketCommand } from "./ticket-command";
 import type { FieldRequest } from "./ticket-details";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { StatusIcon } from "./status-icon";
@@ -137,6 +138,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   // them, Mod+I shows or hides the properties.
   const [fieldRequest, setFieldRequest] = useState<FieldRequest | null>(null);
   const [replyRequest, setReplyRequest] = useState(0);
+  const [commandRequest, setCommandRequest] = useState(0);
   const scope = useShortcutScope("ticket");
   const [refreshing, setRefreshing] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
@@ -193,6 +195,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   useShortcut("ticket.due-date", () => editField("dueDate"), { scope });
   useShortcut("ticket.project", () => editField("project"), { scope });
   useShortcut("ticket.reply", () => (data ? setReplyRequest(Date.now()) : false), { scope });
+  useShortcut("ticket.command", () => (data ? setCommandRequest(Date.now()) : false), { scope });
   useShortcut("ticket.next", () => (navigation ? navigation.onNext() : false), { scope });
   useShortcut("ticket.previous", () => (navigation ? navigation.onPrevious() : false), { scope });
   useShortcut("ticket.properties", () => (compact ? setPropertiesOpen(!propertiesOpen) : setPanelOpen(!panelOpen)), { scope });
@@ -427,6 +430,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
 
       <TicketPrs theme={theme} issueId={data.id} onOpenPr={onOpenPr} />
       <TicketWorkspaces theme={theme} compact={compact} issueId={data.id} identifier={data.identifier} />
+      <TicketCommand theme={theme} compact={compact} issueId={data.id} identifier={data.identifier} focusRequest={commandRequest} />
 
       {(comments.isPending || activity.isPending) && <Loading />}
       {comments.error && <Text style={{ color: colors.statusDanger }}>{comments.error.message}</Text>}

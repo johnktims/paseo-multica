@@ -9,6 +9,7 @@ import { getPrList } from "./server/pr-list";
 import { getFileLines, getPrOptions, getPrPage, previewPrOp, runPrOp } from "./server/pr-review";
 import { listWorkspaces, cancelRun, getRunTranscript, getTicketActivity, listLabels, updateIssue, createIssue, getUsableAgents, quickCreate, getInboxCount, getInboxList, runInboxAction, runInboxBulk, searchIssues, addComment, assignIssue, listStatuses, setStatus, whoami, getAgents, getComments, getIssue, getIssues, getPins, getTree, setPin } from "./server/handlers";
 import { getRunWorkDirs, getTicketWorkDir } from "./server/workdirs";
+import { commandHandlers } from "./server/command-handlers";
 import { startLive } from "./server/watch/live";
 import { pushHook } from "./server/watch/notify";
 import { connectionsRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "./shared/contracts";
@@ -35,7 +36,8 @@ export default function contribute(server: PluginServerContext) {
   handle(statusesRpc, listStatuses);
   handle(setStatusRpc, setStatus);
   handle(ticketPrsRpc, getTicketPrs);
-  handle(ticketWorkDirRpc, (input) => getTicketWorkDir(input));
+  const commands = commandHandlers(server, { resolve: (id) => all.resolve(id) });
+  handle(ticketWorkDirRpc, async (input) => ({ ...(await getTicketWorkDir(input)), commands: await commands.allowed() }));
   handle(runWorkDirsRpc, (input) => getRunWorkDirs(input));
   handle(prPageRpc, getPrPage);
   handle(prFileLinesRpc, getFileLines);
@@ -59,5 +61,8 @@ export default function contribute(server: PluginServerContext) {
   handle(runTranscriptRpc, getRunTranscript);
   handle(cancelRunRpc, cancelRun);
   const stopLive = startLive(server, all, [pushHook(server)]);
-  return () => stopLive();
+  return () => {
+    stopLive();
+    commands.stop();
+  };
 }

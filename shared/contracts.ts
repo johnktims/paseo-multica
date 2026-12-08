@@ -281,7 +281,83 @@ export const ticketPrsRpc = defineRpc({
 export const ticketWorkDirRpc = defineRpc({
   name: "multica.ticket.workdir",
   input: z.object({ issueId: recordId }),
-  output: z.object({ path: z.string().nullable(), rawPath: z.string().nullable(), runId: z.string().nullable(), active: z.boolean(), reason: z.string().nullable() }),
+  output: z.object({
+    path: z.string().nullable(),
+    rawPath: z.string().nullable(),
+    runId: z.string().nullable(),
+    active: z.boolean(),
+    reason: z.string().nullable(),
+    // Whether this host allows running commands from tickets (commandSettings). Missing: an older server.
+    commands: z.boolean().optional(),
+  }),
+});
+
+// Running one command in a ticket's run directory (issue #62). The directory is never part of an
+// input: the server resolves it from the ticket, the same way as ticketWorkDirRpc. The command text
+// is the only thing the client sends, typed by the user who pressed Run.
+export const commandSettings = defineSettings({
+  id: "commands",
+  scope: "host",
+  version: 1,
+  schema: z.object({ allow: z.boolean().catch(true).default(true) }),
+});
+
+// Per device and never sent anywhere: the last commands run here, and the quick chips.
+export const DEFAULT_COMMAND_CHIPS = ["git status", "git diff --stat", "git log --oneline -10"];
+export const COMMAND_HISTORY_MAX = 20;
+export const commandPrefsSettings = defineSettings({
+  id: "command-prompt",
+  scope: "device",
+  version: 1,
+  schema: z.object({
+    history: z.array(z.string()).catch([]).default([]),
+    chips: z.array(z.string()).catch(DEFAULT_COMMAND_CHIPS).default(DEFAULT_COMMAND_CHIPS),
+  }),
+});
+export type CommandPrefs = z.infer<typeof commandPrefsSettings.schema>;
+
+export const COMMAND_MAX_LENGTH = 4000;
+const commandText = z
+  .string()
+  .max(COMMAND_MAX_LENGTH)
+  .refine((text) => text.trim().length > 0, "Type a command")
+  .refine((text) => !text.includes("\0"), "A command can't contain a NUL character");
+
+export const commandEvent = z.discriminatedUnion("type", [
+  // `remainingMs` until the timeout; `maxRemainingMs` until the furthest "Keep running" allows.
+  z.object({ type: z.literal("started"), dir: z.string(), shell: z.string(), remainingMs: z.number(), maxRemainingMs: z.number() }),
+  // Merged stdout and stderr. `dropped`: characters skipped before `text` because they exceeded the cap.
+  z.object({ type: z.literal("output"), text: z.string(), dropped: z.number() }),
+  z.object({ type: z.literal("deadline"), remainingMs: z.number(), maxRemainingMs: z.number() }),
+  z.object({
+    type: z.literal("exit"),
+    code: z.number().nullable(),
+    signal: z.string().nullable(),
+    durationMs: z.number(),
+    truncated: z.boolean(),
+    timedOut: z.boolean(),
+    stopped: z.boolean(),
+  }),
+]);
+export type CommandEvent = z.infer<typeof commandEvent>;
+
+export const commandRunSubscription = defineSubscription({
+  name: "multica.command.run",
+  input: z.object({ ...connectionField, issueId: recordId, identifier: recordId.optional(), command: commandText }),
+  event: commandEvent,
+});
+
+export const commandStopRpc = defineRpc({
+  name: "multica.command.stop",
+  input: z.object({ issueId: recordId }),
+  output: z.object({ ok: z.boolean() }),
+});
+
+// "Keep running": moves the timeout later, up to the run's limit. null: nothing is running.
+export const commandExtendRpc = defineRpc({
+  name: "multica.command.extend",
+  input: z.object({ issueId: recordId }),
+  output: z.object({ remainingMs: z.number(), maxRemainingMs: z.number() }).nullable(),
 });
 
 // The run directories on this host that still exist, newest run per ticket, to show the ticket on

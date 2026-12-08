@@ -1,0 +1,289 @@
+// "Run a command" on a ticket (issue #62): type a command, the ticket's host runs it in the ticket's
+// run directory and the output streams in below. Not interactive. Shown only when the host allows
+// it (Settings → Commands) and the server found the run directory on that host; when the directory
+// is gone or the run was on another machine, one line says so instead. The text comes only from
+// what the user types or picks from their own history and chips (stored on this device); nothing
+// on the ticket fills it in or starts a run.
+import type { PluginTheme } from "@getpaseo/plugin";
+import * as sdkUi from "@getpaseo/plugin/client/ui";
+import { Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { FlatList, Pressable, ScrollView, Text, View, type NativeSyntheticEvent, type TextInput as NativeTextInput, type TextInputKeyPressEventData } from "react-native";
+import { COMMAND_HISTORY_MAX, COMMAND_MAX_LENGTH, ticketWorkDirRpc } from "../shared/contracts";
+import { exitSummary, formatCountdown, outputLines, rememberCommand, shortDir, type CommandRun } from "./command-model";
+import { useCommandPrefs, updateCommandPrefs } from "./command-prefs";
+import { isRunning, keepRunning, startCommand, stopCommand, useCommandRuns } from "./command-runs";
+import { TextInput } from "./keyboard";
+import { MONO } from "./pr-ui";
+import { useKey, useRpc, useSource } from "./source";
+import { useNow } from "./use-now";
+
+// What the server calls "no run has a directory": nothing to say then.
+const NO_RUN = "No run of this ticket has a working directory";
+const LINE_HEIGHT = 17;
+const copyText = (sdkUi as unknown as { copyText?: (text: string) => Promise<void> }).copyText;
+
+export function TicketCommand({ theme, compact, issueId, identifier, focusRequest }: { theme: PluginTheme; compact: boolean; issueId: string; identifier: string; focusRequest?: number }) {
+  const { colors } = theme;
+  const qk = useKey();
+  const getDir = useRpc(ticketWorkDirRpc);
+  // The same query as the Paseo block's (ticket-workspaces.tsx).
+  const dir = useQuery({ queryKey: qk("workdir", issueId), queryFn: () => getDir({ issueId }), staleTime: 30_000 });
+  const data = dir.data;
+  if (!data || data.commands !== true) return null;
+  if (!data.path) {
+    if (!data.reason || data.reason === NO_RUN) return null;
+    return (
+      <Text accessibilityLabel="Commands unavailable" style={{ color: colors.foregroundMuted, fontSize: 13 }}>
+        Run a command: {data.reason.charAt(0).toLowerCase() + data.reason.slice(1)}.
+      </Text>
+    );
+  }
+  return <Prompt theme={theme} compact={compact} issueId={issueId} identifier={identifier} dir={data.path} focusRequest={focusRequest} />;
+}
+
+function Prompt({ theme, compact, issueId, identifier, dir, focusRequest }: { theme: PluginTheme; compact: boolean; issueId: string; identifier: string; dir: string; focusRequest?: number }) {
+  const { colors } = theme;
+  const source = useSource();
+  const toast = useToast();
+  const runs = useCommandRuns(source, issueId);
+  const { prefs } = useCommandPrefs();
+  const last = runs[runs.length - 1];
+  const running = isRunning(last);
+  const [open, setOpen] = useState(runs.length > 0);
+  const [text, setText] = useState("");
+  const [shownId, setShownId] = useState<string | null>(null);
+  const recall = useRef(-1);
+  const inputRef = useRef<NativeTextInput>(null);
+  const shown = runs.find((run) => run.id === shownId) ?? last;
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    setOpen(true);
+    setTimeout(() => inputRef.current?.focus(), 50);
+  }, [focusRequest]);
+
+  const run = () => {
+    const command = text.trim();
+    if (!command || running) return;
+    updateCommandPrefs((current) => ({ ...current, history: rememberCommand(current.history, command, COMMAND_HISTORY_MAX) }));
+    startCommand(source, issueId, identifier, command);
+    setShownId(null);
+    setText("");
+    recall.current = -1;
+  };
+
+  // Up and down on a hardware keyboard walk this device's history.
+  const onKeyPress = (event: NativeSyntheticEvent<TextInputKeyPressEventData>) => {
+    const key = event.nativeEvent.key;
+    if (key !== "ArrowUp" && key !== "ArrowDown") return;
+    const history = prefs.history;
+    if (history.length === 0) return;
+    const next = key === "ArrowUp" ? Math.min(recall.current + 1, history.length - 1) : recall.current - 1;
+    (event as unknown as { preventDefault?: () => void }).preventDefault?.();
+    recall.current = Math.max(next, -1);
+    setText(recall.current >= 0 ? history[recall.current]! : "");
+  };
+
+  return (
+    <View style={{ borderRadius: 10, borderWidth: 1, borderColor: colors.border }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={open ? "Hide Run a command" : "Show Run a command"}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+        style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12 }}
+      >
+        <Icon name="SquareTerminal" size={15} color={colors.foreground} />
+        <Text style={{ color: colors.foreground, fontWeight: "600" }}>Run a command</Text>
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontFamily: MONO, fontSize: 12 }}>
+          in {shortDir(dir)}
+        </Text>
+        {running && !open ? <Text style={{ color: colors.statusWarning, fontSize: 12 }}>Running</Text> : null}
+        <Icon name={open ? "ChevronUp" : "ChevronDown"} size={16} color={colors.foregroundMuted} />
+      </Pressable>
+      {open && (
+        <View style={{ paddingHorizontal: 12, paddingBottom: 12, gap: 8 }}>
+          <Text selectable style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+            Runs on this ticket's host as the Paseo daemon's user, in <Text style={{ fontFamily: MONO }}>{dir}</Text>. Not interactive: no input, stops after 2 minutes unless you keep it running.
+          </Text>
+          <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+            <View style={{ flex: 1, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 8, backgroundColor: colors.surface1 }}>
+              <Text style={{ color: colors.foregroundMuted, fontFamily: MONO, fontSize: 13 }}>$ </Text>
+              <TextInput
+                ref={inputRef}
+                accessibilityLabel="Command"
+                value={text}
+                onChangeText={(value) => {
+                  setText(value);
+                  recall.current = -1;
+                }}
+                onSubmitEditing={run}
+                onKeyPress={onKeyPress}
+                blurOnSubmit={false}
+                maxLength={COMMAND_MAX_LENGTH}
+                autoCapitalize="none"
+                autoCorrect={false}
+                spellCheck={false}
+                returnKeyType="go"
+                placeholder="git status"
+                placeholderTextColor={colors.foregroundMuted}
+                style={{ flex: 1, minWidth: 0, color: colors.foreground, fontFamily: MONO, fontSize: 13, paddingVertical: compact ? 10 : 7 }}
+              />
+            </View>
+            <Button theme={theme} label="Run" accessibilityLabel="Run command" primary disabled={running || !text.trim()} onPress={run} />
+          </View>
+          {prefs.chips.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }} keyboardShouldPersistTaps="handled">
+              {prefs.chips.map((chip) => (
+                <Pressable
+                  key={chip}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Use ${chip}`}
+                  onPress={() => {
+                    setText(chip);
+                    inputRef.current?.focus();
+                  }}
+                  style={({ pressed }) => ({ borderRadius: 12, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 8, paddingVertical: 3, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+                >
+                  <Text style={{ color: colors.foreground, fontFamily: MONO, fontSize: 12 }}>{chip}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          )}
+          {shown && (
+            <RunView
+              theme={theme}
+              compact={compact}
+              run={shown}
+              live={shown === last && running}
+              onStop={() => void stopCommand(source, issueId).catch((error: Error) => toast.error(error.message))}
+              onKeep={() => void keepRunning(source, issueId).catch((error: Error) => toast.error(error.message))}
+              onCopy={
+                copyText
+                  ? () =>
+                      void copyText(shown.output)
+                        .then(() => toast.show("Output copied"))
+                        .catch(() => toast.error("Couldn't copy"))
+                  : null
+              }
+            />
+          )}
+          {runs.length > 1 && (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+              <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Earlier:</Text>
+              {runs
+                .slice(0, -1)
+                .reverse()
+                .map((item) => (
+                  <Pressable
+                    key={item.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Show output of ${item.command}`}
+                    onPress={() => setShownId(item.id === shownId ? null : item.id)}
+                    style={{ borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, backgroundColor: item.id === shown?.id ? colors.surface2 : "transparent" }}
+                  >
+                    <Text numberOfLines={1} style={{ color: colors.foreground, fontFamily: MONO, fontSize: 12, maxWidth: 200 }}>
+                      {item.command}
+                    </Text>
+                  </Pressable>
+                ))}
+            </View>
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
+
+function RunView({ theme, compact, run, live, onStop, onKeep, onCopy }: { theme: PluginTheme; compact: boolean; run: CommandRun; live: boolean; onStop(): void; onKeep(): void; onCopy: (() => void) | null }) {
+  const { colors } = theme;
+  const now = useNow(live);
+  const lines = useMemo(() => outputLines(run.output), [run.output]);
+  const listRef = useRef<FlatList<string>>(null);
+  const follow = useRef(true);
+  const height = Math.min(compact ? 260 : 320, Math.max(lines.length, 3) * LINE_HEIGHT + 18);
+  const remaining = run.deadlineAt === null ? null : run.deadlineAt - now;
+  const canKeep = run.deadlineAt !== null && run.limitAt !== null && run.limitAt - run.deadlineAt > 1000;
+  const failed = run.status === "failed" || (run.status === "done" && (run.code !== 0 || run.signal !== null));
+  return (
+    <View style={{ gap: 6 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foreground, fontFamily: MONO, fontSize: 12 }}>
+          $ {run.command}
+        </Text>
+        <View style={{ flex: 1 }} />
+        {live ? (
+          <>
+            <Text accessibilityLabel="Time left" style={{ color: colors.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"] }}>
+              {run.status === "starting" ? "Starting…" : remaining !== null ? `Stops in ${formatCountdown(remaining)}` : "Running"}
+            </Text>
+            {canKeep && <Button theme={theme} label="Keep running" accessibilityLabel="Keep running" onPress={onKeep} />}
+            <Button theme={theme} label="Stop" accessibilityLabel="Stop command" danger onPress={onStop} />
+          </>
+        ) : (
+          <Text accessibilityLabel="Command result" style={{ color: failed ? colors.statusDanger : colors.statusSuccess, fontSize: 12 }}>
+            {exitSummary(run)}
+          </Text>
+        )}
+        {onCopy && run.output ? <Button theme={theme} label="Copy output" accessibilityLabel="Copy output" onPress={onCopy} /> : null}
+      </View>
+      {run.truncated && <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Showing the last 200 KB of output.</Text>}
+      {(run.output || live) && (
+        <View style={{ height, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, overflow: "hidden" }}>
+          <ScrollView horizontal nestedScrollEnabled contentContainerStyle={{ minWidth: "100%" }}>
+            <FlatList
+              ref={listRef}
+              accessibilityLabel="Command output"
+              data={lines}
+              nestedScrollEnabled
+              keyExtractor={(_, index) => String(index)}
+              getItemLayout={(_, index) => ({ length: LINE_HEIGHT, offset: LINE_HEIGHT * index + 8, index })}
+              initialNumToRender={40}
+              windowSize={7}
+              contentContainerStyle={{ paddingVertical: 8, paddingHorizontal: 10 }}
+              scrollEventThrottle={50}
+              onScroll={(event) => {
+                const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+                follow.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - LINE_HEIGHT * 2;
+              }}
+              onContentSizeChange={() => {
+                if (follow.current) listRef.current?.scrollToEnd({ animated: false });
+              }}
+              renderItem={({ item }) => (
+                <Text selectable style={{ height: LINE_HEIGHT, lineHeight: LINE_HEIGHT, color: colors.foreground, fontFamily: MONO, fontSize: 12 }}>
+                  {item || " "}
+                </Text>
+              )}
+            />
+          </ScrollView>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function Button({ theme, label, accessibilityLabel, onPress, disabled = false, primary = false, danger = false }: { theme: PluginTheme; label: string; accessibilityLabel: string; onPress(): void; disabled?: boolean; primary?: boolean; danger?: boolean }) {
+  const { colors } = theme;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        borderRadius: 6,
+        borderWidth: primary ? 0 : 1,
+        borderColor: colors.border,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        opacity: disabled ? 0.5 : 1,
+        backgroundColor: primary ? colors.accent : pressed ? colors.surface2 : "transparent",
+      })}
+    >
+      <Text style={{ color: primary ? colors.accentForeground : danger ? colors.statusDanger : colors.foreground, fontSize: 13, fontWeight: "500" }}>{label}</Text>
+    </Pressable>
+  );
+}

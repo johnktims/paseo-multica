@@ -1115,6 +1115,107 @@ async function shootPaseo(context, label, compact) {
   await page.close();
 }
 
+// The ticket command prompt (issue #62): `pwd` prints the run directory, a long `sleep` counts down
+// and Stop kills it, large output is cut to its tail, a ticket on the second host runs there, and
+// the host setting hides the box.
+async function runCommand(page, text, done) {
+  const input = page.getByRole("textbox", { name: "Command", exact: true }).filter({ visible: true }).first();
+  await input.fill(text);
+  await page.getByRole("button", { name: "Run command" }).filter({ visible: true }).first().click();
+  if (done) await page.getByLabel("Command result").filter({ hasText: done }).first().waitFor({ timeout: 60_000 });
+}
+
+async function openCommandBox(page) {
+  const toggle = page.getByRole("button", { name: "Show Run a command" }).filter({ visible: true }).first();
+  await toggle.waitFor({ timeout: 30_000 });
+  await toggle.scrollIntoViewIfNeeded();
+  await toggle.click();
+  await settle(page, 400);
+}
+
+async function showCommandBox(page) {
+  const box = page.getByRole("button", { name: "Hide Run a command" }).filter({ visible: true }).first();
+  await box.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await settle(page, 600);
+}
+
+async function shootCommand(context, label, compact) {
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await addSecondHost(page, compact);
+  await openMultica(page, compact);
+  await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
+  await navTo(page, compact, /^Issues on Laptop/);
+  await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  await openCommandBox(page);
+  await runCommand(page, "pwd", "Exit 0");
+  await page.getByText("/multica-runs/lumen/00000001/workdir", { exact: false }).last().waitFor({ timeout: 10_000 });
+  await showCommandBox(page);
+  await shoot(page, `${label}-command-pwd`);
+
+  await runCommand(page, "sleep 600", null);
+  await page.getByText(/^Stops in 1:5\d$/).first().waitFor({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Keep running" }).filter({ visible: true }).first().click();
+  await page.getByText(/^Stops in 6:5\d$/).first().waitFor({ timeout: 20_000 });
+  await showCommandBox(page);
+  await shoot(page, `${label}-command-running`);
+  await page.getByRole("button", { name: "Stop command" }).filter({ visible: true }).first().click();
+  await page.getByLabel("Command result").filter({ hasText: "Stopped" }).first().waitFor({ timeout: 20_000 });
+  console.log(`${label}: Stop ended the sleep`);
+
+  const started = Date.now();
+  await runCommand(page, "seq 1 300000", "output truncated");
+  console.log(`${label}: 300,000 lines in ${Date.now() - started} ms`);
+  // Still responsive: the box collapses and opens again at once.
+  const t0 = Date.now();
+  await page.getByRole("button", { name: "Hide Run a command" }).filter({ visible: true }).first().click();
+  await page.getByRole("button", { name: "Show Run a command" }).filter({ visible: true }).first().click();
+  await page.getByText("Showing the last 200 KB of output.").first().waitFor({ timeout: 5_000 });
+  console.log(`${label}: toggled with the large output in ${Date.now() - t0} ms`);
+  await showCommandBox(page);
+  await shoot(page, `${label}-command-large`);
+
+  if (!compact) {
+    // A ticket on the second host runs there.
+    await page.getByRole("button", { name: "Back to board" }).click();
+    await navTo(page, compact, /^Issues on Build box/);
+    await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await page.getByRole("button", { name: /^OPS-1: / }).first().click();
+    await openCommandBox(page);
+    await runCommand(page, "pwd; printf 'on this host\\n'", "Exit 0");
+    await page.getByText("/multica-runs/ops/", { exact: false }).last().waitFor({ timeout: 10_000 });
+    await showCommandBox(page);
+    await shoot(page, `${label}-command-other-host`);
+  }
+
+  // Off in the host's settings: no box.
+  await page.goto(`${url}settings`);
+  await page.getByText("Plugins", { exact: true }).first().click();
+  await page.getByText("multica", { exact: true }).first().click();
+  await page.getByText("Commands", { exact: true }).first().click();
+  const allow = page.getByTestId("multica-allow-commands");
+  await allow.waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  await shoot(page, `${label}-command-settings`);
+  await allow.getByRole("switch").first().click();
+  await settle(page, 1000);
+  await page.goto(url);
+  await openApp(page, compact);
+  await openMultica(page, compact);
+  // The sidebar reopens the last ticket, once it has loaded.
+  const comment = page.getByRole("textbox", { name: "Comment", exact: true });
+  if (await comment.waitFor({ timeout: 10_000 }).then(() => true, () => false)) await closeTicket(page, compact);
+  await navTo(page, compact, /^Issues on Laptop/);
+  await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: TICKET }).filter({ visible: true }).first().click();
+  await page.getByText("Understood, timeouts only", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 2000);
+  if ((await page.getByRole("button", { name: /Run a command$/ }).count()) !== 0) throw new Error("the command box showed with the setting off");
+  console.log(`${label}: the setting off hides the box`);
+  await page.close();
+}
+
 // Wide: the Multica sidebar view picked in Settings → Sidebar replaces the screen's own rail; with
 // the Paseo sidebar collapsed the rail comes back. The last wide shot: the view stays picked.
 async function shootSidebarView(page, label) {
@@ -1159,6 +1260,18 @@ try {
       await context.close();
     }
   }
+  if (only === "command") {
+    if (!secondHome) throw new Error("--only command needs --second-home");
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      await shootCommand(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `command-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
+      await context.close();
+    }
+  }
   if (only === "paseo") {
     if (!secondHome) throw new Error("--only paseo needs --second-home");
     for (const label of sizes) {
@@ -1178,7 +1291,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "hosts" || only === "connections" || only === "search" || only === "paseo" ? [] : sizes) {
+  for (const label of only === "hosts" || only === "connections" || only === "search" || only === "paseo" || only === "command" ? [] : sizes) {
     const viewport = SIZES[label];
     const compact = label === "phone";
     const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });

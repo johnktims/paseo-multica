@@ -8,6 +8,7 @@ import { NavSettings } from "./client/nav-settings";
 import { PrScreen } from "./client/pr-screen";
 import { PushSettings } from "./client/push-settings";
 import { KeyboardSettings } from "./client/keyboard-settings";
+import { CommandSettings } from "./client/command-settings";
 import { RapidSettings, toggleJumpToNext, useJumpToNext } from "./client/rapid-view";
 import { registerShortcuts } from "./client/shortcut-runtime";
 import { MulticaScreen } from "./client/screen";
@@ -68,6 +69,7 @@ export default function contribute(client: PluginClientContext) {
   client.addSettingsScreen({ id: "connections", title: "Connections", icon: "Database", Component: ConnectionSettings });
   client.addSettingsScreen({ id: "rapid-review", title: "Rapid review", icon: "FastForward", Component: RapidSettings });
   client.addSettingsScreen({ id: "keyboard", title: "Keyboard", icon: "Keyboard", Component: KeyboardSettings });
+  client.addSettingsScreen({ id: "commands", title: "Commands", icon: "SquareTerminal", Component: CommandSettings });
   // Keyboard shortcuts (client/shortcuts.ts), on apps that have them. An action run from the
   // Command Center, or with keys on a Multica screen that doesn't take them, opens the Multica
   // screen; that screen shows the hosts the navigation has selected on this device.

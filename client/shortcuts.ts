@@ -95,6 +95,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: "ticket.due-date", title: "Change due date", group: "Issue", combo: "Shift+D", scope: "ticket" },
   { id: "ticket.project", title: "Move to project", group: "Issue", combo: "Shift+P", scope: "ticket" },
   { id: "ticket.reply", title: "Comment", group: "Issue", combo: "R", scope: "ticket" },
+  { id: "ticket.command", title: "Run a command", group: "Issue", combo: "T", scope: "ticket" },
   { id: "ticket.next", title: "Next ticket", group: "Issue", combo: "J", scope: "ticket" },
   { id: "ticket.previous", title: "Previous ticket", group: "Issue", combo: "K", scope: "ticket" },
   { id: "ticket.properties", title: "Show or hide properties", group: "Issue", combo: "Mod+I", scope: "ticket" },

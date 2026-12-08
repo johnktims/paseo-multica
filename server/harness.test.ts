@@ -720,6 +720,37 @@ test("run directories: a ticket's on this host, gone or elsewhere, and the list 
   assert.ok(!keys.includes("LUM-10") && !keys.includes("LUM-8"), keys.join(","));
 });
 
+test("command prompt: a harmless command runs in the ticket's run directory, resolved on the server", async () => {
+  const { commandHandlers } = await import("./command-handlers.ts");
+  const { CommandRunner, LIMITS } = await import("./commands.ts");
+  const issues = await handlers.getIssues({ projectIds: null });
+  const id = (key: string) => issues.find((issue) => issue.identifier === key)!.id;
+  const registered = new Map<string, (input: unknown, context: unknown) => Promise<void>>();
+  const server = {
+    registerSettings: () => ({ read: async () => ({ status: "ready", revision: "1", values: { allow: true } }), subscribe: () => () => {} }),
+    handle: (contract: { name: string }, handler: (input: unknown, context: unknown) => Promise<void>) => void registered.set(contract.name, handler),
+  };
+  const lines: string[] = [];
+  const commands = commandHandlers(server as never, {
+    resolve: async () => ({ id: "default", label: "Default", profile: null, workspaceId: null }),
+    runner: new CommandRunner({ ...LIMITS, flushMs: 10 }, () => "/bin/sh", (line) => lines.push(line)),
+  });
+  const run = async (issueId: string, command: string) => {
+    const events: { type: string; text?: string; code?: number | null }[] = [];
+    await registered.get("multica.command.run")!({ issueId, identifier: "LUM-12", command }, { push: async (event: never) => void events.push(event), signal: new AbortController().signal });
+    return events;
+  };
+  const events = await run(id("LUM-12"), "pwd; printf 'ok\\n'");
+  const output = events.filter((event) => event.type === "output").map((event) => event.text).join("");
+  assert.ok(output.startsWith(join(dir, "runs", "lumen")), output);
+  assert.ok(output.endsWith("/workdir\nok\n"), output);
+  assert.equal(events.at(-1)?.code, 0);
+  assert.match(lines[0] ?? "", /^\[multica\] command on LUM-12: exit 0/);
+  await assert.rejects(run(id("LUM-8"), "pwd"), /no longer exists/);
+  await assert.rejects(run(id("LUM-10"), "pwd"), /another machine/);
+  commands.stop();
+});
+
 test("cli: a value that looks like a flag never reaches multica", async () => {
   const { multicaArgs } = await import("./cli.ts");
   const { withConnection } = await import("./connection.ts");
