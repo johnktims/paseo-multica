@@ -203,3 +203,35 @@ test("fixture inbox items map to push kinds, and the defaults pick the ones that
   const plan = planPushes(unread, { enabled: true, kinds: DEFAULT_PUSH_KINDS });
   assert.ok(plan.kind !== "none" && plan.notifications.every((item) => DEFAULT_PUSH_KINDS.includes(pushKind(item))));
 });
+
+test("ticket activity: events, runs with the live step, transcript and stop", async () => {
+  const lum1 = await handlers.getIssue({ id: "LUM-1" });
+  const activity = await handlers.getTicketActivity({ issueId: lum1.id });
+  assert.ok(activity.events.some((event) => event.action === "created"));
+  assert.ok(activity.events.some((event) => event.text === "changed status from Todo to In Progress" && event.actorName === "Builder"));
+  assert.ok(activity.events.every((event) => event.action !== "task_completed"));
+  assert.deepEqual(activity.runs.map((run) => run.status), ["completed", "running"]);
+  const [finished, running] = activity.runs;
+  assert.equal(finished!.trigger, "Initial run");
+  assert.ok((finished!.tokens ?? 0) > 0);
+  assert.equal(running!.trigger, "Comment by Sam Okafor");
+  assert.match(running!.latestStep ?? "", /^npm test/);
+  const transcript = await handlers.getRunTranscript({ issueId: lum1.id, runId: running!.id });
+  assert.deepEqual([...new Set(transcript.map((entry) => entry.kind))].sort(), ["result", "text", "tool"]);
+
+  const lum3 = await handlers.getIssue({ id: "LUM-3" });
+  assert.ok((await handlers.getTicketActivity({ issueId: lum3.id })).runs.some((run) => run.status === "failed"));
+  const lum1Children = activity.children.map((child) => child.identifier);
+  assert.deepEqual(lum1Children, ["LUM-3"]);
+
+  await handlers.cancelRun({ issueId: lum1.id, runId: running!.id });
+  const after = await handlers.getTicketActivity({ issueId: lum1.id });
+  assert.equal(after.runs.find((run) => run.id === running!.id)?.status, "cancelled");
+  await assert.rejects(handlers.cancelRun({ issueId: lum1.id, runId: running!.id }));
+
+  const lum9 = await handlers.getIssue({ id: "LUM-9" });
+  await handlers.setStatus({ issueId: lum9.id, status: "blocked" });
+  const changed = await handlers.getTicketActivity({ issueId: lum9.id });
+  assert.equal(changed.events.at(-1)?.text.endsWith("to Blocked"), true);
+  assert.equal(changed.events.at(-1)?.actorName, "Alex Rivera");
+});

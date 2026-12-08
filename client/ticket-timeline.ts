@@ -1,0 +1,130 @@
+// Pure model of the ticket page's Activity section: comments, system events and runs merged in
+// time order, runs of consecutive events grouped, and the small formatting the live run row needs.
+import type { ActivityEvent, RunEntry, Thread } from "../shared/contracts.ts";
+
+export const ACTIVE_RUN_STATUSES = ["queued", "dispatched", "running", "waiting_local_directory"];
+
+export function isActive(run: RunEntry): boolean {
+  return ACTIVE_RUN_STATUSES.includes(run.status);
+}
+
+// A single muted line: a field change, or a finished run (which can expand to its transcript).
+export type TimelineLine =
+  | { kind: "event"; id: string; at: string; event: ActivityEvent }
+  | { kind: "run"; id: string; at: string; run: RunEntry };
+
+export type TimelineItem =
+  | { kind: "thread"; id: string; at: string; thread: Thread }
+  | { kind: "live"; id: string; at: string; run: RunEntry }
+  | { kind: "lines"; id: string; lines: TimelineLine[]; collapsed: boolean };
+
+// Groups of at least this many lines start collapsed into "N activities", except the newest group.
+export const COLLAPSE_MIN = 2;
+
+export function buildTimeline(threads: Thread[], events: ActivityEvent[], runs: RunEntry[]): TimelineItem[] {
+  type Entry = { at: string; order: number; item: Exclude<TimelineItem, { kind: "lines" }> | TimelineLine };
+  const entries: Entry[] = [];
+  for (const thread of threads) entries.push({ at: thread.root.createdAt, order: 1, item: { kind: "thread", id: thread.root.id, at: thread.root.createdAt, thread } });
+  for (const event of events) entries.push({ at: event.at, order: 0, item: { kind: "event", id: event.id, at: event.at, event } });
+  for (const run of runs) {
+    if (isActive(run)) entries.push({ at: run.createdAt, order: 2, item: { kind: "live", id: run.id, at: run.createdAt, run } });
+    else if (run.status !== "queued") {
+      const at = run.completedAt ?? run.startedAt ?? run.createdAt;
+      entries.push({ at, order: 0, item: { kind: "run", id: run.id, at, run } });
+    }
+  }
+  entries.sort((a, b) => a.at.localeCompare(b.at) || a.order - b.order);
+
+  const items: TimelineItem[] = [];
+  let group: TimelineLine[] = [];
+  const flush = () => {
+    if (group.length) items.push({ kind: "lines", id: `lines-${group[0]!.id}`, lines: group, collapsed: group.length >= COLLAPSE_MIN });
+    group = [];
+  };
+  for (const { item } of entries) {
+    if (item.kind === "event" || item.kind === "run") group.push(item);
+    else {
+      flush();
+      items.push(item);
+    }
+  }
+  flush();
+  // The newest group stays open: that is what just happened.
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]!;
+    if (item.kind === "lines") {
+      items[index] = { ...item, collapsed: false };
+      break;
+    }
+  }
+  return items;
+}
+
+export function formatElapsed(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${minutes % 60}m`;
+}
+
+export function timeAgo(at: string, now = Date.now()): string {
+  const seconds = Math.max(0, Math.round((now - Date.parse(at)) / 1000));
+  if (seconds < 45) return "just now";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  return days < 30 ? `${days}d ago` : new Date(at).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+}
+
+export function formatTokens(tokens: number): string {
+  if (tokens < 1000) return `${tokens} tokens`;
+  if (tokens < 1_000_000) return `${(tokens / 1000).toFixed(tokens < 10_000 ? 1 : 0)}k tokens`;
+  return `${(tokens / 1_000_000).toFixed(1)}M tokens`;
+}
+
+export interface RunRowModel {
+  state: "running" | "queued";
+  elapsed: string | null;
+  step: string;
+}
+
+// The live run row: a queued run waits for a runtime, anything else in flight is working.
+export function runRowModel(run: RunEntry, now = Date.now()): RunRowModel {
+  if (run.status === "queued") return { state: "queued", elapsed: null, step: "Queued" };
+  const started = Date.parse(run.startedAt ?? run.createdAt);
+  const fallback = run.status === "dispatched" ? "Starting…" : run.status === "waiting_local_directory" ? "Waiting for the local directory" : "Working…";
+  return { state: "running", elapsed: formatElapsed(now - started), step: run.latestStep ?? fallback };
+}
+
+// The header chip: "Builder is working", "2 agents working", "Reviewer is queued". Null when idle.
+export function workingLabel(runs: RunEntry[]): string | null {
+  const active = runs.filter(isActive);
+  if (active.length === 0) return null;
+  const working = active.filter((run) => run.status !== "queued");
+  const agents = (list: RunEntry[]) => [...new Set(list.map((run) => run.agentName))];
+  if (working.length === 0) {
+    const queued = agents(active);
+    return queued.length === 1 ? `${queued[0]} is queued` : `${queued.length} agents queued`;
+  }
+  const names = agents(working);
+  return names.length === 1 ? `${names[0]} is working` : `${names.length} agents working`;
+}
+
+// One line per run in the execution log; finished runs show their duration and tokens.
+export function runDuration(run: RunEntry, now = Date.now()): string | null {
+  if (!run.startedAt) return null;
+  const end = run.completedAt ? Date.parse(run.completedAt) : now;
+  return formatElapsed(end - Date.parse(run.startedAt));
+}
+
+// The timeline line for a finished run, after the agent's name.
+export function runOutcome(run: RunEntry): string {
+  if (run.status === "completed") return "completed a run";
+  if (run.status === "failed") return "· run failed";
+  if (run.status === "cancelled") return "· run stopped";
+  return `· run ${run.status.replace(/_/g, " ")}`;
+}

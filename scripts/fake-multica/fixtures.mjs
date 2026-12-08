@@ -107,18 +107,76 @@ const COMMENTS = [
   [15, "c14", "c13", "priya", 47, "That matches what support is seeing. Thanks!"],
 ];
 
-// [issue, agent, status, startedMinutesAgo, completedMinutesAgo, summary]
+// [issue, agent, status, startedMinutesAgo, completedMinutesAgo, summary, trigger, tokens]
+// trigger: [evidence kind, initiator] as in `issue runs` attribution; tokens: [input, output] for finished runs.
 const RUNS = [
-  [1, "builder", "running", 6, null, "Reply from Sam Okafor"],
-  [1, "builder", "completed", 112, 100, "Assigned by Alex Rivera"],
-  [12, "builder", "running", 3, null, "Assigned by Alex Rivera"],
-  [6, "docsBot", "running", 14, null, "Triggered by a comment"],
-  [15, "reviewer", "queued", 1, null, "Mentioned by Priya Nair"],
-  [3, "reviewer", "completed", 34, 29, "Review requested"],
-  [3, "reviewer", "failed", 90, 85, "Review requested"],
-  [8, "builder", "completed", 3000, 2950, "Assigned by Alex Rivera"],
-  [10, "reviewer", "completed", 20100, 20050, "Assigned by Sam Okafor"],
-  [16, "docsBot", "cancelled", 610, 605, "Assigned by Alex Rivera"],
+  [1, "builder", "running", 6, null, "Reply from Sam Okafor", ["comment", "sam"]],
+  [1, "builder", "completed", 112, 100, "Assigned by Alex Rivera", ["issue_assignment", "me"], [48200, 3100]],
+  [12, "builder", "running", 3, null, "Assigned by Alex Rivera", ["issue_assignment", "me"]],
+  [6, "docsBot", "running", 14, null, "Triggered by a comment", ["comment", "priya"]],
+  [15, "reviewer", "queued", 1, null, "Mentioned by Priya Nair", ["comment_mention", "priya"]],
+  [3, "reviewer", "completed", 34, 29, "Review requested", ["comment", "me"], [31800, 2400]],
+  [3, "reviewer", "failed", 90, 85, "Review requested", ["issue_assignment", "me"], [9100, 400]],
+  [8, "builder", "completed", 3000, 2950, "Assigned by Alex Rivera", ["issue_assignment", "me"], [120400, 8800]],
+  [10, "reviewer", "completed", 20100, 20050, "Assigned by Sam Okafor", ["issue_assignment", "sam"], [22000, 1500]],
+  [16, "docsBot", "cancelled", 610, 605, "Assigned by Alex Rivera", ["issue_assignment", "me"], null],
+];
+
+// What agents did during a run, as `issue run-messages` returns it. Keyed by the run's row in RUNS (1-based).
+// [minutesAgo, type, tool, payload]: payload is the text for "text", the input for "tool_use", the output for "tool_result".
+const RUN_MESSAGES = {
+  1: [
+    [6, "text", null, "Sam wants timeouts only. Narrowing the retry condition and updating the tests."],
+    [5.5, "tool_use", "Bash", { command: 'rg -n "isRetryable" services/checkout/src' }],
+    [5.4, "tool_result", "Bash", "services/checkout/src/payments/client.ts:88:  if (isRetryable(error)) {\nservices/checkout/src/payments/retry.ts:12:export function isRetryable(error: PaymentError) {"],
+    [4, "tool_use", "Edit", { file_path: "services/checkout/src/payments/retry.ts" }],
+    [3.9, "tool_result", "Edit", "The file services/checkout/src/payments/retry.ts was updated."],
+    [1, "tool_use", "Bash", { command: "npm test -- services/checkout/src/payments/retry.test.ts --reporter=dot" }],
+  ],
+  2: [
+    [112, "text", null, "Reading the checkout payment client first."],
+    [111, "tool_use", "Read", { file_path: "services/checkout/src/payments/client.ts" }],
+    [110.5, "tool_result", "Read", "export class PaymentClient {\n  async charge(card: Card, amount: Money) {\n    ..."],
+    [105, "tool_use", "Bash", { command: "npm test -- services/checkout" }],
+    [101, "tool_result", "Bash", "Tests: 42 passed, 42 total"],
+    [100, "text", null, "First pass is done. I asked in the thread whether 502s should retry too."],
+  ],
+  3: [
+    [3, "text", null, "Looking at the crash log Sam posted."],
+    [2, "tool_use", "Read", { file_path: "app/src/main/java/camera/CameraPreview.kt" }],
+  ],
+  4: [
+    [14, "tool_use", "Bash", { command: "node scripts/score-queries.mjs --sample queries.txt" }],
+    [13, "tool_result", "Bash", "exact id: 10/10\ntitle: 8/10"],
+    [2, "tool_use", "Bash", { command: "node scripts/score-queries.mjs --sample queries.txt --weights title=2" }],
+  ],
+  6: [
+    [34, "text", null, "Fixing the coupon that gets lost when going back to step two."],
+    [32, "tool_use", "Edit", { file_path: "web/checkout/steps/ShippingStep.tsx" }],
+    [31.9, "tool_result", "Edit", "The file web/checkout/steps/ShippingStep.tsx was updated."],
+    [29, "text", null, "Pushed the coupon fix. The screen reader note is left for Alex."],
+  ],
+  7: [
+    [90, "tool_use", "Bash", { command: "gh pr checkout 214" }],
+    [89, "tool_result", "Bash", "error: could not find pull request 214"],
+    [85, "text", null, "I could not find the pull request to review, so I stopped."],
+  ],
+};
+
+// System events for `issue timeline`. Every ticket also gets a "created" event, and finished runs add
+// task_completed / task_failed. [issue, action, actor, minutesAgo, details]; "@name" in details is that person's id.
+const ACTIVITIES = [
+  [1, "priority_changed", "me", 603, { from: "none", to: "high" }],
+  [1, "assignee_changed", "me", 125, { from: null, to: "@builder" }],
+  [1, "status_changed", "builder", 112, { from: "todo", to: "in_progress" }],
+  [3, "priority_changed", "me", 628, { from: "none", to: "high" }],
+  [3, "assignee_changed", "me", 95, { from: null, to: "@reviewer" }],
+  [3, "status_changed", "reviewer", 89, { from: "todo", to: "in_progress" }],
+  [3, "status_changed", "reviewer", 36, { from: "in_progress", to: "in_review" }],
+  [6, "assignee_changed", "priya", 300, { from: null, to: "@docsBot" }],
+  [6, "status_changed", "docsBot", 14, { from: "todo", to: "in_progress" }],
+  [12, "assignee_changed", "me", 4, { from: null, to: "@builder" }],
+  [15, "status_changed", "reviewer", 48, { from: "todo", to: "in_progress" }],
 ];
 
 // [issue, actor, minutesAgo, summary, read, type, extras]
@@ -195,17 +253,43 @@ export function seed(now = Date.now()) {
     updated_at: at(minutesAgo),
   }));
 
-  const runs = RUNS.map(([issue, agent, status, started, completed, summary], index) => ({
+  const runs = RUNS.map(([issue, agent, status, started, completed, summary, [evidence, initiator], tokens], index) => ({
     id: uuid("81", index + 1),
     agent_id: PEOPLE[agent][1],
     issue_id: issueId(issue),
     status,
     kind: "issue",
     trigger_summary: summary,
+    attribution: { source: "direct_human", precise: true, evidence: { kind: evidence, ref_id: issueId(issue) }, initiator: { id: PEOPLE[initiator][1], name: nameOf(initiator) } },
+    usage: tokens ? [{ provider: "claude", model: "invented-model", input_tokens: tokens[0], output_tokens: tokens[1], cache_read_tokens: 0, cache_write_tokens: 0 }] : [],
     created_at: at(started + 1),
     started_at: status === "queued" ? null : at(started),
     completed_at: completed === null ? null : at(completed),
     runtime_id: ids.runtimeLaptop,
+  }));
+
+  let messageCount = 0;
+  const runMessages = Object.entries(RUN_MESSAGES).flatMap(([row, messages]) =>
+    messages.map(([minutesAgo, type, tool, payload], index) => {
+      const run = runs[Number(row) - 1];
+      const message = { task_id: run.id, issue_id: run.issue_id, seq: index + 1, type, created_at: at(minutesAgo) };
+      messageCount += 1;
+      if (type === "text") return { ...message, content: payload };
+      if (type === "tool_use") return { ...message, tool, call_id: `call-${messageCount}`, input: payload };
+      return { ...message, tool, call_id: `call-${messageCount - 1}`, output: payload };
+    }),
+  );
+
+  const person = (value) => (typeof value === "string" && value.startsWith("@") ? PEOPLE[value.slice(1)][1] : value);
+  const activities = ACTIVITIES.map(([issue, action, actor, minutesAgo, details], index) => ({
+    id: uuid("61", index + 1),
+    issue_id: issueId(issue),
+    type: "activity",
+    action,
+    actor_type: PEOPLE[actor][0],
+    actor_id: PEOPLE[actor][1],
+    details: Object.fromEntries(Object.entries(details).map(([key, value]) => [key, person(value)])),
+    created_at: at(minutesAgo),
   }));
 
   const notifications = NOTIFICATIONS.map(([issue, actor, minutesAgo, summary, read, type, extras = {}], index) => ({
@@ -267,6 +351,8 @@ export function seed(now = Date.now()) {
     issues,
     comments,
     runs,
+    runMessages,
+    activities,
     notifications,
     counter: 1000,
   };

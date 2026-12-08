@@ -1,0 +1,284 @@
+import type { PluginTheme } from "@getpaseo/plugin";
+import { useRpc } from "@getpaseo/plugin/client";
+import { Icon, Loading, Markdown } from "@getpaseo/plugin/client/ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { commentsRpc, issueRpc, ticketActivityRpc } from "../shared/contracts";
+import { useLiveUpdates } from "./live";
+import { scrollToView } from "./scroll";
+import { TicketActivity } from "./ticket-activity";
+import { Composer } from "./ticket-composer";
+import { statusColor, TicketProperties } from "./ticket-properties";
+import { TicketPrs } from "./ticket-prs";
+import { buildTimeline, isActive, workingLabel } from "./ticket-timeline";
+import { useNow } from "./use-now";
+
+// Without the live stream: poll, faster while an agent works on the ticket.
+const ACTIVE_REFRESH_MS = 5_000;
+const IDLE_REFRESH_MS = 30_000;
+// With it: comments and run steps are not in the watcher's snapshot, so keep refetching them while a
+// run is in flight. Otherwise `issue:<id>` topics refresh the page.
+const LIVE_COMMENTS_REFRESH_MS = 10_000;
+const LIVE_STEP_REFRESH_MS = 5_000;
+const COLUMN_MAX_WIDTH = 760;
+const PANEL_WIDTH = 300;
+
+export interface TicketPageProps {
+  theme: PluginTheme;
+  compact: boolean;
+  issueId: string;
+  // Scroll to this comment and tint it, e.g. the one an inbox item points at.
+  highlightCommentId?: string;
+  // Shows a back button at the start of the header bar, labelled `backLabel` (default "Back to board").
+  onBack?(): void;
+  backLabel?: string;
+  // Shows two small previous / next buttons in the header bar.
+  navigation?: { onPrevious(): void; onNext(): void };
+  onOpenPr(repo: string, number: number): void;
+  // Sub-issue taps; without it sub-issues are not tappable.
+  onOpenIssue?(issueId: string): void;
+}
+
+function HeaderButton({ theme, icon, label, onPress, active = false }: { theme: PluginTheme; icon: string; label: string; onPress(): void; active?: boolean }) {
+  const { colors } = theme;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: active }}
+      onPress={onPress}
+      hitSlop={6}
+      style={({ pressed }) => ({ padding: 6, borderRadius: 6, backgroundColor: pressed || active ? colors.surface2 : "transparent" })}
+    >
+      <Icon name={icon} size={16} color={colors.foregroundMuted} />
+    </Pressable>
+  );
+}
+
+// The ticket as one page, like Multica's own: title and description first, then the Activity timeline
+// with a live row for each run in flight, a composer docked at the bottom, and the properties in a side
+// panel (wide) or a collapsible section (phone). Hosts: the ticket screen and the inbox's detail pane.
+export function TicketPage({ theme, compact, issueId, highlightCommentId, onBack, backLabel = "Back to board", navigation, onOpenPr, onOpenIssue }: TicketPageProps) {
+  const { colors } = theme;
+  const getIssue = useRpc(issueRpc);
+  const getComments = useRpc(commentsRpc);
+  const getActivity = useRpc(ticketActivityRpc);
+  const queryClient = useQueryClient();
+  const { live } = useLiveUpdates();
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [propertiesOpen, setPropertiesOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
+  const contentRef = useRef<View>(null);
+  const highlighted = useRef(false);
+
+  const issue = useQuery({ queryKey: ["multica", "issue", issueId], queryFn: () => getIssue({ id: issueId }) });
+  const activity = useQuery({
+    queryKey: ["multica", "activity", issueId],
+    queryFn: () => getActivity({ issueId }),
+    refetchInterval: (query) => {
+      const working = query.state.data?.runs.some(isActive) ?? false;
+      if (live) return working ? LIVE_STEP_REFRESH_MS : false;
+      return working ? ACTIVE_REFRESH_MS : IDLE_REFRESH_MS;
+    },
+  });
+  const runs = activity.data?.runs ?? [];
+  const working = runs.some(isActive);
+  const comments = useQuery({
+    queryKey: ["multica", "comments", issueId],
+    queryFn: () => getComments({ issueId }),
+    refetchInterval: () => (live ? (working ? LIVE_COMMENTS_REFRESH_MS : false) : working ? ACTIVE_REFRESH_MS : IDLE_REFRESH_MS),
+  });
+  const now = useNow(working);
+
+  const data = issue.data;
+  const items = comments.data && activity.data ? buildTimeline(comments.data.threads, activity.data.events, runs) : [];
+  const chip = workingLabel(runs);
+  const agents = comments.data?.agents ?? data?.agents ?? [];
+
+  function refresh() {
+    setRefreshing(true);
+    const keys = ["issue", "comments", "activity", "ticket-prs"].map((key) => ["multica", key, issueId]);
+    void Promise.all(keys.map((queryKey) => queryClient.refetchQueries({ queryKey }))).finally(() => setRefreshing(false));
+  }
+
+  function scrollToHighlight(target: View) {
+    if (highlighted.current) return;
+    highlighted.current = true;
+    // Wait a frame so the cards above have their final height.
+    setTimeout(() => scrollToView(scrollRef, contentRef, target), 50);
+  }
+
+  const bar = (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        minHeight: 44,
+        paddingHorizontal: compact ? 8 : 16,
+        paddingVertical: 6,
+        borderBottomWidth: 1,
+        borderBottomColor: colors.border,
+        backgroundColor: colors.surface0,
+      }}
+    >
+      {onBack && <HeaderButton theme={theme} icon="ArrowLeft" label={backLabel} onPress={onBack} />}
+      <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13 }}>
+        {data?.details.project && !compact ? `${data.details.project}  ›  ` : ""}
+        <Text style={{ color: colors.foreground, fontWeight: "600" }}>{data?.identifier ?? ""}</Text>
+        {data ? <Text style={{ color: colors.foreground }}>{`  ${data.title}`}</Text> : null}
+      </Text>
+      {chip && (
+        <View
+          accessibilityLabel={chip}
+          style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: colors.surface2, flexShrink: 0 }}
+        >
+          {chip.endsWith("queued") ? <Icon name="Clock" size={12} color={colors.foregroundMuted} /> : <ActivityIndicator size="small" color={colors.accent} style={{ transform: [{ scale: 0.6 }], width: 12, height: 12 }} />}
+          <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 12 }}>
+            {chip}
+          </Text>
+        </View>
+      )}
+      {navigation && (
+        <>
+          <HeaderButton theme={theme} icon="ChevronUp" label="Previous ticket" onPress={navigation.onPrevious} />
+          <HeaderButton theme={theme} icon="ChevronDown" label="Next ticket" onPress={navigation.onNext} />
+        </>
+      )}
+      {!compact && <HeaderButton theme={theme} icon="PanelRight" label={panelOpen ? "Hide properties" : "Show properties"} active={panelOpen} onPress={() => setPanelOpen(!panelOpen)} />}
+    </View>
+  );
+
+  if (!data) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
+        {bar}
+        <View style={{ padding: 24, gap: 12 }}>
+          {issue.error ? <Text style={{ color: colors.statusDanger }}>{issue.error.message}</Text> : <Loading />}
+        </View>
+      </View>
+    );
+  }
+
+  const properties = <TicketProperties theme={theme} issue={data} runs={runs} now={now} />;
+  const children = activity.data?.children ?? [];
+
+  const column: ReactNode = (
+    <View ref={contentRef} style={{ gap: 20 }}>
+      <View style={{ gap: 10 }}>
+        <Text selectable style={{ color: colors.foreground, fontSize: compact ? 21 : 26, fontWeight: "700", lineHeight: compact ? 28 : 34 }}>
+          {data.title}
+        </Text>
+        {data.description ? <Markdown>{data.description}</Markdown> : <Text style={{ color: colors.foregroundMuted }}>No description.</Text>}
+      </View>
+
+      {compact && (
+        <View style={{ borderRadius: 10, borderWidth: 1, borderColor: colors.border }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={propertiesOpen ? "Hide properties" : "Show properties"}
+            accessibilityState={{ expanded: propertiesOpen }}
+            onPress={() => setPropertiesOpen(!propertiesOpen)}
+            style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12 }}
+          >
+            <Text style={{ color: colors.foreground, fontWeight: "600" }}>Properties</Text>
+            <View style={{ width: 8, height: 8, borderRadius: 4, marginLeft: 4, backgroundColor: statusColor(theme, data.statusCategory) }} />
+            <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13 }}>
+              {data.statusName} · {data.assigneeName ?? "Unassigned"}
+            </Text>
+            <Icon name={propertiesOpen ? "ChevronUp" : "ChevronDown"} size={16} color={colors.foregroundMuted} />
+          </Pressable>
+          {propertiesOpen && <View style={{ paddingHorizontal: 12, paddingBottom: 12 }}>{properties}</View>}
+        </View>
+      )}
+
+      {children.length > 0 && (
+        <View style={{ gap: 6 }}>
+          <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "600" }}>Sub-issues</Text>
+          <View style={{ borderRadius: 8, borderWidth: 1, borderColor: colors.border }}>
+            {children.map((child, index) => (
+              <Pressable
+                key={child.id}
+                accessibilityRole="button"
+                accessibilityLabel={`Open sub-issue ${child.identifier}`}
+                disabled={!onOpenIssue}
+                onPress={() => onOpenIssue?.(child.id)}
+                style={({ pressed }) => ({
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                  borderTopWidth: index === 0 ? 0 : 1,
+                  borderTopColor: colors.border,
+                  backgroundColor: pressed ? colors.surface2 : "transparent",
+                })}
+              >
+                <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: statusColor(theme, child.statusCategory) }} />
+                <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>{child.identifier}</Text>
+                <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontSize: 13 }}>
+                  {child.title}
+                </Text>
+                <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{child.statusName}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      )}
+
+      <TicketPrs theme={theme} issueId={data.id} onOpenPr={onOpenPr} />
+
+      {(comments.isPending || activity.isPending) && <Loading />}
+      {comments.error && <Text style={{ color: colors.statusDanger }}>{comments.error.message}</Text>}
+      {activity.error && <Text style={{ color: colors.statusDanger }}>{activity.error.message}</Text>}
+      {comments.data && activity.data && (
+        <TicketActivity
+          theme={theme}
+          compact={compact}
+          issueId={data.id}
+          items={items}
+          agents={agents}
+          now={now}
+          highlightCommentId={highlightCommentId}
+          onHighlightLayout={scrollToHighlight}
+        />
+      )}
+    </View>
+  );
+
+  const composer = (
+    <View style={{ width: "100%", maxWidth: compact ? undefined : COLUMN_MAX_WIDTH, alignSelf: "center", paddingHorizontal: compact ? 8 : 24, paddingTop: 8, paddingBottom: compact ? 8 : 16 }}>
+      <Composer theme={theme} issueId={data.id} parentId={null} agents={agents} placeholder="Leave a comment…" accessibilityLabel="Comment" />
+    </View>
+  );
+
+  return (
+    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, backgroundColor: colors.surface0 }}>
+      {bar}
+      <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <ScrollView
+            ref={scrollRef}
+            keyboardShouldPersistTaps="handled"
+            style={{ flex: 1 }}
+            contentContainerStyle={{ paddingHorizontal: compact ? 12 : 24, paddingTop: compact ? 14 : 28, paddingBottom: 24 }}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.foregroundMuted} />}
+          >
+            <View style={{ width: "100%", maxWidth: compact ? undefined : COLUMN_MAX_WIDTH, alignSelf: "center" }}>{column}</View>
+          </ScrollView>
+          <View style={{ borderTopWidth: compact ? 1 : 0, borderTopColor: colors.border }}>{composer}</View>
+        </View>
+        {!compact && panelOpen && (
+          <View style={{ width: PANEL_WIDTH, borderLeftWidth: 1, borderLeftColor: colors.border, backgroundColor: colors.surface0 }}>
+            <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 12 }} keyboardShouldPersistTaps="handled">
+              <Text style={{ color: colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>PROPERTIES</Text>
+              {properties}
+            </ScrollView>
+          </View>
+        )}
+      </View>
+    </KeyboardAvoidingView>
+  );
+}

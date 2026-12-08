@@ -462,6 +462,62 @@ export const labelsRpc = defineRpc({
   output: z.array(z.object({ id: z.string(), name: z.string(), color: z.string() })),
 });
 
+// The ticket page's activity: system events from `issue timeline --activity-only` and every run on
+// the ticket, oldest first. Active runs carry their latest step (the command being run).
+const activityEvent = z.object({
+  id: z.string(),
+  action: z.string(),
+  actorName: z.string(),
+  actorIsAgent: z.boolean(),
+  at: z.string(),
+  text: z.string(),
+});
+
+const runEntry = z.object({
+  id: z.string(),
+  agentName: z.string(),
+  status: z.string(),
+  trigger: z.string(),
+  createdAt: z.string(),
+  startedAt: z.string().nullable(),
+  completedAt: z.string().nullable(),
+  tokens: z.number().nullable(),
+  latestStep: z.string().nullable(),
+});
+
+const transcriptEntry = z.object({
+  seq: z.number(),
+  kind: z.enum(["text", "tool", "result"]),
+  tool: z.string().nullable(),
+  text: z.string(),
+});
+
+export type ActivityEvent = z.infer<typeof activityEvent>;
+export type RunEntry = z.infer<typeof runEntry>;
+export type TranscriptEntry = z.infer<typeof transcriptEntry>;
+
+export const ticketActivityRpc = defineRpc({
+  name: "multica.ticket.activity",
+  input: z.object({ issueId: z.string() }),
+  output: z.object({
+    events: z.array(activityEvent),
+    runs: z.array(runEntry),
+    children: z.array(z.object({ id: z.string(), identifier: z.string(), title: z.string(), statusCategory: z.string(), statusName: z.string() })),
+  }),
+});
+
+export const runTranscriptRpc = defineRpc({
+  name: "multica.run.transcript",
+  input: z.object({ issueId: z.string(), runId: recordId }),
+  output: z.array(transcriptEntry),
+});
+
+export const cancelRunRpc = defineRpc({
+  name: "multica.run.cancel",
+  input: z.object({ issueId: z.string(), runId: recordId }),
+  output: z.object({ ok: z.boolean() }),
+});
+
 // Live updates: the server's watcher (and its mutation handlers) push the topics that changed;
 // clients turn them into query invalidations. Topics: "inbox", "runs", "issues", "issue:<id>".
 // `error` is set while the watcher's polls fail and cleared (null) when they recover.

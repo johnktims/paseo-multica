@@ -13,6 +13,7 @@ import { parseSelection, projectIdsFor, selectionKey } from "./picker";
 import { useLiveUpdates } from "./live";
 import { QueueView } from "./queue-view";
 import { sendInBackground } from "./session";
+import { TicketScreen } from "./ticket-screen";
 import { useViewPrefs } from "./view-prefs";
 
 export const INBOX_SCOPE = "inbox";
@@ -24,6 +25,8 @@ interface TicketQueueProps {
   scope: string | undefined;
   issueId: string | undefined;
   openScreen(input: PluginOpenScreenInput): void;
+  // On its own wide screen, the ticket page gets a back button to the board.
+  backToBoard?: boolean;
 }
 
 export function TicketQueue(props: TicketQueueProps) {
@@ -58,7 +61,7 @@ function InboxHost({ theme, compact, openScreen }: TicketQueueProps) {
   );
 }
 
-function TicketQueueBody({ theme, compact, scope, issueId, openScreen }: TicketQueueProps) {
+function TicketQueueBody({ theme, compact, scope, issueId, openScreen, backToBoard }: TicketQueueProps) {
   const params = { scope, issueId };
   const layout = { compact };
   const inboxMode = params.scope === INBOX_SCOPE;
@@ -115,6 +118,22 @@ function TicketQueueBody({ theme, compact, scope, issueId, openScreen }: TicketQ
     inBackground(
       inboxAction({ issueId: entry.card.id, notificationId: entry.notificationId, action: move.action, until }),
       move.action === "done" ? "Couldn't archive it" : "Couldn't snooze it",
+    );
+  }
+
+  // A ticket from the board, search or the sidebar's last ticket: the full ticket page.
+  if (!inboxMode && params.issueId) {
+    return (
+      <TicketScreen
+        key={params.issueId}
+        theme={theme}
+        compact={layout.compact}
+        scope={selectionKey(selection)}
+        issueId={params.issueId}
+        issues={issues.data}
+        onBack={backToBoard ? () => openScreen({ screenId: "board" }) : undefined}
+        openScreen={openScreen}
+      />
     );
   }
 
