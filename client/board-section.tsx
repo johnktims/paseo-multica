@@ -5,6 +5,7 @@ import { Icon, Loading, ScrollView as HostScrollView, useToast } from "@getpaseo
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Pressable, RefreshControl, Switch, Text, View, type LayoutChangeEvent, type ScrollView } from "react-native";
+import { ListError } from "./list-state";
 import { type BoardViewName, type IssueCard, setStatusRpc as setIssueStatusRpc, statusesRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts";
 import { AssigneeFilterButton, useAssigneeFilter, useMe } from "./assignee-chips";
 import { ViewSwitcher, WorkingChip } from "./board-controls";
@@ -79,7 +80,7 @@ export function BoardSection({ theme, layout, onShowTicket }: BoardSectionProps)
   const togglePin = useMutation({
     mutationFn: (projectId: string) => setPin({ projectId, pinned: !pinnedIds.has(projectId) }),
     onSuccess: (data) => queryClient.setQueryData(qk("pins"), data),
-    onError: (failure: Error) => toast.error(`Favorite failed: ${failure.message}`),
+    onError: (failure: Error) => toast.error(`Couldn't update favorites: ${failure.message}`),
   });
 
   const tree = useQuery({ queryKey: qk("tree"), queryFn: () => getTree({}), refetchInterval: poll });
@@ -287,10 +288,14 @@ export function BoardSection({ theme, layout, onShowTicket }: BoardSectionProps)
       )}
 
       {error ? (
-        <Text style={{ color: colors.statusDanger }}>
-          Refresh failed: {error.message}
-          {active.dataUpdatedAt ? `. Showing data from ${formatTime(active.dataUpdatedAt)}.` : ""}
-        </Text>
+        <ListError
+          theme={theme}
+          message={`Refresh failed: ${error.message}${active.dataUpdatedAt ? `. Showing data from ${formatTime(active.dataUpdatedAt)}.` : ""}`}
+          onRetry={() => {
+            void tree.refetch();
+            void active.refetch();
+          }}
+        />
       ) : (
         liveUpdates.error && (
           <Text style={{ color: colors.statusWarning, fontSize: 12 }}>Live updates paused: {liveUpdates.error}</Text>

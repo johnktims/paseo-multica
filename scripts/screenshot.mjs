@@ -706,7 +706,7 @@ async function shootConnections(context, label, compact) {
   await settle(page, 1500);
   await shoot(page, `${label}-connections-form`);
   await page.getByTestId("multica-connection-add").getByRole("button").first().click().catch(() => page.getByTestId("multica-connection-add").click());
-  await page.getByTestId("multica-connection-operations").waitFor({ timeout: 15_000 });
+  await page.locator("[data-testid^=\"multica-connection-operations-\"]").first().waitFor({ timeout: 15_000 });
   await settle(page, 800);
   await shoot(page, `${label}-connections-settings`);
 
@@ -738,6 +738,28 @@ async function shootConnections(context, label, compact) {
   await settle(page, 1200);
   await shoot(page, `${label}-connections-board`);
   await page.close();
+}
+
+// Wide: the Multica sidebar view picked in Settings → Sidebar replaces the screen's own rail; with
+// the Paseo sidebar collapsed the rail comes back. The last wide shot: the view stays picked.
+async function shootSidebarView(page, label) {
+  await page.getByTestId("sidebar-settings").click();
+  await page.getByText("Sidebar", { exact: true }).first().click();
+  await page.getByText("Default view", { exact: true }).first().click();
+  await page.getByRole("menuitem", { name: "Multica" }).click();
+  await page.getByText("Back", { exact: true }).first().click();
+  await settle(page, 800);
+  await page.getByRole("button", { name: /^Inbox, \d+ unread$/ }).first().click();
+  await page.getByRole("tab", { name: "Show Archived" }).waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  if ((await page.getByRole("button", { name: /^Inbox, \d+ unread$/ }).count()) !== 1) throw new Error("the rail and the sidebar view both showed");
+  await shoot(page, `${label}-sidebar-view`);
+  console.log(`${label}: the Multica sidebar view replaced the rail`);
+  await page.getByTestId("menu-button").filter({ visible: true }).first().click();
+  await settle(page, 600);
+  if ((await page.getByRole("button", { name: /^Inbox, \d+ unread$/ }).count()) !== 1) throw new Error("collapsing the sidebar did not bring the rail back");
+  await page.getByTestId("menu-button").filter({ visible: true }).first().click();
+  await settle(page, 600);
 }
 
 const browser = await chromium.launch();
@@ -905,6 +927,7 @@ try {
     await navTo(page, compact, /^Agents$/);
     await settle(page, 1500);
     await shoot(page, `${label}-agents`);
+    if (!compact) await shootSidebarView(page, label);
     await shootPushSettings(page, label);
     await context.close();
   }

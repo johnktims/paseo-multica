@@ -21,7 +21,8 @@ function MulticaItem({ currentScreen, openScreen, host }: PluginSidebarItemProps
     openScreen({ screenId: "board" });
     const ticket = settings.lastTicket;
     const ticketSource = lastTicketSource(settings, host.id);
-    if (!currentScreen && ticket && ticketSource) openScreen({ screenId: "issue", params: { issueId: ticket.issueId, scope: ticket.scope, ...sourceParams(parseSourceKey(ticketSource)) } });
+    // A moment later, so the board is on the stack first and back from the ticket returns to it.
+    if (!currentScreen && ticket && ticketSource) setTimeout(() => openScreen({ screenId: "issue", params: { issueId: ticket.issueId, scope: ticket.scope, ...sourceParams(parseSourceKey(ticketSource)), ...(ticket.identifier ? { identifier: ticket.identifier } : {}) } }), 50);
   }
   return <SidebarRow icon="LayoutDashboard" active={currentScreen !== null} onPress={open} />;
 }
@@ -38,7 +39,8 @@ export default function contribute(client: PluginClientContext) {
     title: (params) => (isInboxScope(params.scope) && !params.issueId ? "Inbox" : (params.identifier ?? "Ticket")),
     Component: (props) => <IssueScreen {...props} openScreen={client.openScreen} />,
   });
-  client.addScreen({ id: "pr", title: "Pull request", Component: (props) => <PrScreen {...props} openScreen={client.openScreen} /> });
+  // A phone shows the title in its header bar, so it names the pull request ("checkout-web#101").
+  client.addScreen({ id: "pr", title: (params) => (params.repo && params.number ? `${params.repo.split("/").pop()}#${params.number}` : "Pull request"), Component: (props) => <PrScreen {...props} openScreen={client.openScreen} /> });
   client.addSidebarHeaderItem({ id: "board", title: "Multica", Component: MulticaItem });
   // Older apps have no sidebar views; the screen's rail covers them.
   if (typeof client.addSidebarView === "function") {

@@ -65,6 +65,7 @@ export function SubmitReviewSheet({ theme, page, pendingCount, open, onOpenChang
                     accessibilityRole="radio"
                     accessibilityState={{ checked: selected, disabled: !verdict.ok }}
                     accessibilityLabel={c.title}
+                    disabled={!verdict.ok}
                     onPress={() => setEvent(c.event)}
                     style={{ flexDirection: "row", gap: 10, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: selected ? colors.accent : colors.border, backgroundColor: selected ? colors.surface2 : colors.surface1 }}
                   >

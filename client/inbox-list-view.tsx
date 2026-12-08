@@ -1,8 +1,10 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
+import { ConfirmButtons } from "./pr-ui";
 import { useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { ListEmpty, ListError } from "./list-state";
 import { INBOX_BULK_ACTIONS, INBOX_FILTERS, INBOX_SNOOZES } from "../shared/contracts";
 import { useInboxActions, useInboxRows, useUnreadCounts, type InboxFilter } from "./inbox-data";
 import { useShownHosts } from "./hosts";
@@ -90,8 +92,12 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
           <Text style={{ color: colors.foreground, fontSize: 15 }}>
             Archive all {rows.length} {rows.length === 1 ? "notification" : "notifications"}? Snoozed tickets stay as they are.
           </Text>
-          {choice("Archive all", () => runBulk("archive_all"), "Confirm archive all", true)}
-          {choice("Cancel", () => setMenu(null), "Cancel archive all")}
+          <ConfirmButtons
+            theme={theme}
+            compact={compact}
+            cancel={{ label: "Cancel", accessibilityLabel: "Cancel archive all", onPress: () => setMenu(null) }}
+            confirm={{ label: "Archive all", accessibilityLabel: "Confirm archive all", destructive: true, onPress: () => runBulk("archive_all") }}
+          />
         </View>
       );
     }
@@ -153,18 +159,10 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
         contentContainerStyle={{ paddingBottom: 24 }}
       >
         {list.errors.map((error) => (
-          <Text key={error.hostId} style={{ color: colors.statusDanger, padding: 12 }}>
-            {hosts.multi ? `${hosts.label(error.hostId)}: ` : ""}
-            {error.message}
-          </Text>
+          <ListError key={error.hostId} theme={theme} where={hosts.multi ? hosts.label(error.hostId) : null} message={error.message} onRetry={list.refetch} />
         ))}
         {list.loading && rows.length === 0 && <Loading />}
-        {!list.loading && rows.length === 0 && (
-          <View style={{ alignItems: "center", gap: 6, paddingVertical: 48, paddingHorizontal: 24 }}>
-            <Text style={{ color: colors.foreground, fontSize: 16, fontWeight: "600" }}>{empty.title}</Text>
-            {empty.hint ? <Text style={{ color: colors.foregroundMuted, textAlign: "center" }}>{empty.hint}</Text> : null}
-          </View>
-        )}
+        {!list.loading && rows.length === 0 && list.errors.length < Math.max(1, hosts.shown.length) && <ListEmpty theme={theme} title={empty.title} hint={empty.hint} />}
         {rows.map((row) => (
           // Each row reads its own host's data (its PR chips).
           <SourceProvider key={row.key} source={sourceOf(row)}>

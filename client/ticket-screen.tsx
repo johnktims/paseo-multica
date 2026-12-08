@@ -4,9 +4,9 @@ import { useState } from "react";
 import type { IssueCard } from "../shared/contracts";
 import { useAssigneeFilter, useMe } from "./assignee-chips";
 import { buildNavigationQueue, wrapIndex } from "./queue";
-import { RapidBanner, RapidBar, useRapid } from "./rapid-view";
+import { RapidBanner, RapidBar, useRapid, type RapidTarget } from "./rapid-view";
 import { TicketPage } from "./ticket-page";
-import { useSource, sourceParams } from "./source";
+import { sourceKey, sourceParams, useSource } from "./source";
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 
 interface TicketScreenProps {
@@ -35,13 +35,17 @@ export function TicketScreen({ theme, compact, scope, issueId, hostKey, issues, 
   const queue = frozen ?? (assigned && me ? buildNavigationQueue(assigned, boardView, me, categories, issueId) : []);
   const index = queue.findIndex((issue) => issue.id === current);
 
-  function open(id: string) {
+  function open(id: string, known?: string) {
     if (!frozen) setFrozen(queue);
     setCurrent(id);
-    updateViewPrefs({ lastTicket: { issueId: id, scope } });
+    const identifier = known ?? queue.find((issue) => issue.id === id)?.identifier;
+    updateViewPrefs({ lastTicket: { issueId: id, scope, ...(identifier ? { identifier } : {}) } });
   }
 
-  const rapid = useRapid({ currentId: current, jump: open, openBoard: () => (onBack ? onBack() : openScreen({ screenId: "board", params: { section: "board" } })) });
+  // Next can lead to another host's ticket (an unread inbox item there): that opens its own screen.
+  const jump = (target: RapidTarget) =>
+    sourceKey(target.source) === sourceKey(source) ? open(target.issueId, target.identifier) : openScreen({ screenId: "issue", params: { issueId: target.issueId, scope: "all", ...sourceParams(target.source), ...(target.identifier ? { identifier: target.identifier } : {}) } });
+  const rapid = useRapid({ currentId: current, jump, openBoard: () => (onBack ? onBack() : openScreen({ screenId: "board", params: { section: "board" } })) });
 
   function move(delta: number) {
     const next = queue[wrapIndex(index + delta, queue.length)];

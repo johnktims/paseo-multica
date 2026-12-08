@@ -1,6 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Loading } from "@getpaseo/plugin/client/ui";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { ListEmpty, ListError } from "./list-state";
 import { ActivityBadge } from "./activity-badge";
 import { activityOf } from "./activity";
 import { HostTag } from "./host-tag";
@@ -22,17 +23,11 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
       refreshControl={<RefreshControl refreshing={working.refreshing} onRefresh={working.refetch} tintColor={colors.foregroundMuted} />}
     >
       {working.errors.map((error) => (
-        <Text key={error.hostId} style={{ color: colors.statusDanger, padding: 12 }}>
-          {hosts.multi ? `${hosts.label(error.hostId)}: ` : ""}
-          {error.message}
-        </Text>
+        <ListError key={error.hostId} theme={theme} where={hosts.multi ? hosts.label(error.hostId) : null} message={error.message} onRetry={working.refetch} />
       ))}
       {working.loading && working.tickets.length === 0 && <Loading />}
-      {!working.loading && working.tickets.length === 0 && (
-        <View style={{ alignItems: "center", gap: 6, paddingVertical: 48, paddingHorizontal: 24 }}>
-          <Text style={{ color: colors.foreground, fontSize: 16, fontWeight: "600" }}>No agent is working</Text>
-          <Text style={{ color: colors.foregroundMuted, textAlign: "center" }}>Tickets show here while an agent is queued or running on them.</Text>
-        </View>
+      {!working.loading && working.tickets.length === 0 && working.errors.length < Math.max(1, hosts.shown.length) && (
+        <ListEmpty theme={theme} title="No agent is working" hint="Tickets show here while an agent is queued or running on them." />
       )}
       {working.tickets.map(({ hostId, connection, item }) => {
         const updated = item.updatedAt ?? item.lastActivityAt;

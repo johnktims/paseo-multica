@@ -12,6 +12,8 @@ export type Until = "1h" | "3h" | "1d" | "3d" | "1w";
 // A ticket on a host (and one of its connections).
 export interface TicketRef extends Source {
   issueId: string;
+  // The ticket key, when the opener knows it (a phone's screen title).
+  identifier?: string;
 }
 
 const listKey = (source: Source, filter: InboxFilter) => keyFor(source, "inbox-list", filter);

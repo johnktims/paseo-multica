@@ -1,6 +1,6 @@
 // Rapid review: which ticket needs the owner next. Pure, so it is tested.
 //
-// Order: unread inbox items (newest first), then tickets In Review with an open PR waiting for the
+// Order: unread inbox items (newest first, merged across the selected hosts), then tickets In Review with an open PR waiting for the
 // owner's review, then the board's active view in board order. Tickets an agent is running on are
 // skipped (nothing to do until it finishes), and so are tickets already handled this session.
 
@@ -8,6 +8,20 @@ export interface RapidItem {
   issueId: string;
   identifier: string;
   running: boolean;
+  // The sourceKey of the host (and connection) the ticket lives on. With several hosts selected the
+  // order spans them, so two hosts' tickets can share an id; items are told apart by rapidKey.
+  source?: string;
+}
+
+// An item's identity across hosts: "<source key>:<issue id>", or just the id without a source.
+export function rapidKey(item: { issueId: string; source?: string }): string {
+  return item.source ? `${item.source}:${item.issueId}` : item.issueId;
+}
+
+// The source key and issue id back out of a rapidKey (issue ids never contain ":").
+export function splitRapidKey(key: string): { source: string | null; issueId: string } {
+  const at = key.lastIndexOf(":");
+  return at === -1 ? { source: null, issueId: key } : { source: key.slice(0, at), issueId: key.slice(at + 1) };
 }
 
 export interface RapidSources {
@@ -21,21 +35,23 @@ export function rapidOrder({ inbox, reviews, board }: RapidSources): RapidItem[]
   const seen = new Set<string>();
   const order: RapidItem[] = [];
   for (const item of [...unread, ...reviews, ...board]) {
-    if (seen.has(item.issueId)) continue;
-    seen.add(item.issueId);
-    if (!item.running) order.push({ issueId: item.issueId, identifier: item.identifier, running: false });
+    const key = rapidKey(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!item.running) order.push(item.source ? { issueId: item.issueId, identifier: item.identifier, running: false, source: item.source } : { issueId: item.issueId, identifier: item.identifier, running: false });
   }
   return order;
 }
 
 // The first ticket after the current one that isn't handled, wrapping around; from a ticket that
 // isn't in the order, the first one. Going by position is what keeps Next moving forward: B → C →
-// D, never B → C → B.
+// D, never B → C → B. `currentId` and `handled` are rapidKeys.
 export function nextTicket(order: RapidItem[], currentId: string | null, handled: ReadonlySet<string>): RapidItem | null {
-  const at = currentId === null ? -1 : order.findIndex((item) => item.issueId === currentId);
+  const at = currentId === null ? -1 : order.findIndex((item) => rapidKey(item) === currentId);
   for (let step = 1; step <= order.length; step++) {
     const item = order[(at + step) % order.length]!;
-    if (item.issueId !== currentId && !handled.has(item.issueId)) return item;
+    const key = rapidKey(item);
+    if (key !== currentId && !handled.has(key)) return item;
   }
   return null;
 }
@@ -44,16 +60,19 @@ export function nextTicket(order: RapidItem[], currentId: string | null, handled
 // sources reshuffle (reading an inbox item moves it out of "unread", a refetch reorders the board),
 // so walking forward never revisits one. Tickets that left the sources drop out, except the current
 // one, which stays as the anchor Next counts from. New ones go right after the current ticket, in
-// the sources' order, so fresh work comes up next.
-export function stableOrder(previous: readonly RapidItem[], fresh: readonly RapidItem[], currentId: string | null): RapidItem[] {
+// the sources' order, so fresh work comes up next; except those `later` picks (board and review
+// tickets that appear because Next moved to another host's ticket), which go at the end.
+export function stableOrder(previous: readonly RapidItem[], fresh: readonly RapidItem[], currentId: string | null, later: (item: RapidItem) => boolean = () => false): RapidItem[] {
   if (previous.length === 0) return [...fresh];
-  const now = new Map(fresh.map((item) => [item.issueId, item]));
-  const known = new Set(previous.map((item) => item.issueId));
-  const kept = previous.filter((item) => now.has(item.issueId) || item.issueId === currentId).map((item) => now.get(item.issueId) ?? item);
-  const added = fresh.filter((item) => !known.has(item.issueId));
+  const now = new Map(fresh.map((item) => [rapidKey(item), item]));
+  const known = new Set(previous.map(rapidKey));
+  const kept = previous.filter((item) => now.has(rapidKey(item)) || rapidKey(item) === currentId).map((item) => now.get(rapidKey(item)) ?? item);
+  const added = fresh.filter((item) => !known.has(rapidKey(item)));
   if (added.length === 0) return kept;
-  const at = currentId === null ? -1 : kept.findIndex((item) => item.issueId === currentId);
-  return at === -1 ? [...kept, ...added] : [...kept.slice(0, at + 1), ...added, ...kept.slice(at + 1)];
+  const soon = added.filter((item) => !later(item));
+  const end = added.filter(later);
+  const at = currentId === null ? -1 : kept.findIndex((item) => rapidKey(item) === currentId);
+  return at === -1 ? [...kept, ...soon, ...end] : [...kept.slice(0, at + 1), ...soon, ...kept.slice(at + 1), ...end];
 }
 
 // In Review tickets whose open PR is waiting for the owner's review, in PR list order.

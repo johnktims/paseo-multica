@@ -26,7 +26,7 @@ export function AssigneeOptions({ theme, issueId, statusCategory, assigneeId, ag
       onDone();
       void queryClient.invalidateQueries({ queryKey: qk() });
     },
-    onError: (failure: Error) => toast.error(`Assign failed: ${failure.message}`),
+    onError: (failure: Error) => toast.error(`Couldn't change the assignee: ${failure.message}`),
   });
 
   function Option({ label, agentId }: { label: string; agentId: string | null }) {

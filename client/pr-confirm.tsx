@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { prOpPreviewRpc, prOpRunRpc, type PrOp } from "../shared/contracts";
 import { isStaleHead } from "../shared/pr-rules";
-import { Button, MONO, prPageKey } from "./pr-ui";
+import { Button, ConfirmButtons, MONO, prPageKey } from "./pr-ui";
 
 interface ConfirmOpProps {
   theme: PluginTheme;
@@ -72,7 +72,7 @@ export function ConfirmOp({ theme, repo, number, op, label, tone = "primary", un
       <Button
         theme={theme}
         tone={tone === "danger" ? "danger" : "primary"}
-        label={`Review command: ${label}`}
+        label={`${label}…`}
         accessibilityLabel={`Review command for ${label}`}
         disabled={op === null}
         onPress={() => setArmed(key)}
@@ -91,17 +91,11 @@ export function ConfirmOp({ theme, repo, number, op, label, tone = "primary", un
       >
         {command.isPending ? "Building the command…" : command.error ? command.error.message : command.data!.commands.join("\n")}
       </Text>
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-        <Button theme={theme} label="Back" accessibilityLabel={`Back from ${label}`} onPress={() => setArmed(null)} />
-        <Button
-          theme={theme}
-          tone={tone === "danger" ? "danger" : "primary"}
-          label={execute.isPending ? "Running…" : `Confirm: ${label}`}
-          accessibilityLabel={`Confirm ${label}`}
-          disabled={!ready}
-          onPress={() => execute.mutate()}
-        />
-      </View>
+      <ConfirmButtons
+        theme={theme}
+        cancel={{ label: "Back", accessibilityLabel: `Back from ${label}`, onPress: () => setArmed(null) }}
+        confirm={{ label: execute.isPending ? "Running…" : `Confirm: ${label}`, accessibilityLabel: `Confirm ${label}`, destructive: tone === "danger", disabled: !ready, onPress: () => execute.mutate() }}
+      />
     </View>
   );
 }

@@ -19,6 +19,8 @@ interface InboxTicketProps {
   // nothing left to show.
   onSelect(ticket: TicketRef | null): void;
   openScreen(input: PluginOpenScreenInput): void;
+  // The ticket key the host shows in its title (a phone); see TicketPage.
+  hostKey?: string;
 }
 
 // An open inbox ticket: the ticket itself with Snooze, Archive and a menu above it. Archiving or
@@ -32,7 +34,7 @@ export function InboxTicket(props: InboxTicketProps) {
   );
 }
 
-function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen }: InboxTicketProps) {
+function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey }: InboxTicketProps) {
   const source = sourceOf(ticket);
   const { issueId } = ticket;
   const { colors } = theme;
@@ -44,7 +46,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen }: Inbox
   const row = rows.find((candidate) => candidate.key === key);
   const rapid = useRapid({
     currentId: issueId,
-    jump: (id) => onSelect({ ...source, issueId: id }),
+    jump: (target) => onSelect({ ...target.source, issueId: target.issueId }),
     openBoard: () => openScreen({ screenId: "board", params: { section: "board" } }),
   });
 
@@ -71,56 +73,57 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen }: Inbox
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ expanded: active }}
       onPress={onPress}
+      hitSlop={8}
       style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: active ? colors.surface2 : colors.surface1 }}
     >
       <Text style={{ color: colors.foreground, fontSize: 13 }}>{label}</Text>
     </Pressable>
   );
 
+  // Snooze / Archive / … sit at the end of the ticket's own header bar; what they open goes under it.
+  const actions = row ? (
+    <>
+      {button("Snooze", () => setPanel(panel === "snooze" ? null : "snooze"), "Snooze this ticket", panel === "snooze")}
+      {button("Archive", () => leave("archive"), "Archive this ticket")}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="More inbox actions"
+        accessibilityState={{ expanded: panel === "more" }}
+        onPress={() => setPanel(panel === "more" ? null : "more")}
+        hitSlop={6}
+        style={{ padding: 8, borderRadius: 6 }}
+      >
+        <Icon name="Ellipsis" size={18} color={colors.foregroundMuted} />
+      </Pressable>
+    </>
+  ) : null;
+  const actionsPanel =
+    row && panel ? (
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "flex-end", paddingHorizontal: compact ? 12 : 16, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+        {panel === "snooze"
+          ? INBOX_SNOOZES.map((option) => button(option.label, () => leave("snooze", option.until), `Snooze for ${option.label}`))
+          : button(
+              "Mark unread",
+              () => {
+                act(row, "unread");
+                setPanel(null);
+              },
+              "Mark this ticket unread",
+            )}
+      </View>
+    ) : null;
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
-      {row && (
-        <View style={{ gap: 8, paddingHorizontal: compact ? 12 : 24, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, justifyContent: "flex-end" }}>
-            {button("Snooze", () => setPanel(panel === "snooze" ? null : "snooze"), "Snooze this ticket", panel === "snooze")}
-            {button("Archive", () => leave("archive"), "Archive this ticket")}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="More inbox actions"
-              accessibilityState={{ expanded: panel === "more" }}
-              onPress={() => setPanel(panel === "more" ? null : "more")}
-              style={{ padding: 8, borderRadius: 6 }}
-            >
-              <Icon name="Ellipsis" size={18} color={colors.foregroundMuted} />
-            </Pressable>
-          </View>
-          {panel === "snooze" && (
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "flex-end" }}>
-              {INBOX_SNOOZES.map((option) => button(option.label, () => leave("snooze", option.until), `Snooze for ${option.label}`))}
-            </View>
-          )}
-          {panel === "more" && (
-            <View style={{ flexDirection: "row", gap: 6, justifyContent: "flex-end" }}>
-              {button(
-                "Mark unread",
-                () => {
-                  act(row, "unread");
-                  setPanel(null);
-                },
-                "Mark this ticket unread",
-              )}
-            </View>
-          )}
-        </View>
-      )}
       <TicketPage
         key={key}
         theme={theme}
         compact={compact}
         issueId={issueId}
+        hostKey={hostKey}
         highlightCommentId={row?.commentId ?? undefined}
         onOpenPr={(repo, number) => openScreen({ screenId: "pr", params: { repo, number: String(number), issueId, ...sourceParams(source) } })}
-        onOpenIssue={(id) => openScreen({ screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source) } })}
+        onOpenIssue={(id, identifier) => openScreen({ screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source), ...(identifier ? { identifier } : {}) } })}
         rapid={
           <>
             <RapidBar theme={theme} rapid={rapid} compact={compact} />
@@ -128,6 +131,8 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen }: Inbox
           </>
         }
         onCommentSent={() => rapid.handedBack("Sent to the agent.")}
+        actions={actions}
+        actionsPanel={actionsPanel}
       />
     </View>
   );

@@ -37,7 +37,7 @@ export function useTellAgent(issueId: string | null, prUrl: string) {
     sendInBackground(
       { issueId, content, parentId: null, parentAuthor: null },
       () => postComment({ issueId, content, parentId: null }),
-      (message) => toast.error(`Message to the agent didn't send: ${message}`),
+      (message) => toast.error(`Couldn't send to the agent: ${message}`),
       () => void queryClient.invalidateQueries({ queryKey: qk("comments", issueId) }),
     );
   };
@@ -82,7 +82,8 @@ export function QuickSend({ theme, page, issueId, compact, onSent, onClose }: { 
   const verdict = availability(page).comment;
   const send = () => both.send(body, { onSuccess: () => { setBody(""); onSent(); }, onError: () => setBody(body) });
   return (
-    <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8, paddingHorizontal: compact ? 12 : 24, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface1 }}>
+    // A phone stacks the buttons under the field, so the field gets the full width.
+    <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "flex-end", gap: 8, paddingHorizontal: compact ? 12 : 24, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface1 }}>
       <TextInput
         accessibilityLabel="Quick comment"
         placeholder={verdict.ok ? (issueId ? "Comment on the PR and tell the agent" : "Comment on the PR") : (verdict.reason ?? "")}
@@ -95,10 +96,12 @@ export function QuickSend({ theme, page, issueId, compact, onSent, onClose }: { 
           if (Platform.OS === "web" && isSendShortcut(event) && body.trim() && !both.pending) send();
         }}
         multiline
-        style={{ flex: 1, minHeight: 40, maxHeight: 140, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: 6, padding: 8, backgroundColor: colors.surface0 }}
+        style={{ flex: compact ? undefined : 1, minHeight: 40, maxHeight: 140, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: 6, padding: 8, backgroundColor: colors.surface0 }}
       />
-      <Button theme={theme} small label="Cancel" accessibilityLabel="Close quick comment" onPress={onClose} />
-      <Button theme={theme} small tone="primary" label={both.posting ? "Sending…" : "Send"} accessibilityLabel={issueId ? "Send to the PR and the agent" : "Send to the PR"} disabled={!body.trim() || both.pending || !verdict.ok} onPress={send} />
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+        <Button theme={theme} small={!compact} label="Cancel" accessibilityLabel="Close quick comment" onPress={onClose} />
+        <Button theme={theme} small={!compact} tone="primary" label={both.posting ? "Sending…" : "Send"} accessibilityLabel={issueId ? "Send to the PR and the agent" : "Send to the PR"} disabled={!body.trim() || both.pending || !verdict.ok} onPress={send} />
+      </View>
     </View>
   );
 }

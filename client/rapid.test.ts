@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bannerText, nextTicket, previousTicket, rapidOrder, reviewTickets, stableOrder, visit, bannerReducer } from "./rapid.ts";
+import { bannerText, nextTicket, previousTicket, rapidKey, rapidOrder, reviewTickets, splitRapidKey, stableOrder, visit, bannerReducer } from "./rapid.ts";
 
 const item = (issueId: string, running = false) => ({ issueId, identifier: issueId.toUpperCase(), running });
 
@@ -103,4 +103,57 @@ test("the jump banner is dropped when the user moves on, and never starts from a
   // The comment's success arrives after the user already went to B: no banner, no jump.
   assert.equal(bannerReducer<string>(null, { ...handed, shown: "b" }), null);
   assert.equal(bannerReducer(banner, { type: "clear" }), null);
+});
+
+test("several hosts: unread inbox merged newest first across hosts, then this host's reviews and board", () => {
+  const on = (source: string, issueId: string) => ({ ...item(issueId), source });
+  const order = rapidOrder({
+    inbox: [
+      { ...on("laptop", "a"), unread: true, at: "2026-01-01T10:00:00Z" },
+      { ...on("build", "a"), unread: true, at: "2026-01-01T12:00:00Z" },
+      { ...on("build/ops", "x"), unread: true, at: "2026-01-01T11:00:00Z" },
+      { ...on("build", "y"), unread: false, at: "2026-01-01T13:00:00Z" },
+    ],
+    reviews: [on("laptop", "r")],
+    board: [on("laptop", "a"), on("laptop", "b")],
+  });
+  // The same issue id on two hosts is two tickets; the laptop's "a" isn't repeated from the board.
+  assert.deepEqual(order.map(rapidKey), ["build:a", "build/ops:x", "laptop:a", "laptop:r", "laptop:b"]);
+});
+
+test("several hosts: next walks every host's ticket in order and routes each by its own source", () => {
+  const on = (source: string, issueId: string) => ({ ...item(issueId), source });
+  const order = [on("laptop", "a"), on("build", "a"), on("build/ops", "x"), on("laptop", "b")];
+  const walk: string[] = [];
+  let current: string | null = "laptop:a";
+  const handled = new Set<string>();
+  for (let i = 0; i < 3; i++) {
+    handled.add(current!);
+    const next = nextTicket(order, current, handled)!;
+    walk.push(rapidKey(next));
+    current = rapidKey(next);
+  }
+  assert.deepEqual(walk, ["build:a", "build/ops:x", "laptop:b"]);
+  handled.add(current!);
+  assert.equal(nextTicket(order, current, handled), null);
+  assert.deepEqual(splitRapidKey("build/ops:x"), { source: "build/ops", issueId: "x" });
+  assert.deepEqual(splitRapidKey("x"), { source: null, issueId: "x" });
+});
+
+test("several hosts: a stable order tells two hosts' tickets with the same id apart", () => {
+  const on = (source: string, issueId: string) => ({ ...item(issueId), source });
+  const first = stableOrder([], [on("laptop", "a"), on("build", "a")], "laptop:a");
+  const again = stableOrder(first, [on("build", "a"), on("build", "c"), on("laptop", "a")], "laptop:a");
+  assert.deepEqual(again.map(rapidKey), ["laptop:a", "build:c", "build:a"]);
+});
+
+test("several hosts: after Next moves to another host, that host's board queues behind the unread inbox", () => {
+  const on = (source: string, issueId: string) => ({ ...item(issueId), source });
+  // Walking from the laptop: two unread inbox items on each host, then the laptop's board.
+  const walked = [on("laptop", "a"), on("build", "b"), on("laptop", "c"), on("build", "d"), on("laptop", "board1")];
+  // Now on build:b (read, so out of the inbox part): the laptop board is gone, build's board appears.
+  const fresh = [on("laptop", "c"), on("build", "d"), on("build", "board2")];
+  const order = stableOrder(walked, fresh, "build:b", (i) => i.issueId.startsWith("board"));
+  assert.deepEqual(order.map(rapidKey), ["build:b", "laptop:c", "build:d", "build:board2"]);
+  assert.equal(rapidKey(nextTicket(order, "build:b", new Set(["laptop:a", "build:b"]))!), "laptop:c");
 });

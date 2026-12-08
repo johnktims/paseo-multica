@@ -14,14 +14,15 @@ import { useInboxActions, useInboxRows } from "./inbox-data";
 import type { HostRow } from "./inbox-list";
 import { usePrList } from "./pr-list";
 import { buildNavigationQueue } from "./queue";
-import { bannerReducer, bannerText, nextTicket, previousTicket, rapidOrder, reviewTickets, stableOrder, visit, type RapidItem } from "./rapid";
-import { sourceKey, useKey, useRpc, useSource } from "./source";
+import { useOptionalShownHosts } from "./hosts";
+import { bannerReducer, bannerText, nextTicket, previousTicket, rapidKey, rapidOrder, reviewTickets, splitRapidKey, stableOrder, visit, type RapidItem } from "./rapid";
+import { parseSourceKey, sourceKey, sourceOf, useKey, useRpc, useSource, type Source } from "./source";
 import { useViewPrefs } from "./view-prefs";
 
 const JUMP_DELAY_MS = 3_000;
 
-// Kept while the app runs: tickets handled and visited this session, as "<source key>:<issue id>",
-// and each source's order as Next walks it (see stableOrder).
+// Kept while the app runs: tickets handled and visited this session, as rapidKeys
+// ("<source key>:<issue id>"), and the order Next walks for each set of hosts (see stableOrder).
 let handled = new Set<string>();
 let history: string[] = [];
 const walked = new Map<string, RapidItem[]>();
@@ -38,32 +39,58 @@ export function useJumpToNext(): { on: boolean; ready: boolean; set(on: boolean)
   };
 }
 
-// This source's tickets in rapid order, kept stable across refetches, and its unread inbox rows.
+// A ticket Next or previous goes to, on its own host and connection.
+export interface RapidTarget {
+  issueId: string;
+  source: Source;
+  // The ticket key, when known: a phone's header shows it as the screen title.
+  identifier?: string;
+}
+
+function targetOf(key: string, fallback: Source): RapidTarget {
+  const { source, issueId } = splitRapidKey(key);
+  return { issueId, source: source === null ? fallback : parseSourceKey(source) };
+}
+
+// The tickets in rapid order, kept stable across refetches, and the unread inbox rows. The inbox
+// part is merged across the hosts on show (and the ticket's own host), newest first; the PR reviews
+// and the board come from the ticket's own host.
 function useRapidOrder(currentId: string | null): { order: RapidItem[]; unread: HostRow[] } {
   const source = useSource();
+  const hosts = useOptionalShownHosts();
+  const here = sourceKey(source);
+  const inboxSources = [...(hosts?.shown ?? [])];
+  if (!inboxSources.some((shown) => sourceKey(shown) === here)) inboxSources.unshift(source);
   const qk = useKey();
   const getIssues = useRpc(issuesRpc);
   const { boardView, categories } = useViewPrefs().prefs;
   const me = useMe();
   const issues = useQuery({ queryKey: qk("issues", "all"), queryFn: () => getIssues({ projectIds: null }), staleTime: 30_000 });
   const assigned = useAssigneeFilter(issues.data, me, currentId ?? undefined);
-  const inboxRows = useInboxRows("inbox", [source]);
+  const inboxRows = useInboxRows("inbox", inboxSources);
   const inbox = inboxRows.rows;
   const prs = usePrList().data?.rows ?? [];
   const running = (issue: { activity?: { state: string } }) => issue.activity?.state === "running";
   const board = assigned && me ? buildNavigationQueue(assigned, boardView, me, categories, currentId ?? "") : [];
+  const currentKey = currentId === null ? null : `${here}:${currentId}`;
+  // The ticket on screen keeps its place among the inbox items even once opening it has marked it
+  // read, so Next carries on down the inbox from there.
+  const rowKeyOf = (row: HostRow) => `${sourceKey(sourceOf(row))}:${row.issueId}`;
   const fresh = rapidOrder({
-    inbox: inbox.map((row) => ({ issueId: row.issueId, identifier: row.identifier, running: row.activity?.state === "running", unread: row.unread, at: row.at })),
+    inbox: inbox.map((row) => ({ issueId: row.issueId, identifier: row.identifier, running: row.activity?.state === "running", unread: row.unread || rowKeyOf(row) === currentKey, at: row.at, source: sourceKey(sourceOf(row)) })),
     reviews: reviewTickets(
       prs.map((row) => ({ ...row, group: prGroup(row) })),
       issues.data ?? [],
-    ),
-    board: board.map((issue) => ({ issueId: issue.id, identifier: issue.identifier, running: running(issue) })),
+    ).map((item) => ({ ...item, source: here })),
+    board: board.map((issue) => ({ issueId: issue.id, identifier: issue.identifier, running: running(issue), source: here })),
   });
-  const key = sourceKey(source);
+  // One walked order per set of hosts, kept when Next moves to another host's ticket.
+  const key = inboxSources.map(sourceKey).sort().join(" ");
   // Until the sources have loaded, keep the walked order rather than shrink it to what has arrived.
   const loaded = Boolean(issues.data) && !inboxRows.loading;
-  const order = loaded ? stableOrder(walked.get(key) ?? [], fresh, currentId) : (walked.get(key) ?? fresh);
+  // Board and review tickets that turn up because the ticket's host changed queue behind the rest.
+  const unreadKeys = new Set(inbox.filter((row) => row.unread).map(rowKeyOf));
+  const order = loaded ? stableOrder(walked.get(key) ?? [], fresh, currentKey, (item) => !unreadKeys.has(rapidKey(item))) : (walked.get(key) ?? fresh);
   useEffect(() => {
     if (loaded) walked.set(key, order);
   });
@@ -81,7 +108,9 @@ export interface Rapid {
   on: boolean;
   setOn(on: boolean): void;
   next: RapidItem | null;
-  previous: string | null;
+  previous: RapidTarget | null;
+  // When the next ticket is on another host than this one: that host's name, for the button.
+  nextHost: string | null;
   goNext(): void;
   goPrevious(): void;
   openBoard(): void;
@@ -93,19 +122,24 @@ export interface Rapid {
   goNow(): void;
 }
 
-export function useRapid({ currentId, jump, openBoard }: { currentId: string | null; jump(issueId: string): void; openBoard(): void }): Rapid {
+// `jump` opens a ticket on its own host and connection: the screen decides whether that is a move
+// within itself (same source) or a new screen.
+export function useRapid({ currentId, jump, openBoard }: { currentId: string | null; jump(target: RapidTarget): void; openBoard(): void }): Rapid {
   const source = useSource();
+  const hosts = useOptionalShownHosts();
   const toast = useToast();
   const setting = useJumpToNext();
   const { order, unread } = useRapidOrder(currentId);
   const { act } = useInboxActions();
   const [banner, setBanner] = useState<Banner | null>(null);
   const [, rerender] = useState(0);
+  const here = sourceKey(source);
+  const currentKey = currentId === null ? null : `${here}:${currentId}`;
   // Arriving at an unread inbox item marks it read, the way opening it from the inbox does.
-  const arrive = (issueId: string) => {
-    const row = unread.find((candidate) => candidate.issueId === issueId);
+  const arrive = (item: RapidItem) => {
+    const row = unread.find((candidate) => `${sourceKey(sourceOf(candidate))}:${candidate.issueId}` === rapidKey(item));
     if (row) act(row, "read");
-    jump(issueId);
+    jump({ ...targetOf(rapidKey(item), source), identifier: item.identifier });
   };
   const latestJump = useRef(arrive);
   latestJump.current = arrive;
@@ -116,35 +150,36 @@ export function useRapid({ currentId, jump, openBoard }: { currentId: string | n
 
   // Moving to another ticket (Next, previous, a sub-issue, the header's arrows) cancels a pending jump.
   useEffect(() => setBanner((current) => bannerReducer(current, { type: "shown", issueId: currentId }) as Banner | null), [currentId]);
-  const prefix = `${sourceKey(source)}:`;
-  const handledHere = new Set([...handled].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length)));
 
   useEffect(() => {
-    if (currentId) history = visit(history, prefix + currentId);
-  }, [currentId, prefix]);
+    if (currentKey) history = visit(history, currentKey);
+  }, [currentKey]);
 
   useEffect(() => {
     if (!banner?.target) return;
     const target = banner.target;
     const timer = setTimeout(() => {
       setBanner(null);
-      latestJump.current(target.issueId);
+      latestJump.current(target);
     }, JUMP_DELAY_MS);
     return () => clearTimeout(timer);
   }, [banner]);
 
-  const hereHistory = history.filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
-  const next = nextTicket(order, currentId, handledHere);
-  const previous = previousTicket(hereHistory, currentId);
+  const next = nextTicket(order, currentKey, handled);
+  const previousKey = previousTicket(history, currentKey);
+  const previous = previousKey ? targetOf(previousKey, source) : null;
+  const nextSource = next?.source ?? here;
+  const nextHost = next && nextSource !== here ? (hosts?.label(parseSourceKey(nextSource).hostId) ?? null) : null;
 
   return {
     on: setting.on,
     setOn: setting.set,
     next,
     previous,
+    nextHost,
     goNext: () => {
       setBanner(null);
-      if (next) arrive(next.issueId);
+      if (next) arrive(next);
     },
     goPrevious: () => {
       setBanner(null);
@@ -155,10 +190,8 @@ export function useRapid({ currentId, jump, openBoard }: { currentId: string | n
       openBoard();
     },
     handedBack(done, undo) {
-      if (currentId) handled = new Set(handled).add(prefix + currentId);
-      const skip = new Set(handledHere);
-      if (currentId) skip.add(currentId);
-      const next = bannerReducer<RapidItem>(null, { type: "handed", actedOn: currentId, shown: shown.current, done, target: setting.on ? nextTicket(order, currentId, skip) : null });
+      if (currentKey) handled = new Set(handled).add(currentKey);
+      const next = bannerReducer<RapidItem>(null, { type: "handed", actedOn: currentId, shown: shown.current, done, target: setting.on ? nextTicket(order, currentKey, handled) : null });
       if (!setting.on || !next) {
         toast.show(done);
         return;
@@ -167,30 +200,31 @@ export function useRapid({ currentId, jump, openBoard }: { currentId: string | n
     },
     banner,
     stay: () => {
-      if (currentId) {
+      if (currentKey) {
         handled = new Set(handled);
-        handled.delete(prefix + currentId);
+        handled.delete(currentKey);
       }
       setBanner(null);
       rerender((n) => n + 1);
     },
     undo: () => {
       banner?.undo?.();
-      if (currentId) {
+      if (currentKey) {
         handled = new Set(handled);
-        handled.delete(prefix + currentId);
+        handled.delete(currentKey);
       }
       setBanner(null);
     },
     goNow: () => {
       const target = banner?.target;
       setBanner(null);
-      if (target) arrive(target.issueId);
+      if (target) arrive(target);
     },
   };
 }
 
-function SmallButton({ theme, label, accessibilityLabel, icon, onPress, disabled, primary }: { theme: PluginTheme; label?: string; accessibilityLabel: string; icon?: string; onPress(): void; disabled?: boolean; primary?: boolean }) {
+// On a phone (`compact`) at least 36pt tall, which with the 4pt slop makes a 44pt target.
+function SmallButton({ theme, compact, label, accessibilityLabel, icon, onPress, disabled, primary }: { theme: PluginTheme; compact: boolean; label?: string; accessibilityLabel: string; icon?: string; onPress(): void; disabled?: boolean; primary?: boolean }) {
   const { colors } = theme;
   return (
     <Pressable
@@ -203,7 +237,10 @@ function SmallButton({ theme, label, accessibilityLabel, icon, onPress, disabled
       style={({ pressed }) => ({
         flexDirection: "row",
         alignItems: "center",
+        justifyContent: "center",
         gap: 4,
+        minHeight: compact ? 36 : undefined,
+        minWidth: compact ? 36 : undefined,
         paddingHorizontal: label ? 8 : 6,
         paddingVertical: 4,
         borderRadius: 6,
@@ -219,35 +256,56 @@ function SmallButton({ theme, label, accessibilityLabel, icon, onPress, disabled
   );
 }
 
-// The switch and previous / next, as one slim row.
+// The switch and previous / next, as one slim row. Extra buttons (`children`) sit after the switch
+// on wide layouts; a phone gives them a row of their own, so the navigation never wraps.
 export function RapidBar({ theme, rapid, compact, children }: { theme: PluginTheme; rapid: Rapid; compact: boolean; children?: React.ReactNode }) {
   const { colors } = theme;
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: compact ? 12 : 24, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.border, flexWrap: "wrap" }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <Switch
-          accessibilityLabel="Jump to next"
-          value={rapid.on}
-          onValueChange={rapid.setOn}
-          trackColor={{ true: colors.accent, false: colors.surface2 }}
-          thumbColor={colors.surface0}
-          style={{ transform: [{ scale: 0.8 }] }}
-        />
-        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Jump to next</Text>
-      </View>
-      {children}
-      <View style={{ flex: 1 }} />
-      <SmallButton theme={theme} icon="ChevronLeft" accessibilityLabel="Previous ticket needing you" onPress={rapid.goPrevious} disabled={!rapid.previous} />
+  const navigation = (
+    <>
+      <SmallButton theme={theme} compact={compact} icon="ChevronLeft" accessibilityLabel="Previous ticket needing you" onPress={rapid.goPrevious} disabled={!rapid.previous} />
       {rapid.next ? (
-        <SmallButton theme={theme} label={`Next: ${rapid.next.identifier}`} icon="ChevronRight" accessibilityLabel={`Next ticket needing you, ${rapid.next.identifier}`} onPress={rapid.goNext} />
+        <SmallButton
+          theme={theme}
+          compact={compact}
+          label={`Next: ${rapid.next.identifier}${rapid.nextHost && !compact ? ` · ${rapid.nextHost}` : ""}`}
+          icon="ChevronRight"
+          accessibilityLabel={`Next ticket needing you, ${rapid.next.identifier}${rapid.nextHost ? ` on ${rapid.nextHost}` : ""}`}
+          onPress={rapid.goNext}
+        />
       ) : (
         <>
-          <Text accessibilityLabel="All caught up" style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+          <Text accessibilityLabel="All caught up" numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 12 }}>
             All caught up
           </Text>
-          <SmallButton theme={theme} label="Board" accessibilityLabel="Back to the board" onPress={rapid.openBoard} />
+          <SmallButton theme={theme} compact={compact} label="Board" accessibilityLabel="Back to the board" onPress={rapid.openBoard} />
         </>
       )}
+    </>
+  );
+  const toggle = (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}>
+      <Switch
+        accessibilityLabel="Jump to next"
+        value={rapid.on}
+        onValueChange={rapid.setOn}
+        trackColor={{ true: colors.accent, false: colors.surface2 }}
+        thumbColor={colors.surface0}
+        style={{ transform: [{ scale: 0.8 }] }}
+      />
+      <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 12, flexShrink: 1 }}>
+        Jump to next
+      </Text>
+    </View>
+  );
+  return (
+    <View style={{ gap: 6, paddingHorizontal: compact ? 12 : 24, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        {toggle}
+        {compact ? null : children}
+        <View style={{ flex: 1 }} />
+        {navigation}
+      </View>
+      {compact && children ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>{children}</View> : null}
     </View>
   );
 }
@@ -260,12 +318,12 @@ export function RapidBanner({ theme, rapid, compact }: { theme: PluginTheme; rap
   if (!banner) return null;
   const buttons = (
     <>
-      {banner.undo ? <SmallButton theme={theme} label="Undo" accessibilityLabel="Undo" onPress={rapid.undo} /> : null}
-      <SmallButton theme={theme} label="Stay" accessibilityLabel="Stay on this ticket" onPress={rapid.stay} />
+      {banner.undo ? <SmallButton theme={theme} compact={compact} label="Undo" accessibilityLabel="Undo" onPress={rapid.undo} /> : null}
+      <SmallButton theme={theme} compact={compact} label="Stay" accessibilityLabel="Stay on this ticket" onPress={rapid.stay} />
       {banner.target ? (
-        <SmallButton theme={theme} primary label="Go now" accessibilityLabel={`Open ${banner.target.identifier} now`} onPress={rapid.goNow} />
+        <SmallButton theme={theme} compact={compact} primary label="Go now" accessibilityLabel={`Open ${banner.target.identifier} now`} onPress={rapid.goNow} />
       ) : (
-        <SmallButton theme={theme} primary label="Board" accessibilityLabel="Back to the board" onPress={rapid.openBoard} />
+        <SmallButton theme={theme} compact={compact} primary label="Board" accessibilityLabel="Back to the board" onPress={rapid.openBoard} />
       )}
     </>
   );

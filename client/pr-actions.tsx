@@ -79,7 +79,7 @@ export function MoveTicketToDone({ theme, issueId }: { theme: PluginTheme; issue
       toast.show(`Moved ${issue.data?.identifier ?? "the ticket"} to Done.`);
       void queryClient.invalidateQueries({ queryKey: qk() });
     },
-    onError: (failure: Error) => toast.error(`Status change failed: ${failure.message}`),
+    onError: (failure: Error) => toast.error(`Couldn't change the status: ${failure.message}`),
   });
   if (!issue.data) return null;
   if (issue.data.statusCategory === "done") return <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{issue.data.identifier} is {issue.data.statusName}.</Text>;

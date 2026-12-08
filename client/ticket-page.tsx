@@ -45,14 +45,18 @@ export interface TicketPageProps {
   navigation?: { onPrevious(): void; onNext(): void };
   onOpenPr(repo: string, number: number): void;
   // Sub-issue taps; without it sub-issues are not tappable.
-  onOpenIssue?(issueId: string): void;
+  onOpenIssue?(issueId: string, identifier?: string): void;
   // Rapid review (client/rapid-view.tsx): its bar and banner under the header, and a call when the
   // main composer has sent a comment to the agent.
   rapid?: ReactNode;
   onCommentSent?(): void;
+  // Extra buttons at the end of the header bar (the inbox's Snooze / Archive), and what they open
+  // under it.
+  actions?: ReactNode;
+  actionsPanel?: ReactNode;
 }
 
-function HeaderButton({ theme, icon, label, onPress, active = false }: { theme: PluginTheme; icon: string; label: string; onPress(): void; active?: boolean }) {
+function HeaderButton({ theme, compact, icon, label, onPress, active = false }: { theme: PluginTheme; compact?: boolean; icon: string; label: string; onPress(): void; active?: boolean }) {
   const { colors } = theme;
   return (
     <Pressable
@@ -60,8 +64,9 @@ function HeaderButton({ theme, icon, label, onPress, active = false }: { theme: 
       accessibilityLabel={label}
       accessibilityState={{ selected: active }}
       onPress={onPress}
+      // A phone gets a 44pt target: 16 + 2 × 8 padding + 2 × 6 slop.
       hitSlop={6}
-      style={({ pressed }) => ({ padding: 6, borderRadius: 6, backgroundColor: pressed || active ? colors.surface2 : "transparent" })}
+      style={({ pressed }) => ({ padding: compact ? 8 : 6, borderRadius: 6, backgroundColor: pressed || active ? colors.surface2 : "transparent" })}
     >
       <Icon name={icon} size={16} color={colors.foregroundMuted} />
     </Pressable>
@@ -71,7 +76,7 @@ function HeaderButton({ theme, icon, label, onPress, active = false }: { theme: 
 // The ticket as one page, like Multica's own: title and description first, then the Activity timeline
 // with a live row for each run in flight, a composer docked at the bottom, and the properties in a side
 // panel (wide) or a collapsible section (phone). Hosts: the ticket screen and the inbox's detail pane.
-export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, onBack, backLabel = "Back to board", navigation, onOpenPr, onOpenIssue, rapid, onCommentSent }: TicketPageProps) {
+export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, onBack, backLabel = "Back to board", navigation, onOpenPr, onOpenIssue, rapid, onCommentSent, actions, actionsPanel }: TicketPageProps) {
   const qk = useKey();
   const source = useSource();
   const hosts = useOptionalShownHosts();
@@ -131,7 +136,10 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
 
   const hostShowsKey = compact && Boolean(hostKey) && data?.identifier === hostKey;
   // On a phone whose host title already names the ticket, a bar with nothing to hold is dropped.
-  const barEmpty = hostShowsKey && !onBack && !chip && !navigation;
+  const barEmpty = hostShowsKey && !onBack && !chip && !navigation && !actions;
+  // The title sits in large type right under the bar; where the bar is short of room (a phone, or a
+  // bar that also holds the inbox's buttons) it names just the key.
+  const keyOnly = compact || Boolean(actions);
   const bar = barEmpty ? null : (
     <View
       style={{
@@ -139,22 +147,22 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
         alignItems: "center",
         gap: 6,
         minHeight: 44,
-        paddingHorizontal: compact ? 8 : 16,
+        paddingHorizontal: compact ? 12 : 16,
         paddingVertical: 6,
         borderBottomWidth: 1,
         borderBottomColor: colors.border,
         backgroundColor: colors.surface0,
       }}
     >
-      {onBack && <HeaderButton theme={theme} icon="ArrowLeft" label={backLabel} onPress={onBack} />}
+      {onBack && <HeaderButton theme={theme} compact={compact} icon="ArrowLeft" label={backLabel} onPress={onBack} />}
       {hosts?.multi ? <HostTag theme={theme} label={hosts.label(source.hostId)} /> : null}
       {hostShowsKey ? (
         <View style={{ flex: 1 }} />
       ) : (
         <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13 }}>
-          {data?.details.project && !compact ? `${data.details.project}  ›  ` : ""}
+          {data?.details.project && !keyOnly ? `${data.details.project}  ›  ` : ""}
           <Text style={{ color: colors.foreground, fontWeight: "600" }}>{data?.identifier ?? ""}</Text>
-          {data ? <Text style={{ color: colors.foreground }}>{`  ${data.title}`}</Text> : null}
+          {data && !keyOnly ? <Text style={{ color: colors.foreground }}>{`  ${data.title}`}</Text> : null}
         </Text>
       )}
       {chip && (
@@ -170,18 +178,25 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       )}
       {navigation && (
         <>
-          <HeaderButton theme={theme} icon="ChevronUp" label="Previous ticket" onPress={navigation.onPrevious} />
-          <HeaderButton theme={theme} icon="ChevronDown" label="Next ticket" onPress={navigation.onNext} />
+          <HeaderButton theme={theme} compact={compact} icon="ChevronUp" label="Previous ticket" onPress={navigation.onPrevious} />
+          <HeaderButton theme={theme} compact={compact} icon="ChevronDown" label="Next ticket" onPress={navigation.onNext} />
         </>
       )}
+      {actions}
       {!compact && <HeaderButton theme={theme} icon="PanelRight" label={panelOpen ? "Hide properties" : "Show properties"} active={panelOpen} onPress={() => setPanelOpen(!panelOpen)} />}
     </View>
+  );
+  const header = (
+    <>
+      {bar}
+      {actionsPanel}
+    </>
   );
 
   if (!data) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
-        {bar}
+        {header}
         {rapid}
         <View style={{ padding: 24, gap: 12 }}>
           {issue.error ? <Text style={{ color: colors.statusDanger }}>{issue.error.message}</Text> : <Loading />}
@@ -232,7 +247,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
                 accessibilityRole="button"
                 accessibilityLabel={`Open sub-issue ${child.identifier}`}
                 disabled={!onOpenIssue}
-                onPress={() => onOpenIssue?.(child.id)}
+                onPress={() => onOpenIssue?.(child.id, child.identifier)}
                 style={({ pressed }) => ({
                   flexDirection: "row",
                   alignItems: "center",
@@ -284,7 +299,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
 
   return (
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
-      {bar}
+      {header}
       {rapid}
       <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }} onLayout={(event) => setPageWidth(Math.round(event.nativeEvent.layout.width))}>
         <View style={{ flex: 1, minWidth: 0 }}>
