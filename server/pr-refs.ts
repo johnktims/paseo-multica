@@ -6,19 +6,6 @@ export interface PrRef {
   number: number;
 }
 
-export interface ActionablePr {
-  repo: string;
-  number: number;
-  headSha: string;
-  isDraft: boolean;
-  canAdminMerge: boolean;
-  canEnableAutoMerge: boolean;
-  canDisableAutoMerge: boolean;
-  mergeMethod: string;
-}
-
-export type PrAction = "approve" | "changes" | "admin_merge" | "auto_on" | "auto_off" | "ready" | "to_draft";
-export type CommentTarget = { kind: "top" } | { kind: "inline"; path: string; line: number };
 
 const PR_URL = /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/g;
 
@@ -32,44 +19,6 @@ export function extractPrRefs(texts: (string | null | undefined)[]): PrRef[] {
     }
   }
   return [...seen.values()];
-}
-
-export function prActionArgs(pr: ActionablePr, action: PrAction, body: string): string[] {
-  const text = body.trim();
-  const ref = [String(pr.number), "--repo", pr.repo];
-  const method = `--${pr.mergeMethod.toLowerCase() || "squash"}`;
-  switch (action) {
-    case "approve":
-      return ["pr", "review", ...ref, "--approve", ...(text ? ["--body", text] : [])];
-    case "changes":
-      if (!text) throw new Error("Requesting changes needs a comment");
-      return ["pr", "review", ...ref, "--request-changes", "--body", text];
-    case "admin_merge":
-      if (!pr.canAdminMerge) throw new Error("You can't admin merge this PR");
-      return ["pr", "merge", ...ref, "--admin", method];
-    case "auto_on":
-      if (!pr.canEnableAutoMerge) throw new Error("Auto-merge can't be enabled on this PR");
-      return ["pr", "merge", ...ref, "--auto", method];
-    case "auto_off":
-      if (!pr.canDisableAutoMerge) throw new Error("Auto-merge can't be turned off on this PR");
-      return ["pr", "merge", ...ref, "--disable-auto"];
-    case "ready":
-      if (!pr.isDraft) throw new Error("This PR is already ready for review");
-      return ["pr", "ready", ...ref];
-    case "to_draft":
-      if (pr.isDraft) throw new Error("This PR is already a draft");
-      return ["pr", "ready", ...ref, "--undo"];
-  }
-}
-
-export function prCommentArgs(pr: ActionablePr, target: CommentTarget, body: string): string[] {
-  const text = body.trim();
-  if (!text) throw new Error("Write a comment first");
-  if (target.kind === "top") return ["pr", "comment", String(pr.number), "--repo", pr.repo, "--body", text];
-  return [
-    "api", "-X", "POST", `repos/${pr.repo}/pulls/${pr.number}/comments`,
-    "-f", `body=${text}`, "-f", `commit_id=${pr.headSha}`, "-f", `path=${target.path}`, "-F", `line=${target.line}`, "-f", "side=RIGHT",
-  ];
 }
 
 export function displayCommand(args: string[]): string {

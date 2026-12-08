@@ -1,12 +1,12 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { getJobSteps, getStepLog } from "./server/jobs";
-import { getPrDetail, getTicketPrs, previewPrAction, runPrAction } from "./server/prs";
+import { getTicketPrs } from "./server/prs";
 import { getPrList } from "./server/pr-list";
 import { getFileLines, getPrOptions, getPrPage, previewPrOp, runPrOp } from "./server/pr-review";
 import { cancelRun, getRunTranscript, getTicketActivity, listLabels, updateIssue, createIssue, getUsableAgents, quickCreate, getInboxCount, getInboxList, runInboxAction, runInboxBulk, searchIssues, addComment, assignIssue, listStatuses, setStatus, whoami, getAgents, getComments, getIssue, getIssues, getPins, getTree, setPin } from "./server/handlers";
 import { startLive } from "./server/watch/live";
 import { pushHook } from "./server/watch/notify";
-import { cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, jobStepsRpc, stepLogRpc, prActRpc, prDetailRpc, prPreviewRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "./shared/contracts";
+import { cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "./shared/contracts";
 
 export default function contribute(server: PluginServerContext) {
   server.handle(treeRpc, getTree);
@@ -22,9 +22,6 @@ export default function contribute(server: PluginServerContext) {
   server.handle(statusesRpc, listStatuses);
   server.handle(setStatusRpc, setStatus);
   server.handle(ticketPrsRpc, getTicketPrs);
-  server.handle(prDetailRpc, getPrDetail);
-  server.handle(prPreviewRpc, previewPrAction);
-  server.handle(prActRpc, runPrAction);
   server.handle(prPageRpc, getPrPage);
   server.handle(prFileLinesRpc, getFileLines);
   server.handle(prOptionsRpc, getPrOptions);

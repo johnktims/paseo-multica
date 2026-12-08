@@ -1,0 +1,107 @@
+// Flattens a PR's files, hunks, lines and review threads into the rows one virtualised list renders.
+import type { ReviewThread } from "../shared/contracts.ts";
+import { gapAbove, hunkHeader, lineKey, placeThreads, splitHunk, type PatchFile, type PatchLine } from "../shared/pr-diff.ts";
+
+export type Row =
+  | { key: string; type: "file"; path: string; file: PatchFile; collapsed: boolean; viewed: boolean; threads: number }
+  | { key: string; type: "detached"; path: string; threads: ReviewThread[] }
+  | { key: string; type: "hunk"; path: string; hunkIndex: number; header: string; gap: { start: number; end: number } | null }
+  | { key: string; type: "line"; path: string; line: PatchLine }
+  | { key: string; type: "split"; path: string; left: PatchLine | null; right: PatchLine | null }
+  | { key: string; type: "threads"; path: string; threads: ReviewThread[] }
+  | { key: string; type: "note"; path: string; text: string };
+
+export interface RowOptions {
+  collapsed: ReadonlySet<string>;
+  viewed: ReadonlySet<string>;
+  split: boolean;
+}
+
+function lineKeys(line: PatchLine): string[] {
+  const keys: string[] = [];
+  if (line.kind !== "add" && line.old !== null) keys.push(lineKey("LEFT", line.old));
+  if (line.kind !== "del" && line.new !== null) keys.push(lineKey("RIGHT", line.new));
+  return keys;
+}
+
+export function buildRows(files: PatchFile[], threads: ReviewThread[], options: RowOptions): Row[] {
+  const rows: Row[] = [];
+  for (const file of files) {
+    const { inline, detached } = placeThreads(file, threads);
+    const collapsed = options.collapsed.has(file.path);
+    const count = threads.filter((t) => t.path === file.path).length;
+    rows.push({ key: `f:${file.path}`, type: "file", path: file.path, file, collapsed, viewed: options.viewed.has(file.path), threads: count });
+    if (collapsed) continue;
+    if (detached.length) rows.push({ key: `d:${file.path}`, type: "detached", path: file.path, threads: detached });
+    if (file.binary) rows.push({ key: `n:${file.path}`, type: "note", path: file.path, text: "Binary file not shown." });
+    else if (file.hunks.length === 0 && !file.truncated) rows.push({ key: `n:${file.path}`, type: "note", path: file.path, text: file.status === "renamed" ? `Renamed from ${file.oldPath} without changes.` : "No changes to show." });
+    // A thread shows once, under the first row that carries its line (a context line has two keys).
+    const shown = new Set<string>();
+    const threadsFor = (keys: string[]): ReviewThread[] => {
+      const out: ReviewThread[] = [];
+      for (const key of keys) {
+        if (shown.has(key)) continue;
+        const found = inline.get(key);
+        if (found) {
+          shown.add(key);
+          out.push(...found);
+        }
+      }
+      return out;
+    };
+    file.hunks.forEach((hunk, hunkIndex) => {
+      rows.push({ key: `h:${file.path}:${hunkIndex}:${hunk.newStart}`, type: "hunk", path: file.path, hunkIndex, header: hunkHeader(hunk), gap: gapAbove(file, hunkIndex) });
+      if (options.split) {
+        for (const pair of splitHunk(hunk)) {
+          const id = `${pair.left?.old ?? "-"}/${pair.right?.new ?? "-"}`;
+          rows.push({ key: `s:${file.path}:${id}`, type: "split", path: file.path, left: pair.left, right: pair.right });
+          const keys = [...(pair.left ? lineKeys(pair.left) : []), ...(pair.right ? lineKeys(pair.right) : [])];
+          const found = threadsFor(keys);
+          if (found.length) rows.push({ key: `t:${file.path}:${id}`, type: "threads", path: file.path, threads: found });
+        }
+      } else {
+        for (const line of hunk.lines) {
+          const id = `${line.old ?? "-"}/${line.new ?? "-"}`;
+          rows.push({ key: `l:${file.path}:${id}`, type: "line", path: file.path, line });
+          const found = threadsFor(lineKeys(line));
+          if (found.length) rows.push({ key: `t:${file.path}:${id}`, type: "threads", path: file.path, threads: found });
+        }
+      }
+    });
+    if (file.truncated) rows.push({ key: `n:${file.path}:more`, type: "note", path: file.path, text: "This file is long; the rest is on GitHub." });
+  }
+  return rows;
+}
+
+// Where each file's header row is, for "jump to file".
+export function fileIndex(rows: Row[]): Map<string, number> {
+  const index = new Map<string, number>();
+  rows.forEach((row, i) => {
+    if (row.type === "file") index.set(row.path, i);
+  });
+  return index;
+}
+
+// The longest code line, for sizing the horizontally scrolling diff.
+export function longestLine(files: PatchFile[]): number {
+  let longest = 0;
+  for (const file of files) for (const hunk of file.hunks) for (const line of hunk.lines) longest = Math.max(longest, line.text.length);
+  return longest;
+}
+
+// The viewed-files key: a new push resets what was viewed, like GitHub.
+export function viewedKey(repo: string, number: number, headSha: string): string {
+  return `${repo}#${number}@${headSha}`;
+}
+
+// Keeps the newest `limit` PRs' viewed lists.
+export function setViewed(all: Record<string, string[]>, key: string, path: string, viewed: boolean, limit = 30): Record<string, string[]> {
+  const current = new Set(all[key] ?? []);
+  if (viewed) current.add(path);
+  else current.delete(path);
+  const { [key]: _old, ...rest } = all;
+  const next = { ...rest, [key]: [...current] };
+  const keys = Object.keys(next);
+  for (const stale of keys.slice(0, Math.max(0, keys.length - limit))) delete next[stale];
+  return next;
+}

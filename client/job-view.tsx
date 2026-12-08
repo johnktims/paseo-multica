@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { jobStepsRpc, stepLogRpc } from "../shared/contracts";
 
-const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" });
+const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace' });
 
 type Check = { name: string; result: "passed" | "skipped" | "failed" | "pending"; url: string | null; jobId: number | null };
 

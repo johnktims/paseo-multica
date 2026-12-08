@@ -1,42 +1,139 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
-import { Loading, Markdown } from "@getpaseo/plugin/client/ui";
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
-import { prDetailRpc } from "../shared/contracts";
-import { formatTime } from "./format";
+import { Icon, Loading } from "@getpaseo/plugin/client/ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useReducer, useState } from "react";
+import { Pressable, RefreshControl, Text, View } from "react-native";
+import { prOpRunRpc, prPageRpc, type PrOp, type PrPage } from "../shared/contracts";
+import { availability } from "../shared/pr-rules";
 import { CheckRow } from "./job-view";
-import { ActionPanel } from "./pr-actions";
-import { DiffFiles } from "./pr-diff";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
-import { availablePanels, TITLES, type PanelKind } from "./pr-panels";
-import { ChecksBadge, prStateLabel } from "./ticket-prs";
+import { DraftNotes, LineComposer, PendingBar } from "./pr-composer";
+import { PrConversation } from "./pr-conversation";
+import { PrFiles } from "./pr-files";
+import { INITIAL_REVIEW, pendingCount, reviewReducer } from "./pr-review-state";
+import { SubmitReviewSheet } from "./pr-submit";
+import { Button, MONO, Pill, prPageKey, usePrOp } from "./pr-ui";
+import { ChecksBadge } from "./ticket-prs";
+import type { PluginTheme } from "@getpaseo/plugin";
 
-type Tab = "files" | "checks" | "conversation";
+type Tab = "conversation" | "files" | "checks";
+
+export function stateLook(pr: PrPage["pr"], colors: PluginTheme["colors"]): { label: string; color: string } {
+  if (pr.state === "MERGED") return { label: "Merged", color: colors.accent };
+  if (pr.state === "CLOSED") return { label: "Closed", color: colors.statusDanger };
+  if (pr.isDraft) return { label: "Draft", color: colors.foregroundMuted };
+  return { label: "Open", color: colors.statusSuccess };
+}
+
+const DECISION: Record<string, string> = { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested", REVIEW_REQUIRED: "Review required" };
+
+export function PrTitle({ theme, page, compact }: { theme: PluginTheme; page: PrPage; compact: boolean }) {
+  const { colors } = theme;
+  const { pr } = page;
+  const look = stateLook(pr, colors);
+  return (
+    <View style={{ gap: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Pill theme={theme} label={look.label} color={look.color} filled />
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>
+          {pr.repo}#{pr.number}
+        </Text>
+        <Pressable accessibilityRole="link" accessibilityLabel="Open on GitHub" onPress={() => void openExternalUrl(pr.url)} hitSlop={6} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <Text style={{ color: colors.accent, fontSize: 12 }}>GitHub</Text>
+          <Icon name="ExternalLink" size={12} color={colors.accent} />
+        </Pressable>
+      </View>
+      <Text numberOfLines={compact ? 2 : 3} style={{ color: colors.foreground, fontSize: compact ? 16 : 20, fontWeight: "700" }}>
+        {pr.title}
+      </Text>
+    </View>
+  );
+}
+
+export function PrDetails({ theme, page }: { theme: PluginTheme; page: PrPage }) {
+  const { colors } = theme;
+  const { pr } = page;
+  const checks = page.checks.reduce(
+    (sum, c) => ({ ...sum, [c.result]: sum[c.result] + 1 }),
+    { passed: 0, skipped: 0, failed: 0, pending: 0 },
+  );
+  const decisionColor = pr.reviewDecision === "APPROVED" ? colors.statusSuccess : pr.reviewDecision === "CHANGES_REQUESTED" ? colors.statusDanger : colors.statusWarning;
+  return (
+    <View style={{ gap: 6 }}>
+      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+        <Text style={{ color: colors.foreground, fontWeight: "600" }}>{pr.author}</Text> wants to merge into <Text style={{ fontFamily: MONO, color: colors.foreground }}>{pr.baseRef}</Text> from{" "}
+        <Text style={{ fontFamily: MONO, color: colors.foreground }}>{pr.headRef}</Text>
+      </Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <Text style={{ color: colors.statusSuccess, fontSize: 12 }}>+{pr.additions}</Text>
+        <Text style={{ color: colors.statusDanger, fontSize: 12 }}>−{pr.deletions}</Text>
+        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{pr.changedFiles} files</Text>
+        <ChecksBadge theme={theme} checks={checks} />
+        {pr.state === "OPEN" && pr.reviewDecision ? <Pill theme={theme} label={DECISION[pr.reviewDecision] ?? pr.reviewDecision} color={decisionColor} /> : null}
+        {pr.autoMergeMethod ? <Pill theme={theme} label={`Auto-merge (${pr.autoMergeMethod})`} color={colors.accent} /> : null}
+        {pr.labels.map((label) => (
+          <Pill key={label.name} theme={theme} label={label.name} color={colors.foregroundMuted} />
+        ))}
+      </View>
+    </View>
+  );
+}
 
 export function PrScreen({ theme, layout, params }: PluginScreenProps) {
   const { colors } = theme;
   const repo = params.repo ?? "";
   const number = Number(params.number);
   const issueId = params.issueId ?? null;
-  const getDetail = useRpc(prDetailRpc);
-  const detail = useQuery({ queryKey: ["multica", "pr", repo, number], queryFn: () => getDetail({ repo, number }), enabled: Boolean(repo && number) });
+  const compact = layout.compact;
+  const getPage = useRpc(prPageRpc);
+  const runOp = useRpc(prOpRunRpc);
+  const queryClient = useQueryClient();
+  const key = prPageKey(repo, number);
+  const page = useQuery({ queryKey: key, queryFn: () => getPage({ repo, number }), enabled: Boolean(repo && number) });
   const [tab, setTab] = useState<Tab>("files");
-  const [panel, setPanel] = useState<PanelKind | null>(null);
-  const [selectedLine, setSelectedLine] = useState<{ path: string; line: number } | null>(null);
-  const pad = layout.compact ? 12 : 24;
+  const [review, dispatch] = useReducer(reviewReducer, INITIAL_REVIEW);
+  const threadOp = usePrOp(repo, number);
+  const pad = compact ? 12 : 24;
 
-  if (!detail.data) {
+  if (!page.data) {
     return (
       <View style={{ flex: 1, padding: pad, gap: 12, backgroundColor: colors.surface0 }}>
-        {detail.error ? <Text style={{ color: colors.statusDanger }}>{detail.error.message}</Text> : <Loading />}
+        {page.error ? <Text style={{ color: colors.statusDanger }}>{page.error.message}</Text> : <Loading />}
       </View>
     );
   }
 
-  const { summary, files, checks, conversation, body, truncated } = detail.data;
-  const state = prStateLabel(summary);
+  const data = page.data;
+  const verdicts = availability(data);
+  const pending = pendingCount(data.pendingReview?.comments ?? 0, review.drafts);
+  const selectedFile = review.composer?.kind === "line" ? (data.files.find((f) => f.path === (review.composer as { selection: { path: string } }).selection.path) ?? null) : null;
+
+  async function send(pendingReview: boolean) {
+    const target = review.composer;
+    if (!target || !review.body.trim()) return;
+    const op: PrOp =
+      target.kind === "line"
+        ? {
+            kind: "line_comment",
+            path: target.selection.path,
+            side: target.selection.side,
+            line: target.selection.end,
+            startLine: target.selection.start === target.selection.end ? null : target.selection.start,
+            body: review.body,
+            pending: pendingReview,
+          }
+        : { kind: "reply", threadId: target.threadId, body: review.body };
+    const id = review.nextId;
+    dispatch({ type: "send", pending: pendingReview });
+    try {
+      await runOp({ repo, number, op });
+      await queryClient.invalidateQueries({ queryKey: key });
+      dispatch({ type: "sent", id });
+    } catch (error) {
+      dispatch({ type: "failed", id, error: (error as Error).message });
+    }
+  }
 
   function TabButton({ value, label }: { value: Tab; label: string }) {
     const selected = tab === value;
@@ -44,124 +141,85 @@ export function PrScreen({ theme, layout, params }: PluginScreenProps) {
       <Pressable
         accessibilityRole="tab"
         accessibilityState={{ selected }}
+        accessibilityLabel={`Show ${label}`}
         onPress={() => setTab(value)}
-        style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6, backgroundColor: selected ? colors.surface2 : "transparent" }}
+        style={{ paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: selected ? colors.accent : "transparent" }}
       >
-        <Text style={{ color: selected ? colors.foreground : colors.foregroundMuted }}>{label}</Text>
+        <Text style={{ color: selected ? colors.foreground : colors.foregroundMuted, fontWeight: selected ? "600" : "400" }}>{label}</Text>
       </Pressable>
     );
   }
 
+  const openThreads = data.threads.filter((t) => !t.isResolved).length;
   return (
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
-      <View style={{ gap: 8, paddingHorizontal: pad, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
-            {summary.repo}#{summary.number} · {state.label}
-            {summary.reviewDecision ? ` · ${summary.reviewDecision.toLowerCase().replace(/_/g, " ")}` : ""}
-          </Text>
-          <View style={{ flex: 1 }} />
-          <Pressable accessibilityRole="link" onPress={() => void openExternalUrl(summary.url)}>
-            <Text style={{ color: colors.accent, fontSize: 12 }}>GitHub ↗</Text>
-          </Pressable>
-        </View>
-        <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 16, fontWeight: "600" }}>
-          {summary.title}
-        </Text>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-          <Text style={{ color: colors.statusSuccess, fontSize: 12 }}>+{summary.additions}</Text>
-          <Text style={{ color: colors.statusDanger, fontSize: 12 }}>−{summary.deletions}</Text>
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{summary.changedFiles} files</Text>
-          <ChecksBadge theme={theme} checks={summary.checks} />
-          {summary.autoMergeOn && <Text style={{ color: colors.accent, fontSize: 12 }}>auto-merge on</Text>}
-        </View>
-        <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-          {availablePanels(summary, issueId !== null).map((kind) => (
-            <Pressable
-              key={kind}
-              accessibilityRole="button"
-              onPress={() => setPanel(panel === kind ? null : kind)}
-              style={{
-                paddingHorizontal: 10,
-                paddingVertical: 6,
-                borderRadius: 6,
-                borderWidth: 1,
-                borderColor: panel === kind ? colors.accent : colors.border,
-                backgroundColor: panel === kind ? colors.surface2 : colors.surface1,
-              }}
-            >
-              <Text style={{ color: kind === "admin_merge" ? colors.statusWarning : colors.foreground }}>{TITLES[kind]}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-        {panel && (
-          <ActionPanel
-            key={`${panel}:${selectedLine?.path}:${selectedLine?.line}`}
+      <View style={{ gap: 8, paddingHorizontal: pad, paddingTop: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+        <PrTitle theme={theme} page={data} compact={compact} />
+        {!compact && <PrDetails theme={theme} page={data} />}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View accessibilityRole="tablist" style={{ flexDirection: "row", flex: 1 }}>
+            <TabButton value="conversation" label={compact ? "Conversation" : `Conversation ${data.comments.length + data.reviews.filter((r) => r.body || r.state !== "COMMENTED").length}`} />
+            <TabButton value="files" label={`Files ${data.files.length}${openThreads && !compact ? ` · ${openThreads} open` : ""}`} />
+            <TabButton value="checks" label={compact ? "Checks" : `Checks ${data.checks.length}`} />
+          </View>
+          <Button
             theme={theme}
-            pr={summary}
-            kind={panel}
-            inline={selectedLine}
-            issueId={issueId}
-            onClose={() => setPanel(null)}
+            small={compact}
+            tone={pending > 0 ? "primary" : "plain"}
+            label={pending > 0 ? `${compact ? "Finish" : "Finish review"} (${pending})` : "Review"}
+            accessibilityLabel={pending > 0 ? "Finish your review" : "Review changes"}
+            disabled={!verdicts.review_comment.ok && !data.pendingReview}
+            icon={<Icon name="ClipboardCheck" size={14} color={pending > 0 ? colors.accentForeground : colors.foreground} />}
+            onPress={() => dispatch({ type: "sheet", open: true })}
           />
-        )}
-        <View style={{ flexDirection: "row", gap: 4 }}>
-          <TabButton value="files" label={`Files ${files.length}`} />
-          <TabButton value="checks" label={`Checks ${checks.length}`} />
-          <TabButton value="conversation" label={`Conversation ${conversation.length}`} />
         </View>
       </View>
-      <KeyboardAwareScrollView
-        refreshControl={<RefreshControl refreshing={detail.isRefetching} onRefresh={() => void detail.refetch()} tintColor={colors.foregroundMuted} />}
-        style={{ flex: 1 }}
-        contentContainerStyle={{ padding: pad, gap: 12 }}
-      >
-        {tab === "files" && (
-          <>
-            {selectedLine ? (
-              <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
-                Line {selectedLine.line} of {selectedLine.path.split("/").pop()} selected. Comment or Tell the agent will point at it.
-              </Text>
-            ) : (
-              <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Tap a line to comment on it.</Text>
-            )}
-            <DiffFiles
+      {tab === "files" ? (
+        <View style={{ flex: 1 }}>
+          <PrFiles
+            theme={theme}
+            compact={compact}
+            page={data}
+            selection={review.selection}
+            dispatch={dispatch}
+            busyThreads={threadOp.isPending}
+            onResolve={(thread, resolved) => threadOp.mutate({ kind: "resolve", threadId: thread.id, resolved })}
+            onDeletePending={(commentId) => threadOp.mutate({ kind: "delete_pending_comment", commentId })}
+          />
+          <DraftNotes theme={theme} drafts={review.drafts} dispatch={dispatch} />
+          {review.composer ? (
+            <LineComposer
               theme={theme}
-              files={files}
-              selected={selectedLine}
-              onSelectLine={(path, line) => {
-                const same = selectedLine?.path === path && selectedLine.line === line;
-                setSelectedLine(same ? null : { path, line });
-                if (!same && panel !== "agent") setPanel("comment");
-              }}
+              state={review}
+              dispatch={dispatch}
+              file={selectedFile}
+              hasPending={pending > 0}
+              canComment={review.composer.kind === "line" && !verdicts.line_comment.ok ? verdicts.line_comment.reason : null}
+              onSend={(p) => void send(p)}
             />
-            {truncated && <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>This diff is long. Some lines are only on GitHub.</Text>}
-          </>
-        )}
-        {tab === "checks" &&
-          checks.map((check, index) => <CheckRow key={`${check.name}-${index}`} theme={theme} repo={summary.repo} check={check} />)}
-        {tab === "conversation" && (
-          <>
-            {body ? (
-              <View style={{ padding: 10, borderRadius: 8, backgroundColor: colors.surface1 }}>
-                <Markdown>{body}</Markdown>
-              </View>
-            ) : null}
-            {conversation.map((entry, index) => (
-              <View key={index} style={{ padding: 10, borderRadius: 8, backgroundColor: colors.surface1, gap: 4 }}>
-                <Text style={{ color: colors.foreground, fontWeight: "600" }}>
-                  {entry.author}
-                  <Text style={{ color: colors.foregroundMuted, fontWeight: "400" }}>
-                    {" "}
-                    · {entry.kind.replace(/_/g, " ")} · {formatTime(entry.at)}
-                  </Text>
-                </Text>
-                {entry.body ? <Markdown>{entry.body}</Markdown> : null}
-              </View>
-            ))}
-          </>
-        )}
-      </KeyboardAwareScrollView>
+          ) : (
+            <PendingBar theme={theme} count={pending} onFinish={() => dispatch({ type: "sheet", open: true })} />
+          )}
+        </View>
+      ) : (
+        <KeyboardAwareScrollView
+          refreshControl={<RefreshControl refreshing={page.isRefetching} onRefresh={() => void page.refetch()} tintColor={colors.foregroundMuted} />}
+          style={{ flex: 1 }}
+          contentContainerStyle={{ padding: pad, gap: 12 }}
+        >
+          {tab === "conversation" ? (
+            <>
+              {compact && <PrDetails theme={theme} page={data} />}
+              <PrConversation theme={theme} page={data} issueId={issueId} />
+            </>
+          ) : data.checks.length ? (
+            data.checks.map((check, index) => <CheckRow key={`${check.name}-${index}`} theme={theme} repo={data.pr.repo} check={check} />)
+          ) : (
+            <Text style={{ color: colors.foregroundMuted }}>No checks on the latest commit.</Text>
+          )}
+        </KeyboardAwareScrollView>
+      )}
+      <SubmitReviewSheet theme={theme} page={data} pendingCount={pending} open={review.sheet} onOpenChange={(open) => dispatch({ type: "sheet", open })} onSubmitted={() => undefined} />
     </KeyboardAwareView>
   );
 }

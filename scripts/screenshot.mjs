@@ -16,7 +16,7 @@ import { chromium } from "playwright";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: "string" }, only: { type: "string" }, size: { type: "string" } } });
-// --only ticket: just the ticket page shots (faster while working on it).
+// --only ticket|pr: just the ticket page or pull request shots (faster while working on them).
 const only = values.only ?? null;
 // --size desktop|phone: one size only. The inbox shots archive and snooze for real, so for a clean set run each size
 // against a freshly started dev daemon.
@@ -128,6 +128,96 @@ async function shootTicket(page, label, compact) {
   await closeTicket(page, compact);
 }
 
+// The PR review screen against the fake gh: lumen-demo/checkout-web#101, linked to LUM-1.
+// Every step clicks the real control, so this doubles as a walk through the review flow.
+async function shootPr(page, label, compact) {
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  await page.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 101" }).click();
+  await page.getByText("Retry card payments once on a gateway timeout").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await page.getByText("Outdated, or outside the lines shown").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 1000);
+  await shoot(page, `${label}-pr-top`);
+  if (compact) {
+    await button("Show the file list").click();
+    await page.getByRole("button", { name: "Jump to docs/payments.md" }).waitFor({ timeout: 10_000 });
+    await settle(page, 500);
+    await shoot(page, `${label}-pr-file-list`);
+  }
+  // Viewed: ticked in the list, the file folds.
+  await page.getByRole("checkbox", { name: "Viewed docs/payments.md" }).first().click();
+  await page.getByRole("button", { name: "Jump to src/config/defaults.ts" }).click();
+  await page.getByText("Name the unit so nobody reads it as seconds", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+  await settle(page, 800);
+  await shoot(page, `${label}-pr-thread`);
+  // Reply in a thread, then resolve and unresolve it.
+  await button("Reply to morgan-ops").first().click();
+  await page.getByRole("textbox", { name: "Reply", exact: true }).fill("Agreed, adding the unit.");
+  await button("Send reply").click();
+  await page.getByText("Agreed, adding the unit.").filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  console.log(`${label}: replied in a thread`);
+  if (compact) {
+    await button("Show the file list").click();
+  }
+  await page.getByRole("button", { name: "Jump to src/payments/client.ts" }).click();
+  await settle(page, 600);
+  // More context above the second file's hunk.
+  await page.getByRole("button", { name: /^Show 3 hidden lines above in src\/payments\/client\.ts$/ }).click();
+  await page.getByText("amountCents: number;", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+  console.log(`${label}: expanded hidden lines`);
+  await button("Resolve thread").first().click();
+  await page.getByRole("button", { name: /^Show resolved thread by riley-qa/ }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  console.log(`${label}: resolved a thread`);
+  // A range comment: tap one line, then shift-click (wide) or long-press then tap (phone) another.
+  if (compact) await button("Show the file list").click();
+  await page.getByRole("button", { name: "Jump to src/payments/retry.ts" }).click();
+  await settle(page, 600);
+  await button("Added 10 of src/payments/retry.ts").click();
+  if (compact) {
+    await button("Added 9 of src/payments/retry.ts").click({ delay: 800 });
+    await button("Added 11 of src/payments/retry.ts").click();
+  } else await button("Added 11 of src/payments/retry.ts").click({ modifiers: ["Shift"] });
+  await page.getByText(compact ? "retry.ts:9–11" : "retry.ts:10–11").filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+  await page.getByRole("textbox", { name: "Line comment" }).fill("Spell out the retry rule:");
+  await button("Insert a suggestion").click();
+  await settle(page, 600);
+  await shoot(page, `${label}-pr-compose`);
+  await button("Start a review").click();
+  await page.getByLabel(/^Pending review with 1 comment$/).waitFor({ timeout: 15_000 });
+  // A second queued comment, on a deleted line.
+  await button("Removed 6 of src/payments/retry.ts").click();
+  await page.getByRole("textbox", { name: "Line comment" }).fill("Keep this TODO's ticket link in the commit message.");
+  await button("Add to review").click();
+  await page.getByLabel(/^Pending review with 2 comments$/).waitFor({ timeout: 15_000 });
+  await settle(page, 600);
+  await shoot(page, `${label}-pr-pending`);
+  await button("Finish review").click();
+  await page.getByRole("textbox", { name: "Review summary" }).fill("Looks right; two small notes.");
+  await page.getByRole("radio", { name: "Approve" }).click();
+  await settle(page, 500);
+  await shoot(page, `${label}-pr-submit`);
+  await button("Review command for Approve").click();
+  await page.getByText("mutation SubmitReview", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  await settle(page, 400);
+  await shoot(page, `${label}-pr-submit-confirm`);
+  await button("Confirm Approve").click();
+  await page.getByLabel(/^Pending review with/).waitFor({ state: "hidden", timeout: 15_000 });
+  console.log(`${label}: queued two comments and submitted an approval`);
+  if (!compact) {
+    await button("Show split diff").click();
+    await settle(page, 800);
+    await shoot(page, `${label}-pr-split`);
+    await button("Show unified diff").click();
+  }
+  await page.getByRole("tab", { name: "Show Conversation" }).click();
+  await page.getByText("Looks right; two small notes.").filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  await settle(page, 600);
+  await shoot(page, `${label}-pr-conversation`);
+  await page.getByRole("tab", { name: "Show Checks" }).click();
+  await settle(page, 600);
+  await shoot(page, `${label}-pr-checks`);
+}
+
 async function shoot(page, name) {
   const path = join(out, `${name}.png`);
   await page.screenshot({ path });
@@ -216,6 +306,11 @@ try {
     await openBoard(page, compact);
     if (only === "ticket") {
       await shootTicket(page, label, compact);
+      await context.close();
+      continue;
+    }
+    if (only === "pr") {
+      await shootPr(page, label, compact);
       await context.close();
       continue;
     }
