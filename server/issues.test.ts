@@ -22,7 +22,7 @@ test("assigns by agent id, or unassigns when no agent is given", () => {
 });
 
 test("search passes the query after -- so it can never be read as a flag", () => {
-  assert.deepEqual(searchArgs("-h renovate"), ["issue", "search", "--include-closed", "--limit", "20", "--output", "json", "--", "-h renovate"]);
+  assert.deepEqual(searchArgs("-h renovate"), ["issue", "search", "--include-closed", "--limit", "20", "--", "-h renovate"]);
 });
 
 test("groups the inbox to one entry per ticket, newest notification first", () => {

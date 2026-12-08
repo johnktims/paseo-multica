@@ -145,6 +145,14 @@ function snoozeUntil(text) {
 
 function run(argv) {
   const { positional, flags } = parse(argv);
+  // The real CLI reads anything after "--" as positional: a global flag there would silently be
+  // part of a search query and the call would run on the default workspace. Fail loudly instead.
+  const end = argv.indexOf("--");
+  const stray = end === -1 ? [] : argv.slice(end + 1).filter((arg) => /^--(profile|workspace-id|output)(=|$)/.test(arg));
+  if (stray.length) throw new Error(`fake multica: ${stray.join(", ")} after "--" would be read as an argument, not a flag`);
+  if (process.env.FAKE_MULTICA_PARSED_LOG) {
+    appendFileSync(process.env.FAKE_MULTICA_PARSED_LOG, `${JSON.stringify({ command: positional.slice(0, 2), profile: flags.profile ?? null, workspaceId: flags["workspace-id"] ?? null, output: flags.output ?? null })}\n`);
+  }
   const [group, a, b, c] = positional;
   const command = [group, a].join(" ");
   // Global flags, like the real CLI: --profile picks a profile (and its default workspace),
