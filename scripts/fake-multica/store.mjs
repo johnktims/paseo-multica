@@ -2,16 +2,46 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { seed } from "./fixtures.mjs";
+import { PROFILES, seed, WORKSPACES } from "./fixtures.mjs";
 
+// The workspace this call is for: the CLI sets it from --workspace-id or --profile, the API server
+// from the X-Workspace-ID header. Unset means the default one, whose fixture set is
+// FAKE_MULTICA_FIXTURES ("default" or "ops").
+let selected = null;
+
+function defaultWorkspace() {
+  const variant = process.env.FAKE_MULTICA_FIXTURES === "ops" ? "ops" : "default";
+  return WORKSPACES.find((workspace) => workspace.variant === variant);
+}
+
+export function selectWorkspace({ workspaceId, profile } = {}) {
+  if (profile && !(profile in PROFILES)) throw new Error(`profile "${profile}" is not configured: run multica login --profile ${profile}`);
+  const id = workspaceId || (profile ? PROFILES[profile] : null);
+  if (!id) {
+    selected = null;
+    return defaultWorkspace();
+  }
+  const workspace = WORKSPACES.find((item) => item.id === id);
+  if (!workspace) throw new Error(`workspace "${id}" not found`);
+  selected = workspace;
+  return workspace;
+}
+
+export function currentWorkspace() {
+  return selected ?? defaultWorkspace();
+}
+
+// The default workspace keeps FAKE_MULTICA_STATE; the other one sits beside it as state-<slug>.json.
 export function statePath() {
-  return process.env.FAKE_MULTICA_STATE || join(tmpdir(), "fake-multica-state.json");
+  const base = process.env.FAKE_MULTICA_STATE || join(tmpdir(), "fake-multica-state.json");
+  const workspace = currentWorkspace();
+  return workspace === defaultWorkspace() ? base : base.replace(/(\.json)?$/, `-${workspace.slug}.json`);
 }
 
 export function load() {
   const path = statePath();
   if (!existsSync(path)) {
-    const fresh = seed();
+    const fresh = seed(Date.now(), currentWorkspace().variant);
     save(fresh);
     return fresh;
   }

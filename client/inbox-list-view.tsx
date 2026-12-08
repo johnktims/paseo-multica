@@ -8,7 +8,7 @@ import { useInboxActions, useInboxRows, useUnreadCounts, type InboxFilter } from
 import { useShownHosts } from "./hosts";
 import { bulkNeedsConfirm, EMPTY_TEXT, FILTER_LABELS, menuActions, ROW_ACTION_LABELS, unreadCount, type BulkAction, type HostRow } from "./inbox-list";
 import { InboxRowView } from "./inbox-row";
-import { SourceProvider } from "./source";
+import { SourceProvider, sourceOf } from "./source";
 
 interface InboxListProps {
   theme: PluginTheme;
@@ -167,7 +167,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
         )}
         {rows.map((row) => (
           // Each row reads its own host's data (its PR chips).
-          <SourceProvider key={row.key} source={{ hostId: row.hostId }}>
+          <SourceProvider key={row.key} source={sourceOf(row)}>
           <InboxRowView
             theme={theme}
             row={row}

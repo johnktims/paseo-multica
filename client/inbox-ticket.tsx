@@ -7,14 +7,13 @@ import { INBOX_SNOOZES } from "../shared/contracts";
 import { useInboxActions, useInboxRows, type TicketRef, type Until } from "./inbox-data";
 import { nextAfter, rowKey } from "./inbox-list";
 import { useShownHosts } from "./hosts";
-import { SourceProvider } from "./source";
+import { SourceProvider, sourceOf, sourceParams } from "./source";
 import { TicketPage } from "./ticket-page";
 
 interface InboxTicketProps {
   theme: PluginTheme;
   compact: boolean;
-  hostId: string;
-  issueId: string;
+  ticket: TicketRef;
   // Called with the ticket to show next (perhaps on another host), or null when the inbox has
   // nothing left to show.
   onSelect(ticket: TicketRef | null): void;
@@ -23,13 +22,15 @@ interface InboxTicketProps {
 
 // An open inbox ticket: the ticket itself with Snooze, Archive and a menu above it. Archiving or
 // snoozing moves on to the next row.
-export function InboxTicket({ theme, compact, hostId, issueId, onSelect, openScreen }: InboxTicketProps) {
+export function InboxTicket({ theme, compact, ticket, onSelect, openScreen }: InboxTicketProps) {
+  const source = sourceOf(ticket);
+  const { issueId } = ticket;
   const { colors } = theme;
   const [panel, setPanel] = useState<"snooze" | "more" | null>(null);
   const hosts = useShownHosts();
   const { rows } = useInboxRows("inbox", hosts.shown);
   const { act } = useInboxActions();
-  const key = rowKey(hostId, issueId);
+  const key = rowKey(source.hostId, issueId, source.connection);
   const row = rows.find((candidate) => candidate.key === key);
 
   function leave(change: "archive" | "snooze", until: Until | null = null) {
@@ -38,7 +39,7 @@ export function InboxTicket({ theme, compact, hostId, issueId, onSelect, openScr
     act(row, change, until);
     if (next?.unread) act(next, "read");
     setPanel(null);
-    onSelect(next ? { hostId: next.hostId, issueId: next.issueId } : null);
+    onSelect(next ? { ...sourceOf(next), issueId: next.issueId } : null);
   }
 
   const button = (label: string, onPress: () => void, accessibilityLabel: string, active = false) => (
@@ -90,15 +91,15 @@ export function InboxTicket({ theme, compact, hostId, issueId, onSelect, openScr
           )}
         </View>
       )}
-      <SourceProvider source={{ hostId }}>
+      <SourceProvider source={source}>
       <TicketPage
         key={key}
         theme={theme}
         compact={compact}
         issueId={issueId}
         highlightCommentId={row?.commentId ?? undefined}
-        onOpenPr={(repo, number) => openScreen({ screenId: "pr", params: { repo, number: String(number), issueId, host: hostId } })}
-        onOpenIssue={(id) => openScreen({ screenId: "issue", params: { issueId: id, scope: "all", host: hostId } })}
+        onOpenPr={(repo, number) => openScreen({ screenId: "pr", params: { repo, number: String(number), issueId, ...sourceParams(source) } })}
+        onOpenIssue={(id) => openScreen({ screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source) } })}
       />
       </SourceProvider>
     </View>

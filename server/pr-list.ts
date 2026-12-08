@@ -4,6 +4,7 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PrListRow, prListRpc } from "../shared/contracts.ts";
 import { runMultica } from "./cli.ts";
+import { connectionKey, perConnection } from "./connection.ts";
 import { listIssues } from "./issues.ts";
 import { extractPrRefs, summarizeChecks, type PrRef, type RawCheck } from "./pr-refs.ts";
 import { fetchPrs, ticketPrRefs } from "./prs.ts";
@@ -45,9 +46,10 @@ interface RawListPr {
   commits: { nodes: { commit: { statusCheckRollup: { contexts: { nodes: RawCheck[] } } | null } }[] };
 }
 
+// Keyed by connection and ticket, and the list per connection: each Multica instance has its own.
 const refsByTicket = new Map<string, { updatedAt: string; refs: PrRef[] }>();
-let cached: { at: number; value: RpcOutput<typeof prListRpc> } | null = null;
-let inflight: Promise<RpcOutput<typeof prListRpc>> | null = null;
+const cached = perConnection<{ at: number; value: RpcOutput<typeof prListRpc> }>();
+const inflight = perConnection<Promise<RpcOutput<typeof prListRpc>>>();
 
 async function inBatches<T, R>(items: T[], size: number, work: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = [];
@@ -98,16 +100,16 @@ async function build(): Promise<RpcOutput<typeof prListRpc>> {
   };
   const closer = tickets.filter((ticket) => LOOK_CLOSER.has(ticket.status_category));
   await inBatches(closer, PARALLEL, async (ticket) => {
-    const known = refsByTicket.get(ticket.id);
+    const known = refsByTicket.get(`${connectionKey()}:${ticket.id}`);
     if (known && known.updatedAt === ticket.updated_at) return;
     try {
-      refsByTicket.set(ticket.id, { updatedAt: ticket.updated_at, refs: await ticketPrRefs(ticket.id) });
+      refsByTicket.set(`${connectionKey()}:${ticket.id}`, { updatedAt: ticket.updated_at, refs: await ticketPrRefs(ticket.id) });
     } catch (error) {
       errors.push(`${ticket.identifier}: ${(error as Error).message}`);
     }
   });
   for (const ticket of tickets) {
-    const found = LOOK_CLOSER.has(ticket.status_category) ? (refsByTicket.get(ticket.id)?.refs ?? extractPrRefs([ticket.description])) : extractPrRefs([ticket.description]);
+    const found = LOOK_CLOSER.has(ticket.status_category) ? (refsByTicket.get(`${connectionKey()}:${ticket.id}`)?.refs ?? extractPrRefs([ticket.description])) : extractPrRefs([ticket.description]);
     for (const ref of found) add(ticket, ref);
   }
   const entries = [...refs.values()];
@@ -128,14 +130,19 @@ async function build(): Promise<RpcOutput<typeof prListRpc>> {
 }
 
 export async function getPrList({ refresh }: RpcInput<typeof prListRpc>): Promise<RpcOutput<typeof prListRpc>> {
-  if (!refresh && cached && Date.now() - cached.at < CACHE_MS) return cached.value;
-  inflight ??= build().finally(() => (inflight = null));
-  const value = await inflight;
-  cached = { at: Date.now(), value };
+  const hit = cached.get();
+  if (!refresh && hit && Date.now() - hit.at < CACHE_MS) return hit.value;
+  let running = inflight.get();
+  if (!running) {
+    running = build().finally(() => inflight.clear());
+    inflight.set(running);
+  }
+  const value = await running;
+  cached.set({ at: Date.now(), value });
   return value;
 }
 
 // After a change made through the plugin, the next read goes back to GitHub.
 export function forgetPrList() {
-  cached = null;
+  cached.clear();
 }

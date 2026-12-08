@@ -3,6 +3,18 @@
 // relative labels ("5m ago") look the same on every run.
 
 const WORKSPACE_ID = "0f000000-0000-4000-8000-000000000001";
+const OPS_WORKSPACE_ID = "0f000000-0000-4000-8000-000000000002";
+
+// The workspaces the fake knows, each with its own state file and fixture set (see store.mjs).
+// `multica workspace list` returns them; `--workspace-id` or a profile picks one.
+export const WORKSPACES = [
+  { id: WORKSPACE_ID, name: "Lumen", slug: "lumen", variant: "default" },
+  { id: OPS_WORKSPACE_ID, name: "Operations", slug: "ops", variant: "ops" },
+];
+
+// Profiles the fake accepts (`--profile <name>`) and the workspace each one opens by default.
+// Any other profile fails like an unconfigured one does.
+export const PROFILES = { ops: OPS_WORKSPACE_ID };
 
 function uuid(kind, n) {
   return `${kind}000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -214,6 +226,7 @@ const VARIANTS = {
   ops: {
     prefix: "OPS",
     workspaceName: "Operations",
+    workspaceId: OPS_WORKSPACE_ID,
     shiftMinutes: 3,
     projects: ["Billing service", "Data pipeline", "Incident tooling", "Desktop app", "Web app", "Runbooks"],
     titles: {
@@ -244,6 +257,7 @@ export function seed(now = Date.now(), variant = process.env.FAKE_MULTICA_FIXTUR
   const alt = VARIANTS[variant ?? ""];
   if (!alt) return state;
   state.workspace_name = alt.workspaceName;
+  state.workspace_id = alt.workspaceId;
   for (const issue of state.issues) {
     issue.identifier = `${alt.prefix}-${issue.number}`;
     issue.title = alt.titles[issue.number] ?? issue.title;

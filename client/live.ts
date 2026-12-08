@@ -72,7 +72,8 @@ function open(stream: Stream) {
   const key = sourceKey(stream.source);
   let current: PluginSubscriptionHandle;
   try {
-    current = transport.subscribe(liveSubscription, {}, (event) => {
+    const input = stream.source.connection ? { connection: stream.source.connection } : {};
+    current = transport.subscribe(liveSubscription, input, (event) => {
       if (event.error !== undefined) setState(stream, { error: event.error });
       if (event.topics.length > 0) invalidate(stream, keysForTopics(event.topics, key));
     }, {
@@ -185,7 +186,7 @@ export function liveStateOf(source: Source): LiveState {
 export function useLiveUpdates(): LiveState {
   const source = useSource();
   const queryClient = useQueryClient();
-  useEffect(() => mount(source, queryClient), [source.hostId, queryClient]);
+  useEffect(() => mount(source, queryClient), [sourceKey(source), queryClient]);
   return useSyncExternalStore(subscribe, () => liveStateOf(source));
 }
 

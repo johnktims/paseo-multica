@@ -5,7 +5,7 @@ import type { IssueCard } from "../shared/contracts";
 import { useAssigneeFilter, useMe } from "./assignee-chips";
 import { buildNavigationQueue, wrapIndex } from "./queue";
 import { TicketPage } from "./ticket-page";
-import { useSource } from "./source";
+import { useSource, sourceParams } from "./source";
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 
 interface TicketScreenProps {
@@ -54,7 +54,7 @@ export function TicketScreen({ theme, compact, scope, issueId, hostKey, issues, 
       hostKey={hostKey}
       onBack={onBack}
       navigation={index >= 0 && queue.length > 1 ? { onPrevious: () => move(-1), onNext: () => move(1) } : undefined}
-      onOpenPr={(repo, number) => openScreen({ screenId: "pr", params: { repo, number: String(number), issueId: current, host: source.hostId } })}
+      onOpenPr={(repo, number) => openScreen({ screenId: "pr", params: { repo, number: String(number), issueId: current, ...sourceParams(source) } })}
       onOpenIssue={open}
     />
   );

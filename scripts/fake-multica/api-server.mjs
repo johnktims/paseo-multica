@@ -3,10 +3,12 @@
 // Listens on 127.0.0.1, then writes a throwaway multica config ({ server_url, token,
 // workspace_id }) to --config so the plugin (via PASEO_MULTICA_CONFIG) talks to this server.
 import { randomBytes } from "node:crypto";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { PROFILES } from "./fixtures.mjs";
 import { createServer } from "node:http";
 import { parseArgs } from "node:util";
-import { createIssue, load, mutate, notify } from "./store.mjs";
+import { createIssue, load, mutate, notify, selectWorkspace } from "./store.mjs";
 
 const { values } = parseArgs({ options: { config: { type: "string" }, port: { type: "string", default: "0" } } });
 if (!values.config) {
@@ -29,6 +31,10 @@ async function readBody(request) {
 async function route(request) {
   const url = new URL(request.url ?? "/", "http://localhost");
   const method = request.method;
+  // The body is read first, so nothing awaits between choosing the workspace and using it.
+  const body = method === "POST" ? await readBody(request) : null;
+  // Every route reads the workspace the request names, like the real server.
+  selectWorkspace({ workspaceId: request.headers["x-workspace-id"] || null });
   if (method === "GET" && url.pathname === "/api/project-folders") {
     const state = load();
     return [200, { folders: state.folders, filed: state.filed }];
@@ -51,7 +57,7 @@ async function route(request) {
   }
   if (method === "GET" && url.pathname === "/api/pins") return [200, load().pins];
   if (method === "POST" && url.pathname === "/api/pins") {
-    const { item_type: itemType, item_id: itemId } = await readBody(request);
+    const { item_type: itemType, item_id: itemId } = body;
     return [201, mutate((state) => {
       if (!state.pins.some((pin) => pin.item_type === itemType && pin.item_id === itemId)) {
         state.pins.push({ item_type: itemType, item_id: itemId, position: state.pins.length });
@@ -68,7 +74,7 @@ async function route(request) {
     return [204, undefined];
   }
   if (method === "POST" && url.pathname === "/api/issues/quick-create") {
-    const { agent_id: agentId, prompt, project_id: projectId } = await readBody(request);
+    const { agent_id: agentId, prompt, project_id: projectId } = body;
     return [202, mutate((state) => {
       const agent = state.agents.find((item) => item.id === agentId);
       if (!agent) return { error: "unknown agent" };
@@ -101,6 +107,12 @@ server.listen(Number(values.port), "127.0.0.1", () => {
   const { port } = server.address();
   const state = load();
   writeFileSync(values.config, JSON.stringify({ server_url: `http://127.0.0.1:${port}`, token, workspace_id: state.workspace_id }, null, 2));
+  // Each profile has its own config beside it, laid out like ~/.multica/profiles/<name>/config.json.
+  for (const [profile, workspaceId] of Object.entries(PROFILES)) {
+    const path = join(dirname(values.config), "profiles", profile, "config.json");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ server_url: `http://127.0.0.1:${port}`, token, workspace_id: workspaceId }, null, 2));
+  }
   console.log(`fake multica API on http://127.0.0.1:${port}`);
 });
 

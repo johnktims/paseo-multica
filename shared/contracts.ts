@@ -1,5 +1,43 @@
-import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
+import { defineRpc as defineSdkRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+
+// Connections: the Multica instances one host can show (a CLI profile and/or a workspace id). The
+// default connection is the CLI's own login and default workspace; it is always there and isn't
+// stored. Every RPC input carries the connection it is for (null or missing: the default).
+export const DEFAULT_CONNECTION_ID = "default";
+export const connection = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  profile: z.string().nullable(),
+  workspaceId: z.string().nullable(),
+});
+export type Connection = z.infer<typeof connection>;
+const connectionField = { connection: z.string().nullable().optional() };
+
+function defineRpc<Shape extends z.ZodRawShape, O extends z.ZodType>(definition: { name: string; input: z.ZodObject<Shape>; output: O }) {
+  return defineSdkRpc({ ...definition, input: definition.input.extend(connectionField) });
+}
+
+export const connectionsSettings = defineSettings({
+  id: "connections",
+  scope: "host",
+  version: 1,
+  schema: z.object({ connections: z.array(connection).default([]) }),
+});
+
+// The host's connections, the default first, for the navigation's switcher.
+export const connectionsRpc = defineRpc({
+  name: "multica.connections",
+  input: z.object({}),
+  output: z.array(z.object({ id: z.string(), label: z.string() })),
+});
+
+// The workspaces a profile (null: the default login) can open, to pick one in the settings.
+export const workspacesRpc = defineRpc({
+  name: "multica.workspaces",
+  input: z.object({ profile: z.string().nullable() }),
+  output: z.array(z.object({ id: z.string(), name: z.string() })),
+});
 
 const projectSummary = z.object({
   id: z.string(),
@@ -526,6 +564,8 @@ export const viewSettings = defineSettings({
     // several are.
     hostSelection: z.object({ all: z.boolean(), hosts: z.array(z.string()) }).default({ all: true, hosts: [] }),
     boardHost: z.string().nullable().default(null),
+    // The connection shown per host (client/hosts.tsx); a host not listed shows its default one.
+    connections: z.record(z.string(), z.string()).default({}),
     lastTicket: lastTicket.nullable().catch(null).default(null),
     sources: z.record(z.string(), sourcePrefs).default({}),
   }),
@@ -786,6 +826,6 @@ export const cancelRunRpc = defineRpc({
 // `error` is set while the watcher's polls fail and cleared (null) when they recover.
 export const liveSubscription = defineSubscription({
   name: "multica.live",
-  input: z.object({}),
+  input: z.object(connectionField),
   event: z.object({ topics: z.array(z.string()), error: z.string().nullable().optional() }),
 });

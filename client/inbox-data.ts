@@ -4,14 +4,13 @@ import { inboxActionRpc, inboxBulkRpc, inboxCountRpc, inboxListRpc, type INBOX_F
 import { mergeNewestFirst } from "./host-selection";
 import { afterAction, afterBulk, tagRows, toRows, type BulkAction, type HostRow, type InboxRow } from "./inbox-list";
 import { liveStateOf, useLiveSources } from "./live";
-import { callOn, keyFor, type Source } from "./source";
+import { callOn, keyFor, type Source, sourceOf } from "./source";
 
 export type InboxFilter = (typeof INBOX_FILTERS)[number];
 export type Until = "1h" | "3h" | "1d" | "3d" | "1w";
 
-// A ticket on a host.
-export interface TicketRef {
-  hostId: string;
+// A ticket on a host (and one of its connections).
+export interface TicketRef extends Source {
   issueId: string;
 }
 
@@ -37,8 +36,8 @@ export function useInboxRows(filter: InboxFilter, sources: readonly Source[]): I
       refetchInterval: liveStateOf(source).live ? (false as const) : 30_000,
     })),
   });
-  const lists = sources.map((source, index) => ({ hostId: source.hostId, items: queries[index]?.data ? toRows(queries[index].data) : [] }));
-  const rows = mergeNewestFirst(lists, (row: InboxRow) => row.at).flatMap(({ hostId, item }) => tagRows(hostId, [item]));
+  const lists = sources.map((source, index) => ({ ...source, items: queries[index]?.data ? toRows(queries[index].data) : [] }));
+  const rows = mergeNewestFirst(lists, (row: InboxRow) => row.at).flatMap(({ hostId, connection, item }) => tagRows(hostId, [item], connection));
   return {
     rows,
     loading: queries.some((query) => query.data === undefined && !query.error),
@@ -65,8 +64,8 @@ export function useInboxActions() {
     void queryClient.invalidateQueries({ queryKey: keyFor(source, "inbox-count") });
   }
 
-  function act(row: Pick<HostRow, "hostId" | "issueId" | "notificationId" | "identifier">, change: Change, until: Until | null = null) {
-    const source = { hostId: row.hostId };
+  function act(row: Pick<HostRow, "hostId" | "connection" | "issueId" | "notificationId" | "identifier">, change: Change, until: Until | null = null) {
+    const source = sourceOf(row);
     const leaves = LEAVES[change];
     if (leaves) queryClient.setQueryData<InboxListEntry[]>(listKey(source, leaves), (current) => current && afterAction(current, row.issueId, "remove"));
     else queryClient.setQueryData<InboxListEntry[]>(listKey(source, "inbox"), (current) => current && afterAction(current, row.issueId, change as "read" | "unread"));

@@ -223,7 +223,8 @@ test("watcher snapshot sees run, inbox and field changes; mutations publish topi
   assert.equal(first.inboxCount, first.inbox.filter((item) => !item.read).length);
   assert.equal(first.active.length, 4);
   const published: string[][] = [];
-  const stop = hub.listen((event) => void published.push(event.topics));
+  const { connectionKey, DEFAULT_CONNECTION } = await import("./connection.ts");
+  const stop = hub.listen(connectionKey(DEFAULT_CONNECTION), (event) => void published.push(event.topics));
   const target = await handlers.getIssue({ id: "LUM-9" });
   await handlers.setStatus({ issueId: target.id, status: "in_review" });
   stop();
@@ -503,3 +504,40 @@ test("the ops fixture set is another workspace, with notifications interleaving 
   assert.notEqual(ops.issues[0]!.title, base.issues[0]!.title);
   assert.ok(ops.notifications.every((item, index) => item.created_at < base.notifications[index]!.created_at));
 });
+
+test("connections: a profile or a workspace id reaches another workspace, through the CLI and the API", async () => {
+  const { withConnection, connectionKey, DEFAULT_CONNECTION } = await import("./connection.ts");
+  const hub = await import("./watch/hub.ts");
+  const workspaces = await handlers.listWorkspaces({ profile: null });
+  assert.deepEqual(workspaces.map((item) => item.name), ["Lumen", "Operations"]);
+  const opsId = workspaces[1]!.id;
+  const byProfile = { id: "ops", label: "Operations", profile: "ops", workspaceId: null };
+  const byWorkspace = { id: "ops-ws", label: "Ops by id", profile: null, workspaceId: opsId };
+  for (const connection of [byProfile, byWorkspace]) {
+    const issues = await withConnection(connection, () => handlers.getIssues({ projectIds: null }));
+    assert.ok(issues.every((issue) => issue.identifier.startsWith("OPS-")), connection.id);
+    // Pins come from the HTTP API: the profile's own config, or the workspace header.
+    const pins = await withConnection(connection, () => handlers.getPins({}));
+    assert.deepEqual(pins.issues?.map((issue) => issue.identifier), ["OPS-3"], connection.id);
+  }
+  const lumen = await handlers.getIssues({ projectIds: null });
+  assert.ok(lumen.every((issue) => issue.identifier.startsWith("LUM-")));
+  // A write in one connection stays there and only reaches its own subscribers.
+  const heard: Record<string, string[][]> = { default: [], ops: [] };
+  const stopDefault = hub.listen(connectionKey(DEFAULT_CONNECTION), (event) => void heard.default!.push(event.topics));
+  const stopOps = hub.listen(connectionKey(byProfile), (event) => void heard.ops!.push(event.topics));
+  const opsTicket = await withConnection(byProfile, () => handlers.getIssue({ id: "OPS-5" }));
+  await withConnection(byProfile, () => handlers.setStatus({ issueId: opsTicket.id, status: "in_review" }));
+  stopDefault();
+  stopOps();
+  assert.deepEqual(heard.default, []);
+  assert.deepEqual(heard.ops, [["issues", `issue:${opsTicket.id}`]]);
+  assert.equal((await withConnection(byProfile, () => handlers.getIssue({ id: "OPS-5" }))).statusCategory, "in_review");
+  assert.notEqual((await handlers.getIssue({ id: "LUM-5" })).statusCategory, "in_review");
+  const log = readFileSync(join(dir, "calls.log"), "utf8");
+  assert.match(log, /--profile ops/);
+  assert.match(log, new RegExp(`--workspace-id ${opsId}`));
+  // A profile that isn't set up fails with the CLI's reason.
+  await assert.rejects(withConnection({ ...byProfile, id: "x", profile: "missing" }, () => handlers.getIssues({ projectIds: null })), /not configured/);
+});
+

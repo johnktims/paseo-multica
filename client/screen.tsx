@@ -16,7 +16,7 @@ import { PrListView } from "./pr-list";
 import { useLiveUpdates } from "./live";
 import { applyNavTarget, Nav, parseSection, type NavTarget, type Section } from "./nav";
 import { ScreenRoot } from "./screen-root";
-import { keyFor, SourceProvider, useKey, useRpc, type Source } from "./source";
+import { keyFor, SourceProvider, useKey, useRpc, type Source, sourceKey, sourceOf, sourceParams } from "./source";
 import { TicketScreen } from "./ticket-screen";
 import { applyChange } from "./view-prefs-model";
 import { updateViewSettings, useViewSettings } from "./view-prefs";
@@ -43,7 +43,7 @@ export function MulticaScreen(props: PluginScreenProps & { openScreen: OpenScree
 
 // Remembers a ticket as the one to reopen from the sidebar, on its own host.
 export function rememberTicket(ticket: OpenTicket) {
-  updateViewSettings((current) => applyChange(current, ticket.hostId, { lastTicket: { issueId: ticket.issueId, scope: ticket.scope } }));
+  updateViewSettings((current) => applyChange(current, sourceKey(ticket), { lastTicket: { issueId: ticket.issueId, scope: ticket.scope } }));
 }
 
 function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & { openScreen: OpenScreen }) {
@@ -55,7 +55,7 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
   const paramSection = parseSection(params.section) ?? (params.view === "inbox" ? "inbox" : null);
   const [section, setSectionState] = useState<Section>(paramSection ?? rememberedSection);
   const [ticket, setTicket] = useState<OpenTicket | null>(null);
-  const [creating, setCreating] = useState<{ hostId: string } | null>(null);
+  const [creating, setCreating] = useState<Source | null>(null);
   const [choosingHost, setChoosingHost] = useState(false);
 
   function setSection(next: Section) {
@@ -75,7 +75,7 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
 
   function showTicket(next: OpenTicket) {
     rememberTicket(next);
-    if (layout.compact) openScreen({ screenId: "issue", params: { issueId: next.issueId, scope: next.scope, host: next.hostId, ...(next.identifier ? { identifier: next.identifier } : {}) } });
+    if (layout.compact) openScreen({ screenId: "issue", params: { issueId: next.issueId, scope: next.scope, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}) } });
     else setTicket(next);
   }
 
@@ -89,7 +89,7 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
 
   function newIssue() {
     if (hosts.multi) setChoosingHost(true);
-    else setCreating({ hostId: hosts.shown[0].hostId });
+    else setCreating(hosts.shown[0]);
   }
 
   const dialogs = (
@@ -103,7 +103,7 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
               accessibilityLabel={`New issue on ${hosts.label(source.hostId)}`}
               onPress={() => {
                 setChoosingHost(false);
-                setCreating({ hostId: source.hostId });
+                setCreating(source);
               }}
               style={{ paddingVertical: 12, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: colors.border }}
             >
@@ -113,14 +113,14 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
         </Modal.Content>
       </Modal>
       {creating && (
-        <SourceProvider source={{ hostId: creating.hostId }}>
+        <SourceProvider source={creating}>
           <CreateTicketDialog
             theme={theme}
             compact={layout.compact}
             open
             project={null}
             onClose={() => setCreating(null)}
-            onCreated={(issueId) => showTicket({ hostId: creating.hostId, issueId, scope: "all" })}
+            onCreated={(issueId) => showTicket({ ...creating, issueId, scope: "all" })}
           />
         </SourceProvider>
       )}
@@ -150,7 +150,7 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
   let content;
   if (ticket && !layout.compact) {
     content = (
-      <SourceProvider source={{ hostId: ticket.hostId }}>
+      <SourceProvider source={sourceOf(ticket)}>
         <TicketPane theme={theme} ticket={ticket} onBack={() => setTicket(null)} openScreen={openScreen} />
       </SourceProvider>
     );
@@ -164,8 +164,8 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
         theme={theme}
         compact={layout.compact}
         sources={hosts.shown}
-        onOpenPr={(hostId, row) => openScreen({ screenId: "pr", params: { repo: row.repo, number: String(row.number), issueId: row.issueId, host: hostId } })}
-        onOpenTicket={(hostId, row) => showTicket({ hostId, issueId: row.issueId, scope: "all", identifier: row.identifier })}
+        onOpenPr={(source, row) => openScreen({ screenId: "pr", params: { repo: row.repo, number: String(row.number), issueId: row.issueId, ...sourceParams(source) } })}
+        onOpenTicket={(source, row) => showTicket({ ...source, issueId: row.issueId, scope: "all", identifier: row.identifier })}
       />
     );
   } else if (section === "agents") {
@@ -173,8 +173,8 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
   } else {
     const board = hosts.board;
     content = (
-      <SourceProvider key={board.hostId} source={board}>
-        <BoardSection theme={theme} layout={layout} onShowTicket={(target: DialogTarget) => showTicket({ hostId: board.hostId, ...target })} />
+      <SourceProvider key={sourceKey(board)} source={board}>
+        <BoardSection theme={theme} layout={layout} onShowTicket={(target: DialogTarget) => showTicket({ ...board, ...target })} />
       </SourceProvider>
     );
   }
@@ -200,28 +200,28 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
 // through the board selection it came from, as far as that list is already loaded.
 function TicketPane({ theme, ticket, onBack, openScreen }: { theme: PluginTheme; ticket: OpenTicket; onBack(): void; openScreen: OpenScreen }) {
   const queryClient = useQueryClient();
-  const issues = queryClient.getQueryData<IssueCard[]>(keyFor({ hostId: ticket.hostId }, "issues", ticket.scope));
+  const issues = queryClient.getQueryData<IssueCard[]>(keyFor(sourceOf(ticket), "issues", ticket.scope));
   useLiveUpdates();
   return <TicketScreen key={ticket.issueId} theme={theme} compact={false} scope={ticket.scope} issueId={ticket.issueId} issues={issues} onBack={onBack} openScreen={openScreen} />;
 }
 
 // Pull requests linked to tickets, one list per shown host (each host runs its own gh).
-function PrsSection({ theme, compact, sources, onOpenPr, onOpenTicket }: { theme: PluginTheme; compact: boolean; sources: Source[]; onOpenPr(hostId: string, row: PrListRow): void; onOpenTicket(hostId: string, row: PrListRow): void }) {
+function PrsSection({ theme, compact, sources, onOpenPr, onOpenTicket }: { theme: PluginTheme; compact: boolean; sources: Source[]; onOpenPr(source: Source, row: PrListRow): void; onOpenTicket(source: Source, row: PrListRow): void }) {
   const hosts = useShownHosts();
   if (sources.length === 1) {
     const [source] = sources;
     return (
       <SourceProvider source={source}>
-        <PrListView theme={theme} compact={compact} onOpenPr={(row) => onOpenPr(source.hostId, row)} onOpenTicket={(row) => onOpenTicket(source.hostId, row)} />
+        <PrListView theme={theme} compact={compact} onOpenPr={(row) => onOpenPr(source, row)} onOpenTicket={(row) => onOpenTicket(source, row)} />
       </SourceProvider>
     );
   }
   return (
     <View style={{ flex: 1 }}>
       {sources.map((source) => (
-        <SourceProvider key={source.hostId} source={source}>
+        <SourceProvider key={sourceKey(source)} source={source}>
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600", paddingHorizontal: compact ? 12 : 16, paddingTop: 12 }}>{hosts.label(source.hostId).toUpperCase()}</Text>
-          <PrListView theme={theme} compact={compact} onOpenPr={(row) => onOpenPr(source.hostId, row)} onOpenTicket={(row) => onOpenTicket(source.hostId, row)} />
+          <PrListView theme={theme} compact={compact} onOpenPr={(row) => onOpenPr(source, row)} onOpenTicket={(row) => onOpenTicket(source, row)} />
         </SourceProvider>
       ))}
     </View>
@@ -233,9 +233,9 @@ function AgentsSection({ theme, compact, sources, onOpen }: { theme: PluginTheme
   return (
     <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: compact ? 12 : 24, gap: 16 }}>
       {sources.map((source) => (
-        <SourceProvider key={source.hostId} source={source}>
+        <SourceProvider key={sourceKey(source)} source={source}>
           {hosts.multi && <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{hosts.label(source.hostId).toUpperCase()}</Text>}
-          <HostAgents theme={theme} onOpen={(issueId) => onOpen({ hostId: source.hostId, issueId })} />
+          <HostAgents theme={theme} onOpen={(issueId) => onOpen({ ...source, issueId })} />
         </SourceProvider>
       ))}
     </ScrollView>

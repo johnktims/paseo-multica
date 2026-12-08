@@ -7,12 +7,12 @@ import { Icon, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/c
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { inboxCountRpc, inboxListRpc, issuesRpc, pinsRpc, treeRpc, type BoardViewName, type Pins, type ProjectSummary, type Tree, type ViewSettings } from "../shared/contracts";
+import { DEFAULT_CONNECTION_ID, inboxCountRpc, inboxListRpc, issuesRpc, pinsRpc, treeRpc, type BoardViewName, type Pins, type ProjectSummary, type Tree, type ViewSettings } from "../shared/contracts";
 import { HostTag } from "./host-tag";
 import { useShownHosts, type ShownHosts } from "./hosts";
 import { useUnreadCounts, type TicketRef } from "./inbox-data";
 import { selectionKey } from "./picker";
-import { callOn, keyFor, type Source } from "./source";
+import { callOn, keyFor, type Source, sourceKey } from "./source";
 import { StarIcon } from "./star";
 import { applyChange } from "./view-prefs-model";
 import { updateViewSettings } from "./view-prefs";
@@ -37,10 +37,12 @@ export type NavTarget =
 export function applyNavTarget(target: NavTarget, hosts: ShownHosts): Section | "ticket" {
   if (target.section !== "board") return target.section;
   const hostId = target.hostId ?? hosts.board.hostId;
+  // View values live under the source: the host with the connection it shows.
+  const source = sourceKey(hosts.sourceFor(hostId));
   updateViewSettings((current) => {
     let next: ViewSettings = { ...current, boardHost: hostId };
-    if (target.view) next = applyChange(next, hostId, { boardView: target.view });
-    if (target.selection) next = applyChange(next, hostId, { selection: target.selection, lastTicket: null });
+    if (target.view) next = applyChange(next, source, { boardView: target.view });
+    if (target.selection) next = applyChange(next, source, { selection: target.selection, lastTicket: null });
     return next;
   });
   return "board";
@@ -55,7 +57,7 @@ function usePrefetch(hosts: ShownHosts) {
   const usable = hosts.buttons.filter((button) => button.usable).map((button) => button.id);
   useEffect(() => {
     for (const hostId of usable) {
-      const source = { hostId };
+      const source = hosts.sourceFor(hostId);
       void queryClient.prefetchQuery({ queryKey: keyFor(source, "inbox-list", "inbox"), queryFn: () => callOn(source, inboxListRpc, { filter: "inbox" }), staleTime: PREFETCH_STALE_MS });
       void queryClient.prefetchQuery({ queryKey: keyFor(source, "inbox-count"), queryFn: () => callOn(source, inboxCountRpc, {}), staleTime: PREFETCH_STALE_MS });
       void queryClient.prefetchQuery({ queryKey: allIssuesKey(source), queryFn: () => callOn(source, issuesRpc, { projectIds: null }), staleTime: PREFETCH_STALE_MS });
@@ -124,6 +126,55 @@ export function HostButtons({ theme, compact }: { theme: PluginTheme; compact: b
           },
         ),
       )}
+    </HostScrollView>
+  );
+}
+
+// A second row for hosts with more than one Multica connection: one chip per connection, the one
+// shown highlighted. With several hosts on show, each such host gets its own labelled group.
+export function ConnectionSwitcher({ theme, compact }: { theme: PluginTheme; compact: boolean }) {
+  const { colors } = theme;
+  const hosts = useShownHosts();
+  const groups = hosts.shown
+    .map((source) => ({ source, choices: hosts.connections(source.hostId) }))
+    .filter((group) => group.choices.length > 1);
+  if (groups.length === 0) return null;
+  return (
+    <HostScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0 }} contentContainerStyle={{ gap: 6, paddingHorizontal: 12, paddingBottom: 8, paddingTop: hosts.showButtons ? 0 : 8, alignItems: "center" }}>
+      {groups.map(({ source, choices }) => {
+        const hostName = hosts.hostName(source.hostId);
+        const shown = source.connection ?? DEFAULT_CONNECTION_ID;
+        return (
+          <View key={source.hostId} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            {hosts.multi ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{hostName}</Text> : <Icon name="Database" size={14} color={colors.foregroundMuted} />}
+            {choices.map((choice) => {
+              const selected = choice.id === shown;
+              return (
+                <Pressable
+                  key={choice.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={hosts.multi ? `Connection ${choice.label} on ${hostName}` : `Connection ${choice.label}`}
+                  accessibilityState={{ selected }}
+                  onPress={() => hosts.setConnection(source.hostId, choice.id)}
+                  style={{
+                    height: compact ? 30 : 24,
+                    justifyContent: "center",
+                    paddingHorizontal: 9,
+                    borderRadius: 6,
+                    borderWidth: 1,
+                    borderColor: selected ? colors.accent : colors.border,
+                    backgroundColor: selected ? colors.surface2 : "transparent",
+                  }}
+                >
+                  <Text numberOfLines={1} style={{ color: selected ? colors.foreground : colors.foregroundMuted, fontSize: 12, maxWidth: 140, fontWeight: selected ? "600" : "400" }}>
+                    {choice.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        );
+      })}
     </HostScrollView>
   );
 }
@@ -240,7 +291,7 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
         return [row(`pin-p-${source.hostId}-${id}`, project.title, "Star", false, () => onNavigate({ section: "board", view: "all", hostId: source.hostId, selection: selectionKey({ kind: "project", id }) }), tag(source.hostId), 0, `Pinned project ${project.title}`)];
       }),
       ...(data.issues ?? []).map((issue) =>
-        row(`pin-i-${source.hostId}-${issue.id}`, `${issue.identifier} ${issue.title}`, "CircleDot", false, () => onNavigate({ section: "ticket", ticket: { hostId: source.hostId, issueId: issue.id } }), tag(source.hostId), 0, `Pinned issue ${issue.identifier}`),
+        row(`pin-i-${source.hostId}-${issue.id}`, `${issue.identifier} ${issue.title}`, "CircleDot", false, () => onNavigate({ section: "ticket", ticket: { ...source, issueId: issue.id } }), tag(source.hostId), 0, `Pinned issue ${issue.identifier}`),
       ),
     ];
   });
@@ -248,6 +299,7 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
   return (
     <View style={{ flex: 1, backgroundColor: compact ? colors.surface0 : colors.surface1 }}>
       <HostButtons theme={theme} compact={compact} />
+      <ConnectionSwitcher theme={theme} compact={compact} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 16, paddingTop: 2 }}>
         {row("inbox", "Inbox", "Inbox", on("inbox"), () => onNavigate({ section: "inbox" }), count(unread.total, true), 0, `Inbox, ${unread.total} unread`)}
         {row("mine", "My issues", "CircleUser", on("board", "mine"), () => onNavigate({ section: "board", view: "mine" }))}

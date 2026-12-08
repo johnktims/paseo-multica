@@ -20,7 +20,7 @@ export function useWorking(sources: readonly Source[]) {
     })),
   });
   const tickets: Tagged<IssueCard>[] = mergeNewestFirst(
-    sources.map((source, index) => ({ hostId: source.hostId, items: workingCards(queries[index]?.data ?? []) })),
+    sources.map((source, index) => ({ ...source, items: workingCards(queries[index]?.data ?? []) })),
     (card) => card.updatedAt ?? card.lastActivityAt,
   );
   return {

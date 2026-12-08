@@ -86,7 +86,7 @@ export function PrDetails({ theme, page }: { theme: PluginTheme; page: PrPage })
 // `host` is the Paseo host of the ticket the pull request belongs to; gh runs there.
 export function PrScreen(props: PluginScreenProps) {
   return (
-    <ScreenRoot screenHost={props.host.id} sourceHost={props.params.host}>
+    <ScreenRoot screenHost={props.host.id} sourceHost={props.params.host} sourceConnection={props.params.connection}>
       <PrBody {...props} />
     </ScreenRoot>
   );

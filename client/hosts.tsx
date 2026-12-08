@@ -2,11 +2,13 @@
 // its Multica plugin is reachable), the device's selection, and the Paseo-selected host as the
 // fallback when the host buttons are turned off or nothing chosen is usable.
 import { useHosts as usePaseoHosts, useSettings } from "@getpaseo/plugin/client";
+import { useQueries } from "@tanstack/react-query";
 import { createContext, useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
-import { navSettings } from "../shared/contracts";
+import { connectionsRpc, DEFAULT_CONNECTION_ID, navSettings } from "../shared/contracts";
 import { getLink, linksVersion, subscribeLinks } from "./host-links";
 import { boardHost, hostButtons, onlyHost, resolveHosts, toggleHost, ALL_HOSTS, type HostButton, type HostSelection } from "./host-selection";
-import type { Source } from "./source";
+import { pickConnection, type ConnectionChoice } from "./host-selection";
+import { callOn, keyFor, type Source } from "./source";
 import { updateViewSettings, useViewSettings } from "./view-prefs";
 
 export interface ShownHosts {
@@ -20,7 +22,15 @@ export interface ShownHosts {
   // The one host the board, projects and agents show.
   board: Source;
   multi: boolean;
+  // Each shown host's connections (the default first), once known.
+  connections(hostId: string): ConnectionChoice[];
+  // The source a host shows: the host and its chosen connection.
+  sourceFor(hostId: string): Source;
+  setConnection(hostId: string, connectionId: string): void;
+  // The host's name, with the connection's when it isn't the default one.
   label(hostId: string): string;
+  // Just the host's name.
+  hostName(hostId: string): string;
   tap(hostId: string): void;
   longPress(hostId: string): void;
   tapAll(): void;
@@ -39,29 +49,54 @@ export function HostsProvider({ screenHost, children }: { screenHost: string; ch
   const nav = useSettings(navSettings);
   const { settings } = useViewSettings();
   const showButtons = nav.status === "ready" ? nav.values.showHostButtons : true;
+  // Every usable host's connections, from its own copy of the plugin (cheap: a settings read).
+  const linkedIds = paseoHosts.map((host) => host.serverId).filter((id) => getLink(id) !== undefined);
+  if (!linkedIds.includes(screenHost) && getLink(screenHost)) linkedIds.unshift(screenHost);
+  const lists = useQueries({
+    queries: linkedIds.map((hostId) => {
+      const base: Source = { hostId, connection: null };
+      return { queryKey: keyFor(base, "connections"), queryFn: () => callOn(base, connectionsRpc, {}), staleTime: 60_000 };
+    }),
+  });
+  const listsKey = lists.map((list) => list.dataUpdatedAt).join(",");
   const value = useMemo<ShownHosts>(() => {
+    const listOf = new Map(linkedIds.map((hostId, index) => [hostId, lists[index]?.data ?? null]));
+    const sourceFor = (hostId: string): Source => ({ hostId, connection: pickConnection(settings.connections[hostId], listOf.get(hostId) ?? null) });
     const known = paseoHosts.some((host) => host.serverId === screenHost) ? paseoHosts : [{ serverId: screenHost, label: "This host", status: "online" as const }, ...paseoHosts];
     const buttons = hostButtons(known, (id) => getLink(id) !== undefined, screenHost);
     const usable = buttons.filter((button) => button.usable).map((button) => button.id);
     const selection = settings.hostSelection;
     const ids = showButtons ? resolveHosts(selection, usable, screenHost) : [screenHost];
     const labels = new Map(known.map((host) => [host.serverId, host.label]));
+    const connectionLabel = (hostId: string) => {
+      const chosen = sourceFor(hostId).connection;
+      return chosen ? (listOf.get(hostId)?.find((item) => item.id === chosen)?.label ?? chosen) : null;
+    };
     const save = (next: HostSelection) => updateViewSettings((current) => ({ ...current, hostSelection: next }));
     return {
       screenHost,
       buttons,
       showButtons,
       selection,
-      shown: ids.map((hostId) => ({ hostId })),
-      board: { hostId: boardHost(ids, settings.boardHost) },
+      shown: ids.map(sourceFor),
+      board: sourceFor(boardHost(ids, settings.boardHost)),
       multi: ids.length > 1,
-      label: (hostId) => labels.get(hostId) ?? hostId,
+      connections: (hostId) => listOf.get(hostId) ?? [],
+      sourceFor,
+      setConnection: (hostId, connectionId) =>
+        updateViewSettings((current) => ({ ...current, connections: { ...current.connections, [hostId]: connectionId === DEFAULT_CONNECTION_ID ? "" : connectionId } })),
+      hostName: (hostId) => labels.get(hostId) ?? hostId,
+      label: (hostId) => {
+        const host = labels.get(hostId) ?? hostId;
+        const connection = connectionLabel(hostId);
+        return connection ? `${host} · ${connection}` : host;
+      },
       tap: (hostId) => save(onlyHost(hostId)),
       longPress: (hostId) => save(toggleHost(selection, hostId, usable)),
       tapAll: () => save(ALL_HOSTS),
       setBoardHost: (hostId) => updateViewSettings((current) => ({ ...current, boardHost: hostId })),
     };
-  }, [paseoHosts, links, screenHost, showButtons, settings.hostSelection, settings.boardHost]);
+  }, [paseoHosts, links, screenHost, showButtons, settings.hostSelection, settings.boardHost, settings.connections, listsKey]);
   return <HostsContext.Provider value={value}>{children}</HostsContext.Provider>;
 }
 

@@ -1,7 +1,8 @@
 // A stand-in for the `multica` CLI. It answers the commands the plugin runs, always as JSON,
 // from the state file in store.mjs. Unknown commands fail loudly so gaps are easy to spot.
 import { appendFileSync, readFileSync } from "node:fs";
-import { createIssue, findIssue, load, mutate, nextId } from "./store.mjs";
+import { WORKSPACES } from "./fixtures.mjs";
+import { createIssue, findIssue, load, mutate, nextId, selectWorkspace } from "./store.mjs";
 
 const BOOLEAN_FLAGS = new Set([
   "active", "unread", "include-closed", "no-start", "unassign", "content-stdin", "description-stdin", "archived", "snoozed", "activity-only", "all", "read", "completed", "yes",
@@ -146,6 +147,10 @@ function run(argv) {
   const { positional, flags } = parse(argv);
   const [group, a, b, c] = positional;
   const command = [group, a].join(" ");
+  // Global flags, like the real CLI: --profile picks a profile (and its default workspace),
+  // --workspace-id a workspace.
+  selectWorkspace({ workspaceId: flags["workspace-id"], profile: flags.profile });
+  if (command === "workspace list") return WORKSPACES.map(({ id, name, slug }) => ({ id, name, slug }));
   const state = load();
 
   switch (command) {

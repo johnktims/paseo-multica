@@ -2,7 +2,8 @@ import { readFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { currentConnection } from "./connection.ts";
 import * as tls from "node:tls";
 import type { RawFolders } from "./tree.ts";
 
@@ -16,13 +17,25 @@ interface MulticaConfig {
   workspace_id: string;
 }
 
-// PASEO_MULTICA_CONFIG lets the dev harness point the plugin at a throwaway config.
-export function configPath(env: NodeJS.ProcessEnv = process.env): string {
-  return env.PASEO_MULTICA_CONFIG || join(homedir(), ".multica", "config.json");
+// PASEO_MULTICA_CONFIG lets the dev harness point the plugin at a throwaway config. A profile's
+// config sits beside it, the way the CLI keeps it: profiles/<name>/config.json.
+export function configPath(env: NodeJS.ProcessEnv = process.env, profile: string | null = null): string {
+  const base = env.PASEO_MULTICA_CONFIG || join(homedir(), ".multica", "config.json");
+  return profile ? join(dirname(base), "profiles", profile, "config.json") : base;
 }
 
+// The current connection's server and token; its workspace id, when set, wins over the config's.
 async function readConfig(): Promise<MulticaConfig> {
-  return JSON.parse(await readFile(configPath(), "utf8")) as MulticaConfig;
+  const connection = currentConnection();
+  const path = configPath(process.env, connection.profile);
+  let config: MulticaConfig;
+  try {
+    config = JSON.parse(await readFile(path, "utf8")) as MulticaConfig;
+  } catch (error) {
+    const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+    throw new Error(missing && connection.profile ? `profile "${connection.profile}" has no config: run multica login --profile ${connection.profile}` : `can't read the multica config: ${(error as Error).message}`);
+  }
+  return connection.workspaceId ? { ...config, workspace_id: connection.workspaceId } : config;
 }
 
 export async function multicaApi(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<unknown> {
