@@ -14,6 +14,8 @@ export interface Snapshot {
   inbox: InboxItem[];
   // Tickets with a queued, dispatched or running agent run.
   active: string[];
+  // The subset of `active` with a run whose status is running (the rest are only queued).
+  running?: string[];
   // Tickets updated in the recent window, id -> updated_at. Empty when the window query failed.
   updated: Record<string, string>;
 }
@@ -52,6 +54,10 @@ export function diffTopics(previous: Snapshot | null, next: Snapshot): string[] 
   const after = new Set(next.active);
   for (const id of after) if (!before.has(id)) topics.add(issueTopic(id)).add(TOPICS.runs);
   for (const id of before) if (!after.has(id)) topics.add(issueTopic(id)).add(TOPICS.runs);
+  // Queued to running (or back) on a ticket that stays active.
+  const wasRunning = new Set(previous.running ?? []);
+  const isRunning = new Set(next.running ?? []);
+  for (const id of after) if (before.has(id) && wasRunning.has(id) !== isRunning.has(id)) topics.add(issueTopic(id)).add(TOPICS.runs);
 
   for (const [id, at] of Object.entries(next.updated)) {
     if (previous.updated[id] !== at) topics.add(issueTopic(id)).add(TOPICS.issues);

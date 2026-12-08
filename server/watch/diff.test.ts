@@ -64,3 +64,9 @@ test("a ticket updated in the window announces issues and that ticket, once", ()
 test("a ticket leaving the update window announces nothing", () => {
   assert.deepEqual(diffTopics(snapshot(), snapshot({ updated: {} })), []);
 });
+
+test("a ticket going from queued to running announces its run change", () => {
+  const before = snapshot({ running: ["i1"] });
+  assert.deepEqual(diffTopics(before, snapshot({ running: ["i1", "i4"] })), ["issue:i4", "runs"]);
+  assert.deepEqual(diffTopics(before, snapshot({ running: ["i1"] })), []);
+});

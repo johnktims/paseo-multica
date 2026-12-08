@@ -1,10 +1,11 @@
-import { activeIssueIds, type RawRun } from "../agents.ts";
+import { issueActivity } from "../agents.ts";
+import { multicaApi } from "../api.ts";
 import type { RawNotification } from "../issues.ts";
+import { loadRuns, type ApiGet } from "../task-snapshot.ts";
 import type { Snapshot } from "./diff.ts";
 
 export type RunMultica = (args: string[]) => Promise<unknown>;
 
-const RECENT_RUNS_PER_AGENT = "20";
 // Tickets updated this long before the previous poll are looked at again, so clock skew between
 // this machine and the Multica server can't drop an update between two windows.
 const UPDATE_OVERLAP_MS = 2 * 60_000;
@@ -19,21 +20,18 @@ export interface WatchSnapshot extends Snapshot {
   polledAt: number;
 }
 
-// One watcher tick: `inbox list`, `agent list`, `issue list` over the update window, then
-// `agent tasks` once per agent. Nothing per ticket. The unread count comes from the inbox list
+const apiGet: ApiGet = (path) => multicaApi("GET", path);
+
+// One watcher tick: `inbox list`, `issue list` over the update window, and GET
+// /api/agent-task-snapshot for every active run (or, when that route fails, `agent list` and then
+// `agent tasks` once per agent). Nothing per ticket. The unread count comes from the inbox list
 // (any change to it shows up there), so `inbox count` is not called.
-export async function pollSnapshot(run: RunMultica, previous: WatchSnapshot | null, now = Date.now()): Promise<WatchSnapshot> {
+export async function pollSnapshot(run: RunMultica, previous: WatchSnapshot | null, now = Date.now(), get: ApiGet = apiGet): Promise<WatchSnapshot> {
   const since = new Date((previous?.polledAt ?? now) - UPDATE_OVERLAP_MS).toISOString();
   const until = new Date(now + UPDATE_LOOKAHEAD_MS).toISOString();
   const [notifications, active, updated] = await Promise.all([
     run(["inbox", "list"]) as Promise<RawNotification[] | null>,
-    (async () => {
-      const agents = ((await run(["agent", "list"])) ?? []) as { id: string }[];
-      const runs = await Promise.all(
-        agents.map(async (agent) => ((await run(["agent", "tasks", agent.id, "--limit", RECENT_RUNS_PER_AGENT])) ?? []) as RawRun[]),
-      );
-      return [...activeIssueIds(runs.flat())].sort();
-    })(),
+    loadRuns(get, run, async () => ((await run(["agent", "list"])) ?? []) as { id: string }[]).then(({ runs }) => issueActivity(runs)),
     // Best effort: an older CLI without these flags only costs the board's live field updates.
     (
       run(["issue", "list", "--updated-since", since, "--updated-until", until, "--limit", UPDATED_LIMIT, "--fields", "id,updated_at"]) as Promise<{
@@ -55,7 +53,8 @@ export async function pollSnapshot(run: RunMultica, previous: WatchSnapshot | nu
   return {
     inboxCount: list.filter((item) => item.read === false).length,
     inbox: list.map((item) => ({ id: item.id, issueId: item.issue_id, read: item.read !== false })),
-    active,
+    active: [...active.keys()].sort(),
+    running: [...active].filter(([, activity]) => activity.state === "running").map(([id]) => id).sort(),
     updated,
     notifications: list,
     polledAt: now,

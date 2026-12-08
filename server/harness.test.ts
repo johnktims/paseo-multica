@@ -51,6 +51,26 @@ test("board covers every status", async () => {
   assert.ok(new Set(running.map((issue) => issue.statusCategory)).size >= 2);
   assert.equal((await handlers.getIssue({ id: "LUM-12" })).active, true);
   assert.equal((await handlers.getIssue({ id: "LUM-3" })).active, false);
+  // Queued versus running, with the agent, from GET /api/agent-task-snapshot.
+  const byKey = new Map(issues.map((issue) => [issue.identifier, issue]));
+  assert.deepEqual(byKey.get("LUM-15")?.activity, { state: "queued", agentId: byKey.get("LUM-15")?.activity?.agentId, agentName: "Reviewer" });
+  assert.equal(byKey.get("LUM-12")?.activity?.state, "running");
+  assert.equal(byKey.get("LUM-12")?.activity?.agentName, "Builder");
+  assert.equal(byKey.get("LUM-3")?.activity, undefined);
+  assert.deepEqual((await handlers.getIssue({ id: "LUM-15" })).activity?.state, "queued");
+  assert.equal((await handlers.getIssue({ id: "LUM-6" })).activity?.agentName, "Docs Bot");
+  const inbox = await handlers.getInboxList({ filter: "inbox" });
+  assert.equal(inbox.find((entry) => entry.card.identifier === "LUM-1")?.card.activity?.state, "running");
+});
+
+test("the task snapshot route has every active task and each agent's latest finished one", async () => {
+  const { multicaApi } = await import("./api.ts");
+  const tasks = (await multicaApi("GET", "/api/agent-task-snapshot")) as { agent_id: string; issue_id: string; status: string; started_at: string | null }[];
+  const active = tasks.filter((task) => ["queued", "dispatched", "running", "waiting_local_directory"].includes(task.status));
+  assert.equal(active.length, 4);
+  const finished = tasks.filter((task) => !active.includes(task));
+  assert.equal(new Set(finished.map((task) => task.agent_id)).size, finished.length);
+  assert.ok(tasks.every((task) => typeof task.issue_id === "string" && "started_at" in task));
 });
 
 test("ticket, comments, runs and agents", async () => {
@@ -152,4 +172,9 @@ test("watcher snapshot sees run, inbox and field changes; mutations publish topi
   assert.deepEqual(published, [["issues", `issue:${target.id}`]]);
   const second = await pollSnapshot(runMultica, first, first.polledAt + 10_000);
   assert.deepEqual(diffTopics(first, second), [`issue:${target.id}`, "issues"]);
+  assert.equal(first.running?.length, 3);
+  // Without the snapshot route the watcher asks each agent, and sees the same runs.
+  const fallback = await pollSnapshot(runMultica, second, second.polledAt + 10_000, () => Promise.reject(new Error("HTTP 404")));
+  assert.deepEqual(fallback.active, second.active);
+  assert.deepEqual(fallback.running, second.running);
 });

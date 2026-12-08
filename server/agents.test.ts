@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activeIssueIds, summarizeRuns, usableAgents } from "./agents.ts";
+import { issueActivity, summarizeRuns, usableAgents } from "./agents.ts";
 
 const run = (id: string, status: string, createdAt: string) => ({ id, status, created_at: createdAt });
 
@@ -49,7 +49,7 @@ test("usable agents are your own plus shared agents that target you or the whole
 
 test("active issue ids come from queued, dispatched and running runs only", () => {
   const withIssue = (id: string, status: string, issue: string | null) => ({ ...run(id, status, "2026-12-03T00:00:00Z"), issue_id: issue });
-  const ids = activeIssueIds([
+  const ids = issueActivity([
     withIssue("a", "running", "i1"),
     withIssue("b", "queued", "i2"),
     withIssue("c", "dispatched", "i3"),
@@ -57,5 +57,32 @@ test("active issue ids come from queued, dispatched and running runs only", () =
     withIssue("e", "failed", "i1"),
     withIssue("f", "running", null),
   ]);
-  assert.deepEqual([...ids].sort(), ["i1", "i2", "i3"]);
+  assert.deepEqual([...ids.keys()].sort(), ["i1", "i2", "i3"]);
+});
+
+test("activity per ticket: running wins over queued, and names the agent", () => {
+  const task = (id: string, issue: string | null, status: string, agent: string, startedAt: string | null) => ({
+    id,
+    issue_id: issue,
+    status,
+    agent_id: agent,
+    created_at: "2026-12-03T00:00:00Z",
+    started_at: startedAt,
+  });
+  const activity = issueActivity(
+    [
+      task("a", "i1", "queued", "ag2", null),
+      task("b", "i1", "running", "ag1", "2026-12-03T01:00:00Z"),
+      task("c", "i2", "dispatched", "ag2", null),
+      task("d", "i3", "waiting_local_directory", "ag3", null),
+      task("e", "i4", "completed", "ag1", "2026-12-03T00:30:00Z"),
+      task("f", null, "running", "ag1", "2026-12-03T02:00:00Z"),
+    ],
+    new Map([["ag1", "Builder"], ["ag2", "Reviewer"]]),
+  );
+  assert.deepEqual(Object.fromEntries(activity), {
+    i1: { state: "running", agentId: "ag1", agentName: "Builder" },
+    i2: { state: "queued", agentId: "ag2", agentName: "Reviewer" },
+    i3: { state: "queued", agentId: "ag3" },
+  });
 });

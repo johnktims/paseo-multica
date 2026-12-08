@@ -1,11 +1,12 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxQueueRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
-import { activeIssueIds, summarizeRuns, toRun, usableAgents, type InvocableAgent, type RawRun } from "./agents.ts";
+import { issueActivity, summarizeRuns, toRun, usableAgents, type InvocableAgent, type IssueActivity, type RawRun } from "./agents.ts";
 import { fetchFolders, listPinnedProjectIds, multicaApi, setProjectPin } from "./api.ts";
 import { runMultica, runMulticaExact, runMulticaWithStdin } from "./cli.ts";
 import { buildThreads } from "./comments.ts";
 import { buildDetails, type RawDetailsIssue } from "./details.ts";
 import { updateArgs, assignArgs, groupInbox, withSeverity, inboxActionArgs, inboxListArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
+import { loadRuns } from "./task-snapshot.ts";
 import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
 import { issueTopic, TOPICS } from "./watch/diff.ts";
 import { publish } from "./watch/hub.ts";
@@ -77,16 +78,17 @@ export async function getTree(_: RpcInput<typeof treeRpc>): Promise<RpcOutput<ty
   return buildTree(projects, raw, error);
 }
 
-// One `agent tasks` call per agent (not per ticket). A failure only costs the pulse, not the board.
-async function loadActiveIssueIds(agentList: Promise<RawAgent[]>): Promise<Set<string>> {
+// Active run per ticket, from GET /api/agent-task-snapshot (or `agent tasks` per agent if that
+// fails). Never per ticket. A failure only costs the pulse, not the board.
+async function loadActivity(agentList: Promise<RawAgent[]>): Promise<Map<string, IssueActivity>> {
   try {
-    const agents = await agentList;
-    const runs = await Promise.all(
-      agents.map(async (agent) => ((await runMultica(["agent", "tasks", agent.id, "--limit", RECENT_RUNS_PER_AGENT])) ?? []) as RawRun[]),
-    );
-    return activeIssueIds(runs.flat());
+    const [{ runs }, agents] = await Promise.all([
+      loadRuns((path) => multicaApi("GET", path), runMultica, () => agentList),
+      agentList.catch(() => [] as RawAgent[]),
+    ]);
+    return issueActivity(runs, new Map(agents.map((agent) => [agent.id, agent.name])));
   } catch {
-    return new Set();
+    return new Map();
   }
 }
 
@@ -94,12 +96,12 @@ export async function getIssues({ projectIds }: RpcInput<typeof issuesRpc>): Pro
   const agentList = listAgents();
   const [people, active, pages] = await Promise.all([
     loadPeople(agentList),
-    loadActiveIssueIds(agentList),
+    loadActivity(agentList),
     projectIds === null
       ? listIssues(runMultica, null).then((issues) => [issues])
       : Promise.all(projectIds.map((id) => listIssues(runMultica, id))),
   ]);
-  return pages.flat().map((issue) => toCard(issue, people, active.has(issue.id)));
+  return pages.flat().map((issue) => toCard(issue, people, active.get(issue.id)));
 }
 
 export async function getIssue({ id }: RpcInput<typeof issueRpc>): Promise<RpcOutput<typeof issueRpc>> {
@@ -126,7 +128,7 @@ export async function getIssue({ id }: RpcInput<typeof issueRpc>): Promise<RpcOu
     .slice(0, RUNS_IN_ISSUE_DETAIL)
     .map((run) => toRun(run, people.get(run.agent_id ?? "") ?? "Unknown agent", issueNames));
   return {
-    ...toCard(issue, people, activeIssueIds(runs ?? []).has(issue.id)),
+    ...toCard(issue, people, issueActivity(runs ?? [], people).get(issue.id)),
     description: issue.description ?? "",
     runs: recentRuns,
     agents,
@@ -285,7 +287,7 @@ export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): P
     runMultica(inboxListArgs(filter)) as Promise<RawNotification[] | null>,
     multicaApi("GET", "/api/inbox").catch(() => null),
     loadPeople(agentList),
-    loadActiveIssueIds(agentList),
+    loadActivity(agentList),
   ]);
   const entries = groupInbox(withSeverity(rawNotifications ?? [], severities)).slice(0, INBOX_LIST_LIMIT);
   const issues = await Promise.all(
@@ -293,7 +295,7 @@ export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): P
   );
   return entries.flatMap(({ issueId: _issueId, ...entry }, index) => {
     const issue = issues[index];
-    return issue ? [{ ...entry, card: toCard(issue, people, active.has(issue.id)) }] : [];
+    return issue ? [{ ...entry, card: toCard(issue, people, active.get(issue.id)) }] : [];
   });
 }
 
