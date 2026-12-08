@@ -30,6 +30,8 @@ const SEARCH_BAR_ROOM = 64;
 interface DialogTarget {
   scope: string;
   issueId: string;
+  // The ticket key, for a phone screen title.
+  identifier?: string;
 }
 
 type Tab = "board" | "agents" | "inbox";
@@ -73,7 +75,7 @@ export function MulticaScreen({ theme, layout, params, openScreen }: PluginScree
   const [page, setPage] = useState<DialogTarget | null>(null);
 
   function showTicket(target: DialogTarget) {
-    updateViewPrefs({ lastTicket: target });
+    updateViewPrefs({ lastTicket: { issueId: target.issueId, scope: target.scope } });
     if (layout.compact) openScreen({ screenId: "issue", params: { ...target } });
     else setPage(target);
   }
@@ -120,8 +122,8 @@ export function MulticaScreen({ theme, layout, params, openScreen }: PluginScree
     searchHidden.current = true;
   }
 
-  function openSearchResult(issueId: string) {
-    showTicket({ issueId, scope: "all" });
+  function openSearchResult(issueId: string, identifier?: string) {
+    showTicket({ issueId, scope: "all", ...(identifier ? { identifier } : {}) });
   }
 
   async function moveToColumn(issue: IssueCard, category: string) {
@@ -149,7 +151,8 @@ export function MulticaScreen({ theme, layout, params, openScreen }: PluginScree
   }
 
   function openIssue(issueId: string) {
-    showTicket({ issueId, scope: selectionKey(selection) });
+    const identifier = issues.data?.find((issue) => issue.id === issueId)?.identifier;
+    showTicket({ issueId, scope: selectionKey(selection), ...(identifier ? { identifier } : {}) });
   }
 
   function select(next: Selection) {

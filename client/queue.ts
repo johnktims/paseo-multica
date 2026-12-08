@@ -1,4 +1,6 @@
-import { VIEW_DEFAULTS, type IssueCard } from "../shared/contracts.ts";
+import { VIEW_DEFAULTS, type BoardViewName, type IssueCard } from "../shared/contracts.ts";
+import type { Me } from "./assignee-filter.ts";
+import { inView } from "./views.ts";
 
 export const QUEUE_ORDER = ["in_progress", "in_review", "todo", "blocked", "backlog", "done"] as const;
 
@@ -23,4 +25,15 @@ export function queuePages(index: number, length: number): { slots: number[]; cu
 
 export function categoriesIncluding(categories: string[], category: string | undefined): string[] {
   return !category || categories.includes(category) ? categories : [...categories, category];
+}
+
+// The tickets previous / next walk through: the board's active view (All issues, My work, Working)
+// of the tickets the assignee filter lets through, then the status chips, ordered as buildQueue does.
+// The ticket you are on always stays, even when the view would drop it.
+export function buildNavigationQueue(issues: IssueCard[], view: BoardViewName, me: Me, categories: string[], currentId: string): IssueCard[] {
+  const current = issues.find((issue) => issue.id === currentId);
+  return buildQueue(
+    issues.filter((issue) => issue.id === currentId || inView(issue, view, me)),
+    categoriesIncluding(categories, current?.statusCategory),
+  );
 }

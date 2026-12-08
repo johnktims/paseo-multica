@@ -28,6 +28,9 @@ export interface TicketPageProps {
   theme: PluginTheme;
   compact: boolean;
   issueId: string;
+  // The ticket key the host shows in its own title (a phone). While the page shows that ticket, the
+  // header bar leaves the key and title out, so there is one header, not two.
+  hostKey?: string;
   // Scroll to this comment and tint it, e.g. the one an inbox item points at.
   highlightCommentId?: string;
   // Shows a back button at the start of the header bar, labelled `backLabel` (default "Back to board").
@@ -59,7 +62,7 @@ function HeaderButton({ theme, icon, label, onPress, active = false }: { theme: 
 // The ticket as one page, like Multica's own: title and description first, then the Activity timeline
 // with a live row for each run in flight, a composer docked at the bottom, and the properties in a side
 // panel (wide) or a collapsible section (phone). Hosts: the ticket screen and the inbox's detail pane.
-export function TicketPage({ theme, compact, issueId, highlightCommentId, onBack, backLabel = "Back to board", navigation, onOpenPr, onOpenIssue }: TicketPageProps) {
+export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, onBack, backLabel = "Back to board", navigation, onOpenPr, onOpenIssue }: TicketPageProps) {
   const { colors } = theme;
   const getIssue = useRpc(issueRpc);
   const getComments = useRpc(commentsRpc);
@@ -110,7 +113,10 @@ export function TicketPage({ theme, compact, issueId, highlightCommentId, onBack
     setTimeout(() => scrollToView(scrollRef, contentRef, target), 50);
   }
 
-  const bar = (
+  const hostShowsKey = compact && Boolean(hostKey) && data?.identifier === hostKey;
+  // On a phone whose host title already names the ticket, a bar with nothing to hold is dropped.
+  const barEmpty = hostShowsKey && !onBack && !chip && !navigation;
+  const bar = barEmpty ? null : (
     <View
       style={{
         flexDirection: "row",
@@ -125,11 +131,15 @@ export function TicketPage({ theme, compact, issueId, highlightCommentId, onBack
       }}
     >
       {onBack && <HeaderButton theme={theme} icon="ArrowLeft" label={backLabel} onPress={onBack} />}
-      <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13 }}>
-        {data?.details.project && !compact ? `${data.details.project}  ›  ` : ""}
-        <Text style={{ color: colors.foreground, fontWeight: "600" }}>{data?.identifier ?? ""}</Text>
-        {data ? <Text style={{ color: colors.foreground }}>{`  ${data.title}`}</Text> : null}
-      </Text>
+      {hostShowsKey ? (
+        <View style={{ flex: 1 }} />
+      ) : (
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13 }}>
+          {data?.details.project && !compact ? `${data.details.project}  ›  ` : ""}
+          <Text style={{ color: colors.foreground, fontWeight: "600" }}>{data?.identifier ?? ""}</Text>
+          {data ? <Text style={{ color: colors.foreground }}>{`  ${data.title}`}</Text> : null}
+        </Text>
+      )}
       {chip && (
         <View
           accessibilityLabel={chip}
