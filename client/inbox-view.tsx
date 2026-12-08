@@ -39,7 +39,7 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
       selectedKey={compact || !selected ? null : rowKey(selected.hostId, selected.issueId, selected.connection)}
       onOpen={(row) =>
         compact
-          ? openScreen({ screenId: "issue", params: { issueId: row.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(row) } })
+          ? openScreen({ screenId: "issue", params: { issueId: row.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(row), ...(row.identifier ? { identifier: row.identifier } : {}) } })
           : setSelected({ ...sourceOf(row), issueId: row.issueId })
       }
     />

@@ -538,7 +538,8 @@ const sourcePrefs = z.object({
 
 export type SourcePrefs = z.infer<typeof sourcePrefs>;
 
-const lastTicket = z.object({ source: z.string(), issueId: z.string(), scope: z.string() });
+// `identifier` (the ticket key) titles the screen the sidebar reopens; older settings lack it.
+const lastTicket = z.object({ source: z.string(), issueId: z.string(), scope: z.string(), identifier: z.string().optional() });
 
 export type LastTicket = z.infer<typeof lastTicket>;
 
@@ -589,7 +590,7 @@ export const viewSettings = defineSettings({
 export type ViewSettings = z.infer<typeof viewSettings.schema>;
 
 // What one source's screens read: the device-wide values and that source's own.
-export type ViewPrefs = SourcePrefs & Pick<ViewSettings, "categories" | "boardView"> & { lastTicket: { issueId: string; scope: string } | null };
+export type ViewPrefs = SourcePrefs & Pick<ViewSettings, "categories" | "boardView"> & { lastTicket: { issueId: string; scope: string; identifier?: string } | null };
 
 // Device settings for the navigation itself, on the plugin's settings page.
 export const navSettings = defineSettings({

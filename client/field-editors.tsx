@@ -35,7 +35,7 @@ function useIssueChange(issueId: string, onSuccess?: () => void) {
       onSuccess?.();
       void queryClient.invalidateQueries({ queryKey: qk() });
     },
-    onError: (failure: Error) => toast.error(`Update failed: ${failure.message}`),
+    onError: (failure: Error) => toast.error(`Couldn't save the change: ${failure.message}`),
   });
 }
 

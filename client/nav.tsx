@@ -291,7 +291,7 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
         return [row(`pin-p-${source.hostId}-${id}`, project.title, "Star", false, () => onNavigate({ section: "board", view: "all", hostId: source.hostId, selection: selectionKey({ kind: "project", id }) }), tag(source.hostId), 0, `Pinned project ${project.title}`)];
       }),
       ...(data.issues ?? []).map((issue) =>
-        row(`pin-i-${source.hostId}-${issue.id}`, `${issue.identifier} ${issue.title}`, "CircleDot", false, () => onNavigate({ section: "ticket", ticket: { ...source, issueId: issue.id } }), tag(source.hostId), 0, `Pinned issue ${issue.identifier}`),
+        row(`pin-i-${source.hostId}-${issue.id}`, `${issue.identifier} ${issue.title}`, "CircleDot", false, () => onNavigate({ section: "ticket", ticket: { ...source, issueId: issue.id, identifier: issue.identifier } }), tag(source.hostId), 0, `Pinned issue ${issue.identifier}`),
       ),
     ];
   });

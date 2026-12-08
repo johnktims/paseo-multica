@@ -37,11 +37,13 @@ interface ButtonProps {
   tone?: "primary" | "plain" | "danger" | "warning";
   disabled?: boolean;
   small?: boolean;
+  // Phone: at least 44pt tall, the smallest comfortable tap target.
+  tall?: boolean;
   icon?: ReactNode;
   style?: StyleProp<ViewStyle>;
 }
 
-export function Button({ theme, label, onPress, accessibilityLabel, tone = "plain", disabled, small, icon, style }: ButtonProps) {
+export function Button({ theme, label, onPress, accessibilityLabel, tone = "plain", disabled, small, tall, icon, style }: ButtonProps) {
   const { colors } = theme;
   const fill = tone === "primary" ? colors.accent : tone === "danger" ? colors.statusDanger : null;
   const text = disabled ? colors.foregroundMuted : fill ? colors.accentForeground : tone === "warning" ? colors.statusWarning : colors.foreground;
@@ -52,12 +54,15 @@ export function Button({ theme, label, onPress, accessibilityLabel, tone = "plai
       accessibilityState={{ disabled: Boolean(disabled) }}
       disabled={disabled}
       onPress={onPress}
-      hitSlop={4}
+      // At least a 44pt target either way: a small button is about 26pt tall, a normal one 36pt.
+      hitSlop={small ? 10 : 6}
       style={({ pressed }) => [
         {
           flexDirection: "row",
           alignItems: "center",
+          justifyContent: "center",
           gap: 6,
+          minHeight: tall ? 44 : undefined,
           paddingHorizontal: small ? 8 : 12,
           paddingVertical: small ? 4 : 7,
           borderRadius: 6,
@@ -88,3 +93,28 @@ export function usePrOp(repo: string, number: number) {
   });
 }
 
+
+// The buttons at the foot of every confirmation: the way out first, then the action, right-aligned.
+// A destructive action is filled with the theme's danger colour, anything else with the accent.
+export function ConfirmButtons({ theme, compact, cancel, confirm }: {
+  theme: PluginTheme;
+  compact?: boolean;
+  cancel: { label: string; accessibilityLabel?: string; onPress(): void };
+  confirm: { label: string; accessibilityLabel?: string; onPress(): void; destructive?: boolean; disabled?: boolean; icon?: ReactNode };
+}) {
+  return (
+    <View style={{ flexDirection: "row", justifyContent: "flex-end", flexWrap: "wrap", gap: 8 }}>
+      <Button theme={theme} tall={compact} label={cancel.label} accessibilityLabel={cancel.accessibilityLabel} onPress={cancel.onPress} />
+      <Button
+        theme={theme}
+        tall={compact}
+        tone={confirm.destructive ? "danger" : "primary"}
+        label={confirm.label}
+        accessibilityLabel={confirm.accessibilityLabel}
+        disabled={confirm.disabled}
+        icon={confirm.icon}
+        onPress={confirm.onPress}
+      />
+    </View>
+  );
+}

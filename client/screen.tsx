@@ -15,6 +15,8 @@ import { InboxView } from "./inbox-view";
 import { PrListView } from "./pr-list";
 import { useLiveUpdates } from "./live";
 import { applyNavTarget, Nav, parseSection, type NavTarget, type Section } from "./nav";
+import { useSharedCurrent, useSidebarViewShown } from "./sidebar-presence";
+import { ListEmpty, ListError } from "./list-state";
 import { ScreenRoot } from "./screen-root";
 import { keyFor, SourceProvider, useKey, useRpc, type Source, sourceKey, sourceOf, sourceParams } from "./source";
 import { TicketScreen } from "./ticket-screen";
@@ -43,12 +45,14 @@ export function MulticaScreen(props: PluginScreenProps & { openScreen: OpenScree
 
 // Remembers a ticket as the one to reopen from the sidebar, on its own host.
 export function rememberTicket(ticket: OpenTicket) {
-  updateViewSettings((current) => applyChange(current, sourceKey(ticket), { lastTicket: { issueId: ticket.issueId, scope: ticket.scope } }));
+  updateViewSettings((current) => applyChange(current, sourceKey(ticket), { lastTicket: { issueId: ticket.issueId, scope: ticket.scope, ...(ticket.identifier ? { identifier: ticket.identifier } : {}) } }));
 }
 
 function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & { openScreen: OpenScreen }) {
   const { colors } = theme;
   const hosts = useShownHosts();
+  // The Multica sidebar view, when it is the selected Paseo sidebar view, replaces the rail.
+  const sidebarShown = useSidebarViewShown();
   const { settings } = useViewSettings();
   // `section` in the params comes from the phone home screen, the sidebar view and older pushes
   // (`view: "inbox"`). On a phone, no section means the navigation itself.
@@ -57,6 +61,8 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
   const [ticket, setTicket] = useState<OpenTicket | null>(null);
   const [creating, setCreating] = useState<Source | null>(null);
   const [choosingHost, setChoosingHost] = useState(false);
+  const shownNav = layout.compact ? null : { section, view: settings.boardView };
+  useSharedCurrent(shownNav, shownNav ? `${shownNav.section}/${shownNav.view}` : "");
 
   function setSection(next: Section) {
     rememberedSection = next;
@@ -189,7 +195,7 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
   }
   return (
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.surface0 }}>
-      <View style={{ width: RAIL_WIDTH, borderRightWidth: 1, borderRightColor: colors.border }}>{nav}</View>
+      {sidebarShown ? null : <View style={{ width: RAIL_WIDTH, borderRightWidth: 1, borderRightColor: colors.border }}>{nav}</View>}
       <View style={{ flex: 1 }}>{content}</View>
       {dialogs}
     </View>
@@ -247,7 +253,8 @@ function HostAgents({ theme, onOpen }: { theme: PluginTheme; onOpen(issueId: str
   const getAgents = useRpc(agentsRpc);
   const live = useLiveUpdates();
   const agents = useQuery({ queryKey: qk("agents"), queryFn: () => getAgents({}), refetchInterval: live.live ? false : 30_000 });
-  if (agents.error) return <Text style={{ color: theme.colors.statusDanger }}>{agents.error.message}</Text>;
+  if (agents.error && !agents.data) return <ListError theme={theme} message={agents.error.message} onRetry={() => void agents.refetch()} />;
   if (!agents.data) return <Loading />;
+  if (agents.data.length === 0) return <ListEmpty theme={theme} title="No agents yet" hint="Agents created in Multica show here." />;
   return <AgentsView theme={theme} agents={agents.data} onOpenIssue={onOpen} />;
 }

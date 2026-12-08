@@ -1,5 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc, useKey } from "./source";
+import { useKey, useRpc, useSource } from "./source";
+import { useOptionalShownHosts } from "./hosts";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -31,9 +32,12 @@ interface CreateTicketDialogProps {
 }
 
 export function CreateTicketDialog({ theme, compact: compactLayout, open, project, statusCategory = null, onClose, onCreated }: CreateTicketDialogProps) {
+  // With several hosts on show, the title says where the ticket goes.
+  const source = useSource();
+  const hosts = useOptionalShownHosts();
   const compact = compactLayout && Platform.OS !== "web";
   return (
-    <Modal title="New ticket" open={open} onOpenChange={(next) => !next && onClose()}>
+    <Modal title={hosts?.multi ? `New ticket on ${hosts.label(source.hostId)}` : "New ticket"} open={open} onOpenChange={(next) => !next && onClose()}>
       <Modal.Content
         scrollable={!compact}
         contentContainerStyle={compact ? { padding: 0, gap: 0 } : undefined}
@@ -99,7 +103,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
       void queryClient.invalidateQueries({ queryKey: qk() });
       onClose();
       if (created) {
-        toast.show(`Created ${created.identifier}`, { variant: "success" });
+        toast.show(`Created ${created.identifier}.`, { variant: "success" });
         onCreated(created.id);
       } else {
         toast.show(`${agent!.name} is writing the ticket. It will show up in your inbox.`, { variant: "success" });

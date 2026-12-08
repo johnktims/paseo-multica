@@ -1,5 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc, useKey } from "./source";
+import { ConfirmButtons } from "./pr-ui";
 import { Icon, Loading, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -235,12 +236,12 @@ function LiveRunRow({ theme, compact, issueId, run, now }: { theme: PluginTheme;
       </View>
       {compact && step}
       {transcript && <Transcript theme={theme} issueId={issueId} runId={run.id} live />}
-      <StopRunDialog theme={theme} issueId={issueId} run={run} open={confirming} onClose={() => setConfirming(false)} />
+      <StopRunDialog theme={theme} compact={compact} issueId={issueId} run={run} open={confirming} onClose={() => setConfirming(false)} />
     </View>
   );
 }
 
-function StopRunDialog({ theme, issueId, run, open, onClose }: { theme: PluginTheme; issueId: string; run: RunEntry; open: boolean; onClose(): void }) {
+function StopRunDialog({ theme, compact, issueId, run, open, onClose }: { theme: PluginTheme; compact: boolean; issueId: string; run: RunEntry; open: boolean; onClose(): void }) {
   const qk = useKey();
   const { colors } = theme;
   const cancel = useRpc(cancelRunRpc);
@@ -250,7 +251,7 @@ function StopRunDialog({ theme, issueId, run, open, onClose }: { theme: PluginTh
     mutationFn: () => cancel({ issueId, runId: run.id }),
     onSuccess: () => {
       onClose();
-      toast.show(`Stopped ${run.agentName}'s run`, { variant: "success" });
+      toast.show(`Stopped ${run.agentName}'s run.`, { variant: "success" });
       for (const key of ["activity", "comments", "issue"]) void queryClient.invalidateQueries({ queryKey: qk(key, issueId) });
       void queryClient.invalidateQueries({ queryKey: qk("issues") });
     },
@@ -264,26 +265,12 @@ function StopRunDialog({ theme, issueId, run, open, onClose }: { theme: PluginTh
             ? `${run.agentName}'s queued run is cancelled before it starts.`
             : `${run.agentName} stops working on this ticket right away. Work it has not saved or posted is lost.`}
         </Text>
-        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Keep running"
-            onPress={onClose}
-            style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6, borderWidth: 1, borderColor: colors.border }}
-          >
-            <Text style={{ color: colors.foreground }}>Keep running</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Confirm stop run"
-            disabled={stop.isPending}
-            onPress={() => stop.mutate()}
-            style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6, backgroundColor: colors.statusDanger }}
-          >
-            <Icon name="Square" size={13} color={colors.accentForeground} />
-            <Text style={{ color: colors.accentForeground, fontWeight: "600" }}>{stop.isPending ? "Stopping…" : "Stop run"}</Text>
-          </Pressable>
-        </View>
+        <ConfirmButtons
+          theme={theme}
+          compact={compact}
+          cancel={{ label: "Keep running", onPress: onClose }}
+          confirm={{ label: stop.isPending ? "Stopping…" : "Stop run", accessibilityLabel: "Confirm stop run", destructive: true, disabled: stop.isPending, onPress: () => stop.mutate() }}
+        />
       </Modal.Content>
     </Modal>
   );

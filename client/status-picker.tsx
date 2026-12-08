@@ -32,7 +32,7 @@ export function StatusOptions({ theme, issueId, currentKey, projectId, onDone }:
       onDone();
       void queryClient.invalidateQueries({ queryKey: qk() });
     },
-    onError: (failure: Error) => toast.error(`Status change failed: ${failure.message}`),
+    onError: (failure: Error) => toast.error(`Couldn't change the status: ${failure.message}`),
   });
 
   return (

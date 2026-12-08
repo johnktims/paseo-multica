@@ -296,7 +296,7 @@ export function BoardView({ theme, compact, issues, showDone, onOpenIssue, onMov
               accessibilityRole="button"
               accessibilityLabel={`New ticket in ${COLUMN_LABELS[active.category] ?? active.category}`}
               onPress={() => onCreateInColumn(active.category)}
-              hitSlop={6}
+              hitSlop={10}
               style={({ pressed }) => ({ padding: 4, borderRadius: 6, backgroundColor: pressed ? theme.colors.surface2 : "transparent" })}
             >
               <Icon name="Plus" size={16} color={theme.colors.foregroundMuted} />

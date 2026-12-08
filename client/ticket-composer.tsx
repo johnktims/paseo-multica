@@ -42,7 +42,7 @@ export function Composer({ theme, issueId, parentId, agents, placeholder, access
       void queryClient.invalidateQueries({ queryKey: qk("comments", issueId) });
       void queryClient.invalidateQueries({ queryKey: qk("activity", issueId) });
     },
-    onError: (failure: Error) => toast.error(`Comment failed: ${failure.message}`),
+    onError: (failure: Error) => toast.error(`Couldn't post the comment: ${failure.message}`),
   });
 
   const query = mentionQuery(draft);

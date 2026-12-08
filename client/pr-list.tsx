@@ -5,6 +5,7 @@ import { callOn, keyFor, useKey, useRpc, type Source } from "./source";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { ListEmpty, ListError } from "./list-state";
 import { prListRpc, type PrListRow } from "../shared/contracts";
 import { groupPrs, needsReviewCount, reviewState, type ReviewTone } from "../shared/pr-rules";
 import { ChecksBadge } from "./ticket-prs";
@@ -126,7 +127,7 @@ export function PrListView({ theme, compact, onOpenPr, onOpenTicket }: { theme: 
     queryClient.setQueryData(qk("pr-list"), fresh);
   };
   if (!query.data) {
-    return <View style={{ flex: 1, padding: 16 }}>{query.error ? <Text style={{ color: colors.statusDanger }}>{query.error.message}</Text> : <Loading />}</View>;
+    return <View style={{ flex: 1, paddingVertical: 8 }}>{query.error ? <ListError theme={theme} message={query.error.message} onRetry={() => void query.refetch()} /> : <Loading />}</View>;
   }
   const groups = groupPrs(query.data.rows);
   return (
@@ -140,12 +141,10 @@ export function PrListView({ theme, compact, onOpenPr, onOpenTicket }: { theme: 
         </Pressable>
       </View>
       {query.data.errors.map((error, i) => (
-        <Text key={i} style={{ color: colors.statusWarning, fontSize: 12, paddingHorizontal: compact ? 12 : 16 }}>
-          {error}
-        </Text>
+        <ListError key={i} theme={theme} message={error} onRetry={() => void refresh()} />
       ))}
       {groups.length === 0 ? (
-        <Text style={{ color: colors.foregroundMuted, padding: 16 }}>No open pull requests linked to tickets.</Text>
+        <ListEmpty theme={theme} title="No open pull requests" hint="Pull requests linked to tickets show here." />
       ) : (
         groups.map((group) => (
           <View key={group.group} accessibilityLabel={`${group.title}, ${group.rows.length}`}>

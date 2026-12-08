@@ -99,7 +99,7 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
       setReplyTarget(null);
       void queryClient.invalidateQueries({ queryKey });
     },
-    onError: (failure: Error) => toast.error(`Comment failed: ${failure.message}`),
+    onError: (failure: Error) => toast.error(`Couldn't post the comment: ${failure.message}`),
   });
 
   function submit() {

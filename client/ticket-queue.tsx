@@ -57,7 +57,7 @@ function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, 
     sendInBackground(
       reply,
       () => postComment({ issueId: reply.issueId, content: reply.content, parentId: reply.parentId }),
-      (message) => toast.error(`A reply didn't send: ${message}`),
+      (message) => toast.error(`Couldn't send a reply: ${message}`),
       () => {
         void queryClient.invalidateQueries({ queryKey: qk("comments", reply.issueId) });
       },

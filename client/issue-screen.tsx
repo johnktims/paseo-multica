@@ -28,7 +28,7 @@ export function IssueScreen({ theme, layout, params, host, openScreen }: PluginS
   }
   const body =
     params.scope === INBOX_TICKET_SCOPE && params.issueId ? (
-      <InboxTicketScreen theme={theme} compact={layout.compact} first={{ ...source, issueId: params.issueId }} openScreen={openScreen} />
+      <InboxTicketScreen theme={theme} compact={layout.compact} first={{ ...source, issueId: params.issueId }} hostKey={params.identifier} openScreen={openScreen} />
     ) : (
       <TicketQueue theme={theme} compact={layout.compact} scope={params.scope} issueId={params.issueId} hostKey={params.identifier} openScreen={openScreen} backToBoard={!layout.compact} />
     );
@@ -43,8 +43,8 @@ export function IssueScreen({ theme, layout, params, host, openScreen }: PluginS
 // here, on whichever host it is; with none left, the list takes this screen's place. It is rendered
 // here, not opened as another screen, so that going back leaves the inbox instead of walking through
 // a history of lists.
-function InboxTicketScreen({ theme, compact, first, openScreen }: { theme: PluginScreenProps["theme"]; compact: boolean; first: TicketRef; openScreen(input: PluginOpenScreenInput): void }) {
+function InboxTicketScreen({ theme, compact, first, hostKey, openScreen }: { theme: PluginScreenProps["theme"]; compact: boolean; first: TicketRef; hostKey?: string; openScreen(input: PluginOpenScreenInput): void }) {
   const [current, setCurrent] = useState<TicketRef | null>(first);
-  if (current) return <InboxTicket theme={theme} compact={compact} ticket={current} onSelect={setCurrent} openScreen={openScreen} />;
+  if (current) return <InboxTicket theme={theme} compact={compact} ticket={current} onSelect={setCurrent} openScreen={openScreen} hostKey={hostKey} />;
   return <InboxView theme={theme} compact={compact} openScreen={openScreen} />;
 }

@@ -1,6 +1,6 @@
 import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl } from "@getpaseo/plugin/client";
-import { recordSource, sourceParams, useKey, useRpc, useSource } from "./source";
+import { recordSource, sourceParams, useKey, useRpc } from "./source";
 import { RapidBanner, RapidBar, useRapid } from "./rapid-view";
 import { ScreenRoot } from "./screen-root";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
@@ -41,8 +41,9 @@ export function PrTitle({ theme, page, compact }: { theme: PluginTheme; page: Pr
     <View style={{ gap: 4 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Pill theme={theme} label={look.label} color={look.color} filled />
+        {/* A phone's header bar already names the repository and number. */}
         <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>
-          {pr.repo}#{pr.number}
+          {compact ? "" : `${pr.repo}#${pr.number}`}
         </Text>
         <Pressable accessibilityRole="link" accessibilityLabel="Open on GitHub" onPress={() => void openExternalUrl(pr.url)} hitSlop={6} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <Text style={{ color: colors.accent, fontSize: 12 }}>GitHub</Text>
@@ -129,12 +130,11 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   const [review, dispatch] = useReducer(reviewReducer, INITIAL_REVIEW);
   const threadOp = usePrOp(repo, number);
   const [manage, setManage] = useState<{ open: boolean; view: ManageView }>({ open: false, view: "menu" });
-  const source = useSource();
   const [quick, setQuick] = useState(false);
   // Rapid review: "next" leaves the PR for the next ticket's page.
   const rapid = useRapid({
     currentId: issueId,
-    jump: (id) => openScreen({ screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source) } }),
+    jump: (target) => openScreen({ screenId: "issue", params: { issueId: target.issueId, scope: "all", ...sourceParams(target.source), ...(target.identifier ? { identifier: target.identifier } : {}) } }),
     openBoard: () => openScreen({ screenId: "board", params: { section: "board" } }),
   });
   // The page the user has looked at. When a reload brings a new head commit (a push, or an op
