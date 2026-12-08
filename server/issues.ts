@@ -102,12 +102,16 @@ export function assignArgs(issueId: string, agentId: string | null): string[] {
   return agentId ? ["issue", "assign", issueId, "--to-id", agentId] : ["issue", "assign", issueId, "--unassign"];
 }
 
-const SEARCH_LIMIT = "20";
+export const SEARCH_LIMIT = 20;
+export const SEARCH_MAX_LIMIT = 50;
 
-export function searchArgs(query: string): string[] {
-  // The query goes after "--" so one starting with "-" stays a query; runMultica puts its own flags
-  // (connection, --output) before it.
-  return ["issue", "search", "--include-closed", "--limit", SEARCH_LIMIT, "--", query];
+// `multica issue search` matches titles, descriptions and comment bodies, and a bare number or a
+// key ("412", "LUM-412") matches that ticket's number. Done and cancelled tickets only with
+// --include-closed. The query goes after "--" so one starting with "-" stays a query; runMultica puts
+// its own flags (connection, --output) before it.
+export function searchArgs(query: string, options: { includeClosed?: boolean; limit?: number } = {}): string[] {
+  const limit = Math.min(Math.max(Math.trunc(options.limit ?? SEARCH_LIMIT), 1), SEARCH_MAX_LIMIT);
+  return ["issue", "search", ...(options.includeClosed === false ? [] : ["--include-closed"]), "--limit", String(limit), "--", query];
 }
 
 export interface RawNotification {

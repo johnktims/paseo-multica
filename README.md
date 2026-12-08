@@ -1,6 +1,6 @@
 # Multica for Paseo
 
-A [Paseo](https://github.com/getpaseo/paseo) plugin that puts your [Multica](https://github.com/multica-ai/multica) workspace inside Paseo, on desktop and on your phone: the Kanban board, tickets with live agent runs, the inbox, pull request review, and phone push when an agent needs you. Multica stays the system of record and keeps running the agents; the plugin is a view onto it.
+A [Paseo](https://github.com/getpaseo/paseo) plugin that puts your [Multica](https://github.com/multica-ai/multica) workspace inside Paseo, on desktop and on your phone: one search across all your hosts, the Kanban board, tickets with live agent runs, the inbox, pull request review, and phone push when an agent needs you. Multica stays the system of record and keeps running the agents; the plugin is a view onto it.
 
 ![Inbox across two hosts](docs/screenshots/desktop-hosts-all-inbox.png)
 

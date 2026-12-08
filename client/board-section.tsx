@@ -4,7 +4,7 @@ import { useKey, useRpc, useSource } from "./source";
 import { Icon, Loading, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, RefreshControl, Switch, Text, View, type LayoutChangeEvent, type ScrollView } from "react-native";
+import { Pressable, RefreshControl, Switch, Text, View, type ScrollView } from "react-native";
 import { ListError } from "./list-state";
 import { type BoardViewName, type IssueCard, setStatusRpc as setIssueStatusRpc, statusesRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts";
 import { AssigneeFilterButton, useAssigneeFilter, useMe } from "./assignee-chips";
@@ -15,7 +15,6 @@ import { CreateTicketDialog } from "./create-ticket";
 import { formatTime } from "./format";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { useLiveUpdates } from "./live";
-import { OmniSearch } from "./omni-search";
 import { StarIcon } from "./star";
 import { statusForColumn } from "./statuses";
 import { COLUMN_LABELS } from "./board";
@@ -26,7 +25,6 @@ import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 
 // Polling only when the host can't stream live updates (see client/live.ts).
 const REFRESH_INTERVAL_MS = 30_000;
-const SEARCH_BAR_ROOM = 64;
 
 // A ticket to show: its id and the board selection (scope) it was opened from.
 export interface DialogTarget {
@@ -41,8 +39,7 @@ interface BoardSectionProps {
   layout: PluginScreenProps["layout"];
   // Shows a ticket of this board: its own screen on a phone, a full page on wide layouts.
   onShowTicket(target: DialogTarget): void;
-  // Bumped by the Search and Projects shortcuts.
-  searchRequest?: number;
+  // Bumped by the Projects shortcut.
   pickerRequest?: number;
   // Called once the board has acted on them, so a later visit doesn't act again.
   onRequestsDone?(): void;
@@ -50,7 +47,7 @@ interface BoardSectionProps {
 
 // The board of one host: the project picker, view and filter controls, and the columns. Navigation
 // (inbox, agents, other hosts) is the rail's, so the header carries none of it.
-export function BoardSection({ theme, layout, onShowTicket, searchRequest, pickerRequest, onRequestsDone }: BoardSectionProps) {
+export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onRequestsDone }: BoardSectionProps) {
   const qk = useKey();
   const { colors } = theme;
   const prefs = useViewPrefs();
@@ -71,11 +68,6 @@ export function BoardSection({ theme, layout, onShowTicket, searchRequest, picke
   const queryClient = useQueryClient();
   const toast = useToast();
   const scrollRef = useRef<ScrollView>(null);
-  const searchHidden = useRef(false);
-  const searchBarHeight = useRef(0);
-  const contentHeight = useRef(0);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [viewportHeight, setViewportHeight] = useState(0);
   // null: closed. category: the board column whose + opened it (null for the header +).
   const [creating, setCreating] = useState<{ category: string | null } | null>(null);
   const showTicket = onShowTicket;
@@ -108,27 +100,9 @@ export function BoardSection({ theme, layout, onShowTicket, searchRequest, picke
   const error = tree.error ?? active.error;
   const refreshing = active.isRefetching || tree.isRefetching;
 
-  // The search bar sits above the top: scroll back to it for the Search shortcut.
   useEffect(() => {
-    if (!searchRequest && !pickerRequest) return;
-    if (searchRequest) {
-      searchHidden.current = true;
-      scrollRef.current?.scrollTo({ y: 0, animated: true });
-    }
-    onRequestsDone?.();
-  }, [searchRequest, pickerRequest]);
-
-  function hideSearchOnce() {
-    const offset = (layout.compact ? 12 : 24) + searchBarHeight.current;
-    if (searchHidden.current || !scrollRef.current || searchBarHeight.current === 0 || viewportHeight === 0) return;
-    if (contentHeight.current < viewportHeight + offset) return;
-    scrollRef.current.scrollTo({ y: offset, animated: false });
-    searchHidden.current = true;
-  }
-
-  function openSearchResult(issueId: string, identifier?: string) {
-    showTicket({ issueId, scope: "all", ...(identifier ? { identifier } : {}) });
-  }
+    if (pickerRequest) onRequestsDone?.();
+  }, [pickerRequest]);
 
   async function moveToColumn(issue: IssueCard, category: string) {
     const statuses = await queryClient.fetchQuery({
@@ -230,19 +204,9 @@ export function BoardSection({ theme, layout, onShowTicket, searchRequest, picke
     <KeyboardAwareScrollView
       ref={scrollRef}
       style={{ flex: 1 }}
-      contentContainerStyle={{ padding: layout.compact ? 12 : 24, gap: 12, minHeight: viewportHeight + SEARCH_BAR_ROOM }}
-      onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
-      onContentSizeChange={(_width, height) => {
-        contentHeight.current = height;
-        hideSearchOnce();
-      }}
+      contentContainerStyle={{ padding: layout.compact ? 12 : 24, gap: 12 }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.foregroundMuted} />}
     >
-      <OmniSearch theme={theme} query={searchQuery} onQuery={setSearchQuery} onOpen={openSearchResult} focusRequest={searchRequest} onBarLayout={(event: LayoutChangeEvent) => {
-          searchBarHeight.current = event.nativeEvent.layout.height;
-          hideSearchOnce();
-        }} />
-      {!searchQuery && (
       <View style={{ gap: layout.compact ? 10 : 12 }}>
       {layout.compact ? (
         <View style={{ zIndex: 20 }}>
@@ -351,7 +315,6 @@ export function BoardSection({ theme, layout, onShowTicket, searchRequest, picke
           !error && <Loading />
         )}
       </View>
-      )}
       <CreateTicketDialog
         theme={theme}
         compact={layout.compact}

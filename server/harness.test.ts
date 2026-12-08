@@ -142,6 +142,35 @@ test("mutations persist", async () => {
   await handlers.quickCreate({ agentId: agents[0]!.id, prompt: "Write a ticket about flaky tests", projectId: null });
 });
 
+test("search: comments, ticket keys, closed tickets, limits and names", async () => {
+  // A word only in a comment: matched there, with the comment's text around it.
+  const inComment = await handlers.searchIssues({ query: "NullPointer", includeClosed: false, limit: 10 });
+  assert.deepEqual(inComment.map((hit) => hit.identifier), ["LUM-12"]);
+  assert.equal(inComment[0]!.matchSource, "comment");
+  assert.match(inComment[0]!.snippet ?? "", /NullPointer/);
+  // Names come with the hit: project, assignee, status and when it last changed.
+  assert.equal(inComment[0]!.projectName, "iOS app");
+  assert.equal(inComment[0]!.assigneeName, "Builder");
+  assert.equal(inComment[0]!.statusCategory, "todo");
+  assert.equal(inComment[0]!.number, 12);
+  assert.ok(inComment[0]!.updatedAt);
+  // A key matches that ticket's number and ranks first; a done one only with closed tickets on.
+  assert.deepEqual(await handlers.searchIssues({ query: "LUM-8", includeClosed: false }), []);
+  const closed = await handlers.searchIssues({ query: "LUM-8", includeClosed: true });
+  assert.equal(closed[0]?.identifier, "LUM-8");
+  assert.equal(closed[0]?.statusCategory, "done");
+  // Title hits carry no snippet; the limit caps the list.
+  const titles = await handlers.searchIssues({ query: "the", limit: 3 });
+  assert.equal(titles.length, 3);
+  const title = (await handlers.searchIssues({ query: "latency chart" }))[0]!;
+  assert.equal(title.matchSource, "title");
+  assert.equal(title.snippet, null);
+  // Without includeClosed (older clients, the parent and blocker pickers) closed tickets are in.
+  assert.ok((await handlers.searchIssues({ query: "glossary" })).some((hit) => hit.identifier === "LUM-18"));
+  const log = readFileSync(join(dir, "calls.log"), "utf8");
+  assert.match(log, /issue search --limit 10 --output json -- NullPointer\n/);
+});
+
 test("inbox read, done and snooze", async () => {
   const unreadBefore = await handlers.getInboxCount({});
   const queue = await handlers.getInboxList({ filter: "inbox" });
@@ -523,6 +552,8 @@ test("Pull requests list: open PRs linked to tickets, one batched GitHub query",
   const groups = rules.groupPrs(result.rows);
   // mobile-app#31 asks for the viewer's review, so it is under Needs my review despite failing checks.
   assert.deepEqual(groups.map((g) => g.group), ["review", "draft"]);
+  // Each row names its branch, which Search matches on.
+  assert.ok(result.rows.every((row) => typeof row.branch === "string" && row.branch.length > 0), JSON.stringify(result.rows.map((row) => row.branch)));
   // Cached for a minute; nothing new goes to GitHub.
   await list.getPrList({});
   assert.equal((await ghCalls()).length, before + 1);

@@ -1,6 +1,8 @@
 // A stand-in for the `multica` CLI. It answers the commands the plugin runs, always as JSON,
 // from the state file in store.mjs. Unknown commands fail loudly so gaps are easy to spot.
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { WORKSPACES } from "./fixtures.mjs";
 import { createIssue, findIssue, load, mutate, nextId, selectWorkspace } from "./store.mjs";
 
@@ -104,20 +106,43 @@ function defaultWorkflow(state) {
   };
 }
 
+// Like `multica issue search`: titles, descriptions and comment bodies, case-insensitive. A bare
+// number or a key-shaped query ("12", "LUM-12", any prefix) matches that ticket number and ranks
+// first. match_source is the strongest field that matched (title, description, comment), and
+// "comment" for a number-only hit; description and comment hits carry the matching text as
+// matched_description_snippet / matched_comment_snippet.
 function searchIssues(state, query, includeClosed, limit) {
-  const needle = query.toLowerCase();
+  const needle = query.trim().toLowerCase();
+  const number = /^(?:[a-z][a-z0-9]*-)?(\d+)$/i.exec(query.trim())?.[1];
+  const snippet = (text) => {
+    const at = text.toLowerCase().indexOf(needle);
+    // From the start of a word, about 40 characters before the hit.
+    const back = Math.max(0, at - 40);
+    const from = back === 0 ? 0 : text.indexOf(" ", back) + 1 || back;
+    return `${from > 0 ? "…" : ""}${text.slice(from, at + needle.length + 60).replace(/\s+/g, " ").trim()}${at + needle.length + 60 < text.length ? "…" : ""}`;
+  };
   const results = [];
   for (const issue of state.issues) {
     if (!includeClosed && (issue.status === "done" || issue.status === "cancelled")) continue;
+    const byNumber = number !== undefined && String(issue.number) === String(Number(number));
+    const description = issue.description ?? "";
+    const comment = state.comments.find((item) => item.issue_id === issue.id && item.content.toLowerCase().includes(needle));
     let source = null;
-    if (issue.identifier.toLowerCase() === needle || String(issue.number) === needle) source = "identifier";
-    else if (issue.title.toLowerCase().includes(needle)) source = "title";
-    else if ((issue.description ?? "").toLowerCase().includes(needle)) source = "description";
-    else if (state.comments.some((comment) => comment.issue_id === issue.id && comment.content.toLowerCase().includes(needle))) source = "comment";
-    if (source) results.push({ ...issueView(state, issue), match_source: source });
+    const extra = {};
+    if (issue.title.toLowerCase().includes(needle)) source = "title";
+    else if (description.toLowerCase().includes(needle)) {
+      source = "description";
+      extra.matched_description_snippet = snippet(description);
+    } else if (comment) {
+      source = "comment";
+      extra.matched_comment_snippet = snippet(comment.content);
+    } else if (byNumber) source = "comment";
+    if (source) results.push({ issue: { ...issueView(state, issue), match_source: source, ...extra }, rank: byNumber ? 0 : { title: 1, description: 2, comment: 3 }[source] });
   }
-  const rank = { identifier: 0, title: 1, description: 2, comment: 3 };
-  return results.sort((a, b) => rank[a.match_source] - rank[b.match_source]).slice(0, limit);
+  return results
+    .sort((a, b) => a.rank - b.rank || String(b.issue.last_activity_at ?? "").localeCompare(String(a.issue.last_activity_at ?? "")))
+    .slice(0, limit)
+    .map((entry) => entry.issue);
 }
 
 function activeNotifications(state) {
@@ -242,6 +267,9 @@ function run(argv) {
       return { pull_requests: state.pullRequests?.[issue.id] ?? [], auto_complete: { state: "off", issue_disabled: false, workspace_enabled: false, pull_request_ids: [], target_status: "" } };
     }
     case "issue search": {
+      // A failing search on one host, for Search's per-host error row: a "fail-search" file beside the
+      // state file (scripts/screenshot.mjs --only search creates it).
+      if (existsSync(join(dirname(process.env.FAKE_MULTICA_STATE || join(tmpdir(), "fake-multica-state.json")), "fail-search"))) throw new Error("search is unavailable on this server (fake multica: fail-search)");
       const query = positional.slice(2).join(" ");
       return { issues: searchIssues(state, query, Boolean(flags["include-closed"]), Number(flags.limit ?? 20)) };
     }

@@ -15,7 +15,7 @@ const PARALLEL = 6;
 // Statuses where an agent may have opened a PR. Backlog and closed tickets are left out.
 const LOOK_CLOSER = new Set(["in_progress", "in_review", "blocked", "todo"]);
 
-export const LIST_FIELDS = `updatedAt author { login } viewerDidAuthor viewerLatestReview { state } viewerLatestReviewRequest { id }`;
+export const LIST_FIELDS = `updatedAt headRefName author { login } viewerDidAuthor viewerLatestReview { state } viewerLatestReviewRequest { id }`;
 
 interface ListTicket {
   id: string;
@@ -38,6 +38,7 @@ interface RawListPr {
   reviewDecision: string | null;
   mergeStateStatus: string | null;
   updatedAt: string;
+  headRefName?: string;
   author: { login: string } | null;
   viewerDidAuthor: boolean;
   viewerLatestReview: { state: string } | null;
@@ -87,6 +88,7 @@ export function toRow(ticket: Pick<ListTicket, "id" | "identifier" | "title">, p
     reviewRequested: pr.viewerLatestReviewRequest !== null,
     mergeStateStatus: pr.mergeStateStatus,
     updatedAt: pr.updatedAt,
+    ...(pr.headRefName ? { branch: pr.headRefName } : {}),
   };
 }
 

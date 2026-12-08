@@ -285,16 +285,58 @@ export async function setStatus({ issueId, status }: RpcInput<typeof setStatusRp
   return { ok: true };
 }
 
-export async function searchIssues({ query }: RpcInput<typeof searchRpc>): Promise<RpcOutput<typeof searchRpc>> {
-  const result = (await runMultica(searchArgs(query.trim()))) as { issues: (RawIssue & { match_source?: string })[] } | null;
-  return (result?.issues ?? []).map((issue) => ({
-    id: issue.id,
-    identifier: issue.identifier,
-    title: issue.title,
-    statusCategory: issue.status_category,
-    statusName: issue.status_name || issue.status,
-    matchSource: issue.match_source ?? null,
-  }));
+interface RawSearchHit extends RawIssue {
+  number?: number;
+  match_source?: string;
+  matched_comment_snippet?: string | null;
+  matched_description_snippet?: string | null;
+}
+
+// Search runs on every (debounced) keystroke, so the names it shows (people, agents' emojis and
+// projects) are looked up once a minute per connection, not per search. A failed lookup only costs
+// the names.
+const NAMES_TTL_MS = 60_000;
+type SearchNames = { people: Map<string, string>; emojis: Map<string, string>; projects: Map<string, { title: string; icon: string | null }> };
+const searchNames = perConnection<{ at: number; names: Promise<SearchNames> }>();
+
+function namesForSearch(): Promise<SearchNames> {
+  const cached = searchNames.get();
+  if (cached && Date.now() - cached.at < NAMES_TTL_MS) return cached.names;
+  const agentList = listAgents();
+  const names = Promise.all([
+    loadPeople(agentList).catch(() => new Map<string, string>()),
+    agentList.then(agentEmojis, () => new Map<string, string>()),
+    (runMultica(["project", "list"]) as Promise<RawProject[]>).then(projectInfo, () => new Map()),
+  ]).then(([people, emojis, projects]) => ({ people, emojis, projects }));
+  searchNames.set({ at: Date.now(), names });
+  return names;
+}
+
+export async function searchIssues({ query, includeClosed, limit }: RpcInput<typeof searchRpc>): Promise<RpcOutput<typeof searchRpc>> {
+  const [result, names] = await Promise.all([
+    runMultica(searchArgs(query.trim(), { includeClosed, limit })) as Promise<{ issues: RawSearchHit[] } | null>,
+    namesForSearch(),
+  ]);
+  return (result?.issues ?? []).map((issue) => {
+    const card = toCard(issue, names.people, null, names.projects, names.emojis);
+    const snippet = issue.match_source === "comment" ? issue.matched_comment_snippet : issue.match_source === "description" ? issue.matched_description_snippet : null;
+    return {
+      id: issue.id,
+      identifier: issue.identifier,
+      title: issue.title,
+      statusCategory: card.statusCategory,
+      statusName: card.statusName,
+      matchSource: issue.match_source ?? null,
+      ...(typeof issue.number === "number" ? { number: issue.number } : {}),
+      snippet: snippet?.trim() || null,
+      priority: issue.priority,
+      projectId: issue.project_id,
+      projectName: card.projectName ?? null,
+      assigneeName: card.assigneeName,
+      assigneeEmoji: card.assigneeEmoji ?? null,
+      updatedAt: issue.last_activity_at ?? issue.updated_at ?? null,
+    };
+  });
 }
 
 const INBOX_LIST_LIMIT = 60;

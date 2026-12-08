@@ -1,5 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc, useKey, useSource } from "./source";
+import { useRememberOpenedTicket } from "./search-prefs";
 import { HostTag } from "./host-tag";
 import { useOptionalShownHosts } from "./hosts";
 import { Icon, Loading, Markdown } from "@getpaseo/plugin/client/ui";
@@ -157,6 +158,8 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const programmatic = useRef(false);
 
   const issue = useQuery({ queryKey: qk("issue", issueId), queryFn: () => getIssue({ id: issueId }) });
+  // Search's "Recently opened", on this device.
+  useRememberOpenedTicket(source, issue.data ? { issueId, identifier: issue.data.identifier, title: issue.data.title } : null);
   const activity = useQuery({
     queryKey: qk("activity", issueId),
     queryFn: () => getActivity({ issueId }),
