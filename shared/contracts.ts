@@ -371,18 +371,22 @@ export const prPageSchema = z.object({
 export type PrPage = z.infer<typeof prPageSchema>;
 export type ReviewThread = z.infer<typeof reviewThread>;
 
+// The head commit the client had loaded when the user decided. Merge, review and line comments
+// carry it, and the server refuses them when the branch has moved on since (see STALE_HEAD).
+const reviewedSha = z.string().regex(/^[0-9a-f]{40,64}$/);
+
 export const prOpSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("comment"), body: z.string() }),
   // pendingReviewId: the pending review the client sees. GitHub's reads can lag a moment behind a
   // new pending review, so the server falls back to it rather than running `gh pr review`.
-  z.object({ kind: z.literal("review"), event: z.enum(["APPROVE", "REQUEST_CHANGES", "COMMENT"]), body: z.string(), pendingReviewId: nodeId.nullable().optional() }),
-  z.object({ kind: z.literal("line_comment"), path: filePath, side, line: lineNo, startLine: lineNo.nullable(), body: z.string(), pending: z.boolean() }),
+  z.object({ kind: z.literal("review"), event: z.enum(["APPROVE", "REQUEST_CHANGES", "COMMENT"]), body: z.string(), pendingReviewId: nodeId.nullable().optional(), headSha: reviewedSha }),
+  z.object({ kind: z.literal("line_comment"), path: filePath, side, line: lineNo, startLine: lineNo.nullable(), body: z.string(), pending: z.boolean(), headSha: reviewedSha }),
   z.object({ kind: z.literal("reply"), threadId: nodeId, body: z.string() }),
   z.object({ kind: z.literal("resolve"), threadId: nodeId, resolved: z.boolean() }),
   z.object({ kind: z.literal("discard_review") }),
   z.object({ kind: z.literal("delete_pending_comment"), commentId: nodeId }),
   z.object({ kind: z.literal("dismiss"), reviewId: nodeId, message: z.string() }),
-  z.object({ kind: z.literal("merge"), method: z.enum(MERGE_METHODS), mode: z.enum(["now", "admin", "auto"]), deleteBranch: z.boolean() }),
+  z.object({ kind: z.literal("merge"), method: z.enum(MERGE_METHODS), mode: z.enum(["now", "admin", "auto"]), deleteBranch: z.boolean(), headSha: reviewedSha }),
   z.object({ kind: z.literal("auto_off") }),
   z.object({ kind: z.literal("update_branch"), rebase: z.boolean() }),
   z.object({ kind: z.literal("ready") }),

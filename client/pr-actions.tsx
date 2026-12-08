@@ -189,7 +189,7 @@ export function MergeBox({ theme, page, issueId, onMerged }: { theme: PluginThem
                 theme={theme}
                 repo={pr.repo}
                 number={pr.number}
-                op={{ kind: "merge", method, mode: activeMode, deleteBranch }}
+                op={{ kind: "merge", method, mode: activeMode, deleteBranch, headSha: pr.headSha }}
                 label={mergeButtonLabel(method, activeMode)}
                 tone={activeMode === "admin" ? "danger" : "primary"}
                 onDone={() => activeMode !== "auto" && onMerged?.()}

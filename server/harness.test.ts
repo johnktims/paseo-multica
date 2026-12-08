@@ -373,14 +373,15 @@ test("PR review: comment now, queue a pending review, reply, resolve, submit, di
   const { review } = await prs();
   const target = { repo: CHECKOUT, number: 101 };
   const run = (op: Parameters<typeof review.runPrOp>[0]["op"]) => review.runPrOp({ ...target, op });
+  const H = (await review.getPrPage(target)).pr.headSha;
   await run({ kind: "comment", body: "Top-level note." });
-  await run({ kind: "line_comment", path: "src/payments/retry.ts", side: "RIGHT", line: 10, startLine: null, body: "Now.", pending: false });
+  await run({ kind: "line_comment", headSha: H, path: "src/payments/retry.ts", side: "RIGHT", line: 10, startLine: null, body: "Now.", pending: false });
   // A range on the same hunk, queued in a pending review.
-  const first = await review.previewPrOp({ ...target, op: { kind: "line_comment", path: "src/payments/retry.ts", side: "RIGHT", line: 14, startLine: 13, body: "Queue me", pending: true } });
+  const first = await review.previewPrOp({ ...target, op: { kind: "line_comment", headSha: H, path: "src/payments/retry.ts", side: "RIGHT", line: 14, startLine: 13, body: "Queue me", pending: true } });
   assert.match(first.commands[0], /^gh api graphql -f 'query=mutation StartReview/);
-  await run({ kind: "line_comment", path: "src/payments/retry.ts", side: "RIGHT", line: 14, startLine: 13, body: "Queue me", pending: true });
-  await run({ kind: "line_comment", path: "src/payments/client.ts", side: "LEFT", line: 17, startLine: null, body: "Queue a deleted line", pending: true });
-  await assert.rejects(run({ kind: "line_comment", path: "src/payments/retry.ts", side: "RIGHT", line: 400, startLine: null, body: "Off the diff", pending: true }), /part of the diff/);
+  await run({ kind: "line_comment", headSha: H, path: "src/payments/retry.ts", side: "RIGHT", line: 14, startLine: 13, body: "Queue me", pending: true });
+  await run({ kind: "line_comment", headSha: H, path: "src/payments/client.ts", side: "LEFT", line: 17, startLine: null, body: "Queue a deleted line", pending: true });
+  await assert.rejects(run({ kind: "line_comment", headSha: H, path: "src/payments/retry.ts", side: "RIGHT", line: 400, startLine: null, body: "Off the diff", pending: true }), /part of the diff/);
   let page = await review.getPrPage(target);
   assert.equal(page.pendingReview?.comments, 2);
   assert.equal(page.threads.filter((t) => t.comments.some((c) => c.pending)).length, 2);
@@ -391,9 +392,9 @@ test("PR review: comment now, queue a pending review, reply, resolve, submit, di
   assert.equal(page.threads.find((t) => t.id === open.id)?.isResolved, true);
   await run({ kind: "resolve", threadId: open.id, resolved: false });
   // Approving with a pending review submits it, queued comments included.
-  const submit = await review.previewPrOp({ ...target, op: { kind: "review", event: "APPROVE", body: "Ship it." } });
+  const submit = await review.previewPrOp({ ...target, op: { kind: "review", headSha: H, event: "APPROVE", body: "Ship it." } });
   assert.match(submit.commands[0], /mutation SubmitReview/);
-  await run({ kind: "review", event: "APPROVE", body: "Ship it." });
+  await run({ kind: "review", headSha: H, event: "APPROVE", body: "Ship it." });
   page = await review.getPrPage(target);
   assert.equal(page.pendingReview, null);
   assert.equal(page.pr.reviewDecision, "APPROVED");
@@ -403,7 +404,7 @@ test("PR review: comment now, queue a pending review, reply, resolve, submit, di
   page = await review.getPrPage(target);
   assert.equal(page.pr.reviewDecision, "REVIEW_REQUIRED");
   // Discarding a pending review drops its comments.
-  await run({ kind: "line_comment", path: "docs/payments.md", side: "RIGHT", line: 7, startLine: null, body: "Draft", pending: true });
+  await run({ kind: "line_comment", headSha: H, path: "docs/payments.md", side: "RIGHT", line: 7, startLine: null, body: "Draft", pending: true });
   await run({ kind: "discard_review" });
   page = await review.getPrPage(target);
   assert.equal(page.pendingReview, null);
@@ -424,7 +425,7 @@ test("PR actions: update branch, re-run failed jobs, auto-merge, edit, draft, cl
   await run({ kind: "rerun_failed" });
   page = await review.getPrPage(target);
   assert.equal(page.checks.filter((c) => c.result === "failed").length, 0);
-  await run({ kind: "merge", method: "squash", mode: "auto", deleteBranch: false });
+  await run({ kind: "merge", headSha: page.pr.headSha, method: "squash", mode: "auto", deleteBranch: false });
   page = await review.getPrPage(target);
   assert.equal(page.pr.autoMergeMethod, "squash");
   await run({ kind: "auto_off" });
@@ -448,6 +449,42 @@ test("PR actions: update branch, re-run failed jobs, auto-merge, edit, draft, cl
   assert.equal((await review.getPrPage(target)).pr.state, "OPEN");
 });
 
+test("PR head guard: a push between the preview and the run stops merge, approve and line comments", async () => {
+  const { review } = await prs();
+  // @ts-expect-error the fake is untyped JavaScript
+  const store: { mutate(change: (state: { prs: { repo: string; number: number; revision: number }[] }) => void): void } = await import("../scripts/fake-gh/store.mjs");
+  // The agent pushes another commit while the user is looking.
+  const push = (repo: string, number: number) =>
+    store.mutate((state) => {
+      state.prs.find((p) => p.repo === repo && p.number === number)!.revision += 1;
+    });
+  const own = { repo: "lumen-demo/status-page", number: 7 };
+  const seen = await review.getPrPage(own);
+  const merge = { kind: "merge" as const, headSha: seen.pr.headSha, method: "merge" as const, mode: "now" as const, deleteBranch: false };
+  const preview = await review.previewPrOp({ ...own, op: merge });
+  assert.match(preview.commands[0]!, new RegExp(`--match-head-commit ${seen.pr.headSha}$`));
+  push(own.repo, own.number);
+  const before = (await ghCalls()).length;
+  await assert.rejects(review.runPrOp({ ...own, op: merge }), /The branch changed since you loaded it/);
+  const other = { repo: "lumen-demo/mobile-app", number: 31 };
+  const looked = await review.getPrPage(other);
+  push(other.repo, other.number);
+  await assert.rejects(review.runPrOp({ ...other, op: { kind: "review", headSha: looked.pr.headSha, event: "APPROVE", body: "" } }), /The branch changed since you loaded it/);
+  const file = looked.files[0]!;
+  const line = file.hunks[0]!.lines.find((l) => l.new !== null)!.new!;
+  await assert.rejects(
+    review.runPrOp({ ...other, op: { kind: "line_comment", headSha: looked.pr.headSha, path: file.path, side: "RIGHT", line, startLine: null, body: "x", pending: false } }),
+    /The branch changed since you loaded it/,
+  );
+  const writes = (await ghCalls()).slice(before).filter((call) => !call.join(" ").includes("query PrPage") && !(call[0] === "pr" && call[1] === "diff"));
+  assert.deepEqual(writes, [], "only reads ran");
+  assert.equal((await review.getPrPage(own)).pr.state, "OPEN");
+  assert.equal((await review.getPrPage(other)).latestReviews.length, looked.latestReviews.length);
+  // With the new head, the same merge goes through.
+  const fresh = await review.getPrPage(own);
+  assert.deepEqual((await review.previewPrOp({ ...own, op: { ...merge, headSha: fresh.pr.headSha } })).commands, [`gh pr merge 7 --repo lumen-demo/status-page --merge --match-head-commit ${fresh.pr.headSha}`]);
+});
+
 test("PR merge: blocked with a reason on conflicts, admin merge, normal merge with delete branch", async () => {
   const { review, rules } = await prs();
   const conflict = { repo: "lumen-demo/mobile-app", number: 31 };
@@ -456,19 +493,20 @@ test("PR merge: blocked with a reason on conflicts, admin merge, normal merge wi
   assert.match(verdicts.merge.reason!, /conflicts/);
   assert.match(verdicts.admin_merge.reason!, /conflicts/);
   assert.match(verdicts.update_branch.reason!, /conflicts/);
-  await assert.rejects(review.runPrOp({ ...conflict, op: { kind: "merge", method: "squash", mode: "now", deleteBranch: false } }), /conflicts/);
+  await assert.rejects(review.runPrOp({ ...conflict, op: { kind: "merge", headSha: page.pr.headSha, method: "squash", mode: "now", deleteBranch: false } }), /conflicts/);
   // The viewer's own approved PR: it can't be approved again, and it merges cleanly.
   const own = { repo: "lumen-demo/status-page", number: 7 };
   const ownPage = await review.getPrPage(own);
   assert.match(rules.availability(ownPage).approve.reason!, /your own/);
   assert.equal(rules.availability(ownPage).merge.ok, true);
   assert.equal(rules.availability(ownPage).admin_merge.ok, false);
-  const preview = await review.previewPrOp({ ...own, op: { kind: "merge", method: "merge", mode: "now", deleteBranch: true } });
+  const preview = await review.previewPrOp({ ...own, op: { kind: "merge", headSha: ownPage.pr.headSha, method: "merge", mode: "now", deleteBranch: true } });
   assert.deepEqual(preview.commands, [`gh pr merge 7 --repo lumen-demo/status-page --merge --delete-branch --match-head-commit ${ownPage.pr.headSha}`]);
-  await review.runPrOp({ ...own, op: { kind: "merge", method: "merge", mode: "now", deleteBranch: true } });
+  await review.runPrOp({ ...own, op: { kind: "merge", headSha: ownPage.pr.headSha, method: "merge", mode: "now", deleteBranch: true } });
   assert.equal((await review.getPrPage(own)).pr.state, "MERGED");
   // Admin merge bypasses the missing approvals on #101.
-  await review.runPrOp({ repo: CHECKOUT, number: 101, op: { kind: "merge", method: "rebase", mode: "admin", deleteBranch: false } });
+  const head101 = (await review.getPrPage({ repo: CHECKOUT, number: 101 })).pr.headSha;
+  await review.runPrOp({ repo: CHECKOUT, number: 101, op: { kind: "merge", headSha: head101, method: "rebase", mode: "admin", deleteBranch: false } });
   assert.equal((await review.getPrPage({ repo: CHECKOUT, number: 101 })).pr.state, "MERGED");
 });
 

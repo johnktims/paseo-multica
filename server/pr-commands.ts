@@ -1,7 +1,7 @@
 // Turns a review operation into the exact `gh` commands that carry it out. Pure, so the preview the
 // user confirms and the commands that run are the same strings, and tests can pin them.
 import type { PrOp, PrPage } from "../shared/contracts.ts";
-import { availability, failedRunIds, opAction } from "../shared/pr-rules.ts";
+import { STALE_HEAD, availability, failedRunIds, opAction } from "../shared/pr-rules.ts";
 import { graphqlArgs } from "./gh.ts";
 
 export const MUTATIONS = {
@@ -49,6 +49,9 @@ function required(text: string, what: string): string {
 }
 
 export function opCommands(facts: Facts, op: PrOp): string[][] {
+  // Merge, review and line comments act on what the user saw: if the branch moved since, refuse
+  // rather than approve, merge or anchor a comment on commits nobody has looked at.
+  if ("headSha" in op && op.headSha !== facts.pr.headSha) throw new Error(STALE_HEAD);
   const action = opAction(op);
   if (action) {
     const verdict = availability(facts)[action];
@@ -75,7 +78,7 @@ export function opCommands(facts: Facts, op: PrOp): string[][] {
       if (op.startLine !== null && op.startLine >= op.line) throw new Error("A range has to start above where it ends");
       const where = { path: op.path, line: op.line, side: op.side, startLine: op.startLine, startSide: op.startLine === null ? null : op.side, body };
       if (op.pending && facts.pendingReview) return [graphqlArgs(MUTATIONS.queueComment, { review: facts.pendingReview.id, ...where })];
-      return [graphqlArgs(op.pending ? MUTATIONS.startReview : MUTATIONS.commentNow, { pr: pr.id, sha: pr.headSha, ...where })];
+      return [graphqlArgs(op.pending ? MUTATIONS.startReview : MUTATIONS.commentNow, { pr: pr.id, sha: op.headSha, ...where })];
     }
     case "reply": {
       const thread = facts.threads.find((t) => t.id === op.threadId);
@@ -101,8 +104,9 @@ export function opCommands(facts: Facts, op: PrOp): string[][] {
     case "merge": {
       if (!facts.repo.mergeMethods.includes(op.method)) throw new Error(`The repository doesn't allow ${op.method} merges`);
       const mode = op.mode === "admin" ? ["--admin"] : op.mode === "auto" ? ["--auto"] : [];
-      // --match-head-commit: refuse to merge commits that arrived after the review.
-      return [["pr", "merge", ...ref, `--${op.method}`, ...mode, ...(op.deleteBranch ? ["--delete-branch"] : []), "--match-head-commit", pr.headSha]];
+      // --match-head-commit with the commit the user reviewed: GitHub refuses if anything was pushed
+      // after it, even between this check and the merge.
+      return [["pr", "merge", ...ref, `--${op.method}`, ...mode, ...(op.deleteBranch ? ["--delete-branch"] : []), "--match-head-commit", op.headSha]];
     }
     case "auto_off":
       return [["pr", "merge", ...ref, "--disable-auto"]];

@@ -73,12 +73,12 @@ test("dismiss, re-run and the pending review", () => {
 });
 
 test("operations map to rules; only conversation goes without a second tap", () => {
-  assert.equal(opAction({ kind: "merge", method: "squash", mode: "admin", deleteBranch: false }), "admin_merge");
-  assert.equal(opAction({ kind: "review", event: "REQUEST_CHANGES", body: "x" }), "request_changes");
+  assert.equal(opAction({ kind: "merge", headSha: "abc1234", method: "squash", mode: "admin", deleteBranch: false }), "admin_merge");
+  assert.equal(opAction({ kind: "review", headSha: "abc1234", event: "REQUEST_CHANGES", body: "x" }), "request_changes");
   assert.equal(needsConfirmation({ kind: "comment", body: "x" }), false);
   assert.equal(needsConfirmation({ kind: "reply", threadId: "T", body: "x" }), false);
-  assert.equal(needsConfirmation({ kind: "line_comment", path: "a", side: "RIGHT", line: 1, startLine: null, body: "x", pending: true }), false);
-  assert.equal(needsConfirmation({ kind: "review", event: "APPROVE", body: "" }), true);
+  assert.equal(needsConfirmation({ kind: "line_comment", headSha: "abc1234", path: "a", side: "RIGHT", line: 1, startLine: null, body: "x", pending: true }), false);
+  assert.equal(needsConfirmation({ kind: "review", headSha: "abc1234", event: "APPROVE", body: "" }), true);
   assert.equal(needsConfirmation({ kind: "update_branch", rebase: false }), true);
   assert.equal(defaultMergeMethod({ mergeMethods: ["rebase"], defaultMethod: "squash", deleteBranchOnMerge: false, autoMergeAllowed: true }), "rebase");
 });

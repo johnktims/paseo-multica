@@ -81,7 +81,7 @@ export function SubmitReviewSheet({ theme, page, pendingCount, open, onOpenChang
               theme={theme}
               repo={page.pr.repo}
               number={page.pr.number}
-              op={blocked || needsBody ? null : { kind: "review", event, body, pendingReviewId: page.pendingReview?.id ?? null }}
+              op={blocked || needsBody ? null : { kind: "review", event, body, pendingReviewId: page.pendingReview?.id ?? null, headSha: page.pr.headSha }}
               label={choice.title === "Comment" ? "Submit review" : choice.title}
               unavailable={blocked}
               onDone={() => {
