@@ -69,7 +69,7 @@ export function PrDetails({ theme, page }: { theme: PluginTheme; page: PrPage })
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <Text style={{ color: colors.statusSuccess, fontSize: 12 }}>+{pr.additions}</Text>
         <Text style={{ color: colors.statusDanger, fontSize: 12 }}>−{pr.deletions}</Text>
-        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{pr.changedFiles} files</Text>
+        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{pr.changedFiles} {pr.changedFiles === 1 ? "file" : "files"}</Text>
         <ChecksBadge theme={theme} checks={checks} />
         {pr.state === "OPEN" && pr.reviewDecision ? <Pill theme={theme} label={DECISION[pr.reviewDecision] ?? pr.reviewDecision} color={decisionColor} /> : null}
         {pr.autoMergeMethod ? <Pill theme={theme} label={`Auto-merge (${pr.autoMergeMethod})`} color={colors.accent} /> : null}

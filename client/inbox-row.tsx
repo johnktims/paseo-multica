@@ -1,3 +1,4 @@
+import { PrChips } from "./pr-list";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef } from "react";
@@ -114,6 +115,7 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
               <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13 }}>
                 {row.preview}
               </Text>
+              <PrChips theme={theme} issueId={row.issueId} max={1} />
               {row.status && <StatusIcon theme={theme} category={row.status.category} label={row.status.name} />}
               <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{row.age}</Text>
             </View>

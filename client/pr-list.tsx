@@ -1,0 +1,154 @@
+// The Pull requests list (open PRs linked to Multica tickets, grouped), its header count, and the
+// small PR chips on board cards and inbox rows. All read one cached `multica.pr.list` result.
+import type { PluginTheme } from "@getpaseo/plugin";
+import { useRpc } from "@getpaseo/plugin/client";
+import { Icon, Loading } from "@getpaseo/plugin/client/ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { prListRpc, type PrListRow } from "../shared/contracts";
+import { groupPrs, needsReviewCount, reviewState, type ReviewTone } from "../shared/pr-rules";
+import { ChecksBadge } from "./ticket-prs";
+import { relative } from "./pr-ui";
+
+export const PR_LIST_KEY = ["multica", "pr-list"] as const;
+
+export function usePrList(enabled = true) {
+  const list = useRpc(prListRpc);
+  return useQuery({ queryKey: PR_LIST_KEY, queryFn: () => list({}), enabled, staleTime: 60_000, refetchInterval: 120_000 });
+}
+
+export function usePrNeedsReview(): number {
+  const rows = usePrList().data?.rows;
+  return rows ? needsReviewCount(rows) : 0;
+}
+
+// The open PRs of one ticket, from the shared list.
+export function usePrsFor(issueId: string): PrListRow[] {
+  const list = useRpc(prListRpc);
+  return (
+    useQuery({
+      queryKey: PR_LIST_KEY,
+      queryFn: () => list({}),
+      staleTime: 60_000,
+      select: (data) => data.rows.filter((row) => row.issueId === issueId),
+    }).data ?? []
+  );
+}
+
+function toneColor(theme: PluginTheme, tone: ReviewTone) {
+  const { colors } = theme;
+  return tone === "success" ? colors.statusSuccess : tone === "danger" ? colors.statusDanger : tone === "warning" ? colors.statusWarning : colors.foregroundMuted;
+}
+
+// "#101" with a PR icon, coloured by failing checks first, then review state. Display only: it sits
+// inside the card's own pressable.
+export function PrChips({ theme, issueId, max = 2 }: { theme: PluginTheme; issueId: string; max?: number }) {
+  const rows = usePrsFor(issueId);
+  if (!rows.length) return null;
+  return (
+    <View style={{ flexDirection: "row", gap: 4, flexWrap: "wrap" }}>
+      {rows.slice(0, max).map((row) => {
+        const state = reviewState(row);
+        const color = row.checks.failed > 0 ? theme.colors.statusDanger : toneColor(theme, state.tone);
+        const label = `Pull request ${row.repo} number ${row.number}: ${row.checks.failed > 0 ? `${row.checks.failed} failing checks, ` : ""}${state.label}`;
+        return (
+          <View
+            key={`${row.repo}#${row.number}`}
+            accessible
+            accessibilityLabel={label}
+            style={{ flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 999, borderWidth: 1, borderColor: color }}
+          >
+            <Icon name={row.isDraft ? "GitPullRequestDraft" : "GitPullRequest"} size={11} color={color} />
+            <Text style={{ color, fontSize: 11 }}>#{row.number}</Text>
+          </View>
+        );
+      })}
+      {rows.length > max ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>+{rows.length - max}</Text> : null}
+    </View>
+  );
+}
+
+function PrRow({ theme, compact, row, onOpenPr, onOpenTicket }: { theme: PluginTheme; compact: boolean; row: PrListRow; onOpenPr(row: PrListRow): void; onOpenTicket(row: PrListRow): void }) {
+  const { colors } = theme;
+  const state = reviewState(row);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Open pull request ${row.repo} number ${row.number}: ${row.title}`}
+      onPress={() => onOpenPr(row)}
+      style={({ pressed }) => ({ flexDirection: "row", gap: 10, paddingVertical: 10, paddingHorizontal: compact ? 12 : 16, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface0 })}
+    >
+      <Icon name={row.isDraft ? "GitPullRequestDraft" : "GitPullRequest"} size={16} color={row.isDraft ? colors.foregroundMuted : colors.statusSuccess} />
+      <View style={{ flex: 1, gap: 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Open ticket ${row.identifier}`} onPress={() => onOpenTicket(row)} hitSlop={4}>
+            <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "600" }}>{row.identifier}</Text>
+          </Pressable>
+          <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontWeight: "600" }}>
+            {row.title}
+          </Text>
+          {!compact && <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{relative(row.updatedAt)}</Text>}
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+            {row.repo}#{row.number} · {row.author}
+          </Text>
+          <Text style={{ fontSize: 12 }}>
+            <Text style={{ color: colors.statusSuccess }}>+{row.additions}</Text> <Text style={{ color: colors.statusDanger }}>−{row.deletions}</Text>
+            <Text style={{ color: colors.foregroundMuted }}> · {row.changedFiles} {row.changedFiles === 1 ? "file" : "files"}</Text>
+          </Text>
+          <ChecksBadge theme={theme} checks={row.checks} />
+          <Text style={{ color: toneColor(theme, state.tone), fontSize: 12, fontWeight: "600" }}>{state.label}</Text>
+          {row.mergeStateStatus === "DIRTY" ? <Text style={{ color: colors.statusDanger, fontSize: 12 }}>Conflicts</Text> : row.mergeStateStatus === "BEHIND" ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Behind</Text> : null}
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+export function PrListView({ theme, compact, onOpenPr, onOpenTicket }: { theme: PluginTheme; compact: boolean; onOpenPr(row: PrListRow): void; onOpenTicket(row: PrListRow): void }) {
+  const { colors } = theme;
+  const list = useRpc(prListRpc);
+  const queryClient = useQueryClient();
+  const query = usePrList();
+  const refresh = async () => {
+    const fresh = await list({ refresh: true });
+    queryClient.setQueryData(PR_LIST_KEY, fresh);
+  };
+  if (!query.data) {
+    return <View style={{ flex: 1, padding: 16 }}>{query.error ? <Text style={{ color: colors.statusDanger }}>{query.error.message}</Text> : <Loading />}</View>;
+  }
+  const groups = groupPrs(query.data.rows);
+  return (
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 24 }} refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => void refresh()} tintColor={colors.foregroundMuted} />}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: compact ? 12 : 16, paddingVertical: 6 }}>
+        <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>
+          {query.data.rows.length} open, linked to Multica tickets · updated {relative(query.data.fetchedAt)}
+        </Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Refresh pull requests" onPress={() => void refresh()} hitSlop={6} style={{ padding: 4 }}>
+          <Icon name="RefreshCw" size={14} color={colors.foregroundMuted} />
+        </Pressable>
+      </View>
+      {query.data.errors.map((error, i) => (
+        <Text key={i} style={{ color: colors.statusWarning, fontSize: 12, paddingHorizontal: compact ? 12 : 16 }}>
+          {error}
+        </Text>
+      ))}
+      {groups.length === 0 ? (
+        <Text style={{ color: colors.foregroundMuted, padding: 16 }}>No open pull requests linked to tickets.</Text>
+      ) : (
+        groups.map((group) => (
+          <View key={group.group} accessibilityLabel={`${group.title}, ${group.rows.length}`}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: compact ? 12 : 16, paddingTop: 14, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+              <Text style={{ color: colors.foreground, fontWeight: "700" }}>{group.title}</Text>
+              <Text style={{ color: colors.foregroundMuted }}>{group.rows.length}</Text>
+            </View>
+            {group.rows.map((row) => (
+              <PrRow key={`${row.issueId}-${row.repo}#${row.number}`} theme={theme} compact={compact} row={row} onOpenPr={onOpenPr} onOpenTicket={onOpenTicket} />
+            ))}
+          </View>
+        ))
+      )}
+    </ScrollView>
+  );
+}

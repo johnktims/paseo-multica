@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PrListRow, PrPage } from "./contracts.ts";
-import { availability, defaultMergeMethod, groupPrs, mergeBlocker, needsConfirmation, needsReviewCount, opAction } from "./pr-rules.ts";
+import { availability, defaultMergeMethod, groupPrs, mergeBlocker, needsConfirmation, needsReviewCount, opAction, reviewState } from "./pr-rules.ts";
 import { facts } from "./pr-test-facts.ts";
 
 test("a clean PR: review and merge, nothing to update, no admin merge without the right", () => {
@@ -93,8 +93,22 @@ test("the list groups into needs my review, draft, approved, failing checks, the
     row({ number: 4, checks: { passed: 0, skipped: 0, failed: 2, pending: 0 }, reviewDecision: "APPROVED" }),
     row({ number: 5, viewerReview: "CHANGES_REQUESTED" }),
     row({ number: 6, viewerReview: "CHANGES_REQUESTED", reviewRequested: true, updatedAt: "2026-02-01T00:00:00Z" }),
+    // Asked for my review: that comes first even with failing checks.
+    row({ number: 7, reviewRequested: true, checks: { passed: 0, skipped: 0, failed: 1, pending: 0 }, updatedAt: "2026-01-15T00:00:00Z" }),
   ];
   const groups = groupPrs(rows);
-  assert.deepEqual(groups.map((g) => [g.group, g.rows.map((r) => r.number)]), [["review", [6, 1]], ["draft", [2]], ["approved", [3]], ["failing", [4]], ["mine", [5]]]);
-  assert.equal(needsReviewCount(rows), 2);
+  assert.deepEqual(groups.map((g) => [g.group, g.rows.map((r) => r.number)]), [["review", [6, 7, 1]], ["draft", [2]], ["approved", [3]], ["failing", [4]], ["mine", [5]]]);
+  assert.equal(needsReviewCount(rows), 3);
+});
+
+test("review state on a list row: draft, your request, decisions, your approval", () => {
+  const base = { isDraft: false, reviewDecision: "REVIEW_REQUIRED", viewerReview: null, reviewRequested: false, viewerIsAuthor: false };
+  assert.deepEqual(reviewState({ ...base, isDraft: true, reviewRequested: true }), { label: "Draft", tone: "muted" });
+  assert.equal(reviewState({ ...base, reviewRequested: true, reviewDecision: "APPROVED" }).label, "Your review requested");
+  assert.equal(reviewState({ ...base, reviewDecision: "CHANGES_REQUESTED", viewerReview: "CHANGES_REQUESTED" }).label, "You requested changes");
+  assert.equal(reviewState({ ...base, reviewDecision: "CHANGES_REQUESTED" }).tone, "danger");
+  assert.equal(reviewState({ ...base, reviewDecision: "APPROVED" }).tone, "success");
+  assert.equal(reviewState({ ...base, viewerReview: "APPROVED" }).label, "You approved");
+  assert.equal(reviewState({ ...base, viewerIsAuthor: true }).tone, "muted");
+  assert.equal(reviewState({ ...base, reviewDecision: null }).label, "Awaiting review");
 });

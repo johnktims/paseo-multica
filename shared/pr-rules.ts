@@ -191,6 +191,8 @@ export const GROUP_ORDER: PrGroup[] = ["review", "draft", "approved", "failing",
 
 export function prGroup(row: PrListRow): PrGroup {
   if (row.isDraft) return "draft";
+  // An explicit request for my review comes first, failing checks or not.
+  if (row.reviewRequested && !row.viewerIsAuthor) return "review";
   if (row.checks.failed > 0) return "failing";
   if (row.reviewDecision === "APPROVED") return "approved";
   // Approved by me, or I already asked for changes: the ball is in the agent's court.
@@ -210,4 +212,17 @@ export function groupPrs(rows: PrListRow[]): { group: PrGroup; title: string; ro
 
 export function needsReviewCount(rows: PrListRow[]): number {
   return rows.filter((row) => prGroup(row) === "review").length;
+}
+
+export type ReviewTone = "success" | "danger" | "warning" | "muted";
+
+// The review state shown on a list row and a chip: the viewer's part first, then GitHub's decision.
+export function reviewState(row: Pick<PrListRow, "isDraft" | "reviewDecision" | "viewerReview" | "reviewRequested" | "viewerIsAuthor">): { label: string; tone: ReviewTone } {
+  if (row.isDraft) return { label: "Draft", tone: "muted" };
+  if (row.reviewRequested) return { label: "Your review requested", tone: "warning" };
+  if (row.reviewDecision === "CHANGES_REQUESTED") return { label: row.viewerReview === "CHANGES_REQUESTED" ? "You requested changes" : "Changes requested", tone: "danger" };
+  if (row.reviewDecision === "APPROVED") return { label: "Approved", tone: "success" };
+  if (row.viewerReview === "APPROVED") return { label: "You approved", tone: "success" };
+  if (row.viewerIsAuthor) return { label: "Yours, awaiting review", tone: "muted" };
+  return { label: "Awaiting review", tone: "warning" };
 }

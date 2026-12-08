@@ -475,7 +475,8 @@ test("Pull requests list: open PRs linked to tickets, one batched GitHub query",
   // #101 and #7 were merged by the tests above; the draft and the conflicting one stay.
   assert.deepEqual(result.rows.map((row) => `${row.identifier} ${row.repo}#${row.number}`).sort(), ["LUM-13 lumen-demo/mobile-app#31", "LUM-3 lumen-demo/checkout-web#102"]);
   const groups = rules.groupPrs(result.rows);
-  assert.deepEqual(groups.map((g) => g.group), ["draft", "failing"]);
+  // mobile-app#31 asks for the viewer's review, so it is under Needs my review despite failing checks.
+  assert.deepEqual(groups.map((g) => g.group), ["review", "draft"]);
   // Cached for a minute; nothing new goes to GitHub.
   await list.getPrList({});
   assert.equal((await ghCalls()).length, before + 1);
