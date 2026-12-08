@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { issueRpc } from "../shared/contracts";
 import { COLUMN_LABELS } from "./board";
@@ -41,11 +41,23 @@ function Chip({ theme, label, color }: { theme: PluginTheme; label: string; colo
   );
 }
 
+// A property a keyboard shortcut opens for editing.
+export interface FieldRequest {
+  field: "status" | "assignee" | "priority" | "labels" | "dueDate" | "project";
+  at: number;
+}
+
+const DETAIL_FIELDS = new Set<string>(["priority", "labels", "dueDate", "project"]);
+
 // `panel`: the ticket page's properties panel, which draws its own frame and "Created by" line.
-export function TicketDetails({ theme, issue, wide, panel = false }: { theme: PluginTheme; issue: Issue; wide: boolean; panel?: boolean }) {
+// `request`: a field a shortcut asked to edit (P, L, Shift+D, Shift+P); each new `at` opens its editor.
+export function TicketDetails({ theme, issue, wide, panel = false, request }: { theme: PluginTheme; issue: Issue; wide: boolean; panel?: boolean; request?: FieldRequest | null }) {
   const { colors } = theme;
   const [width, setWidth] = useState(0);
   const [editing, setEditing] = useState<EditableField | null>(null);
+  useEffect(() => {
+    if (request && DETAIL_FIELDS.has(request.field)) setEditing(request.field as EditableField);
+  }, [request?.at]);
   const { details } = issue;
   const twoColumns = wide && !panel && width > 520;
   const rows: [string, ReactNode, EditableField?][] = [];

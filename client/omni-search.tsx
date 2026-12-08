@@ -2,8 +2,8 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc, useKey } from "./source";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
-import { Pressable, Text, View, type LayoutChangeEvent } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Pressable, Text, View, type LayoutChangeEvent, type TextInput as NativeTextInput } from "react-native";
 import { TextInput } from "./keyboard";
 import { searchRpc } from "../shared/contracts";
 import { COLUMN_LABELS } from "./board";
@@ -16,14 +16,20 @@ interface OmniSearchProps {
   onQuery(query: string): void;
   onOpen(issueId: string, identifier: string): void;
   onBarLayout(event: LayoutChangeEvent): void;
+  // Each new value focuses the search field (the Search shortcut).
+  focusRequest?: number;
 }
 
-export function OmniSearch({ theme, query, onQuery, onOpen, onBarLayout }: OmniSearchProps) {
+export function OmniSearch({ theme, query, onQuery, onOpen, onBarLayout, focusRequest }: OmniSearchProps) {
   const qk = useKey();
   const { colors } = theme;
   const search = useRpc(searchRpc);
   const [term, setTerm] = useState(query.trim());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const input = useRef<NativeTextInput>(null);
+  useEffect(() => {
+    if (focusRequest) input.current?.focus();
+  }, [focusRequest]);
   const results = useQuery({
     queryKey: qk("search", term),
     queryFn: () => search({ query: term }),
@@ -60,6 +66,7 @@ export function OmniSearch({ theme, query, onQuery, onOpen, onBarLayout }: OmniS
       >
         <Icon name="Search" size={16} color={colors.foregroundMuted} />
         <TextInput
+          ref={input}
           accessibilityLabel="Search all tickets"
           placeholder="Search all tickets"
           placeholderTextColor={colors.foregroundMuted}

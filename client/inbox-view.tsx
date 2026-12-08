@@ -2,7 +2,9 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import type { InboxFilter, TicketRef } from "./inbox-data";
+import { useInboxActions, useInboxRows, type InboxFilter, type TicketRef } from "./inbox-data";
+import { useShownHosts } from "./hosts";
+import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { rowKey } from "./inbox-list";
 import { InboxList } from "./inbox-list-view";
 import { InboxTicket } from "./inbox-ticket";
@@ -30,6 +32,32 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
     rememberedFilter = next;
     setFilterState(next);
   };
+  // Keyboard (wide): J / K move the selection and the ticket pane follows; Z undoes the last archive,
+  // snooze or read toggle and shows that ticket again. The open ticket takes E, H and U.
+  const hosts = useShownHosts();
+  const { rows } = useInboxRows(filter, hosts.shown);
+  const { act, undo } = useInboxActions();
+  const scope = useShortcutScope("inbox", !compact);
+  const selectedRowKey = selected ? rowKey(selected.hostId, selected.issueId, selected.connection) : null;
+  const move = (by: number) => {
+    if (rows.length === 0) return false;
+    const at = selectedRowKey ? rows.findIndex((row) => row.key === selectedRowKey) : -1;
+    const next = rows[at < 0 ? 0 : Math.min(rows.length - 1, Math.max(0, at + by))];
+    if (next.key === selectedRowKey) return;
+    if (next.unread) act(next, "read");
+    setSelected({ ...sourceOf(next), issueId: next.issueId });
+  };
+  useShortcut("inbox.next", () => move(1), { scope });
+  useShortcut("inbox.previous", () => move(-1), { scope });
+  useShortcut(
+    "inbox.undo",
+    () => {
+      const row = undo();
+      if (!row) return false;
+      setSelected({ ...sourceOf(row), issueId: row.issueId });
+    },
+    { scope },
+  );
   const list = (
     <InboxList
       theme={theme}

@@ -10,6 +10,7 @@ import { useShownHosts } from "./hosts";
 import { RapidBanner, RapidBar, useRapid } from "./rapid-view";
 import { SourceProvider, sourceOf, sourceParams } from "./source";
 import { TicketPage } from "./ticket-page";
+import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
 
 interface InboxTicketProps {
   theme: PluginTheme;
@@ -41,7 +42,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
   const [panel, setPanel] = useState<"snooze" | "more" | null>(null);
   const hosts = useShownHosts();
   const { rows } = useInboxRows("inbox", hosts.shown);
-  const { act } = useInboxActions();
+  const { act, undo } = useInboxActions();
   const key = rowKey(source.hostId, issueId, source.connection);
   const row = rows.find((candidate) => candidate.key === key);
   const rapid = useRapid({
@@ -66,7 +67,35 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
     onSelect(next ? { ...sourceOf(next), issueId: next.issueId } : null);
   }
 
-  const button = (label: string, onPress: () => void, accessibilityLabel: string, active = false) => (
+  // Keyboard: E archives, H opens the snooze times, U marks read or unread; Z first undoes what Jump
+  // to next is waiting on. On a phone this screen also takes J / K (the next and previous rows) and
+  // Z; on wide layouts the list beside it does.
+  const scope = useShortcutScope("inbox");
+  const moveTo = (by: number) => {
+    const at = rows.findIndex((candidate) => candidate.key === key);
+    const next = at < 0 ? rows[0] : rows[at + by];
+    if (!next) return false;
+    if (next.unread) act(next, "read");
+    onSelect({ ...sourceOf(next), issueId: next.issueId });
+  };
+  useShortcut("inbox.archive", () => (row ? leave("archive") : false), { scope });
+  useShortcut("inbox.snooze", () => (row ? setPanel(panel === "snooze" ? null : "snooze") : false), { scope });
+  useShortcut("inbox.unread", () => (row ? act(row, row.unread ? "read" : "unread", null, true) : false), { scope });
+  useShortcut(
+    "inbox.undo",
+    () => {
+      if (rapid.banner?.undo) return rapid.undo();
+      if (!compact) return false;
+      const back = undo();
+      if (!back) return false;
+      onSelect({ ...sourceOf(back), issueId: back.issueId });
+    },
+    { scope },
+  );
+  useShortcut("inbox.next", () => moveTo(1), { scope, enabled: compact });
+  useShortcut("inbox.previous", () => moveTo(-1), { scope, enabled: compact });
+
+  const button = (label: string, onPress: () => void, accessibilityLabel: string, active = false, shortcut?: string) => (
     <Pressable
       key={label}
       accessibilityRole="button"
@@ -76,15 +105,18 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
       hitSlop={8}
       style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: active ? colors.surface2 : colors.surface1 }}
     >
-      <Text style={{ color: colors.foreground, fontSize: 13 }}>{label}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <Text style={{ color: colors.foreground, fontSize: 13 }}>{label}</Text>
+        {shortcut ? <KeyHint action={shortcut} /> : null}
+      </View>
     </Pressable>
   );
 
   // Snooze / Archive / … sit at the end of the ticket's own header bar; what they open goes under it.
   const actions = row ? (
     <>
-      {button("Snooze", () => setPanel(panel === "snooze" ? null : "snooze"), "Snooze this ticket", panel === "snooze")}
-      {button("Archive", () => leave("archive"), "Archive this ticket")}
+      {button("Snooze", () => setPanel(panel === "snooze" ? null : "snooze"), "Snooze this ticket", panel === "snooze", "inbox.snooze")}
+      {button("Archive", () => leave("archive"), "Archive this ticket", false, "inbox.archive")}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="More inbox actions"
@@ -109,6 +141,8 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
                 setPanel(null);
               },
               "Mark this ticket unread",
+              false,
+              "inbox.unread",
             )}
       </View>
     ) : null;

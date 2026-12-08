@@ -20,6 +20,7 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // --only ticket|pr|pr-actions|pr-list|rapid|push: just the ticket page, pull request or rapid review shots (faster while
 // working on them). --only hosts: the several-hosts shots (needs --second-home). --only connections: adding a
 // connection and switching to it (run against a fresh dev daemon: the connection is saved on the host).
+// --only keys: keyboard shortcuts (needs a Paseo app after 0.19.2, so start the dev daemon with PASEO_DEV_BIN).
 const only = values.only ?? null;
 // --size desktop|phone: one size only. The inbox shots archive and snooze for real, so for a clean set run each size
 // against a freshly started dev daemon.
@@ -133,7 +134,7 @@ async function shootTicket(page, label, compact) {
   await shoot(page, `${label}-ticket-run`);
   await page.getByRole("button", { name: "Show transcript", exact: true }).click();
   await page.getByText('rg -n "isRetryable"', { exact: false }).first().waitFor({ timeout: 15_000 });
-  await page.getByRole("button", { name: "Hide transcript", exact: true }).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await page.getByRole("button", { name: "Hide transcript", exact: true }).evaluate((el) => el.scrollIntoView({ block: "center" }));
   await settle(page, 800);
   await shoot(page, `${label}-ticket-transcript`);
   await page.getByRole("button", { name: "Hide transcript", exact: true }).click();
@@ -160,7 +161,7 @@ async function shootTicket(page, label, compact) {
     await toggle.scrollIntoViewIfNeeded();
     await toggle.click();
     await page.getByText("Execution log", { exact: true }).waitFor({ timeout: 10_000 });
-    await page.getByRole("button", { name: "Hide properties" }).evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await page.getByRole("button", { name: "Hide properties" }).evaluate((el) => el.scrollIntoView({ block: "center" }));
   } else {
     await page.getByRole("button", { name: "Change status" }).click();
     await page.getByRole("button", { name: "Set status Done" }).waitFor({ timeout: 10_000 });
@@ -564,6 +565,39 @@ async function shootRapidSettings(page, label) {
   await shoot(page, `${label}-rapid-settings`);
 }
 
+// Keyboard shortcuts (Paseo apps after 0.19.2: run the dev daemon with PASEO_DEV_BIN). Wide: the
+// sheet on ?, key hints on an inbox ticket, the plugin's Keyboard settings and Paseo's Shortcuts list
+// with the plugin's actions. Phone: the same inbox ticket, which has no key hints.
+async function shootKeys(page, label, compact) {
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await page.getByRole("button", { name: /^Retry failed card payments.*, (un)?read$/ }).first().click();
+  await page.getByText("Card declines caused by network blips", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 1200);
+  await shoot(page, `${label}-keys-inbox-ticket`);
+  if (compact) return;
+  await page.keyboard.press("Shift+?");
+  await page.getByText("Multica shortcuts", { exact: true }).waitFor({ timeout: 10_000 });
+  await page.mouse.move(10, 890);
+  await settle(page, 600);
+  await shoot(page, `${label}-keys-sheet`);
+  await page.keyboard.press("Escape");
+  await settle(page, 400);
+  await page.goto(`${url}settings`);
+  await page.getByText("Plugins", { exact: true }).first().click();
+  await page.getByText("multica", { exact: true }).first().click();
+  await page.getByText("Keyboard", { exact: true }).first().click();
+  await page.getByTestId("multica-enter-sends").first().waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  await shoot(page, `${label}-keys-settings`);
+  await page.goto(`${url}settings`);
+  await page.getByText("Shortcuts", { exact: true }).first().click();
+  const row = page.getByText("Show Multica shortcuts", { exact: true }).first();
+  await row.waitFor({ timeout: 30_000 });
+  await page.getByText("New issue", { exact: true }).last().evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await settle(page, 800);
+  await shoot(page, `${label}-keys-paseo-shortcuts`);
+}
+
 async function shootPushSettings(page, label) {
   await page.goto(`${url}settings`);
   await page.getByText("Plugins", { exact: true }).first().click();
@@ -795,6 +829,11 @@ try {
     }
     if (only === "push") {
       await shootPushSettings(page, label);
+      await context.close();
+      continue;
+    }
+    if (only === "keys") {
+      await shootKeys(page, label, compact);
       await context.close();
       continue;
     }

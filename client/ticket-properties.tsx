@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import type { issueRpc, RunEntry } from "../shared/contracts";
 import { AssigneeOptions } from "./assignee-picker";
@@ -8,7 +8,7 @@ import { formatTime } from "./format";
 import { StatusOptions } from "./status-picker";
 import { Avatar } from "./avatar";
 import { StatusIcon } from "./status-icon";
-import { TicketDetails } from "./ticket-details";
+import { TicketDetails, type FieldRequest } from "./ticket-details";
 import { formatTokens, isActive, runDuration } from "./ticket-timeline";
 
 type Issue = (typeof issueRpc)["output"]["_output"];
@@ -46,9 +46,13 @@ function Row({ theme, label, open, onPress, children }: { theme: PluginTheme; la
 
 // Status, assignee and the ticket's fields, then the execution log and who created it. The ticket
 // page shows it as a side panel on wide layouts and as a collapsible section on phones.
-export function TicketProperties({ theme, issue, runs, now }: { theme: PluginTheme; issue: Issue; runs: RunEntry[]; now: number }) {
+export function TicketProperties({ theme, issue, runs, now, request }: { theme: PluginTheme; issue: Issue; runs: RunEntry[]; now: number; request?: FieldRequest | null }) {
   const { colors } = theme;
   const [open, setOpen] = useState<"status" | "assignee" | null>(null);
+  // S and A open the status and assignee pickers; the other fields' shortcuts go to TicketDetails.
+  useEffect(() => {
+    if (request?.field === "status" || request?.field === "assignee") setOpen(request.field);
+  }, [request?.at]);
   const toggle = (picker: "status" | "assignee") => setOpen(open === picker ? null : picker);
   const newestFirst = [...runs].reverse();
   return (
@@ -82,7 +86,7 @@ export function TicketProperties({ theme, issue, runs, now }: { theme: PluginThe
           onDone={() => setOpen(null)}
         />
       )}
-      <TicketDetails theme={theme} issue={issue} wide={false} panel />
+      <TicketDetails theme={theme} issue={issue} wide={false} panel request={request} />
 
       <View style={{ height: 1, backgroundColor: colors.border, marginVertical: 4 }} />
       <Text style={{ color: colors.foreground, fontWeight: "600", fontSize: 13 }}>Execution log</Text>

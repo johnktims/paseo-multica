@@ -20,9 +20,12 @@ interface ConfirmOpProps {
   // Shown instead of the button when the action isn't available.
   unavailable?: string | null;
   onDone?(message: string): void;
+  // Each new value presses the button that is showing: the first shows the command, the next runs
+  // it (Mod+Enter in the review summary).
+  trigger?: number;
 }
 
-export function ConfirmOp({ theme, repo, number, op, label, tone = "primary", unavailable, onDone }: ConfirmOpProps) {
+export function ConfirmOp({ theme, repo, number, op, label, tone = "primary", unavailable, onDone, trigger }: ConfirmOpProps) {
   const { colors } = theme;
   const preview = useRpc(prOpPreviewRpc);
   const run = useRpc(prOpRunRpc);
@@ -66,6 +69,13 @@ export function ConfirmOp({ theme, repo, number, op, label, tone = "primary", un
     },
   });
 
+  const ready = Boolean(command.data) && !execute.isPending;
+  useEffect(() => {
+    if (!trigger || unavailable || op === null) return;
+    if (!shown) setArmed(key);
+    else if (ready) execute.mutate();
+  }, [trigger]);
+
   if (unavailable) return <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{unavailable}</Text>;
   if (!shown) {
     return (
@@ -80,7 +90,6 @@ export function ConfirmOp({ theme, repo, number, op, label, tone = "primary", un
       />
     );
   }
-  const ready = Boolean(command.data) && !execute.isPending;
   return (
     <View style={{ gap: 8 }}>
       <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>This runs on the daemon machine as your GitHub user:</Text>

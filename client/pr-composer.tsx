@@ -3,7 +3,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { Dispatch } from "react";
-import { Platform, Pressable, Text, View, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { selectedText, type PatchFile } from "../shared/pr-diff";
 import { TextInput } from "./keyboard";
 import { composerLabel, type Draft, type ReviewAction, type ReviewState } from "./pr-review-state";
@@ -19,12 +19,6 @@ interface ComposerProps {
   // A queued comment is still saving: wait before queueing another.
   saving: boolean;
   onSend(pending: boolean): void;
-}
-
-// Cmd/Ctrl+Enter sends, on keyboards that have them.
-export function isSendShortcut(event: NativeSyntheticEvent<TextInputKeyPressEventData>): boolean {
-  const native = event.nativeEvent as TextInputKeyPressEventData & { metaKey?: boolean; ctrlKey?: boolean };
-  return native.key === "Enter" && Boolean(native.metaKey || native.ctrlKey);
 }
 
 export function LineComposer({ theme, state, dispatch, file, hasPending, canComment, saving, onSend }: ComposerProps) {
@@ -53,9 +47,9 @@ export function LineComposer({ theme, state, dispatch, file, hasPending, canComm
         placeholderTextColor={colors.foregroundMuted}
         value={state.body}
         onChangeText={(body) => dispatch({ type: "edit", body })}
-        onKeyPress={(event) => {
-          if (Platform.OS === "web" && isSendShortcut(event) && ready && !(primaryPending && saving)) onSend(primaryPending);
-        }}
+        // Mod+Enter (or Enter, with "Enter sends" on) does what the primary button does.
+        onSend={() => onSend(primaryPending)}
+        canSend={ready && !(primaryPending && saving)}
         multiline
         autoFocus
         style={{ minHeight: 64, maxHeight: 180, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: 6, padding: 8, backgroundColor: colors.surface0 }}
@@ -75,11 +69,12 @@ export function LineComposer({ theme, state, dispatch, file, hasPending, canComm
               label={saving ? "Saving…" : hasPending ? "Add to review" : "Start a review"}
               accessibilityLabel={hasPending ? "Add to review" : "Start a review"}
               disabled={!ready || saving}
+              shortcut="send"
               onPress={() => onSend(true)}
             />
           </>
         ) : (
-          <Button theme={theme} small tone="primary" label="Reply" accessibilityLabel="Send reply" disabled={!ready} onPress={() => onSend(false)} />
+          <Button theme={theme} small tone="primary" label="Reply" accessibilityLabel="Send reply" disabled={!ready} shortcut="send" onPress={() => onSend(false)} />
         )}
       </View>
     </View>

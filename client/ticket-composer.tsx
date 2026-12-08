@@ -2,7 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc, useKey } from "./source";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { TextInput } from "./keyboard";
 import { addCommentRpc } from "../shared/contracts";
@@ -19,11 +19,13 @@ interface ComposerProps {
   onFocus?(): void;
   // After the comment is posted.
   onSent?(): void;
+  // Each new value focuses the box (the ticket's Comment shortcut).
+  focusRequest?: number;
 }
 
 // A comment box: @ suggests the agents you can invoke, Send posts it. The main composer docks at the
 // bottom of the ticket page; each thread card ends with a compact one for replies.
-export function Composer({ theme, issueId, parentId, agents, placeholder, accessibilityLabel, onFocus, onSent }: ComposerProps) {
+export function Composer({ theme, issueId, parentId, agents, placeholder, accessibilityLabel, onFocus, onSent, focusRequest }: ComposerProps) {
   const qk = useKey();
   const { colors } = theme;
   const postComment = useRpc(addCommentRpc);
@@ -33,6 +35,9 @@ export function Composer({ theme, issueId, parentId, agents, placeholder, access
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<NativeTextInput>(null);
   const reply = parentId !== null;
+  useEffect(() => {
+    if (focusRequest) inputRef.current?.focus();
+  }, [focusRequest]);
 
   const send = useMutation({
     mutationFn: (content: string) => postComment({ issueId, content, parentId }),
@@ -94,6 +99,8 @@ export function Composer({ theme, issueId, parentId, agents, placeholder, access
           }}
           onBlur={() => setFocused(false)}
           editable={!send.isPending}
+          onSend={() => send.mutate(draft)}
+          canSend={canSend}
           multiline
           numberOfLines={expanded ? 2 : 1}
           style={{

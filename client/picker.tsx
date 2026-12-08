@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { TextInput } from "./keyboard";
 import type { ProjectSummary, Tree } from "../shared/contracts";
@@ -63,13 +63,18 @@ interface PickerProps {
   accessory?: ReactNode;
   // Shown at the top of the open list (the phone puts favorite projects there).
   favorites?: ReactNode;
+  // Each new value opens the list (the Projects shortcut).
+  openRequest?: number;
 }
 
-export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePin, accessory, favorites }: PickerProps) {
+export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePin, accessory, favorites, openRequest }: PickerProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const { colors } = theme;
+  useEffect(() => {
+    if (openRequest && !open) openPicker();
+  }, [openRequest]);
 
   function openPicker() {
     if (tree) {

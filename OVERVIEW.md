@@ -11,7 +11,7 @@ Live updates: the plugin server runs one watcher per connection (see Connections
 ## Setup
 
 - The `multica` CLI installed and logged in on the daemon machine (`/opt/homebrew/bin/multica` or on `PATH`).
-- Paseo 0.18.2 or later. Tested on macOS.
+- Paseo 0.18.2 or later. Tested on macOS. Keyboard shortcuts need a Paseo app newer than 0.19.2 (plugin SDK 0.20); older apps get none and keep Cmd/Ctrl+Enter to send.
 - To see several machines' Multica, install the plugin on each Paseo host and allow it on the device; each host uses its own `multica` login.
 
 ## Capabilities and limits
@@ -50,14 +50,48 @@ Live updates: the plugin server runs one watcher per connection (see Connections
 - Assignment: the properties can assign one of the agents you can invoke, or unassign. Multica starts the agent right away unless the ticket is in Backlog.
 - Shared look: every list (inbox, Working, pull requests, agents, the board) shows the host's spinner while it loads, a short line saying what would be there when it is empty ("No agent is working", "No open pull requests", "You're all caught up"), and a card with the error and Retry when a load fails (one per host when several are shown). Confirmations end the same way: the way out first (Cancel, Back, Keep running), then the action, right-aligned, filled with the theme's danger colour when it destroys something (archive all, stop a run, admin merge, discard a review) and the accent otherwise; a PR action's first button reads "Merge…" and shows the exact command before Confirm. Error toasts read "Couldn't …: reason". Host tags are small muted outlined labels. On a phone, buttons and icons have at least a 44pt tap area (padding plus hit slop), and the new-ticket sheet names the host when several are shown ("New ticket on Build box"). Opening Multica from the Paseo sidebar the first time in a session reopens the last ticket on top of the Multica home, so back returns to the navigation.
 - Phone push: Multica has no mobile push, so each connection's watcher in the plugin server sends one through Paseo for each new unread inbox item. The title reads like "LUM-12 · Reviewer replied" ("Operations · LUM-12 · Reviewer replied" when the host has more than one connection), the body is the ticket title and what was said, and tapping it opens the ticket on the host and connection that sent it, whatever connection the device has picked for that host (a burst summary opens that connection's inbox). A ticket screen opened without a host or connection in its params uses the screen's host and its default connection, never the device's choice. The setting under Settings → Plugins → Multica → Phone notifications has a master switch and one switch per kind of inbox item, chosen by the notification's Multica type, not its severity (Multica gives an agent's reply and a mention the severity `info`). On by default: mentions (`mentioned`), comments from agents (`new_comment` whose actor is an agent), assignments to you (`issue_assigned`), and failed runs (`task_failed`). Off by default: comments from people (`new_comment` from a member), status changes (`status_changed`), and everything else (reactions, field changes, new tickets, ...). "Everything" switches every kind on in one tap, and "Reset" goes back to the defaults. It is stored on the host, because the host sends the pushes. Settings saved by an earlier version carry over: Action required only becomes the defaults, Every new item becomes everything, and Off stays off. The plugin log says which new items were pushed and which were skipped because their kind is off. Nothing is pushed for what is already in the inbox when the plugin starts, for items that come back from Snoozed or Archived, or for an item already pushed (keyed by its Multica id). More than 3 new tickets in one poll become one summary push that opens the inbox list. When Paseo rate-limits the plugin, the rest of that poll's pushes are dropped, not retried. Paseo decides delivery: while you're active in a Paseo app the notification shows there instead of on the phone, and Settings → Notifications can mute it. Paseo has no "already looking at this ticket" check for plugin screens, so being on that ticket in a Paseo app only matters through that same rule.
-- Writes: new tickets, comments, status, assignment, ticket fields (priority, labels, project, parent, blockers, dates), stopping a run, and project pins, as the logged-in CLI user. The settings are phone push and connections (per host) and Show host buttons (per device).
+- Writes: new tickets, comments, status, assignment, ticket fields (priority, labels, project, parent, blockers, dates), stopping a run, and project pins, as the logged-in CLI user. The settings are phone push and connections (per host), and Show host buttons and Enter sends (per device).
 - If the folder call fails, the picker lists every project as unfiled and shows the error.
+
+## Keyboard shortcuts
+
+On a Paseo app newer than 0.19.2 the plugin registers its shortcuts as Paseo actions, so they show up and can be changed or turned off in Settings → Shortcuts (under "multica"), and Paseo keeps letter keys from firing while you type in a field, a terminal or the Command Center. Press ? on any Multica screen for a sheet listing them all with the keys this device uses. Wide layouts draw the key next to the buttons it presses (New issue C, Archive E, Snooze H, Merge M, ...); phone layouts draw none, and a phone works as before. On older apps (0.18.2–0.19.2) the plugin registers nothing, draws no hints, and the comment boxes keep their own Cmd/Ctrl+Enter.
+
+Defaults follow Multica's own apps where Paseo leaves the key free. Mod is Cmd on a Mac and Ctrl elsewhere; "G I" means G, then I.
+
+| Where | Keys | Action |
+| --- | --- | --- |
+| Any Multica screen | C | New issue |
+| | / | Search issues (on the board) |
+| | ? | This sheet (press ? again in it for Paseo's own) |
+| | Shift+N | Toggle Jump to next |
+| | G I, G M, G T, G P, G R, G A, G W | Inbox, My issues, Issues, Projects (opens the picker), Pull requests, Agents, Working |
+| | G 1 … G 9 | Show only that host (with host buttons on) |
+| Inbox | J / K | Next / previous notification (marks it read and opens it) |
+| | E, H, U, Z | Archive, snooze, mark read or unread, undo the last archive or snooze |
+| Board (wide) | J / K, O | Move the card focus, open the focused card |
+| Ticket | S, A, P, L | Status, assignee, priority, labels |
+| | Shift+D, Shift+P | Due date, project |
+| | R | Comment (focuses the box) |
+| | J / K | Next / previous ticket (Jump to next's order) |
+| | Mod+I | Show or hide properties |
+| Pull request | A | Approve (opens the review sheet) |
+| | R | Comment (Quick comment, or the Conversation tab's box) |
+| | M | Merge (shows the command first) |
+| Comment box | Mod+Enter | Send |
+
+Changed from Multica's defaults because Paseo 0.20 already uses the key: search is / (Mod+K is Paseo's Command Center), properties is Mod+I (Mod+/ switches the model, even outside the composer), and host switching is G 1…9 (Mod+1…9 and Alt+1…9 switch Paseo workspaces and tabs). ? is also Paseo's shortcuts sheet: the plugin takes it only on a Multica screen, and Settings → Shortcuts marks the pair "Also used by". The board has no arrow keys or Enter, because Paseo doesn't hold those back while you type.
+
+New issue, Toggle Jump to next and the Go to entries are also in the Command Center (Mod+K), and work from there or their keys anywhere a Multica screen is open.
+
+Every Multica comment box (ticket comments and replies, the PR quick comment and Conversation box, line comments, review summaries, new tickets) sends with Mod+Enter, once per press. Settings → Plugins → multica → Keyboard → "Enter sends" (per device, off by default) makes Enter send and Shift+Enter add a line, on wide layouts with a hardware keyboard; a phone's return key always types a new line, and Enter while an input method is composing never sends.
 
 ## What to check on a real phone
 
 The dev harness runs in a desktop browser, so these need a phone with the Paseo app:
 
 - Keyboard: the comment box, a thread reply, a PR line comment and the quick comment stay above the keyboard while typing, the page scrolls to keep the caret in view, and the new-ticket and review sheets aren't covered.
+- Hardware keyboard (iPad or a phone with one): the shortcuts reach the screen, letter keys don't fire while typing, and Mod+Enter sends once.
 - Swipe to archive: swiping an inbox row left reveals Archive without archiving, a vertical scroll never reveals it, and tapping Archive removes the row.
 - Push delivery and deep link: with the app in the background, a new mention or agent reply arrives as a push titled "LUM-12 · …" (with the connection's name when the host has several), and tapping it opens that ticket on the host and connection that sent it; a burst of more than three opens the inbox list.
 - Long-press on host buttons: a long press adds or removes a host from the selection (a tap shows only that host), and the merged inbox, Working and Next span the selected hosts.

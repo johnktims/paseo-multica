@@ -19,3 +19,22 @@ export class SendGuard {
     this.sending = false;
   }
 }
+
+// One send per key press. A press can reach a comment box twice (Paseo's shortcut and the field's
+// own key handler, or a key event and the browser's synthetic one), both in the same task, before
+// React re-renders. The first claim wins; the gate reopens on the next task. Pure, so it is tested.
+export class KeypressGate {
+  private claimed = false;
+  private readonly later: (reopen: () => void) => void;
+
+  constructor(later: (reopen: () => void) => void = (reopen) => setTimeout(reopen, 0)) {
+    this.later = later;
+  }
+
+  claim(): boolean {
+    if (this.claimed) return false;
+    this.claimed = true;
+    this.later(() => (this.claimed = false));
+    return true;
+  }
+}

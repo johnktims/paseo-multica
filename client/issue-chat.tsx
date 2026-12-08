@@ -197,6 +197,8 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
           placeholderTextColor={colors.foregroundMuted}
           value={draft}
           onChangeText={setDraft}
+          onSend={submit}
+          canSend={canSend}
           multiline
           style={{ minHeight: 72, color: colors.foreground, textAlignVertical: "top" }}
         />

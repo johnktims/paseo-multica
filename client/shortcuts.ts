@@ -1,0 +1,161 @@
+// The plugin's keyboard shortcuts, in one table. Registration (client/shortcut-runtime.tsx), the
+// handlers' action ids, the shortcuts sheet and the Command Center items all come from it.
+//
+// Default keys follow Multica's own apps where Paseo leaves them free. Changed because Paseo 0.20
+// already uses the key (see OVERVIEW.md, Keyboard shortcuts):
+// - Search: Mod+K opens Paseo's Command Center, so it is `/`.
+// - Toggle the properties panel: Mod+/ switches the model in Paseo (also outside its composer), so
+//   it is Mod+I.
+// - Switch host: Mod+1…9 (and Alt+1…9) jump between Paseo workspaces and tabs, so it is G 1…G 9.
+// - Show shortcuts: Paseo's own sheet is Shift+? too; ours takes it only on a Multica screen, and
+//   pressing it again while ours is open reaches Paseo's.
+// Pure (no React), so it is tested.
+
+// Where a key works:
+// - nav: anywhere on a Multica screen (board, inbox, ticket, pull request)
+// - inbox: the inbox (list and its open ticket)
+// - board: the board's cards (wide layouts)
+// - ticket: an open ticket
+// - pr: a pull request
+// - composer: a focused comment box
+export type ShortcutScope = "nav" | "inbox" | "board" | "ticket" | "pr" | "composer";
+
+export const SHORTCUT_GROUPS = ["General", "Go to", "Inbox", "Board", "Issue", "Pull request", "Writing", "Hosts"] as const;
+export type ShortcutGroup = (typeof SHORTCUT_GROUPS)[number];
+
+// What an action does when no mounted screen takes it (the Command Center, or a key on another
+// Multica screen): open a Multica section, a new issue, or toggle Jump to next.
+export type ShortcutRun = { kind: "section"; section: "inbox" | "working" | "prs" | "agents" | "board"; view?: "all" | "mine"; projects?: boolean } | { kind: "create" } | { kind: "rapid" };
+
+export interface ShortcutDef {
+  // Stable across versions: Settings → Shortcuts keeps the user's keys under it.
+  id: string;
+  title: string;
+  group: ShortcutGroup;
+  // The default keys, in Paseo's combo syntax, or null for none.
+  combo: string | null;
+  scope: ShortcutScope;
+  icon?: string;
+  run?: ShortcutRun;
+  // Listed in the Command Center.
+  commandCenter?: boolean;
+  keywords?: string[];
+}
+
+const go = (id: string, title: string, key: string, icon: string, run: ShortcutRun, commandCenter = true, keywords?: string[]): ShortcutDef => ({
+  id: `go.${id}`,
+  title,
+  group: "Go to",
+  combo: `G ${key}`,
+  scope: "nav",
+  icon,
+  run,
+  commandCenter,
+  ...(keywords ? { keywords } : {}),
+});
+
+export const HOST_SHORTCUT_COUNT = 9;
+
+export const SHORTCUTS: readonly ShortcutDef[] = [
+  { id: "issue.create", title: "New issue", group: "General", combo: "C", scope: "nav", icon: "Plus", run: { kind: "create" }, commandCenter: true, keywords: ["multica", "create", "ticket"] },
+  { id: "search", title: "Search issues", group: "General", combo: "/", scope: "nav", icon: "Search" },
+  { id: "shortcuts.help", title: "Show Multica shortcuts", group: "General", combo: "Shift+?", scope: "nav", icon: "Keyboard" },
+  { id: "rapid.toggle", title: "Toggle Jump to next", group: "General", combo: "Shift+N", scope: "nav", icon: "FastForward", run: { kind: "rapid" }, commandCenter: true, keywords: ["multica", "rapid review"] },
+
+  go("inbox", "Open Inbox", "I", "Inbox", { kind: "section", section: "inbox" }, true, ["multica", "notifications"]),
+  go("my-issues", "Open My issues", "M", "CircleUser", { kind: "section", section: "board", view: "mine" }, true, ["multica", "my work"]),
+  go("issues", "Open Issues", "T", "LayoutDashboard", { kind: "section", section: "board", view: "all" }, true, ["multica", "board", "tickets"]),
+  go("projects", "Open Projects", "P", "Folder", { kind: "section", section: "board", projects: true }, false),
+  go("pull-requests", "Open Pull requests", "R", "GitPullRequest", { kind: "section", section: "prs" }, true, ["multica", "review"]),
+  go("agents", "Open Agents", "A", "Bot", { kind: "section", section: "agents" }, true, ["multica"]),
+  go("working", "Open Working", "W", "Activity", { kind: "section", section: "working" }, false),
+
+  { id: "inbox.next", title: "Next notification", group: "Inbox", combo: "J", scope: "inbox" },
+  { id: "inbox.previous", title: "Previous notification", group: "Inbox", combo: "K", scope: "inbox" },
+  { id: "inbox.archive", title: "Archive", group: "Inbox", combo: "E", scope: "inbox" },
+  { id: "inbox.snooze", title: "Snooze", group: "Inbox", combo: "H", scope: "inbox" },
+  { id: "inbox.unread", title: "Mark read or unread", group: "Inbox", combo: "U", scope: "inbox" },
+  { id: "inbox.undo", title: "Undo", group: "Inbox", combo: "Z", scope: "inbox" },
+
+  { id: "board.next", title: "Next card", group: "Board", combo: "J", scope: "board" },
+  { id: "board.previous", title: "Previous card", group: "Board", combo: "K", scope: "board" },
+  { id: "board.open", title: "Open card", group: "Board", combo: "O", scope: "board" },
+
+  { id: "ticket.status", title: "Change status", group: "Issue", combo: "S", scope: "ticket" },
+  { id: "ticket.assignee", title: "Change assignee", group: "Issue", combo: "A", scope: "ticket" },
+  { id: "ticket.priority", title: "Change priority", group: "Issue", combo: "P", scope: "ticket" },
+  { id: "ticket.labels", title: "Change labels", group: "Issue", combo: "L", scope: "ticket" },
+  { id: "ticket.due-date", title: "Change due date", group: "Issue", combo: "Shift+D", scope: "ticket" },
+  { id: "ticket.project", title: "Move to project", group: "Issue", combo: "Shift+P", scope: "ticket" },
+  { id: "ticket.reply", title: "Comment", group: "Issue", combo: "R", scope: "ticket" },
+  { id: "ticket.next", title: "Next ticket", group: "Issue", combo: "J", scope: "ticket" },
+  { id: "ticket.previous", title: "Previous ticket", group: "Issue", combo: "K", scope: "ticket" },
+  { id: "ticket.properties", title: "Show or hide properties", group: "Issue", combo: "Mod+I", scope: "ticket" },
+
+  { id: "pr.approve", title: "Approve", group: "Pull request", combo: "A", scope: "pr" },
+  { id: "pr.comment", title: "Comment", group: "Pull request", combo: "R", scope: "pr" },
+  { id: "pr.merge", title: "Merge", group: "Pull request", combo: "M", scope: "pr" },
+
+  { id: "send", title: "Send", group: "Writing", combo: "Mod+Enter", scope: "composer" },
+
+  ...Array.from({ length: HOST_SHORTCUT_COUNT }, (_, index): ShortcutDef => ({ id: `host.${index + 1}`, title: `Show host ${index + 1}`, group: "Hosts", combo: `G ${index + 1}`, scope: "nav" })),
+];
+
+export type ShortcutId = string;
+
+export function shortcut(id: string): ShortcutDef {
+  const found = SHORTCUTS.find((item) => item.id === id);
+  if (!found) throw new Error(`Unknown shortcut ${id}`);
+  return found;
+}
+
+// --- Combo syntax: Paseo's (`Mod+Shift+I`, `G I`), checked here so a typo fails a test, not a load ---
+
+const MODIFIERS = new Set(["Mod", "Cmd", "Ctrl", "Alt", "Shift"]);
+const NAMED_KEYS = new Set(["Space", "Enter", "Backspace", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Tab", "Delete", "Home", "End", "PageUp", "PageDown", "Insert", ...Array.from({ length: 12 }, (_, i) => `F${i + 1}`)]);
+const SYMBOLS = new Set(["-", "=", "\\", "[", "]", ";", "'", ",", ".", "`", "/", "?"]);
+
+function validKey(key: string): boolean {
+  return /^[A-Z0-9]$/.test(key) || SYMBOLS.has(key) || NAMED_KEYS.has(key);
+}
+
+// One key with its modifiers, e.g. "Mod+Shift+I".
+export function validStroke(stroke: string): boolean {
+  const parts = stroke.split("+");
+  if (parts.some((part) => part === "")) return false;
+  const keys = parts.filter((part) => !MODIFIERS.has(part));
+  const modifiers = parts.filter((part) => MODIFIERS.has(part));
+  return keys.length === 1 && validKey(keys[0]) && new Set(modifiers).size === modifiers.length;
+}
+
+export function validCombo(combo: string): boolean {
+  return combo.length > 0 && combo.split(" ").every(validStroke);
+}
+
+// True for keys that would type a character: Paseo keeps them from firing while you type.
+export function typesText(combo: string): boolean {
+  const first = combo.split(" ")[0].split("+");
+  return !first.some((part) => part === "Mod" || part === "Cmd" || part === "Ctrl" || part === "Alt") && first.every((part) => part === "Shift" || /^[A-Z0-9]$/.test(part) || SYMBOLS.has(part));
+}
+
+// Pairs of actions that share keys in one scope (a chord and its prefix count too).
+export function comboClashes(table: readonly ShortcutDef[]): string[] {
+  const clashes: string[] = [];
+  for (let i = 0; i < table.length; i += 1) {
+    for (let j = i + 1; j < table.length; j += 1) {
+      const a = table[i];
+      const b = table[j];
+      if (!a.combo || !b.combo || a.scope !== b.scope) continue;
+      const left = a.combo.split(" ");
+      const right = b.combo.split(" ");
+      const shared = Math.min(left.length, right.length);
+      if (left.slice(0, shared).join(" ") === right.slice(0, shared).join(" ")) clashes.push(`${a.id} / ${b.id} (${a.scope}: ${a.combo} / ${b.combo})`);
+    }
+  }
+  return clashes;
+}
+
+// The sheet's groups, in order, with what each lists.
+export function shortcutsByGroup(table: readonly ShortcutDef[] = SHORTCUTS): { group: ShortcutGroup; items: ShortcutDef[] }[] {
+  return SHORTCUT_GROUPS.map((group) => ({ group, items: table.filter((item) => item.group === group) })).filter((entry) => entry.items.length > 0);
+}

@@ -21,7 +21,7 @@ export function IssueScreen({ theme, layout, params, host, openScreen }: PluginS
   if (LIST_SCOPES.has(params.scope ?? "")) {
     // A connection's burst push opens that connection's inbox; older pushes the usual merged one.
     return (
-      <ScreenRoot screenHost={host.id} pin={params.connection ? source : undefined}>
+      <ScreenRoot screenHost={host.id} pin={params.connection ? source : undefined} keys={{ theme, compact: layout.compact }}>
         <InboxView theme={theme} compact={layout.compact} openScreen={openScreen} />
       </ScreenRoot>
     );
@@ -33,7 +33,7 @@ export function IssueScreen({ theme, layout, params, host, openScreen }: PluginS
       <TicketQueue theme={theme} compact={layout.compact} scope={params.scope} issueId={params.issueId} hostKey={params.identifier} openScreen={openScreen} backToBoard={!layout.compact} />
     );
   return (
-    <ScreenRoot screenHost={host.id} source={source}>
+    <ScreenRoot screenHost={host.id} source={source} keys={{ theme, compact: layout.compact }}>
       {body}
     </ScreenRoot>
   );

@@ -56,6 +56,13 @@ const CLI_ACTION = { read: "read", unread: "unread", archive: "done", snooze: "s
 // The tab each action takes a row out of.
 const LEAVES: Partial<Record<Change, InboxFilter>> = { archive: "inbox", snooze: "inbox", unsnooze: "snoozed", unarchive: "archived" };
 
+type ActedRow = Pick<HostRow, "hostId" | "connection" | "issueId" | "notificationId" | "identifier">;
+
+// What Undo (Z) reverses: the last archive, snooze or read/unread toggle made through the plugin
+// this session. Opening a row marks it read too, but that is not something to undo.
+const UNDO: Partial<Record<Change, Change>> = { archive: "unarchive", snooze: "unsnooze", read: "unread", unread: "read" };
+let lastChange: { row: ActedRow; change: Change } | null = null;
+
 // Actions go to the row's own host. Bulk actions run on every shown host.
 export function useInboxActions() {
   const queryClient = useQueryClient();
@@ -66,7 +73,9 @@ export function useInboxActions() {
     void queryClient.invalidateQueries({ queryKey: keyFor(source, "inbox-count") });
   }
 
-  function act(row: Pick<HostRow, "hostId" | "connection" | "issueId" | "notificationId" | "identifier">, change: Change, until: Until | null = null) {
+  // `undoable`: Z can take it back. Archive and snooze always can.
+  function act(row: ActedRow, change: Change, until: Until | null = null, undoable = change === "archive" || change === "snooze") {
+    if (undoable && UNDO[change]) lastChange = { row, change };
     const source = sourceOf(row);
     const leaves = LEAVES[change];
     if (leaves) queryClient.setQueryData<InboxListEntry[]>(listKey(source, leaves), (current) => current && afterAction(current, row.issueId, "remove"));
@@ -85,7 +94,17 @@ export function useInboxActions() {
     }
   }
 
-  return { act, bulk };
+  // Reverses the last undoable change; returns its row, or null when there is nothing to undo.
+  function undo(): ActedRow | null {
+    const last = lastChange;
+    const reverse = last && UNDO[last.change];
+    if (!last || !reverse) return null;
+    lastChange = null;
+    act(last.row, reverse, null, false);
+    return last.row;
+  }
+
+  return { act, bulk, undo };
 }
 
 // Unread tickets per shown host, and in all.

@@ -23,6 +23,7 @@ import { TicketScreen } from "./ticket-screen";
 import { applyChange } from "./view-prefs-model";
 import { updateViewSettings, useViewSettings } from "./view-prefs";
 import { WorkingView } from "./working-view";
+import { useShortcut } from "./shortcut-runtime";
 
 const RAIL_WIDTH = 240;
 
@@ -37,7 +38,7 @@ let rememberedSection: Section = "board";
 
 export function MulticaScreen(props: PluginScreenProps & { openScreen: OpenScreen }) {
   return (
-    <ScreenRoot screenHost={props.host.id}>
+    <ScreenRoot screenHost={props.host.id} keys={{ theme: props.theme, compact: props.layout.compact }}>
       <MulticaHome {...props} />
     </ScreenRoot>
   );
@@ -61,6 +62,9 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
   const [ticket, setTicket] = useState<OpenTicket | null>(null);
   const [creating, setCreating] = useState<Source | null>(null);
   const [choosingHost, setChoosingHost] = useState(false);
+  // Bumped by the Search and Projects shortcuts: the board focuses its search or opens its picker.
+  const [searchRequest, setSearchRequest] = useState(0);
+  const [pickerRequest, setPickerRequest] = useState(0);
   const shownNav = layout.compact ? null : { section, view: settings.boardView };
   useSharedCurrent(shownNav, shownNav ? `${shownNav.section}/${shownNav.view}` : "");
 
@@ -70,14 +74,38 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
     setTicket(null);
   }
 
+  // A shortcut's action run from the Command Center (or from another Multica screen) opens this
+  // screen with the section, the board view and whether to open the project picker; `at` makes a
+  // repeat of the same one count.
   useEffect(() => {
-    if (paramSection) setSection(paramSection);
-  }, [paramSection]);
+    if (params.boardView === "all" || params.boardView === "mine") {
+      applyNavTarget({ section: "board", view: params.boardView }, hosts);
+      setSection("board");
+    } else if (paramSection) setSection(paramSection);
+    if (params.projects === "1") setPickerRequest(Date.now());
+  }, [paramSection, params.boardView, params.projects, params.at]);
+
+  // Keyboard: go to a section in place, on the hosts the navigation shows.
+  useShortcut("go.inbox", () => navigate({ section: "inbox" }));
+  useShortcut("go.my-issues", () => navigate({ section: "board", view: "mine" }));
+  useShortcut("go.issues", () => navigate({ section: "board", view: "all" }));
+  useShortcut("go.projects", () => {
+    navigate({ section: "board" });
+    setPickerRequest(Date.now());
+  });
+  useShortcut("go.pull-requests", () => navigate({ section: "prs" }));
+  useShortcut("go.agents", () => navigate({ section: "agents" }));
+  useShortcut("go.working", () => navigate({ section: "working" }));
+  useShortcut("issue.create", () => newIssue());
+  useShortcut("search", () => {
+    navigate({ section: "board" });
+    setSearchRequest(Date.now());
+  });
 
   // The sidebar view's New issue.
   useEffect(() => {
     if (params.create === "1") newIssue();
-  }, [params.create]);
+  }, [params.create, params.at]);
 
   function showTicket(next: OpenTicket) {
     rememberTicket(next);
@@ -180,7 +208,7 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
     const board = hosts.board;
     content = (
       <SourceProvider key={sourceKey(board)} source={board}>
-        <BoardSection theme={theme} layout={layout} onShowTicket={(target: DialogTarget) => showTicket({ ...board, ...target })} />
+        <BoardSection theme={theme} layout={layout} searchRequest={searchRequest} pickerRequest={pickerRequest} onRequestsDone={() => { setSearchRequest(0); setPickerRequest(0); }} onShowTicket={(target: DialogTarget) => showTicket({ ...board, ...target })} />
       </SourceProvider>
     );
   }

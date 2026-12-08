@@ -27,8 +27,21 @@ let handled = new Set<string>();
 let history: string[] = [];
 const walked = new Map<string, RapidItem[]>();
 
+// The setting as last rendered, for the Command Center's "Toggle Jump to next", which runs outside
+// React. Any mounted reader keeps it fresh (the Multica sidebar row is one).
+let latestJump: ReturnType<typeof useSettings<typeof rapidSettings.schema>> | null = null;
+
+// Flips Jump to next; false when the setting hasn't loaded on this device yet.
+export function toggleJumpToNext(): boolean {
+  const settings = latestJump;
+  if (settings?.status !== "ready") return false;
+  void settings.save({ ...settings.values, jumpToNext: !settings.values.jumpToNext }, settings.revision);
+  return true;
+}
+
 export function useJumpToNext(): { on: boolean; ready: boolean; set(on: boolean): void } {
   const settings = useSettings(rapidSettings);
+  latestJump = settings;
   const ready = settings.status === "ready";
   return {
     on: ready ? settings.values.jumpToNext : false,
