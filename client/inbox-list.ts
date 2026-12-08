@@ -142,3 +142,16 @@ export function settleSwipe(offset: number, velocityX: number): number {
 export function isHorizontalDrag(dx: number, dy: number): boolean {
   return Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.5;
 }
+
+// What a row's Pressable does. A tap opens the ticket, unless a swipe just ended (the drag is not a
+// tap) or the Archive button is showing (the tap closes it instead). A long press opens the row menu.
+export function rowPressHandlers(row: { swiped(): boolean; swipeOpen: boolean; onOpen(): void; onMenu(): void; onSwipeOpen(open: boolean): void }) {
+  return {
+    onPress() {
+      if (row.swiped()) return;
+      if (row.swipeOpen) row.onSwipeOpen(false);
+      else row.onOpen();
+    },
+    onLongPress: row.onMenu,
+  };
+}

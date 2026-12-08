@@ -3,7 +3,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef } from "react";
 import { Animated, PanResponder, Pressable, Text, View } from "react-native";
 import { ActivityBadge } from "./activity-badge";
-import { isHorizontalDrag, settleSwipe, SWIPE_REVEAL, swipeOffset, type InboxRow } from "./inbox-list";
+import { isHorizontalDrag, rowPressHandlers, settleSwipe, SWIPE_REVEAL, swipeOffset, type InboxRow } from "./inbox-list";
 import { StatusIcon } from "./status-icon";
 
 export function Avatar({ theme, row }: { theme: PluginTheme; row: InboxRow }) {
@@ -98,8 +98,7 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
           accessibilityRole="button"
           accessibilityLabel={`${row.title}, ${row.unread ? "unread" : "read"}`}
           accessibilityState={{ selected }}
-          onPress={() => !swiped.current && (swipeOpen ? onSwipeOpen(false) : onOpen())}
-          onLongPress={onMenu}
+          {...rowPressHandlers({ swiped: () => swiped.current, swipeOpen, onOpen, onMenu, onSwipeOpen })}
           style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10 }}
         >
           <Avatar theme={theme} row={row} />
