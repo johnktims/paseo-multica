@@ -1,5 +1,4 @@
 import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/client";
-import { Pressable, Text, View } from "react-native";
 import { useState } from "react";
 import { InboxTicket } from "./inbox-ticket";
 import { InboxView } from "./inbox-view";
@@ -21,22 +20,10 @@ export function IssueScreen({ theme, layout, params, openScreen }: PluginScreenP
 }
 
 // A ticket pushed from the compact inbox list. Archiving or snoozing it shows the next row's ticket
-// here; with none left it says so and offers the list.
+// here; with none left, the list takes this screen's place. It is rendered here, not opened as another
+// screen, so that going back leaves the inbox instead of walking through a history of lists.
 function InboxTicketScreen({ theme, compact, first, openScreen }: { theme: PluginScreenProps["theme"]; compact: boolean; first: string; openScreen(input: PluginOpenScreenInput): void }) {
   const [current, setCurrent] = useState<string | null>(first);
-  const { colors } = theme;
   if (current) return <InboxTicket theme={theme} compact={compact} issueId={current} onSelect={setCurrent} openScreen={openScreen} />;
-  return (
-    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24, backgroundColor: colors.surface0 }}>
-      <Text style={{ color: colors.foreground, fontSize: 16, fontWeight: "600" }}>You're all caught up</Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Back to inbox list"
-        onPress={() => openScreen({ screenId: "board", params: { view: "inbox" } })}
-        style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6, backgroundColor: colors.accent }}
-      >
-        <Text style={{ color: colors.accentForeground }}>Back to inbox</Text>
-      </Pressable>
-    </View>
-  );
+  return <InboxView theme={theme} compact={compact} openScreen={openScreen} />;
 }

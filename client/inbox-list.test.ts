@@ -10,6 +10,7 @@ import {
   menuActions,
   nextAfter,
   relativeTime,
+  rowPressHandlers,
   settleSwipe,
   swipeOffset,
   toRows,
@@ -135,4 +136,15 @@ test("a swipe only reveals Archive; it never goes past it", () => {
   assert.equal(isHorizontalDrag(-30, 4), true);
   assert.equal(isHorizontalDrag(-30, 30), false);
   assert.equal(isHorizontalDrag(3, 0), false);
+});
+
+test("a row's long press opens its menu, a tap opens the ticket, and a swipe is not a tap", () => {
+  const calls: string[] = [];
+  const handlers = (swiped: boolean, swipeOpen: boolean) =>
+    rowPressHandlers({ swiped: () => swiped, swipeOpen, onOpen: () => calls.push("open"), onMenu: () => calls.push("menu"), onSwipeOpen: (open) => calls.push(`swipe ${open}`) });
+  handlers(false, false).onLongPress();
+  handlers(false, false).onPress();
+  handlers(true, false).onPress();
+  handlers(false, true).onPress();
+  assert.deepEqual(calls, ["menu", "open", "swipe false"]);
 });
