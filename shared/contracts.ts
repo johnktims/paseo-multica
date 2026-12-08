@@ -301,22 +301,47 @@ export const viewSettings = defineSettings({
 
 export type ViewPrefs = z.infer<typeof viewSettings.schema>;
 
-// Phone push for new inbox items, one choice per host (the daemon sends the pushes).
-export const PUSH_MODES = [
-  { value: "action_required", label: "Action required only" },
-  { value: "all", label: "Every new item" },
-  { value: "off", label: "Off" },
+// Phone push for new inbox items, chosen per host (the daemon sends the pushes): a master switch
+// and the kinds of inbox item to push. A kind is the Multica notification type, with comments split
+// by who wrote them. server/watch/push.ts maps a notification to its kind.
+export const PUSH_KINDS = [
+  { value: "mentioned", label: "Mentions", byDefault: true },
+  { value: "agent_comment", label: "Comments from agents", byDefault: true },
+  { value: "issue_assigned", label: "Assigned to me", byDefault: true },
+  { value: "task_failed", label: "Failed runs", byDefault: true },
+  { value: "member_comment", label: "Comments from people", byDefault: false },
+  { value: "status_changed", label: "Status changes", byDefault: false },
+  { value: "other", label: "Everything else", byDefault: false },
 ] as const;
 
-export type PushMode = (typeof PUSH_MODES)[number]["value"];
+export type PushKind = (typeof PUSH_KINDS)[number]["value"];
+
+const PUSH_KIND_VALUES = PUSH_KINDS.map((kind) => kind.value) as [PushKind, ...PushKind[]];
+export const DEFAULT_PUSH_KINDS: PushKind[] = PUSH_KINDS.filter((kind) => kind.byDefault).map((kind) => kind.value);
+export const ALL_PUSH_KINDS: PushKind[] = [...PUSH_KIND_VALUES];
+
+const pushSchema = z.object({
+  enabled: z.boolean().default(true),
+  kinds: z.array(z.enum(PUSH_KIND_VALUES)).default(DEFAULT_PUSH_KINDS),
+});
+
+export type PushPrefs = z.infer<typeof pushSchema>;
+
+// Version 1 had one mode: "action_required" (by severity, which Multica leaves at info for replies
+// and mentions), "all" or "off". Action required becomes the new defaults, all becomes every kind.
+export function migratePushSettings(values: unknown, fromVersion: number): PushPrefs {
+  const mode = fromVersion < 2 ? (values as { mode?: unknown } | null)?.mode : undefined;
+  if (mode === "off") return { enabled: false, kinds: DEFAULT_PUSH_KINDS };
+  if (mode === "all") return { enabled: true, kinds: ALL_PUSH_KINDS };
+  return { enabled: true, kinds: DEFAULT_PUSH_KINDS };
+}
 
 export const pushSettings = defineSettings({
   id: "push",
   scope: "host",
-  version: 1,
-  schema: z.object({
-    mode: z.enum(["action_required", "all", "off"]).default("action_required"),
-  }),
+  version: 2,
+  schema: pushSchema,
+  migrate: migratePushSettings,
 });
 
 export const searchRpc = defineRpc({

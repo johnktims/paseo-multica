@@ -60,7 +60,7 @@ export function findIssue(state, ref) {
   return issue;
 }
 
-export function notify(state, issueId, actorType, actorName, summary, type = "comment") {
+export function notify(state, issueId, actorType, actorName, summary, type = "new_comment") {
   state.notifications.push({
     id: nextId(state, "91"),
     issue_id: issueId,

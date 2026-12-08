@@ -1,7 +1,7 @@
 // What to push to the phone for a watcher tick. Pure: no Node or Paseo imports.
-import type { PushMode } from "../../shared/contracts.ts";
+import type { PushKind, PushPrefs } from "../../shared/contracts.ts";
 import { actionText } from "../../shared/inbox-text.ts";
-import { actorName, needsAction, type RawNotification } from "../issues.ts";
+import { actorName, type RawNotification } from "../issues.ts";
 
 // Paseo truncates longer text itself; these keep the cut ours.
 const TITLE_LIMIT = 160;
@@ -50,11 +50,33 @@ export function newUnread(previous: PushSnapshot | null, next: PushSnapshot): Ra
   );
 }
 
-// `fresh` comes from newUnread, with severities joined on (missing severity: not action required).
-// One push per ticket, from its newest new notification, oldest ticket first.
-export function planPushes(fresh: RawNotification[], mode: PushMode): PushPlan {
-  if (mode === "off") return { kind: "none" };
-  const wanted = mode === "all" ? fresh : fresh.filter(needsAction);
+// Which push setting covers a notification. Comments split on who wrote them: Multica sends an
+// agent's reply as `new_comment` with actor_type `agent`. `comment` and `assigned` are older names.
+export function pushKind(notification: RawNotification): PushKind {
+  switch (notification.type) {
+    case "mentioned":
+      return "mentioned";
+    case "new_comment":
+    case "comment":
+      return notification.actor_type === "agent" ? "agent_comment" : "member_comment";
+    case "issue_assigned":
+    case "assigned":
+      return "issue_assigned";
+    case "task_failed":
+      return "task_failed";
+    case "status_changed":
+      return "status_changed";
+    default:
+      return "other";
+  }
+}
+
+// `fresh` comes from newUnread. Only the kinds switched on are pushed, one push per ticket, from its
+// newest wanted notification, oldest ticket first.
+export function planPushes(fresh: RawNotification[], prefs: PushPrefs): PushPlan {
+  if (!prefs.enabled) return { kind: "none" };
+  const kinds = new Set(prefs.kinds);
+  const wanted = fresh.filter((notification) => kinds.has(pushKind(notification)));
   const newestPerTicket = new Map<string, RawNotification>();
   for (const notification of wanted) {
     const current = newestPerTicket.get(notification.issue_id!);
