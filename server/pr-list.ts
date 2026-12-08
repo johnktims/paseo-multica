@@ -4,7 +4,7 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PrListRow, prListRpc } from "../shared/contracts.ts";
 import { runMultica } from "./cli.ts";
-import { connectionKey, perConnection } from "./connection.ts";
+import { connectionKey } from "./connection.ts";
 import { listIssues } from "./issues.ts";
 import { extractPrRefs, summarizeChecks, type PrRef, type RawCheck } from "./pr-refs.ts";
 import { fetchPrs, ticketPrRefs } from "./prs.ts";
@@ -47,9 +47,13 @@ interface RawListPr {
 }
 
 // Keyed by connection and ticket, and the list per connection: each Multica instance has its own.
+// Each build keeps only its connection's tickets that can still have PRs, so the map can't grow.
 const refsByTicket = new Map<string, { updatedAt: string; refs: PrRef[] }>();
-const cached = perConnection<{ at: number; value: RpcOutput<typeof prListRpc> }>();
-const inflight = perConnection<Promise<RpcOutput<typeof prListRpc>>>();
+const cached = new Map<string, { at: number; generation: number; value: RpcOutput<typeof prListRpc> }>();
+const inflight = new Map<string, { generation: number; promise: Promise<RpcOutput<typeof prListRpc>> }>();
+// Bumped by every change made through the plugin. A build started before the change still answers
+// the calls that wait for it, but isn't cached, so the stale list isn't served for a minute.
+let generation = 0;
 
 async function inBatches<T, R>(items: T[], size: number, work: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = [];
@@ -99,11 +103,14 @@ async function build(): Promise<RpcOutput<typeof prListRpc>> {
     refs.set(key, entry);
   };
   const closer = tickets.filter((ticket) => LOOK_CLOSER.has(ticket.status_category));
+  const prefix = `${connectionKey()}:`;
+  const keep = new Set(closer.map((ticket) => prefix + ticket.id));
+  for (const key of refsByTicket.keys()) if (key.startsWith(prefix) && !keep.has(key)) refsByTicket.delete(key);
   await inBatches(closer, PARALLEL, async (ticket) => {
-    const known = refsByTicket.get(`${connectionKey()}:${ticket.id}`);
+    const known = refsByTicket.get(prefix + ticket.id);
     if (known && known.updatedAt === ticket.updated_at) return;
     try {
-      refsByTicket.set(`${connectionKey()}:${ticket.id}`, { updatedAt: ticket.updated_at, refs: await ticketPrRefs(ticket.id) });
+      refsByTicket.set(prefix + ticket.id, { updatedAt: ticket.updated_at, refs: await ticketPrRefs(ticket.id) });
     } catch (error) {
       errors.push(`${ticket.identifier}: ${(error as Error).message}`);
     }
@@ -130,19 +137,31 @@ async function build(): Promise<RpcOutput<typeof prListRpc>> {
 }
 
 export async function getPrList({ refresh }: RpcInput<typeof prListRpc>): Promise<RpcOutput<typeof prListRpc>> {
-  const hit = cached.get();
-  if (!refresh && hit && Date.now() - hit.at < CACHE_MS) return hit.value;
-  let running = inflight.get();
-  if (!running) {
-    running = build().finally(() => inflight.clear());
-    inflight.set(running);
+  const key = connectionKey();
+  const hit = cached.get(key);
+  if (!refresh && hit && hit.generation === generation && Date.now() - hit.at < CACHE_MS) return hit.value;
+  let running = inflight.get(key);
+  if (!running || running.generation !== generation) {
+    const started = generation;
+    const promise = build().finally(() => {
+      if (inflight.get(key)?.promise === promise) inflight.delete(key);
+    });
+    running = { generation: started, promise };
+    inflight.set(key, running);
   }
-  const value = await running;
-  cached.set({ at: Date.now(), value });
+  const value = await running.promise;
+  if (running.generation === generation) cached.set(key, { at: Date.now(), generation: running.generation, value });
   return value;
 }
 
-// After a change made through the plugin, the next read goes back to GitHub.
+// After a change made through the plugin, the next read on every connection goes back to GitHub:
+// the PRs live on GitHub, which every connection's list shows.
 export function forgetPrList() {
+  generation += 1;
   cached.clear();
+}
+
+// For tests: how many tickets' refs are remembered.
+export function rememberedRefs(): number {
+  return refsByTicket.size;
 }

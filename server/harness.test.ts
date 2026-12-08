@@ -675,3 +675,36 @@ test("cli: a value that looks like a flag never reaches multica", async () => {
   assert.throws(() => multicaArgs(["issue", "get", "-x"], true), /Refusing/);
   await assert.rejects(handlers.setStatus({ issueId: "--workspace-id=other", status: "done" }), /Refusing/);
 });
+
+test("PR list cache: a build in flight during a change isn't cached, every connection is cleared, refs are pruned", async () => {
+  const { list } = await prs();
+  const { withConnection } = await import("./connection.ts");
+  const ops = { id: "ops", label: "Operations", profile: "ops", workspaceId: null };
+  const summaries = async () => (await ghCalls()).filter((call) => call.join(" ").includes("query PrSummaries")).length;
+  await list.getPrList({ refresh: true });
+  await withConnection(ops, () => list.getPrList({ refresh: true }));
+  let before = await summaries();
+  await list.getPrList({});
+  await withConnection(ops, () => list.getPrList({}));
+  assert.equal(await summaries(), before, "both lists come from the cache");
+  // A change lands while a build is running: that build's result isn't kept.
+  const running = list.getPrList({ refresh: true });
+  list.forgetPrList();
+  await running;
+  before = await summaries();
+  await list.getPrList({});
+  assert.ok((await summaries()) > before, "rebuilt after the change, not served from the in-flight build");
+  // A change made on one connection clears the other's list too (GitHub state is shared).
+  await list.getPrList({});
+  await withConnection(ops, () => list.getPrList({}));
+  list.forgetPrList();
+  const opsLists = () => readFileSync(join(dir, "parsed.log"), "utf8").split("\n").filter((line) => line.includes('"issue","list"') && line.includes('"profile":"ops"')).length;
+  const opsBefore = opsLists();
+  await withConnection(ops, () => list.getPrList({}));
+  assert.ok(opsLists() > opsBefore, "the ops list was rebuilt after a change made on the default connection");
+  // The refs map holds only tickets that can still have PRs.
+  const all = await handlers.getIssues({ projectIds: null });
+  const opsAll = await withConnection(ops, () => handlers.getIssues({ projectIds: null }));
+  const open = [...all, ...opsAll].filter((issue) => ["in_progress", "in_review", "blocked", "todo"].includes(issue.statusCategory)).length;
+  assert.ok(list.rememberedRefs() <= open, `${list.rememberedRefs()} <= ${open}`);
+});

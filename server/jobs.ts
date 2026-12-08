@@ -2,6 +2,7 @@ import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { jobStepsRpc, stepLogRpc } from "../shared/contracts.ts";
 import { gh } from "./gh.ts";
 import { pageTail, stepLines, type StepWindow } from "./job-logs.ts";
+import { validRepo } from "./pr-refs.ts";
 
 const LOG_PAGE_LINES = 150;
 const CACHED_JOBS = 3;
@@ -15,20 +16,20 @@ interface RawJob {
 
 const logCache = new Map<string, { log: string; at: number }>();
 
-function validRepo(repo: string): string {
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(`Not a repo: ${repo}`);
+function checkedRepo(repo: string): string {
+  validRepo(repo);
   return repo;
 }
 
 async function loadJob(repo: string, jobId: number): Promise<RawJob> {
-  return JSON.parse(await gh(["api", `repos/${validRepo(repo)}/actions/jobs/${jobId}`])) as RawJob;
+  return JSON.parse(await gh(["api", `repos/${checkedRepo(repo)}/actions/jobs/${jobId}`])) as RawJob;
 }
 
 async function loadLog(repo: string, jobId: number, finished: boolean): Promise<string> {
   const key = `${repo}#${jobId}`;
   const cached = logCache.get(key);
   if (cached && Date.now() - cached.at < CACHE_MS) return cached.log;
-  const log = await gh(["api", `repos/${validRepo(repo)}/actions/jobs/${jobId}/logs`, "--allow-escape-sequences"], 120_000);
+  const log = await gh(["api", `repos/${checkedRepo(repo)}/actions/jobs/${jobId}/logs`, "--allow-escape-sequences"], 120_000);
   if (finished) {
     logCache.delete(key);
     logCache.set(key, { log, at: Date.now() });

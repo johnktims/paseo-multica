@@ -350,8 +350,11 @@ function graphql(parsed) {
     if (name === "PrSummaries") {
       const data = {};
       const errors = [];
-      for (const match of query.matchAll(/(p\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ pullRequest\(number: (\d+)\)/g)) {
-        const [, alias, owner, repoName, number] = match;
+      // Owner, name and number come as variables ($o0, $r0, $n0 for alias p0), never inlined.
+      for (const match of query.matchAll(/(p\d+): repository\(owner: \$(\w+), name: \$(\w+)\) \{ pullRequest\(number: \$(\w+)\)/g)) {
+        const [, alias, ownerVar, nameVar, numberVar] = match;
+        const [owner, repoName, number] = [vars[ownerVar], vars[nameVar], vars[numberVar]];
+        if (typeof owner !== "string" || typeof repoName !== "string" || typeof number !== "number") fail(`fake gh: PrSummaries is missing variables for ${alias}`);
         const pr = state.prs.find((p) => p.repo === `${owner}/${repoName}` && p.number === Number(number));
         if (!pr) {
           data[alias] = null;

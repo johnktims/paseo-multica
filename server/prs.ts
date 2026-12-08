@@ -79,10 +79,16 @@ function unavailable(ref: PrRef, message: string): PrSummary {
 export async function fetchPrs<T = RawPr>(refs: PrRef[], extraFields = ""): Promise<(T | null)[]> {
   if (refs.length === 0) return [];
   // Named so the dev harness's fake gh can tell it apart; one aliased lookup per PR, in one request.
-  const query = `query PrSummaries { ${refs
-    .map((ref, i) => `p${i}: repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.name)}) { pullRequest(number: ${ref.number}) { ${SUMMARY_FIELDS} ${extraFields} } }`)
-    .join(" ")} }`;
-  const data = await graphql<Record<string, { pullRequest: T | null } | null>>(query);
+  // Owner, name and number go as variables, so nothing from a ticket is pasted into the query.
+  const variables: Record<string, string | number> = {};
+  const declared: string[] = [];
+  const lookups = refs.map((ref, i) => {
+    Object.assign(variables, { [`o${i}`]: ref.owner, [`r${i}`]: ref.name, [`n${i}`]: ref.number });
+    declared.push(`$o${i}: String!, $r${i}: String!, $n${i}: Int!`);
+    return `p${i}: repository(owner: $o${i}, name: $r${i}) { pullRequest(number: $n${i}) { ${SUMMARY_FIELDS} ${extraFields} } }`;
+  });
+  const query = `query PrSummaries(${declared.join(", ")}) { ${lookups.join(" ")} }`;
+  const data = await graphql<Record<string, { pullRequest: T | null } | null>>(query, variables);
   return refs.map((_, i) => data?.[`p${i}`]?.pullRequest ?? null);
 }
 

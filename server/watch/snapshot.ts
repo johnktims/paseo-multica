@@ -1,5 +1,6 @@
 import { issueActivity } from "../agents.ts";
 import { multicaApi } from "../api.ts";
+import { logOnce } from "../connection.ts";
 import type { RawNotification } from "../issues.ts";
 import { loadRuns, type ApiGet } from "../task-snapshot.ts";
 import type { Snapshot } from "./diff.ts";
@@ -12,7 +13,7 @@ const UPDATE_OVERLAP_MS = 2 * 60_000;
 const UPDATE_LOOKAHEAD_MS = 10 * 60_000;
 const UPDATED_LIMIT = "100";
 
-let reportedUpdatedError: string | null = null;
+const updatedUnavailable = logOnce("watcher: updated tickets unavailable");
 
 export interface WatchSnapshot extends Snapshot {
   // Raw active notifications, for the push decision.
@@ -39,12 +40,11 @@ export async function pollSnapshot(run: RunMultica, previous: WatchSnapshot | nu
       } | null>
     ).then(
       (page) => {
-        reportedUpdatedError = null;
+        updatedUnavailable.ok();
         return Object.fromEntries((page?.issues ?? []).map((issue) => [issue.id, issue.updated_at]));
       },
       (error: Error) => {
-        if (reportedUpdatedError !== error.message) console.error(`[multica] watcher: updated tickets unavailable: ${error.message}`);
-        reportedUpdatedError = error.message;
+        updatedUnavailable.fail(error.message);
         return {} as Record<string, string>;
       },
     ),

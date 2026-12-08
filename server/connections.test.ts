@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { connectionArgs, connectionKey, DEFAULT_CONNECTION, currentConnection, withConnection } from "./connection.ts";
+import { connectionArgs, connectionKey, DEFAULT_CONNECTION, currentConnection, logOnce, withConnection } from "./connection.ts";
 import { findConnection, withDefault } from "./connections.ts";
 
 const ops = { id: "ops", label: "Operations", profile: "ops", workspaceId: null };
@@ -28,4 +28,19 @@ test("CLI flags follow the current connection", async () => {
   assert.equal(currentConnection().id, "default");
   // Editing a connection changes its cache key.
   assert.notEqual(connectionKey(ops), connectionKey({ ...ops, profile: "other" }));
+});
+
+test("a failure is logged once per connection, naming it, even while another connection is healthy", () => {
+  const lines: string[] = [];
+  const report = logOnce("task snapshot unavailable", (line) => lines.push(line));
+  const ops = { id: "ops", label: "Operations", profile: "ops", workspaceId: null };
+  for (let poll = 0; poll < 3; poll++) {
+    withConnection(ops, () => report.fail("502 Bad Gateway"));
+    withConnection(DEFAULT_CONNECTION, () => report.ok());
+  }
+  assert.deepEqual(lines, ["[multica] task snapshot unavailable (Operations): 502 Bad Gateway"]);
+  withConnection(DEFAULT_CONNECTION, () => report.fail("timeout"));
+  withConnection(ops, () => report.ok());
+  withConnection(ops, () => report.fail("502 Bad Gateway"));
+  assert.deepEqual(lines.slice(1), ["[multica] task snapshot unavailable: timeout", "[multica] task snapshot unavailable (Operations): 502 Bad Gateway"]);
 });

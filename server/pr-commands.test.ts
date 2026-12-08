@@ -61,10 +61,13 @@ test("GraphQL mutations for inline comments, ranges, the pending review, threads
   const submit = opCommands({ ...f, pendingReview: { id: "P1", comments: 2 } }, { kind: "review", headSha: H, event: "REQUEST_CHANGES", body: "" })[0];
   assert.match(submit[3], /mutation SubmitReview/);
   assert.ok(submit.includes("event=REQUEST_CHANGES"));
-  // GitHub's read lagged behind a new pending review: the client's id still submits it.
-  const lagged = opCommands(f, { kind: "review", headSha: H, event: "COMMENT", body: "", pendingReviewId: "P2" })[0];
+  // GitHub's read lagged behind a new pending review: the client's id still submits it, but it
+  // doesn't count as holding comments, so an empty comment review is refused.
+  const lagged = opCommands(f, { kind: "review", headSha: H, event: "APPROVE", body: "", pendingReviewId: "P2" })[0];
   assert.match(lagged[3], /mutation SubmitReview/);
   assert.ok(lagged.includes("review=P2"));
+  assert.throws(() => opCommands(f, { kind: "review", headSha: H, event: "COMMENT", body: "", pendingReviewId: "P2" }), /Write a comment/);
+  assert.throws(() => opCommands(f, { kind: "review", headSha: H, event: "REQUEST_CHANGES", body: "", pendingReviewId: "P2" }), /needs to change/);
   assert.throws(() => opCommands(f, { kind: "discard_review" }), /no pending review/);
 });
 
@@ -91,4 +94,16 @@ test("merge, review and line comments refuse when the branch moved after the use
   ] as const) {
     assert.throws(() => opCommands(f, op), (error: Error) => isStaleHead(error) && error.message === STALE_HEAD, op.kind);
   }
+});
+
+test("deleting a comment only works on one queued in the pending review", () => {
+  const thread = { id: "T9", path: "a.ts", line: 3, startLine: null, originalLine: 3, originalStartLine: null, side: "RIGHT" as const, isResolved: false, isOutdated: false, canReply: true, canResolve: true, canUnresolve: false };
+  const f = {
+    ...base(),
+    pendingReview: { id: "P1", comments: 1 },
+    threads: [{ ...thread, comments: [{ id: "C-pub", author: "me", body: "published", at: "", pending: false, diffHunk: "" }, { id: "C-q", author: "me", body: "queued", at: "", pending: true, diffHunk: "" }] }],
+  };
+  assert.match(opCommands(f, { kind: "delete_pending_comment", commentId: "C-q" })[0][3], /mutation DeleteComment/);
+  assert.throws(() => opCommands(f, { kind: "delete_pending_comment", commentId: "C-pub" }), /isn't in your pending review/);
+  assert.throws(() => opCommands(f, { kind: "delete_pending_comment", commentId: "C-other-pr" }), /isn't in your pending review/);
 });

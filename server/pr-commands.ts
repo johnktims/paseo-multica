@@ -64,8 +64,12 @@ export function opCommands(facts: Facts, op: PrOp): string[][] {
       return [["pr", "comment", ...ref, "--body", required(op.body, "a comment")]];
     case "review": {
       const body = op.body.trim();
+      // GitHub's reads can lag a moment behind a new pending review, so the client's id is still
+      // submitted when the server sees none (GitHub refuses an id that isn't the viewer's pending
+      // review). But only a pending review the server can see counts as holding comments, so an
+      // unverified id never skips the "needs a body" check.
       const pendingId = facts.pendingReview?.id ?? op.pendingReviewId ?? null;
-      const queued = facts.pendingReview ? facts.pendingReview.comments > 0 : pendingId !== null;
+      const queued = facts.pendingReview ? facts.pendingReview.comments > 0 : false;
       if (op.event === "REQUEST_CHANGES" && !body && !queued) throw new Error("Say what needs to change");
       if (op.event === "COMMENT" && !body && !queued) throw new Error("Write a comment first");
       // With a pending review, GitHub only accepts submitting it, so the queued comments go along.
@@ -94,8 +98,13 @@ export function opCommands(facts: Facts, op: PrOp): string[][] {
     }
     case "discard_review":
       return [graphqlArgs(MUTATIONS.discardReview, { review: facts.pendingReview!.id })];
-    case "delete_pending_comment":
+    case "delete_pending_comment": {
+      // Only a comment still queued in the viewer's pending review: the same mutation would delete
+      // a published comment too.
+      const queuedComment = facts.threads.some((thread) => thread.comments.some((comment) => comment.id === op.commentId && comment.pending));
+      if (!queuedComment) throw new Error("That comment isn't in your pending review");
       return [graphqlArgs(MUTATIONS.deleteComment, { id: op.commentId })];
+    }
     case "dismiss": {
       const review = facts.latestReviews.find((r) => r.id === op.reviewId);
       if (!review || (review.state !== "APPROVED" && review.state !== "CHANGES_REQUESTED")) throw new Error("Only an approval or a change request can be dismissed");

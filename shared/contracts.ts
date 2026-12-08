@@ -278,7 +278,8 @@ export type MergeMethod = (typeof MERGE_METHODS)[number];
 const side = z.enum(["LEFT", "RIGHT"]);
 const ghLogin = z.string().regex(/^[\w.-]+(\/[\w.-]+)?(\[bot\])?$/, "Not a GitHub login");
 const nodeId = z.string().regex(/^[\w=-]+$/, "Not a GitHub node id").max(200);
-const repoName = z.string().regex(/^[\w.-]+\/[\w.-]+$/, "Not a repo");
+// "owner/name". Neither part may be "." or "..": the name goes into REST paths.
+const repoName = z.string().regex(/^(?!\.\.?\/)[\w.-]+\/(?!\.\.?$)[\w.-]+$/, "Not a repo");
 const prNumber = z.number().int().positive();
 const lineNo = z.number().int().positive();
 // A repository path as it appears in a diff: no "..", no leading slash, no control characters.
@@ -498,7 +499,7 @@ export const PR_PREFS_DEFAULTS: PrPrefs = { viewed: {}, split: false, wrap: null
 
 export const jobStepsRpc = defineRpc({
   name: "multica.job.steps",
-  input: z.object({ repo: z.string(), jobId: z.number() }),
+  input: z.object({ repo: repoName, jobId: z.number().int().positive() }),
   output: z.object({
     status: z.string(),
     conclusion: z.string().nullable(),
@@ -508,7 +509,7 @@ export const jobStepsRpc = defineRpc({
 
 export const stepLogRpc = defineRpc({
   name: "multica.job.step-log",
-  input: z.object({ repo: z.string(), jobId: z.number(), step: z.number(), before: z.number().nullable() }),
+  input: z.object({ repo: repoName, jobId: z.number().int().positive(), step: z.number().int().nonnegative(), before: z.number().int().nonnegative().nullable() }),
   output: z.object({ lines: z.array(z.string()), start: z.number(), total: z.number() }),
 });
 
