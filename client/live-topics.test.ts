@@ -14,6 +14,8 @@ test("runs refresh the board, inbox rows and agents, without duplicates", () => 
     ["multica", "srv_a", "issues"],
     ["multica", "srv_a", "inbox-list"],
     ["multica", "srv_a", "agents"],
+    ["multica", "srv_a", "workdirs"],
+    ["multica", "srv_a", "workdir"],
     ["multica", "srv_a", "inbox-count"],
   ]);
 });

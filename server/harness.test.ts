@@ -23,6 +23,7 @@ before(async () => {
   process.env.PASEO_GH_BIN = fakeGh;
   process.env.FAKE_GH_STATE = join(dir, "gh-state.json");
   process.env.FAKE_GH_LOG = join(dir, "gh-calls.log");
+  process.env.FAKE_MULTICA_WORKDIRS = join(dir, "runs");
   server = spawn(process.execPath, [join(fake, "api-server.mjs"), "--config", config], { stdio: "ignore", env: process.env });
   for (let i = 0; i < 100 && !existsSync(config); i++) await new Promise((done) => setTimeout(done, 50));
   handlers = await import("./handlers.ts");
@@ -683,11 +684,13 @@ test("connections: every command family gets --profile and --workspace-id as fla
     const run = activity.runs[0];
     if (run) await handlers.getRunTranscript({ issueId: ticket.id, runId: run.id });
     await getTicketPrs({ issueId: ticket.id });
+    const { getTicketWorkDir } = await import("./workdirs.ts");
+    await getTicketWorkDir({ issueId: ticket.id });
     await pollSnapshot(runMultica, null);
   });
   const calls = readFileSync(parsed, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { command: string[]; profile: string | null; workspaceId: string | null; output: string | null });
   const families = new Set(calls.map((call) => call.command.join(" ")));
-  for (const family of ["project list", "issue list", "issue get", "issue search", "issue comment", "issue status", "issue assign", "issue create", "issue update", "issue label", "issue runs", "issue timeline", "inbox list", "inbox read", "agent list", "label list", "user profile", "workspace member"]) {
+  for (const family of ["daemon status", "project list", "issue list", "issue get", "issue search", "issue comment", "issue status", "issue assign", "issue create", "issue update", "issue label", "issue runs", "issue timeline", "inbox list", "inbox read", "agent list", "label list", "user profile", "workspace member"]) {
     assert.ok(families.has(family), `${family} was exercised`);
   }
   for (const call of calls) {
@@ -695,6 +698,26 @@ test("connections: every command family gets --profile and --workspace-id as fla
     assert.equal(call.workspaceId, opsId, call.command.join(" "));
     assert.equal(call.output, "json", call.command.join(" "));
   }
+});
+
+test("run directories: a ticket's on this host, gone or elsewhere, and the list for workspace rows", async () => {
+  const { getRunWorkDirs, getTicketWorkDir } = await import("./workdirs.ts");
+  const issues = await handlers.getIssues({ projectIds: null });
+  const id = (key: string) => issues.find((issue) => issue.identifier === key)!.id;
+  const running = await getTicketWorkDir({ issueId: id("LUM-12") });
+  assert.equal(running.reason, null);
+  assert.equal(running.active, true);
+  assert.ok(running.path?.startsWith(join(dir, "runs", "lumen")), running.path ?? "");
+  // LUM-1's newest run (stopped by an earlier test, or in flight) has a directory; its older run's is gone.
+  assert.ok((await getTicketWorkDir({ issueId: id("LUM-1") })).path);
+  assert.deepEqual(await getTicketWorkDir({ issueId: id("LUM-8") }), { path: null, rawPath: null, runId: (await getTicketWorkDir({ issueId: id("LUM-8") })).runId, active: false, reason: "The run's directory no longer exists" });
+  assert.equal((await getTicketWorkDir({ issueId: id("LUM-10") })).reason, "This ticket's runs ran on another machine");
+  assert.equal((await getTicketWorkDir({ issueId: id("LUM-2") })).reason, "No run of this ticket has a working directory");
+  const dirs = await getRunWorkDirs({});
+  const keys = dirs.map((entry) => issues.find((issue) => issue.id === entry.issueId)!.identifier).sort();
+  // The task snapshot's runs: every one in flight and each agent's latest finished one, on this host, still on disk.
+  assert.ok(keys.includes("LUM-12") && keys.includes("LUM-6"), keys.join(","));
+  assert.ok(!keys.includes("LUM-10") && !keys.includes("LUM-8"), keys.join(","));
 });
 
 test("cli: a value that looks like a flag never reaches multica", async () => {

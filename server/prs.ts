@@ -5,7 +5,7 @@ import { graphql } from "./gh.ts";
 import { extractPrRefs, summarizeChecks, type PrRef, type RawCheck } from "./pr-refs.ts";
 
 export const SUMMARY_FIELDS = `
-  number title url isDraft state additions deletions changedFiles headRefOid reviewDecision mergeStateStatus
+  number title url isDraft state additions deletions changedFiles headRefOid headRefName reviewDecision mergeStateStatus
   viewerCanMergeAsAdmin viewerCanEnableAutoMerge viewerCanDisableAutoMerge
   autoMergeRequest { mergeMethod }
   repository { nameWithOwner viewerDefaultMergeMethod }
@@ -25,6 +25,7 @@ export interface RawPr {
   deletions: number;
   changedFiles: number;
   headRefOid: string;
+  headRefName?: string | null;
   reviewDecision: string | null;
   mergeStateStatus: string | null;
   viewerCanMergeAsAdmin: boolean;
@@ -63,6 +64,7 @@ function toSummary(pr: RawPr): PrSummary {
     autoMergeOn: pr.autoMergeRequest !== null,
     mergeMethod: (pr.autoMergeRequest?.mergeMethod ?? pr.repository.viewerDefaultMergeMethod ?? "SQUASH").toLowerCase(),
     headSha: pr.headRefOid,
+    headBranch: pr.headRefName ?? null,
     error: null,
   };
 }

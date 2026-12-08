@@ -45,7 +45,7 @@ let rememberedSection: Section = "board";
 
 export function MulticaScreen(props: PluginScreenProps & { openScreen: OpenScreen }) {
   return (
-    <ScreenRoot screenHost={props.host.id} keys={{ theme: props.theme, compact: props.layout.compact }}>
+    <ScreenRoot screenHost={props.host.id} keys={{ theme: props.theme, compact: props.layout.compact }} paseo={{ kind: "screen", hostId: props.host.id, navigation: props.navigation }}>
       <MulticaHome {...props} />
     </ScreenRoot>
   );
@@ -124,6 +124,11 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   useShortcut("go.agents", () => navigate({ section: "agents" }));
   useShortcut("go.working", () => navigate({ section: "working" }));
   useShortcut("issue.create", () => newIssue());
+  // The Paseo section is part of the navigation: expand it, and on a phone show the navigation.
+  useShortcut("go.paseo", () => {
+    updateViewSettings((current) => (current.paseoOpen ? current : { ...current, paseoOpen: true }));
+    if (layout.compact && paramSection) open(here, { screenId: "board", params: {} });
+  });
   useShortcut("search", () => {
     navigate({ section: "search" });
     setSearchRequest(Date.now());

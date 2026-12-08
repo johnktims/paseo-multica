@@ -23,6 +23,7 @@ export function isInboxScope(scope: string | undefined): boolean {
 // host itself) it is the screen's host and the connection the push names, else the default one.
 export function IssueScreen(props: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void }) {
   const { theme, layout, params, host, openScreen } = props;
+  const paseo = { kind: "screen" as const, hostId: host.id, navigation: props.navigation };
   const source = recordSource(params, host.id);
   // A ticket moved by Paseo's host picker (routing.ts). Lists aren't: they show the hosts the
   // navigation has on, whichever host renders them.
@@ -32,7 +33,7 @@ export function IssueScreen(props: PluginScreenProps & { openScreen(input: Plugi
   if (LIST_SCOPES.has(params.scope ?? "")) {
     // A connection's burst push opens that connection's inbox; older pushes the usual merged one.
     return (
-      <ScreenRoot screenHost={host.id} pin={params.connection ? source : undefined} keys={{ theme, compact: layout.compact }}>
+      <ScreenRoot screenHost={host.id} pin={params.connection ? source : undefined} keys={{ theme, compact: layout.compact }} paseo={paseo}>
         <InboxView theme={theme} compact={layout.compact} openScreen={openScreen} />
       </ScreenRoot>
     );
@@ -44,7 +45,7 @@ export function IssueScreen(props: PluginScreenProps & { openScreen(input: Plugi
       <TicketQueue theme={theme} compact={layout.compact} scope={params.scope} issueId={params.issueId} hostKey={params.identifier} openScreen={openScreen} backToBoard={!layout.compact} />
     );
   return (
-    <ScreenRoot screenHost={host.id} source={source} keys={{ theme, compact: layout.compact }}>
+    <ScreenRoot screenHost={host.id} source={source} keys={{ theme, compact: layout.compact }} paseo={paseo}>
       {body}
     </ScreenRoot>
   );

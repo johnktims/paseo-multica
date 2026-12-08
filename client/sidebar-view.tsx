@@ -21,7 +21,7 @@ export function MulticaSidebarView(props: PluginSidebarViewProps & { openScreen(
   if (!host) return null;
   return (
     <View style={{ flex: 1 }} onLayout={(event) => present(props.layout.compact ? 0 : event.nativeEvent.layout.width)}>
-      <ScreenRoot screenHost={host}>
+      <ScreenRoot screenHost={host} paseo={{ kind: "sidebar", hostId: host, navigation: props.navigation, active: props.active }}>
         <SidebarNav {...props} />
       </ScreenRoot>
     </View>

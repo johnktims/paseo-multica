@@ -204,6 +204,9 @@ function run(argv) {
     }
     case "runtime list":
       return state.runtimes;
+    case "daemon status":
+      // This machine's Multica daemon runs the "laptop" runtime (fixtures.mjs); the other is elsewhere.
+      return { status: "running", daemon_id: "fake-daemon", device_name: "fake-device", workspaces: [{ id: state.workspace_id ?? WORKSPACES[0].id, runtimes: state.runtimes.filter((runtime) => runtime.status === "online").map((runtime) => runtime.id) }] };
     case "issue-status list":
       return state.statuses;
     case "label list":

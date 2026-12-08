@@ -15,6 +15,9 @@ export function keysForTopics(topics: readonly string[], source: string): QueryK
       add("issues");
       add("inbox-list");
       add("agents");
+      // Run directories (issue #63): the navigation's ticket keys on Paseo workspaces, a ticket's links.
+      add("workdirs");
+      add("workdir");
     } else if (topic === "issues") {
       add("issues");
     } else if (topic.startsWith("issue:") && topic.length > "issue:".length) {

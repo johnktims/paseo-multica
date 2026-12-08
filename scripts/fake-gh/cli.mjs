@@ -116,6 +116,7 @@ function summary(state, pr) {
     deletions,
     changedFiles,
     headRefOid: headSha(pr),
+    headRefName: pr.headRef,
     reviewDecision: reviewDecision(state, pr),
     mergeStateStatus: mergeStateStatus(state, pr),
     autoMergeRequest: pr.autoMerge ? { mergeMethod: pr.autoMerge.toUpperCase() } : null,

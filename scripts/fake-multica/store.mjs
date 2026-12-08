@@ -42,6 +42,8 @@ export function load() {
   const path = statePath();
   if (!existsSync(path)) {
     const fresh = seed(Date.now(), currentWorkspace().variant);
+    // The run directories that still exist (fixtures.mjs), so the plugin's checks find them.
+    for (const dir of fresh.existingWorkDirs ?? []) mkdirSync(dir, { recursive: true });
     save(fresh);
     return fresh;
   }

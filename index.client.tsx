@@ -13,7 +13,7 @@ import { registerShortcuts } from "./client/shortcut-runtime";
 import { MulticaScreen } from "./client/screen";
 import { MulticaSidebarView } from "./client/sidebar-view";
 import { lastTicketSource } from "./client/view-prefs-model";
-import { useViewSettings } from "./client/view-prefs";
+import { updateViewSettings, useViewSettings } from "./client/view-prefs";
 import { sourceParams, parseSourceKey } from "./client/source";
 import { openOn } from "./client/open-on";
 import { movedByPicker } from "./client/routing";
@@ -76,6 +76,9 @@ export default function contribute(client: PluginClientContext) {
       const at = String(Date.now());
       if (run.kind === "rapid") {
         toggleJumpToNext();
+      } else if (run.kind === "paseo") {
+        updateViewSettings((current) => (current.paseoOpen ? current : { ...current, paseoOpen: true }));
+        context.openScreen({ screenId: "board", params: { paseo: "1", at } });
       } else if (run.kind === "create") {
         context.openScreen({ screenId: "board", params: { create: "1", at } });
       } else {
