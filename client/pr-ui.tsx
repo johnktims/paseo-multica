@@ -1,6 +1,6 @@
 // Small shared pieces for the PR screens.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useKey, useRpc, type QueryKey } from "./source";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -11,8 +11,8 @@ import { prOpRunRpc, type PrOp } from "../shared/contracts";
 // with no Latin glyphs, and the text disappears.
 export const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace' });
 
-export function prPageKey(repo: string, number: number) {
-  return ["multica", "pr-page", repo, number] as const;
+export function prPageKey(qk: (...parts: unknown[]) => QueryKey, repo: string, number: number): QueryKey {
+  return qk("pr-page", repo, number);
 }
 
 // A translucent wash of a theme colour behind a row (theme colours come in any CSS format, so no
@@ -77,12 +77,13 @@ export function Button({ theme, label, onPress, accessibilityLabel, tone = "plai
 
 // Runs an operation that needs no confirmation (comments, replies, resolving), with a toast and a refetch.
 export function usePrOp(repo: string, number: number) {
+  const qk = useKey();
   const run = useRpc(prOpRunRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
   return useMutation({
     mutationFn: (op: PrOp) => run({ repo, number, op }),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: prPageKey(repo, number) }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: prPageKey(qk, repo, number) }),
     onError: (failure: Error) => toast.error(failure.message),
   });
 }

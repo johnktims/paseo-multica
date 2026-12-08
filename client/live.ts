@@ -1,12 +1,15 @@
-// The one live-update stream per client. Screens call `useLiveUpdates()`; while at least one is
-// mounted the client holds a `multica.live` subscription, and each event's topics become
-// invalidations in the screens' query clients. When the host can't stream (too old, or the
-// subscription is down), `live` is false and screens fall back to polling.
-import type { PluginClientContext, PluginSubscriptionHandle } from "@getpaseo/plugin/client";
+// Live updates: one `multica.live` subscription per host that a mounted screen shows. Screens call
+// `useLiveUpdates()` for their own source, or `useLiveSources()` for every source of a merged list;
+// while at least one screen holds a host, the client keeps that host's subscription, and each
+// event's topics become invalidations of that host's query keys. When a host can't stream (too old,
+// unreachable, or the subscription is down), its `live` is false and screens poll it instead.
+import type { PluginSubscriptionHandle } from "@getpaseo/plugin/client";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
 import { liveSubscription } from "../shared/contracts";
-import { keysForTopics, RESYNC_KEYS, type QueryKey } from "./live-topics";
+import { subscribeLinks, transportFor } from "./host-links";
+import { keysForTopics, resyncKeys, type QueryKey } from "./live-topics";
+import { sourceKey, useSource, type Source } from "./source";
 
 export interface LiveState {
   live: boolean;
@@ -17,114 +20,156 @@ export interface LiveState {
 const RETRY_FIRST_MS = 5_000;
 const RETRY_MAX_MS = 5 * 60_000;
 const RELEASE_DELAY_MS = 3_000;
+const OFF: LiveState = { live: false, error: null };
 
-let client: PluginClientContext | null = null;
-let handle: PluginSubscriptionHandle | null = null;
-let retryTimer: ReturnType<typeof setTimeout> | null = null;
-let releaseTimer: ReturnType<typeof setTimeout> | null = null;
-let retryMs = RETRY_FIRST_MS;
-let wasLive = false;
-let state: LiveState = { live: false, error: null };
-const queryClients = new Map<QueryClient, number>();
+interface Stream {
+  source: Source;
+  handle: PluginSubscriptionHandle | null;
+  retryTimer: ReturnType<typeof setTimeout> | null;
+  releaseTimer: ReturnType<typeof setTimeout> | null;
+  retryMs: number;
+  wasLive: boolean;
+  state: LiveState;
+  queryClients: Map<QueryClient, number>;
+}
+
+let running = false;
+const streams = new Map<string, Stream>();
 const listeners = new Set<() => void>();
+let version = 0;
 
-function setState(next: Partial<LiveState>) {
-  state = { ...state, ...next };
+function notify() {
+  version += 1;
   for (const listener of listeners) listener();
 }
 
-function invalidate(keys: QueryKey[]) {
-  for (const queryClient of queryClients.keys()) {
+function setState(stream: Stream, next: Partial<LiveState>) {
+  stream.state = { ...stream.state, ...next };
+  notify();
+}
+
+function invalidate(stream: Stream, keys: QueryKey[]) {
+  for (const queryClient of stream.queryClients.keys()) {
     // A query that is already fetching keeps its request instead of starting another.
     for (const queryKey of keys) void queryClient.invalidateQueries({ queryKey: [...queryKey] }, { cancelRefetch: false });
   }
 }
 
-function retryLater() {
-  if (retryTimer || queryClients.size === 0) return;
-  retryTimer = setTimeout(() => {
-    retryTimer = null;
-    open();
-  }, retryMs);
-  retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
+function retryLater(stream: Stream) {
+  if (stream.retryTimer || stream.queryClients.size === 0) return;
+  stream.retryTimer = setTimeout(() => {
+    stream.retryTimer = null;
+    open(stream);
+  }, stream.retryMs);
+  stream.retryMs = Math.min(stream.retryMs * 2, RETRY_MAX_MS);
 }
 
-function open() {
-  if (!client || handle || queryClients.size === 0) return;
+function open(stream: Stream) {
+  if (!running || stream.handle || stream.queryClients.size === 0) return;
+  // Not reachable yet: the link registry calls back when the host's installation registers.
+  const transport = transportFor(stream.source.hostId);
+  if (!transport) return;
+  const key = sourceKey(stream.source);
   let current: PluginSubscriptionHandle;
   try {
-    current = client.subscribe(liveSubscription, {}, (event) => {
-      if (event.error !== undefined) setState({ error: event.error });
-      if (event.topics.length > 0) invalidate(keysForTopics(event.topics));
+    current = transport.subscribe(liveSubscription, {}, (event) => {
+      if (event.error !== undefined) setState(stream, { error: event.error });
+      if (event.topics.length > 0) invalidate(stream, keysForTopics(event.topics, key));
     }, {
       onClosed: () => {
-        if (handle !== current) return;
-        handle = null;
-        setState({ live: false });
-        retryLater();
+        if (stream.handle !== current) return;
+        stream.handle = null;
+        setState(stream, { live: false });
+        retryLater(stream);
       },
     });
   } catch {
-    setState({ live: false });
-    retryLater();
+    setState(stream, { live: false });
+    retryLater(stream);
     return;
   }
-  handle = current;
+  stream.handle = current;
   current.ready.then(
     () => {
-      if (handle !== current) return;
-      retryMs = RETRY_FIRST_MS;
-      if (wasLive) invalidate(RESYNC_KEYS);
-      wasLive = true;
-      setState({ live: true });
+      if (stream.handle !== current) return;
+      stream.retryMs = RETRY_FIRST_MS;
+      if (stream.wasLive) invalidate(stream, resyncKeys(key));
+      stream.wasLive = true;
+      setState(stream, { live: true });
     },
     () => {
-      if (handle !== current) return;
-      handle = null;
-      setState({ live: false });
-      retryLater();
+      if (stream.handle !== current) return;
+      stream.handle = null;
+      setState(stream, { live: false });
+      retryLater(stream);
     },
   );
 }
 
-function close() {
-  if (retryTimer) clearTimeout(retryTimer);
-  retryTimer = null;
-  const current = handle;
-  handle = null;
+function close(stream: Stream) {
+  if (stream.retryTimer) clearTimeout(stream.retryTimer);
+  stream.retryTimer = null;
+  const current = stream.handle;
+  stream.handle = null;
   current?.();
-  wasLive = false;
-  retryMs = RETRY_FIRST_MS;
-  setState({ live: false, error: null });
+  stream.wasLive = false;
+  stream.retryMs = RETRY_FIRST_MS;
+  setState(stream, OFF);
 }
 
-function mount(queryClient: QueryClient): () => void {
-  if (releaseTimer) clearTimeout(releaseTimer);
-  releaseTimer = null;
-  queryClients.set(queryClient, (queryClients.get(queryClient) ?? 0) + 1);
-  open();
+function streamFor(source: Source): Stream {
+  const key = sourceKey(source);
+  let stream = streams.get(key);
+  if (!stream) {
+    stream = { source, handle: null, retryTimer: null, releaseTimer: null, retryMs: RETRY_FIRST_MS, wasLive: false, state: OFF, queryClients: new Map() };
+    streams.set(key, stream);
+  }
+  return stream;
+}
+
+function mount(source: Source, queryClient: QueryClient): () => void {
+  const stream = streamFor(source);
+  if (stream.releaseTimer) clearTimeout(stream.releaseTimer);
+  stream.releaseTimer = null;
+  stream.queryClients.set(queryClient, (stream.queryClients.get(queryClient) ?? 0) + 1);
+  open(stream);
   return () => {
-    const count = (queryClients.get(queryClient) ?? 1) - 1;
-    if (count > 0) queryClients.set(queryClient, count);
-    else queryClients.delete(queryClient);
-    if (queryClients.size > 0) return;
+    const count = (stream.queryClients.get(queryClient) ?? 1) - 1;
+    if (count > 0) stream.queryClients.set(queryClient, count);
+    else stream.queryClients.delete(queryClient);
+    if (stream.queryClients.size > 0) return;
     // Navigating between screens unmounts one before mounting the next; keep the stream meanwhile.
-    releaseTimer = setTimeout(() => {
-      releaseTimer = null;
-      if (queryClients.size === 0) close();
+    stream.releaseTimer = setTimeout(() => {
+      stream.releaseTimer = null;
+      if (stream.queryClients.size === 0) close(stream);
     }, RELEASE_DELAY_MS);
   };
 }
 
 // Called once from the client entry. Returns the cleanup.
-export function connectLive(context: PluginClientContext): () => void {
-  client = context;
-  open();
+export function connectLive(): () => void {
+  running = true;
+  // A host whose installation registers (or comes back) gets its stream opened.
+  const stopLinks = subscribeLinks(() => {
+    for (const stream of streams.values()) {
+      if (!transportFor(stream.source.hostId) && stream.handle) {
+        const current = stream.handle;
+        stream.handle = null;
+        current();
+        setState(stream, { live: false });
+      }
+      open(stream);
+    }
+  });
+  for (const stream of streams.values()) open(stream);
   return () => {
-    if (releaseTimer) clearTimeout(releaseTimer);
-    releaseTimer = null;
-    close();
-    client = null;
+    stopLinks();
+    running = false;
+    for (const stream of streams.values()) {
+      if (stream.releaseTimer) clearTimeout(stream.releaseTimer);
+      stream.releaseTimer = null;
+      close(stream);
+    }
   };
 }
 
@@ -133,8 +178,24 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
+export function liveStateOf(source: Source): LiveState {
+  return streams.get(sourceKey(source))?.state ?? OFF;
+}
+
 export function useLiveUpdates(): LiveState {
+  const source = useSource();
   const queryClient = useQueryClient();
-  useEffect(() => mount(queryClient), [queryClient]);
-  return useSyncExternalStore(subscribe, () => state);
+  useEffect(() => mount(source, queryClient), [source.hostId, queryClient]);
+  return useSyncExternalStore(subscribe, () => liveStateOf(source));
+}
+
+// Every source of a merged list. Re-render on any stream change; read each with liveStateOf.
+export function useLiveSources(sources: readonly Source[]): number {
+  const queryClient = useQueryClient();
+  const keys = sources.map(sourceKey).join("\n");
+  useEffect(() => {
+    const releases = sources.map((source) => mount(source, queryClient));
+    return () => releases.forEach((release) => release());
+  }, [keys, queryClient]);
+  return useSyncExternalStore(subscribe, () => version);
 }

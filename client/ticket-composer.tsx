@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useKey } from "./source";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
@@ -22,6 +22,7 @@ interface ComposerProps {
 // A comment box: @ suggests the agents you can invoke, Send posts it. The main composer docks at the
 // bottom of the ticket page; each thread card ends with a compact one for replies.
 export function Composer({ theme, issueId, parentId, agents, placeholder, accessibilityLabel, onFocus }: ComposerProps) {
+  const qk = useKey();
   const { colors } = theme;
   const postComment = useRpc(addCommentRpc);
   const queryClient = useQueryClient();
@@ -35,8 +36,8 @@ export function Composer({ theme, issueId, parentId, agents, placeholder, access
     mutationFn: (content: string) => postComment({ issueId, content, parentId }),
     onSuccess: () => {
       setDraft("");
-      void queryClient.invalidateQueries({ queryKey: ["multica", "comments", issueId] });
-      void queryClient.invalidateQueries({ queryKey: ["multica", "activity", issueId] });
+      void queryClient.invalidateQueries({ queryKey: qk("comments", issueId) });
+      void queryClient.invalidateQueries({ queryKey: qk("activity", issueId) });
     },
     onError: (failure: Error) => toast.error(`Comment failed: ${failure.message}`),
   });

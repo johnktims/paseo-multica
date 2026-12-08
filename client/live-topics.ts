@@ -1,31 +1,33 @@
-// Which TanStack Query keys a live-update topic makes stale. Keys are prefixes: ["multica", "issues"]
-// covers every board selection.
+// Which TanStack Query keys a live-update topic makes stale on one source. Keys are prefixes:
+// ["multica", <source>, "issues"] covers every board selection on that source.
 
 export type QueryKey = readonly string[];
 
-export function keysForTopics(topics: readonly string[]): QueryKey[] {
+export function keysForTopics(topics: readonly string[], source: string): QueryKey[] {
   const keys = new Map<string, QueryKey>();
-  const add = (...key: string[]) => keys.set(JSON.stringify(key), key);
+  const add = (...key: string[]) => keys.set(JSON.stringify(key), ["multica", source, ...key]);
   for (const topic of topics) {
     if (topic === "inbox") {
-      add("multica", "inbox-list");
-      add("multica", "inbox-count");
+      add("inbox-list");
+      add("inbox-count");
     } else if (topic === "runs") {
-      // Board cards and inbox rows carry the running pulse; the Agents tab lists runs.
-      add("multica", "issues");
-      add("multica", "inbox-list");
-      add("multica", "agents");
+      // Board cards, the Working list and inbox rows carry the running pulse; the Agents tab lists runs.
+      add("issues");
+      add("inbox-list");
+      add("agents");
     } else if (topic === "issues") {
-      add("multica", "issues");
+      add("issues");
     } else if (topic.startsWith("issue:") && topic.length > "issue:".length) {
       const id = topic.slice("issue:".length);
-      add("multica", "issue", id);
-      add("multica", "comments", id);
-      add("multica", "activity", id);
+      add("issue", id);
+      add("comments", id);
+      add("activity", id);
     }
   }
   return [...keys.values()];
 }
 
 // After the stream was down (reconnect, plugin reload) events may have been missed.
-export const RESYNC_KEYS: QueryKey[] = [...keysForTopics(["inbox", "runs"]), ["multica", "issue"], ["multica", "comments"], ["multica", "activity"]];
+export function resyncKeys(source: string): QueryKey[] {
+  return [...keysForTopics(["inbox", "runs"], source), ...["issue", "comments", "activity"].map((key) => ["multica", source, key])];
+}

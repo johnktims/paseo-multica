@@ -1,8 +1,9 @@
 // The Files tab: one virtualised list of file headers, hunks, lines and threads, so a 3,000-line
 // diff scrolls on a phone. Tap a line to comment (shift-click or long-press then tap for a range).
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
-import { FlatList, Icon, Modal, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { useRpc } from "./source";
+import { FlatList, Icon, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { Modal } from "./modal";
 import { memo, useCallback, useMemo, useRef, useState, type Dispatch } from "react";
 import { Pressable, ScrollView, Text, View, type FlatList as NativeFlatList, type GestureResponderEvent } from "react-native";
 import { prFileLinesRpc, type PrPage, type ReviewThread } from "../shared/contracts";

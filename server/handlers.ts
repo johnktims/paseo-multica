@@ -1,7 +1,7 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { issueActivity, summarizeRuns, toRun, usableAgents, type InvocableAgent, type IssueActivity, type RawRun } from "./agents.ts";
-import { fetchFolders, listPinnedProjectIds, multicaApi, setProjectPin } from "./api.ts";
+import { fetchFolders, listPins, multicaApi, setProjectPin } from "./api.ts";
 import { runMultica, runMulticaExact, runMulticaWithStdin } from "./cli.ts";
 import { emojiAvatar, previewText } from "../shared/inbox-text.ts";
 import { buildThreads } from "./comments.ts";
@@ -216,13 +216,28 @@ export async function addComment({ issueId, content, parentId }: RpcInput<typeof
   return { id: created.id };
 }
 
-export async function getPins(_: RpcInput<typeof pinsRpc>): Promise<RpcOutput<typeof pinsRpc>> {
-  return { projectIds: await listPinnedProjectIds() };
+// Pinned issues need their key and title: one `issue get` each (pins are few). A pinned issue that
+// is gone is left out.
+async function loadPins(): Promise<RpcOutput<typeof pinsRpc>> {
+  const { projectIds, issueIds } = await listPins();
+  const issues = await Promise.all(
+    issueIds.map((id) =>
+      (runMultica(["issue", "get", id]) as Promise<RawIssue>).then(
+        (issue) => ({ id: issue.id, identifier: issue.identifier, title: issue.title }),
+        () => null,
+      ),
+    ),
+  );
+  return { projectIds, issues: issues.filter((issue) => issue !== null) };
+}
+
+export function getPins(_: RpcInput<typeof pinsRpc>): Promise<RpcOutput<typeof pinsRpc>> {
+  return loadPins();
 }
 
 export async function setPin({ projectId, pinned }: RpcInput<typeof setPinRpc>): Promise<RpcOutput<typeof setPinRpc>> {
   await setProjectPin(projectId, pinned);
-  return { projectIds: await listPinnedProjectIds() };
+  return loadPins();
 }
 
 export async function assignIssue({ issueId, agentId }: RpcInput<typeof assignRpc>): Promise<RpcOutput<typeof assignRpc>> {

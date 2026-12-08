@@ -1,5 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
+import { openExternalUrl } from "@getpaseo/plugin/client";
+import { useRpc, useKey } from "./source";
 import { Loading } from "@getpaseo/plugin/client/ui";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -37,10 +38,11 @@ function LogLine({ theme, text }: { theme: PluginTheme; text: string }) {
 }
 
 function StepLog({ theme, repo, jobId, step }: { theme: PluginTheme; repo: string; jobId: number; step: number }) {
+  const qk = useKey();
   const { colors } = theme;
   const getLog = useRpc(stepLogRpc);
   const log = useInfiniteQuery({
-    queryKey: ["multica", "step-log", repo, jobId, step],
+    queryKey: qk("step-log", repo, jobId, step),
     queryFn: ({ pageParam }) => getLog({ repo, jobId, step, before: pageParam }),
     initialPageParam: null as number | null,
     getNextPageParam: (page) => (page.start > 0 ? page.start : undefined),
@@ -67,9 +69,10 @@ function StepLog({ theme, repo, jobId, step }: { theme: PluginTheme; repo: strin
 }
 
 function JobSteps({ theme, repo, jobId }: { theme: PluginTheme; repo: string; jobId: number }) {
+  const qk = useKey();
   const { colors } = theme;
   const getSteps = useRpc(jobStepsRpc);
-  const job = useQuery({ queryKey: ["multica", "job-steps", repo, jobId], queryFn: () => getSteps({ repo, jobId }) });
+  const job = useQuery({ queryKey: qk("job-steps", repo, jobId), queryFn: () => getSteps({ repo, jobId }) });
   const [openStep, setOpenStep] = useState<number | null>(null);
   if (job.isPending) return <Loading />;
   if (job.error) return <Text style={{ color: colors.statusDanger, fontSize: 12 }}>{job.error.message}</Text>;

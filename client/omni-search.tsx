@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useKey } from "./source";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
@@ -19,12 +19,13 @@ interface OmniSearchProps {
 }
 
 export function OmniSearch({ theme, query, onQuery, onOpen, onBarLayout }: OmniSearchProps) {
+  const qk = useKey();
   const { colors } = theme;
   const search = useRpc(searchRpc);
   const [term, setTerm] = useState(query.trim());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const results = useQuery({
-    queryKey: ["multica", "search", term],
+    queryKey: qk("search", term),
     queryFn: () => search({ query: term }),
     enabled: term.length > 0,
     staleTime: 30_000,

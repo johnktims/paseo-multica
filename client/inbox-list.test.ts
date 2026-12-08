@@ -9,6 +9,8 @@ import {
   isHorizontalDrag,
   menuActions,
   nextAfter,
+  rowKey,
+  tagRows,
   relativeTime,
   rowPressHandlers,
   settleSwipe,
@@ -34,6 +36,8 @@ const entry = (id: string, at: string, over: Partial<InboxListEntry> = {}): Inbo
 });
 
 const NOW = Date.parse("2026-12-04T12:00:00Z");
+
+const row = (id: string) => toRows([entry(id, "2026-12-04T10:00:00Z")], NOW)[0];
 
 test("rows are newest first, one per ticket, and carry what the row shows", () => {
   const rows = toRows(
@@ -110,11 +114,19 @@ test("bulk actions leave what the CLI would leave", () => {
 
 test("after archiving the open ticket, the next row opens; the last falls back to the one before", () => {
   const rows = [{ issueId: "a" }, { issueId: "b" }, { issueId: "c" }];
-  assert.equal(nextAfter(rows, "a"), "b");
-  assert.equal(nextAfter(rows, "b"), "c");
-  assert.equal(nextAfter(rows, "c"), "b");
+  assert.equal(nextAfter(rows, "a")?.issueId, "b");
+  assert.equal(nextAfter(rows, "b")?.issueId, "c");
+  assert.equal(nextAfter(rows, "c")?.issueId, "b");
   assert.equal(nextAfter([{ issueId: "a" }], "a"), null);
   assert.equal(nextAfter(rows, "zzz"), null);
+});
+
+test("in a merged inbox the next row may be on another host; the same ticket id on two hosts stays apart", () => {
+  const rows = [...tagRows("srv_a", [row("1")]), ...tagRows("srv_b", [row("1"), row("2")])];
+  assert.deepEqual(rows.map((item) => item.key), ["srv_a:1", "srv_b:1", "srv_b:2"]);
+  const next = nextAfter(rows, rowKey("srv_a", "1"), (item) => item.key);
+  assert.equal(next?.hostId, "srv_b");
+  assert.equal(next?.issueId, "1");
 });
 
 test("the row menu depends on the tab and read state", () => {

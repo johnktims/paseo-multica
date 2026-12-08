@@ -2,7 +2,8 @@
 // With a pending review it submits that review (queued comments included); without one it is
 // a plain `gh pr review`.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, Modal } from "@getpaseo/plugin/client/ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { Modal } from "./modal";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { PrPage } from "../shared/contracts";

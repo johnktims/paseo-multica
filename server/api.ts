@@ -74,12 +74,12 @@ export async function fetchFolders(): Promise<RawFolders> {
   return { folders: body.folders, filed: body.filed };
 }
 
-export async function listPinnedProjectIds(): Promise<string[]> {
+// Pinned item ids by type ("project", "issue"), in pin order.
+export async function listPins(): Promise<{ projectIds: string[]; issueIds: string[] }> {
   const pins = (await multicaApi("GET", "/api/pins")) as { item_type: string; item_id: string; position: number }[];
-  return [...pins]
-    .filter((pin) => pin.item_type === "project")
-    .sort((a, b) => a.position - b.position)
-    .map((pin) => pin.item_id);
+  const sorted = [...pins].sort((a, b) => a.position - b.position);
+  const ids = (type: string) => sorted.filter((pin) => pin.item_type === type).map((pin) => pin.item_id);
+  return { projectIds: ids("project"), issueIds: ids("issue") };
 }
 
 export async function setProjectPin(projectId: string, pinned: boolean): Promise<void> {

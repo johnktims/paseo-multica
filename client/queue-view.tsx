@@ -13,7 +13,8 @@ import { TicketHeader } from "./ticket-header";
 import { buildQueue, categoriesIncluding, QUEUE_ORDER, queuePages, wrapIndex } from "./queue";
 import { AssigneeChips, useAssigneeFilter, useMe } from "./assignee-chips";
 import { useSession } from "./session";
-import { updateViewPrefs, useViewPrefs } from "./view-prefs";
+import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
+import { useKey } from "./source";
 
 interface QueueViewProps {
   theme: PluginTheme;
@@ -27,6 +28,8 @@ interface QueueViewProps {
 }
 
 export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, compact, onRefresh, onOpenPr }: QueueViewProps) {
+  const updateViewPrefs = useUpdateViewPrefs();
+  const qk = useKey();
   const { colors } = theme;
   const scrollRef = useRef<ScrollView>(null);
   const contentRef = useRef<View>(null);
@@ -57,7 +60,7 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
   function refreshCurrent() {
     setRefreshing(true);
     const id = current?.id;
-    const keys = id ? [["multica", "issue", id], ["multica", "comments", id], ["multica", "ticket-prs", id]] : [];
+    const keys = id ? [qk("issue", id), qk("comments", id), qk("ticket-prs", id)] : [];
     void Promise.all([...keys.map((queryKey) => queryClient.refetchQueries({ queryKey })), onRefresh()]).finally(() => setRefreshing(false));
   }
 

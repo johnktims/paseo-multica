@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useKey } from "./source";
 import { Loading, Markdown } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Text, View } from "react-native";
@@ -19,9 +19,10 @@ interface IssueDetailProps {
 }
 
 export function IssueDetail({ theme, issueId, onRevealComposer, onScrollToView, background, onOpenPr }: IssueDetailProps) {
+  const qk = useKey();
   const { colors } = theme;
   const getIssue = useRpc(issueRpc);
-  const query = useQuery({ queryKey: ["multica", "issue", issueId], queryFn: () => getIssue({ id: issueId }) });
+  const query = useQuery({ queryKey: qk("issue", issueId), queryFn: () => getIssue({ id: issueId }) });
   const issue = query.data;
 
   return (

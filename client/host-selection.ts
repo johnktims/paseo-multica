@@ -1,0 +1,92 @@
+// Which Paseo hosts the Multica navigation shows. Pure, so it can be tested without React.
+
+export interface HostSelection {
+  // Every usable host, including ones that connect later.
+  all: boolean;
+  // The chosen hosts when `all` is false, in the order they were added.
+  hosts: string[];
+}
+
+export const ALL_HOSTS: HostSelection = { all: true, hosts: [] };
+
+// Tap: only that host.
+export function onlyHost(hostId: string): HostSelection {
+  return { all: false, hosts: [hostId] };
+}
+
+// Long press: add the host to the selection, or take it out. Taking a host out of "All" leaves every
+// other usable host. The last host can't be taken out.
+export function toggleHost(selection: HostSelection, hostId: string, usable: readonly string[]): HostSelection {
+  const current = selection.all ? [...usable] : [...selection.hosts];
+  const next = current.includes(hostId) ? current.filter((id) => id !== hostId) : [...current, hostId];
+  if (next.length === 0) return selection;
+  return { all: false, hosts: next };
+}
+
+// The hosts to show, in button order. A chosen host that is unusable right now (offline, plugin
+// missing) drops out until it is back; if nothing is left, the fallback (the Paseo-selected host).
+export function resolveHosts(selection: HostSelection, usable: readonly string[], fallback: string): string[] {
+  const picked = selection.all ? [...usable] : usable.filter((id) => selection.hosts.includes(id));
+  return picked.length > 0 ? picked : [fallback];
+}
+
+export function isSelected(selection: HostSelection, hostId: string): boolean {
+  return selection.all || selection.hosts.includes(hostId);
+}
+
+// The board, projects and agents show one host at a time: the remembered one while it is among the
+// shown hosts, else the first.
+export function boardHost(shown: readonly string[], remembered: string | null): string {
+  return remembered && shown.includes(remembered) ? remembered : shown[0];
+}
+
+export type HostStatus = "idle" | "connecting" | "online" | "offline" | "error";
+
+export interface HostButton {
+  id: string;
+  label: string;
+  usable: boolean;
+  // Why a button is disabled, shown when it is pressed.
+  reason: string | null;
+  dot: "ok" | "connecting" | "offline" | "unavailable";
+}
+
+// One button per host Paseo knows. A host is usable when it is online and its Multica plugin has
+// registered on this device (see host-links.ts); the host the screen runs on always is.
+export function hostButtons(
+  hosts: readonly { serverId: string; label: string; status: HostStatus }[],
+  linked: (serverId: string) => boolean,
+  screenHost: string,
+): HostButton[] {
+  return hosts.map((host) => {
+    const own = host.serverId === screenHost;
+    if (own || (host.status === "online" && linked(host.serverId))) {
+      return { id: host.serverId, label: host.label, usable: true, reason: null, dot: "ok" };
+    }
+    if (host.status === "connecting" || host.status === "idle") {
+      return { id: host.serverId, label: host.label, usable: false, reason: `${host.label} is connecting.`, dot: "connecting" };
+    }
+    if (host.status !== "online") {
+      return { id: host.serverId, label: host.label, usable: false, reason: `${host.label} is offline.`, dot: "offline" };
+    }
+    return {
+      id: host.serverId,
+      label: host.label,
+      usable: false,
+      reason: `Multica isn't available on ${host.label}: the plugin is not installed or is disabled there, this device hasn't allowed it, or it is an older version. Install or update the multica plugin on that host.`,
+      dot: "unavailable",
+    };
+  });
+}
+
+export interface Tagged<T> {
+  hostId: string;
+  item: T;
+}
+
+// Several hosts' lists as one, newest first. Ties keep host order, then each list's own order.
+export function mergeNewestFirst<T>(lists: readonly { hostId: string; items: readonly T[] }[], at: (item: T) => string | null | undefined): Tagged<T>[] {
+  const tagged = lists.flatMap((list, hostIndex) => list.items.map((item, index) => ({ hostId: list.hostId, item, hostIndex, index })));
+  tagged.sort((a, b) => (at(b.item) ?? "").localeCompare(at(a.item) ?? "") || a.hostIndex - b.hostIndex || a.index - b.index);
+  return tagged.map(({ hostId, item }) => ({ hostId, item }));
+}

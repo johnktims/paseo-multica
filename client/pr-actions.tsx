@@ -3,8 +3,9 @@
 // assignees / reviewers / labels, dismissing a review and re-running failed jobs. Each goes through
 // ConfirmOp, which shows the exact gh command before it runs.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
+import { useKey, useRpc } from "./source";
+import { Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { Modal } from "./modal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -59,13 +60,14 @@ function Section({ theme, title, children }: { theme: PluginTheme; title: string
 
 // After a merge: offer to move the linked ticket to its Done status.
 export function MoveTicketToDone({ theme, issueId }: { theme: PluginTheme; issueId: string }) {
+  const qk = useKey();
   const { colors } = theme;
   const getIssue = useRpc(issueRpc);
   const listStatuses = useRpc(statusesRpc);
   const setStatus = useRpc(setStatusRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
-  const issue = useQuery({ queryKey: ["multica", "issue", issueId], queryFn: () => getIssue({ id: issueId }) });
+  const issue = useQuery({ queryKey: qk("issue", issueId), queryFn: () => getIssue({ id: issueId }) });
   const move = useMutation({
     mutationFn: async () => {
       const statuses = await listStatuses({ projectId: issue.data?.projectId ?? null });
@@ -75,7 +77,7 @@ export function MoveTicketToDone({ theme, issueId }: { theme: PluginTheme; issue
     },
     onSuccess: () => {
       toast.show(`Moved ${issue.data?.identifier ?? "the ticket"} to Done.`);
-      void queryClient.invalidateQueries({ queryKey: ["multica"] });
+      void queryClient.invalidateQueries({ queryKey: qk() });
     },
     onError: (failure: Error) => toast.error(`Status change failed: ${failure.message}`),
   });
@@ -221,11 +223,12 @@ function PersonChips({ theme, options, chosen, onToggle, label, extra }: { theme
 
 // Assignees, reviewers (request and re-request) and labels, sent as one `gh pr edit`.
 export function PeopleEditor({ theme, page, onDone }: { theme: PluginTheme; page: PrPage; onDone(): void }) {
+  const qk = useKey();
   const { colors } = theme;
   const { pr } = page;
   const verdicts = availability(page);
   const getOptions = useRpc(prOptionsRpc);
-  const options = useQuery({ queryKey: ["multica", "pr-options", pr.repo], queryFn: () => getOptions({ repo: pr.repo }), staleTime: 5 * 60_000 });
+  const options = useQuery({ queryKey: qk("pr-options", pr.repo), queryFn: () => getOptions({ repo: pr.repo }), staleTime: 5 * 60_000 });
   const [choice, setChoice] = useState<EditChoice>(() => initialChoice(pr));
   const [query, setQuery] = useState("");
   const logins = (options.data?.users ?? []).map((u) => u.login);

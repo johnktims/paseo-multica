@@ -207,7 +207,54 @@ const NOTIFICATIONS = [
   [5, "priya", 900, "Pushing this to next sprint, ok?", false, "new_comment", { snoozedMinutes: 180 }],
 ];
 
-export function seed(now = Date.now()) {
+// FAKE_MULTICA_FIXTURES picks a fixture set, so two dev hosts (or two connections) look different:
+// "default" (LUM, the set above) or "ops" (another workspace: OPS keys, other titles and projects,
+// notifications a few minutes apart from the default set's so merged lists interleave).
+const VARIANTS = {
+  ops: {
+    prefix: "OPS",
+    workspaceName: "Operations",
+    shiftMinutes: 3,
+    projects: ["Billing service", "Data pipeline", "Incident tooling", "Desktop app", "Web app", "Runbooks"],
+    titles: {
+      1: "Page the on-call when the billing export stalls",
+      2: "Shorten the nightly pipeline window",
+      3: "Add a runbook link to every alert",
+      4: "Rotate the warehouse credentials",
+      5: "Archive last year's incident reports",
+      6: "Deduplicate events in the ingest queue",
+      7: "Evaluate a columnar store for analytics",
+      8: "Retry webhook deliveries with backoff",
+      9: "Graph queue depth on the ops dashboard",
+      10: "Move cron jobs to the scheduler",
+      11: "Replace the legacy pager integration",
+      12: "Fix the desktop app's update loop",
+      13: "Keyboard shortcuts for the incident view",
+      14: "Bundle size budget for the web app",
+      15: "Login loops after a password reset",
+      16: "Write the incident commander guide",
+      17: "Clean up unused dashboards",
+      18: "Publish the escalation policy",
+    },
+  },
+};
+
+export function seed(now = Date.now(), variant = process.env.FAKE_MULTICA_FIXTURES) {
+  const state = seedDefault(now);
+  const alt = VARIANTS[variant ?? ""];
+  if (!alt) return state;
+  state.workspace_name = alt.workspaceName;
+  for (const issue of state.issues) {
+    issue.identifier = `${alt.prefix}-${issue.number}`;
+    issue.title = alt.titles[issue.number] ?? issue.title;
+  }
+  state.projects.forEach((project, index) => (project.title = alt.projects[index] ?? project.title));
+  const shift = (value) => new Date(Date.parse(value) - alt.shiftMinutes * 60_000).toISOString();
+  for (const item of state.notifications) item.created_at = shift(item.created_at);
+  return state;
+}
+
+function seedDefault(now) {
   const at = (minutesAgo) => new Date(now - minutesAgo * 60_000).toISOString();
   const day = (daysFromNow) => new Date(now + daysFromNow * 86_400_000).toISOString().slice(0, 10);
   const statusOf = new Map(STATUSES.map(([key, name]) => [key, name]));
@@ -360,7 +407,10 @@ export function seed(now = Date.now()) {
     }),
     folders: FOLDERS.map(({ n, name, parent }) => ({ id: uuid("d2", n), name, parent_id: parent ? uuid("d2", parent) : null })),
     filed: PROJECTS.filter((project) => project.folder !== null).map((project) => ({ project_id: projectId(project.n), folder_id: uuid("d2", project.folder) })),
-    pins: [{ item_type: "project", item_id: projectId(1), position: 0 }],
+    pins: [
+      { item_type: "project", item_id: projectId(1), position: 0 },
+      { item_type: "issue", item_id: issueId(3), position: 1 },
+    ],
     issues,
     comments,
     runs,

@@ -1,23 +1,30 @@
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
-import { IssueScreen } from "./client/issue-screen";
+import { registerInstallation } from "./client/host-links";
+import { IssueScreen, isInboxScope } from "./client/issue-screen";
 import { connectLive } from "./client/live";
+import { NavSettings } from "./client/nav-settings";
 import { PrScreen } from "./client/pr-screen";
 import { PushSettings } from "./client/push-settings";
 import { MulticaScreen } from "./client/screen";
-import { isInboxScope } from "./client/issue-screen";
-import { useViewPrefs } from "./client/view-prefs";
+import { MulticaSidebarView } from "./client/sidebar-view";
+import { lastTicketSource } from "./client/view-prefs-model";
+import { useViewSettings } from "./client/view-prefs";
 
-function MulticaItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
-  const { lastTicket } = useViewPrefs().prefs;
+// Opens Multica. The first open of a session returns to the last ticket, on its own host.
+function MulticaItem({ currentScreen, openScreen, host }: PluginSidebarItemProps) {
+  const { settings } = useViewSettings();
   function open() {
     openScreen({ screenId: "board" });
-    if (!currentScreen && lastTicket) openScreen({ screenId: "issue", params: lastTicket });
+    const ticket = settings.lastTicket;
+    const ticketHost = lastTicketSource(settings, host.id);
+    if (!currentScreen && ticket && ticketHost) openScreen({ screenId: "issue", params: { issueId: ticket.issueId, scope: ticket.scope, host: ticketHost } });
   }
   return <SidebarRow icon="LayoutDashboard" active={currentScreen !== null} onPress={open} />;
 }
 
 export default function contribute(client: PluginClientContext) {
+  const stopLink = registerInstallation(client);
   client.addScreen({
     id: "board",
     title: "Multica",
@@ -30,7 +37,15 @@ export default function contribute(client: PluginClientContext) {
   });
   client.addScreen({ id: "pr", title: "Pull request", Component: PrScreen });
   client.addSidebarHeaderItem({ id: "board", title: "Multica", Component: MulticaItem });
+  // Older apps have no sidebar views; the screen's rail covers them.
+  if (typeof client.addSidebarView === "function") {
+    client.addSidebarView({ id: "navigation", title: "Multica", Component: (props) => <MulticaSidebarView {...props} openScreen={client.openScreen} /> });
+  }
   client.addSettingsScreen({ id: "notifications", title: "Notifications", icon: "Bell", Component: PushSettings });
-  const stopLive = connectLive(client);
-  return () => stopLive();
+  client.addSettingsScreen({ id: "navigation", title: "Navigation", icon: "PanelLeft", Component: NavSettings });
+  const stopLive = connectLive();
+  return () => {
+    stopLive();
+    stopLink();
+  };
 }

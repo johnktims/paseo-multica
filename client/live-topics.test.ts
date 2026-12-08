@@ -1,31 +1,37 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { keysForTopics } from "./live-topics.ts";
+import { keysForTopics, resyncKeys } from "./live-topics.ts";
 
-test("inbox refreshes the list and the badge", () => {
-  assert.deepEqual(keysForTopics(["inbox"]), [
-    ["multica", "inbox-list"],
-    ["multica", "inbox-count"],
+test("inbox refreshes the list and the badge of that source only", () => {
+  assert.deepEqual(keysForTopics(["inbox"], "srv_a"), [
+    ["multica", "srv_a", "inbox-list"],
+    ["multica", "srv_a", "inbox-count"],
   ]);
 });
 
 test("runs refresh the board, inbox rows and agents, without duplicates", () => {
-  assert.deepEqual(keysForTopics(["runs", "issues", "inbox"]), [
-    ["multica", "issues"],
-    ["multica", "inbox-list"],
-    ["multica", "agents"],
-    ["multica", "inbox-count"],
+  assert.deepEqual(keysForTopics(["runs", "issues", "inbox"], "srv_a"), [
+    ["multica", "srv_a", "issues"],
+    ["multica", "srv_a", "inbox-list"],
+    ["multica", "srv_a", "agents"],
+    ["multica", "srv_a", "inbox-count"],
   ]);
 });
 
 test("a ticket topic refreshes that ticket, its conversation and its activity", () => {
-  assert.deepEqual(keysForTopics(["issue:abc"]), [
-    ["multica", "issue", "abc"],
-    ["multica", "comments", "abc"],
-    ["multica", "activity", "abc"],
+  assert.deepEqual(keysForTopics(["issue:abc"], "srv_b"), [
+    ["multica", "srv_b", "issue", "abc"],
+    ["multica", "srv_b", "comments", "abc"],
+    ["multica", "srv_b", "activity", "abc"],
   ]);
 });
 
 test("unknown and malformed topics are ignored", () => {
-  assert.deepEqual(keysForTopics(["issue:", "later", ""]), []);
+  assert.deepEqual(keysForTopics(["issue:", "later", ""], "srv_a"), []);
+});
+
+test("a resync covers every ticket of the source", () => {
+  const keys = resyncKeys("srv_a");
+  assert.ok(keys.every((key) => key[0] === "multica" && key[1] === "srv_a"));
+  assert.ok(keys.some((key) => key.length === 3 && key[2] === "issue"));
 });

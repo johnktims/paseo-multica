@@ -1,6 +1,6 @@
 // The Conversation tab: description, reviews and comments in time order, and a comment box.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useKey, useRpc } from "./source";
 import { Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
@@ -26,6 +26,7 @@ export function timeline(page: PrPage) {
 // Posts to the Multica ticket, so it reaches the agent working on it.
 export function useTellAgent(issueId: string | null, prUrl: string) {
   const postComment = useRpc(addCommentRpc);
+  const qk = useKey();
   const queryClient = useQueryClient();
   const toast = useToast();
   return (text: string) => {
@@ -35,7 +36,7 @@ export function useTellAgent(issueId: string | null, prUrl: string) {
       { issueId, content, parentId: null, parentAuthor: null },
       () => postComment({ issueId, content, parentId: null }),
       (message) => toast.error(`Message to the agent didn't send: ${message}`),
-      () => void queryClient.invalidateQueries({ queryKey: ["multica", "comments", issueId] }),
+      () => void queryClient.invalidateQueries({ queryKey: qk("comments", issueId) }),
     );
   };
 }

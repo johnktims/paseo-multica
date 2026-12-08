@@ -24,6 +24,23 @@ export interface InboxRow {
   emoji: string | null;
   status: { name: string; category: string } | null;
   age: string;
+  // When the newest notification arrived, for merging several hosts' lists.
+  at: string;
+}
+
+// A row in the list the navigation shows, which may hold several hosts' inboxes.
+export interface HostRow extends InboxRow {
+  hostId: string;
+  // Unique across hosts: the same ticket id can't clash between two Multica servers.
+  key: string;
+}
+
+export function rowKey(hostId: string, issueId: string): string {
+  return `${hostId}:${issueId}`;
+}
+
+export function tagRows(hostId: string, rows: InboxRow[]): HostRow[] {
+  return rows.map((row) => ({ ...row, hostId, key: rowKey(hostId, row.issueId) }));
 }
 
 // "just now", "5m", "3h", "2d".
@@ -60,6 +77,7 @@ export function toRows(entries: InboxListEntry[], now = Date.now()): InboxRow[] 
         emoji: entry.actor.emoji,
         status: entry.status,
         age: relativeTime(entry.at, now),
+        at: entry.at,
       },
     ];
   });
@@ -94,10 +112,10 @@ export function afterBulk(entries: InboxListEntry[], action: BulkAction): InboxL
 }
 
 // After archiving or snoozing an open ticket: the row now in its place, else the one before it.
-export function nextAfter(rows: { issueId: string }[], issueId: string): string | null {
-  const index = rows.findIndex((row) => row.issueId === issueId);
+export function nextAfter<Row>(rows: Row[], id: string, idOf: (row: Row) => string = (row) => (row as { issueId: string }).issueId): Row | null {
+  const index = rows.findIndex((row) => idOf(row) === id);
   if (index === -1) return null;
-  return (rows[index + 1] ?? rows[index - 1])?.issueId ?? null;
+  return rows[index + 1] ?? rows[index - 1] ?? null;
 }
 
 export type RowAction = "read" | "unread" | "snooze" | "archive" | "unsnooze" | "unarchive";

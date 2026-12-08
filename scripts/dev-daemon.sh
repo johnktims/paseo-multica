@@ -98,11 +98,17 @@ start() {
   for id in claude codex copilot opencode pi omp antigravity muse; do
     providers="$providers${providers:+, }\"$id\": { \"enabled\": false }"
   done
+  # The web UI of one dev daemon may connect to another (two-host testing), so loopback origins on
+  # the dev port range are allowed. Nothing else is.
+  origins=""
+  for p in $(seq 6800 6899); do
+    origins="$origins${origins:+, }\"http://127.0.0.1:$p\", \"http://localhost:$p\""
+  done
   cat >"$home/config.json" <<JSON
 {
   "version": 1,
   "pluginsEnabled": true,
-  "daemon": { "listen": "127.0.0.1:$port", "relay": { "enabled": false } },
+  "daemon": { "listen": "127.0.0.1:$port", "relay": { "enabled": false }, "cors": { "allowedOrigins": [$origins] } },
   "agents": { "providers": { $providers } },
   "features": { "webUi": { "enabled": true }, "dictation": { "enabled": false } }
 }

@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useKey } from "./source";
 import { Loading, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
@@ -39,6 +39,7 @@ interface IssueChatProps {
 }
 
 export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, background }: IssueChatProps) {
+  const qk = useKey();
   const { colors } = theme;
   const getComments = useRpc(commentsRpc);
   const postComment = useRpc(addCommentRpc);
@@ -81,7 +82,7 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
   }
 
   const { live } = useLiveUpdates();
-  const queryKey = ["multica", "comments", issueId];
+  const queryKey = qk("comments", issueId);
   const comments = useQuery({
     queryKey,
     queryFn: () => getComments({ issueId }),

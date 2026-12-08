@@ -4,36 +4,41 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { INBOX_SNOOZES } from "../shared/contracts";
-import { useInboxActions, useInboxRows, type Until } from "./inbox-data";
-import { nextAfter } from "./inbox-list";
+import { useInboxActions, useInboxRows, type TicketRef, type Until } from "./inbox-data";
+import { nextAfter, rowKey } from "./inbox-list";
+import { useShownHosts } from "./hosts";
+import { SourceProvider } from "./source";
 import { TicketPage } from "./ticket-page";
 
 interface InboxTicketProps {
   theme: PluginTheme;
   compact: boolean;
+  hostId: string;
   issueId: string;
-  // Called with the ticket to show next, or null when the inbox has nothing left to show.
-  onSelect(issueId: string | null): void;
+  // Called with the ticket to show next (perhaps on another host), or null when the inbox has
+  // nothing left to show.
+  onSelect(ticket: TicketRef | null): void;
   openScreen(input: PluginOpenScreenInput): void;
 }
 
 // An open inbox ticket: the ticket itself with Snooze, Archive and a menu above it. Archiving or
 // snoozing moves on to the next row.
-export function InboxTicket({ theme, compact, issueId, onSelect, openScreen }: InboxTicketProps) {
+export function InboxTicket({ theme, compact, hostId, issueId, onSelect, openScreen }: InboxTicketProps) {
   const { colors } = theme;
   const [panel, setPanel] = useState<"snooze" | "more" | null>(null);
-  const { rows } = useInboxRows("inbox");
+  const hosts = useShownHosts();
+  const { rows } = useInboxRows("inbox", hosts.shown);
   const { act } = useInboxActions();
-  const row = rows.find((candidate) => candidate.issueId === issueId);
+  const key = rowKey(hostId, issueId);
+  const row = rows.find((candidate) => candidate.key === key);
 
   function leave(change: "archive" | "snooze", until: Until | null = null) {
     if (!row) return;
-    const next = nextAfter(rows, issueId);
-    const target = rows.find((candidate) => candidate.issueId === next);
+    const next = nextAfter(rows, key, (candidate) => candidate.key);
     act(row, change, until);
-    if (target?.unread) act(target, "read");
+    if (next?.unread) act(next, "read");
     setPanel(null);
-    onSelect(next);
+    onSelect(next ? { hostId: next.hostId, issueId: next.issueId } : null);
   }
 
   const button = (label: string, onPress: () => void, accessibilityLabel: string, active = false) => (
@@ -85,15 +90,17 @@ export function InboxTicket({ theme, compact, issueId, onSelect, openScreen }: I
           )}
         </View>
       )}
+      <SourceProvider source={{ hostId }}>
       <TicketPage
-        key={issueId}
+        key={key}
         theme={theme}
         compact={compact}
         issueId={issueId}
         highlightCommentId={row?.commentId ?? undefined}
-        onOpenPr={(repo, number) => openScreen({ screenId: "pr", params: { repo, number: String(number), issueId } })}
-        onOpenIssue={(id) => openScreen({ screenId: "issue", params: { issueId: id, scope: "all" } })}
+        onOpenPr={(repo, number) => openScreen({ screenId: "pr", params: { repo, number: String(number), issueId, host: hostId } })}
+        onOpenIssue={(id) => openScreen({ screenId: "issue", params: { issueId: id, scope: "all", host: hostId } })}
       />
+      </SourceProvider>
     </View>
   );
 }

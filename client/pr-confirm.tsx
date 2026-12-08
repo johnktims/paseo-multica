@@ -1,7 +1,7 @@
 // The two-tap confirmation for anything that changes GitHub: the first tap shows the exact gh
 // command(s) the daemon will run as your GitHub user, the second runs them.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useKey, useRpc } from "./source";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -25,13 +25,14 @@ export function ConfirmOp({ theme, repo, number, op, label, tone = "primary", un
   const { colors } = theme;
   const preview = useRpc(prOpPreviewRpc);
   const run = useRpc(prOpRunRpc);
+  const qk = useKey();
   const queryClient = useQueryClient();
   const toast = useToast();
   const [armed, setArmed] = useState<string | null>(null);
   const key = op ? JSON.stringify(op) : null;
   const shown = armed !== null && armed === key;
   const command = useQuery({
-    queryKey: ["multica", "pr-op-preview", repo, number, key],
+    queryKey: qk("pr-op-preview", repo, number, key),
     queryFn: () => preview({ repo, number, op: op! }),
     enabled: shown && op !== null,
     retry: false,
@@ -43,9 +44,9 @@ export function ConfirmOp({ theme, repo, number, op, label, tone = "primary", un
     onSuccess: (result) => {
       toast.show(result.message);
       setArmed(null);
-      void queryClient.invalidateQueries({ queryKey: prPageKey(repo, number) });
-      void queryClient.invalidateQueries({ queryKey: ["multica", "pr-list"] });
-      void queryClient.invalidateQueries({ queryKey: ["multica", "ticket-prs"] });
+      void queryClient.invalidateQueries({ queryKey: prPageKey(qk, repo, number) });
+      void queryClient.invalidateQueries({ queryKey: qk("pr-list") });
+      void queryClient.invalidateQueries({ queryKey: qk("ticket-prs") });
       onDone?.(result.message);
     },
     onError: (failure: Error) => toast.error(failure.message),

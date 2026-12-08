@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useKey } from "./source";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Pressable, Text, View } from "react-native";
@@ -15,6 +15,7 @@ interface AssigneeOptionsProps {
 }
 
 export function AssigneeOptions({ theme, issueId, statusCategory, assigneeId, agents, onDone }: AssigneeOptionsProps) {
+  const qk = useKey();
   const { colors } = theme;
   const assign = useRpc(assignRpc);
   const queryClient = useQueryClient();
@@ -23,7 +24,7 @@ export function AssigneeOptions({ theme, issueId, statusCategory, assigneeId, ag
     mutationFn: (agentId: string | null) => assign({ issueId, agentId }),
     onSuccess: () => {
       onDone();
-      void queryClient.invalidateQueries({ queryKey: ["multica"] });
+      void queryClient.invalidateQueries({ queryKey: qk() });
     },
     onError: (failure: Error) => toast.error(`Assign failed: ${failure.message}`),
   });
