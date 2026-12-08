@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ReviewThread } from "../shared/contracts.ts";
 import { parsePatch } from "../shared/pr-diff.ts";
-import { INITIAL_REVIEW, composerLabel, pendingCount, reviewReducer, type ReviewState } from "./pr-review-state.ts";
+import { INITIAL_REVIEW, composerLabel, pendingCount, reviewReducer, savingReview, type ReviewState } from "./pr-review-state.ts";
 import { buildRows, fileIndex, longestLine, setViewed, viewedKey } from "./pr-rows.ts";
 
 const [file, other] = parsePatch(
@@ -107,4 +107,16 @@ test("review session: a failed send goes back into the composer; replies aim at 
   assert.equal(busy.body, "y");
   busy = reviewReducer(busy, { type: "dismissDraft", id: 1 });
   assert.deepEqual(busy.drafts, []);
+});
+
+test("review session: while a queued comment saves, Finish and a second Start wait for it", () => {
+  let state = run({ type: "tap", file, side: "RIGHT", line: 2, shift: false }, { type: "edit", body: "First" }, { type: "send", pending: true });
+  assert.equal(savingReview(state.drafts), true, "Finish is disabled");
+  state = run(...[{ type: "tap", file, side: "RIGHT", line: 2, shift: false }, { type: "edit", body: "First" }, { type: "send", pending: true }, { type: "tap", file, side: "RIGHT", line: 3, shift: false }, { type: "edit", body: "Second" }] as Parameters<typeof reviewReducer>[1][]);
+  const refused = reviewReducer(state, { type: "send", pending: true });
+  assert.equal(refused, state, "a second queued comment waits for the first");
+  assert.equal(reviewReducer(state, { type: "send", pending: false }).drafts.length, 2, "posting at once doesn't wait");
+  state = reviewReducer(state, { type: "sent", id: 1 });
+  assert.equal(savingReview(state.drafts), false);
+  assert.equal(reviewReducer(state, { type: "send", pending: true }).drafts.length, 1);
 });

@@ -4,17 +4,25 @@ import { connectionHint, newConnection, PROFILE_DEFAULT } from "./connection-mod
 import { pickConnection } from "./host-selection.ts";
 import { parseSourceKey, sourceKey } from "./source-key.ts";
 
-const ops = { id: "operations", label: "Operations", profile: "ops", workspaceId: null };
+const ops = { id: "operations-a1b2", label: "Operations", profile: "ops", workspaceId: null };
+const fixed = (...values: string[]) => () => values.shift() ?? "zzzz";
 
 test("a new connection needs a name and a profile or workspace, and gets a unique id", () => {
   assert.equal(newConnection("", "ops", PROFILE_DEFAULT, []), null);
   assert.equal(newConnection("Plain", "", PROFILE_DEFAULT, []), null);
-  assert.deepEqual(newConnection(" Operations ", " ops ", PROFILE_DEFAULT, []), ops);
+  assert.deepEqual(newConnection(" Operations ", " ops ", PROFILE_DEFAULT, [], fixed("a1b2")), ops);
   // The same profile and workspace twice is refused; another workspace of it is fine.
   assert.equal(newConnection("Again", "ops", PROFILE_DEFAULT, [ops]), null);
-  assert.deepEqual(newConnection("Operations", "ops", "ws-2", [ops]), { id: "operations-2", label: "Operations", profile: "ops", workspaceId: "ws-2" });
-  // "default" is the default connection's id.
-  assert.equal(newConnection("Default", "", "ws-3", [])?.id, "default-2");
+  // A suffix already taken is drawn again.
+  assert.deepEqual(newConnection("Operations", "ops", "ws-2", [ops], fixed("a1b2", "c3d4")), { id: "operations-c3d4", label: "Operations", profile: "ops", workspaceId: "ws-2" });
+  assert.match(newConnection("Default", "", "ws-3", [])?.id ?? "", /^default-[a-z0-9]{4}$/);
+});
+
+test("removing a connection and adding one with the same name gives a new id", () => {
+  const first = newConnection("Ops", "ops", PROFILE_DEFAULT, [])!;
+  const second = newConnection("Ops", "ops", PROFILE_DEFAULT, [])!;
+  assert.match(first.id, /^ops-[a-z0-9]{4}$/);
+  assert.notEqual(first.id, second.id);
 });
 
 test("hints name the profile and workspace", () => {
@@ -23,13 +31,13 @@ test("hints name the profile and workspace", () => {
 });
 
 test("the chosen connection holds while the host still has it", () => {
-  const list = [{ id: "default", label: "Default" }, { id: "operations", label: "Operations" }];
+  const list = [{ id: "default", label: "Default" }, { id: "operations-a1b2", label: "Operations" }];
   assert.equal(pickConnection(undefined, list), null);
   assert.equal(pickConnection("", list), null);
   assert.equal(pickConnection("default", list), null);
-  assert.equal(pickConnection("operations", list), "operations");
+  assert.equal(pickConnection("operations-a1b2", list), "operations-a1b2");
   // Not known yet: keep the choice. Removed on the host: back to the default.
-  assert.equal(pickConnection("operations", null), "operations");
+  assert.equal(pickConnection("operations-a1b2", null), "operations-a1b2");
   assert.equal(pickConnection("gone", list), null);
 });
 

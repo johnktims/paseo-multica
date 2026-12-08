@@ -6,6 +6,7 @@ import { SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSecti
 import { useEffect, useRef, useState } from "react";
 import { Text } from "react-native";
 import { connectionsSettings, workspacesRpc, type Connection } from "../shared/contracts";
+import { connectionsEdited } from "./connection-edits";
 import { connectionHint, newConnection, PROFILE_DEFAULT } from "./connection-model";
 
 const LOOKUP_DELAY_MS = 600;
@@ -47,7 +48,8 @@ export function ConnectionSettings() {
   const names = new Map((workspaces ?? []).map((item) => [item.id, item.name]));
 
   function save(next: Connection[]) {
-    if (ready) void ready.save({ ...ready.values, connections: next }, ready.revision);
+    if (!ready) return;
+    void ready.save({ ...ready.values, connections: next }, ready.revision).then((saved) => saved && connectionsEdited());
   }
 
   function add() {

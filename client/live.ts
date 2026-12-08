@@ -8,7 +8,7 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
 import { liveSubscription } from "../shared/contracts";
 import { subscribeLinks, transportFor } from "./host-links";
-import { keysForTopics, resyncKeys, type QueryKey } from "./live-topics";
+import { keysForTopics, readyState, resyncKeys, type QueryKey } from "./live-topics";
 import { sourceKey, useSource, type Source } from "./source";
 
 export interface LiveState {
@@ -71,10 +71,14 @@ function open(stream: Stream) {
   if (!transport) return;
   const key = sourceKey(stream.source);
   let current: PluginSubscriptionHandle;
+  let errorSinceOpen = false;
   try {
     const input = stream.source.connection ? { connection: stream.source.connection } : {};
     current = transport.subscribe(liveSubscription, input, (event) => {
-      if (event.error !== undefined) setState(stream, { error: event.error });
+      if (event.error !== undefined) {
+        errorSinceOpen = true;
+        setState(stream, { error: event.error });
+      }
       if (event.topics.length > 0) invalidate(stream, keysForTopics(event.topics, key));
     }, {
       onClosed: () => {
@@ -96,7 +100,7 @@ function open(stream: Stream) {
       stream.retryMs = RETRY_FIRST_MS;
       if (stream.wasLive) invalidate(stream, resyncKeys(key));
       stream.wasLive = true;
-      setState(stream, { live: true });
+      setState(stream, readyState(stream.state, errorSinceOpen));
     },
     () => {
       if (stream.handle !== current) return;

@@ -177,10 +177,12 @@ export function BoardSection({ theme, layout, onShowTicket }: BoardSectionProps)
       <HostScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingHorizontal: layout.compact ? 8 : 0, paddingVertical: layout.compact ? 4 : 0 }}>
         {[...pinnedIds].map((projectId) => {
           const selected = selection.kind === "project" && selection.id === projectId;
+          const name = selectionLabel(tree.data, { kind: "project", id: projectId });
           return (
             <Pressable
               key={projectId}
               accessibilityRole="button"
+              accessibilityLabel={`Show pinned project ${name}`}
               accessibilityState={{ selected }}
               onPress={() => select({ kind: "project", id: projectId })}
               style={{
@@ -197,7 +199,7 @@ export function BoardSection({ theme, layout, onShowTicket }: BoardSectionProps)
             >
               <StarIcon filled size={12} color={colors.statusWarning} />
               <Text numberOfLines={1} style={{ color: colors.foreground, maxWidth: 220, fontSize: 13 }}>
-                {selectionLabel(tree.data, { kind: "project", id: projectId })}
+                {name}
               </Text>
             </Pressable>
           );

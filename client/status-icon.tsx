@@ -1,36 +1,43 @@
+// The one status mark, as the board draws it (Multica's look): backlog dotted, todo empty, in
+// progress half full (amber), in review green, done a filled check (accent), blocked and cancelled
+// a red slash. Every list, the properties and sub-issues use it.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Text, View } from "react-native";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { View } from "react-native";
 
-// A small round status mark, drawn from the status category.
-export function StatusIcon({ theme, category, label, size = 14 }: { theme: PluginTheme; category: string; label: string; size?: number }) {
+function statusLook(theme: PluginTheme, category: string): { icon: string; color: string } {
   const { colors } = theme;
-  const tone: Record<string, string> = {
-    in_progress: colors.statusWarning,
-    in_review: colors.statusSuccess,
-    blocked: colors.statusDanger,
-    done: colors.accent,
-  };
-  const color = tone[category] ?? colors.foregroundMuted;
-  const filled = category === "done";
-  const half = category === "in_progress" || category === "in_review";
+  switch (category) {
+    case "backlog":
+      return { icon: "CircleDashed", color: colors.foregroundMuted };
+    case "in_progress":
+      return { icon: "Contrast", color: colors.statusWarning };
+    case "in_review":
+      return { icon: "CircleDot", color: colors.statusSuccess };
+    case "done":
+      return { icon: "CircleCheck", color: colors.accent };
+    case "blocked":
+    case "cancelled":
+      return { icon: "CircleSlash", color: colors.statusDanger };
+    default:
+      return { icon: "Circle", color: colors.foregroundMuted };
+  }
+}
+
+// `label` names the status for screen readers where the text beside it doesn't.
+export function StatusIcon({ theme, category, label, size = 14 }: { theme: PluginTheme; category: string; label?: string; size?: number }) {
+  const look = statusLook(theme, category);
+  const a11y = label ? { accessibilityLabel: `Status: ${label}` } : { accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants" as const };
+  if (category === "done") {
+    return (
+      <View {...a11y} style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: look.color, alignItems: "center", justifyContent: "center" }}>
+        <Icon name="Check" size={Math.round(size * 0.7)} color={theme.colors.accentForeground} />
+      </View>
+    );
+  }
   return (
-    <View
-      accessibilityLabel={`Status: ${label}`}
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        borderWidth: 1.5,
-        borderColor: color,
-        borderStyle: category === "backlog" ? "dashed" : "solid",
-        backgroundColor: filled ? color : "transparent",
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      {half && <View style={{ width: size / 2 - 1, height: size / 2 - 1, borderRadius: size / 4, backgroundColor: color }} />}
-      {category === "cancelled" && <Text style={{ color, fontSize: size - 5, lineHeight: size - 3, fontWeight: "700" }}>×</Text>}
-      {category === "done" && <Text style={{ color: colors.accentForeground, fontSize: size - 6, lineHeight: size - 4, fontWeight: "700" }}>✓</Text>}
+    <View {...a11y}>
+      <Icon name={look.icon} size={size} color={look.color} />
     </View>
   );
 }

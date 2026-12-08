@@ -7,7 +7,9 @@ import { useState } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
 import { cancelRunRpc, runTranscriptRpc, type Comment, type RunEntry, type Thread } from "../shared/contracts";
 import { Composer } from "./ticket-composer";
-import { runOutcome, runRowModel, timeAgo, type TimelineItem, type TimelineLine } from "./ticket-timeline";
+import { runOutcome, runRowModel, type TimelineItem, type TimelineLine } from "./ticket-timeline";
+import { timeAgo } from "./format";
+import { Avatar } from "./avatar";
 
 // Named fonts first on web: a bare `monospace` can resolve to a font with no Latin glyphs on Linux.
 const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace' });
@@ -26,34 +28,6 @@ const EVENT_ICONS: Record<string, string> = {
 };
 
 const RUN_ICONS: Record<string, string> = { completed: "CircleCheck", failed: "CircleX", cancelled: "CircleSlash" };
-
-export function Avatar({ theme, name, agent, size = 24 }: { theme: PluginTheme; name: string; agent: boolean; size?: number }) {
-  const { colors } = theme;
-  const initials = name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]!.toUpperCase())
-    .join("");
-  return (
-    <View
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: agent ? colors.accent : colors.surface2,
-      }}
-    >
-      {agent ? (
-        <Icon name="Bot" size={Math.round(size * 0.6)} color={colors.accentForeground} />
-      ) : (
-        <Text style={{ color: colors.foreground, fontSize: Math.round(size * 0.42), fontWeight: "600" }}>{initials || "?"}</Text>
-      )}
-    </View>
-  );
-}
 
 interface ActivityProps {
   theme: PluginTheme;
@@ -129,7 +103,7 @@ function Line({ theme, issueId, line, now }: { theme: PluginTheme; issueId: stri
       <Icon name={icon} size={14} color={tint} />
       <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13 }}>
         <Text style={{ color: colors.foreground, fontWeight: "500" }}>{actor}</Text> {text}
-        <Text> · {timeAgo(line.at, now)}</Text>
+        <Text> · {timeAgo(line.at, { now, ago: true })}</Text>
       </Text>
       {line.kind === "run" && <Icon name={transcript ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />}
     </View>
@@ -157,7 +131,7 @@ function CommentView({ theme, comment, now, highlighted, small }: { theme: Plugi
       <Avatar theme={theme} name={comment.authorName} agent={comment.authorIsAgent} size={small ? 22 : 26} />
       <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
         <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>
-          <Text style={{ color: colors.foreground, fontWeight: "600" }}>{comment.authorName}</Text> · {timeAgo(comment.createdAt, now)}
+          <Text style={{ color: colors.foreground, fontWeight: "600" }}>{comment.authorName}</Text> · {timeAgo(comment.createdAt, { now, ago: true })}
         </Text>
         <Markdown>{comment.content}</Markdown>
       </View>

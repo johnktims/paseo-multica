@@ -11,7 +11,6 @@ import {
   nextAfter,
   rowKey,
   tagRows,
-  relativeTime,
   rowPressHandlers,
   settleSwipe,
   swipeOffset,
@@ -58,16 +57,6 @@ test("rows are newest first, one per ticket, and carry what the row shows", () =
   assert.equal(rows[1]!.actorInitials, "AL");
   assert.equal(rows[1]!.activity, null);
   assert.equal(rows[1]!.status?.category, "in_progress");
-});
-
-test("relative time reads just now, minutes, hours and days", () => {
-  const ago = (ms: number) => new Date(NOW - ms).toISOString();
-  assert.equal(relativeTime(ago(20_000), NOW), "just now");
-  assert.equal(relativeTime(ago(-5_000), NOW), "just now");
-  assert.equal(relativeTime(ago(5 * 60_000), NOW), "5m");
-  assert.equal(relativeTime(ago(3 * 3_600_000 + 1000), NOW), "3h");
-  assert.equal(relativeTime(ago(23 * 3_600_000), NOW), "23h");
-  assert.equal(relativeTime(ago(2 * 86_400_000 + 1000), NOW), "2d");
 });
 
 test("line 2 is the comment for comments, otherwise a phrase for the type", () => {

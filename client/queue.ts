@@ -1,10 +1,8 @@
-import { VIEW_DEFAULTS, type BoardViewName, type IssueCard } from "../shared/contracts.ts";
+import type { BoardViewName, IssueCard } from "../shared/contracts.ts";
 import type { Me } from "./assignee-filter.ts";
 import { inView } from "./views.ts";
 
 export const QUEUE_ORDER = ["in_progress", "in_review", "todo", "blocked", "backlog", "done"] as const;
-
-export const DEFAULT_QUEUE_CATEGORIES = VIEW_DEFAULTS.categories;
 
 export function buildQueue(issues: IssueCard[], categories: string[]): IssueCard[] {
   const rank = (category: string) => QUEUE_ORDER.indexOf(category as (typeof QUEUE_ORDER)[number]);

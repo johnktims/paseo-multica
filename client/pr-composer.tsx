@@ -16,6 +16,8 @@ interface ComposerProps {
   file: PatchFile | null;
   hasPending: boolean;
   canComment: string | null;
+  // A queued comment is still saving: wait before queueing another.
+  saving: boolean;
   onSend(pending: boolean): void;
 }
 
@@ -25,7 +27,7 @@ export function isSendShortcut(event: NativeSyntheticEvent<TextInputKeyPressEven
   return native.key === "Enter" && Boolean(native.metaKey || native.ctrlKey);
 }
 
-export function LineComposer({ theme, state, dispatch, file, hasPending, canComment, onSend }: ComposerProps) {
+export function LineComposer({ theme, state, dispatch, file, hasPending, canComment, saving, onSend }: ComposerProps) {
   const { colors } = theme;
   const target = state.composer;
   if (!target) return null;
@@ -52,7 +54,7 @@ export function LineComposer({ theme, state, dispatch, file, hasPending, canComm
         value={state.body}
         onChangeText={(body) => dispatch({ type: "edit", body })}
         onKeyPress={(event) => {
-          if (Platform.OS === "web" && isSendShortcut(event) && ready) onSend(primaryPending);
+          if (Platform.OS === "web" && isSendShortcut(event) && ready && !(primaryPending && saving)) onSend(primaryPending);
         }}
         multiline
         autoFocus
@@ -66,7 +68,15 @@ export function LineComposer({ theme, state, dispatch, file, hasPending, canComm
         {isLine ? (
           <>
             <Button theme={theme} small label="Comment now" accessibilityLabel="Post this comment now" disabled={!ready} onPress={() => onSend(false)} />
-            <Button theme={theme} small tone="primary" label={hasPending ? "Add to review" : "Start a review"} disabled={!ready} onPress={() => onSend(true)} />
+            <Button
+              theme={theme}
+              small
+              tone="primary"
+              label={saving ? "Saving…" : hasPending ? "Add to review" : "Start a review"}
+              accessibilityLabel={hasPending ? "Add to review" : "Start a review"}
+              disabled={!ready || saving}
+              onPress={() => onSend(true)}
+            />
           </>
         ) : (
           <Button theme={theme} small tone="primary" label="Reply" accessibilityLabel="Send reply" disabled={!ready} onPress={() => onSend(false)} />
@@ -98,7 +108,7 @@ export function DraftNotes({ theme, drafts, dispatch }: { theme: PluginTheme; dr
   );
 }
 
-export function PendingBar({ theme, count, onFinish }: { theme: PluginTheme; count: number; onFinish(): void }) {
+export function PendingBar({ theme, count, saving, onFinish }: { theme: PluginTheme; count: number; saving: boolean; onFinish(): void }) {
   const { colors } = theme;
   if (count === 0) return null;
   return (
@@ -110,7 +120,7 @@ export function PendingBar({ theme, count, onFinish }: { theme: PluginTheme; cou
       <Text style={{ flex: 1, color: colors.foreground, fontSize: 13 }}>
         Your review · <Text style={{ fontWeight: "600" }}>{count} pending comment{count === 1 ? "" : "s"}</Text>
       </Text>
-      <Button theme={theme} small tone="primary" label="Finish review" onPress={onFinish} />
+      <Button theme={theme} small tone="primary" label={saving ? "Saving…" : "Finish review"} accessibilityLabel="Finish review" disabled={saving} onPress={onFinish} />
     </View>
   );
 }

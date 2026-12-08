@@ -1,5 +1,6 @@
 import { INBOX_BULK_ACTIONS, type InboxListEntry } from "../shared/contracts.ts";
 import { initials } from "./activity.ts";
+import { timeAgo } from "./format.ts";
 
 export const FILTER_LABELS = { inbox: "Inbox", snoozed: "Snoozed", archived: "Archived" } as const;
 
@@ -46,14 +47,6 @@ export function tagRows(hostId: string, rows: InboxRow[], connection: string | n
 }
 
 // "just now", "5m", "3h", "2d".
-export function relativeTime(value: string, now = Date.now()): string {
-  const minutes = Math.floor((now - Date.parse(value)) / 60_000);
-  if (!(minutes >= 1)) return "just now";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
-}
-
 export function sortInbox<T extends { at: string }>(entries: T[]): T[] {
   return [...entries].sort((a, b) => b.at.localeCompare(a.at));
 }
@@ -78,7 +71,7 @@ export function toRows(entries: InboxListEntry[], now = Date.now()): InboxRow[] 
         actorInitials: initials(entry.actor.name),
         emoji: entry.actor.emoji,
         status: entry.status,
-        age: relativeTime(entry.at, now),
+        age: timeAgo(entry.at, { now }),
         at: entry.at,
       },
     ];

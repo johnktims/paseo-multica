@@ -31,3 +31,10 @@ export function keysForTopics(topics: readonly string[], source: string): QueryK
 export function resyncKeys(source: string): QueryKey[] {
   return [...keysForTopics(["inbox", "runs"], source), ...["issue", "comments", "activity"].map((key) => ["multica", source, key])];
 }
+
+// The live state once a (re)opened subscription is ready. A healthy watcher never sends
+// `error: null`, so an error from before the reconnect would stay on screen: clear it, unless this
+// subscription has already reported one of its own.
+export function readyState<S extends { live: boolean; error: string | null }>(state: S, errorSinceOpen: boolean): S {
+  return { ...state, live: true, error: errorSinceOpen ? state.error : null };
+}

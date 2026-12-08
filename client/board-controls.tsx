@@ -3,7 +3,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { BOARD_VIEWS, type BoardViewName } from "../shared/contracts";
-import { Avatar } from "./activity-badge";
+import { Avatar } from "./avatar";
 import { VIEW_LABELS } from "./views";
 
 const VIEW_ICONS: Record<BoardViewName, string> = { all: "LayoutGrid", mine: "UserRound", working: "Activity" };

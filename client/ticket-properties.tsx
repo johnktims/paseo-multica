@@ -6,21 +6,14 @@ import type { issueRpc, RunEntry } from "../shared/contracts";
 import { AssigneeOptions } from "./assignee-picker";
 import { formatTime } from "./format";
 import { StatusOptions } from "./status-picker";
-import { Avatar } from "./ticket-activity";
+import { Avatar } from "./avatar";
+import { StatusIcon } from "./status-icon";
 import { TicketDetails } from "./ticket-details";
 import { formatTokens, isActive, runDuration } from "./ticket-timeline";
 
 type Issue = (typeof issueRpc)["output"]["_output"];
 
 const RUN_STATE_ICONS: Record<string, string> = { queued: "Clock", completed: "CircleCheck", failed: "CircleX", cancelled: "CircleSlash" };
-
-export function statusColor(theme: PluginTheme, category: string): string {
-  const { colors } = theme;
-  if (category === "in_progress") return colors.statusWarning;
-  if (category === "in_review" || category === "done") return colors.statusSuccess;
-  if (category === "blocked") return colors.statusDanger;
-  return colors.foregroundMuted;
-}
 
 function Row({ theme, label, open, onPress, children }: { theme: PluginTheme; label: string; open: boolean; onPress(): void; children: ReactNode }) {
   const { colors } = theme;
@@ -61,7 +54,7 @@ export function TicketProperties({ theme, issue, runs, now }: { theme: PluginThe
   return (
     <View style={{ gap: 12 }}>
       <Row theme={theme} label="Status" open={open === "status"} onPress={() => toggle("status")}>
-        <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: statusColor(theme, issue.statusCategory) }} />
+        <StatusIcon theme={theme} category={issue.statusCategory} size={14} />
         <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 13 }}>
           {issue.statusName}
         </Text>

@@ -2,8 +2,9 @@
 // its Multica plugin is reachable), the device's selection, and the Paseo-selected host as the
 // fallback when the host buttons are turned off or nothing chosen is usable.
 import { useHosts as usePaseoHosts, useSettings } from "@getpaseo/plugin/client";
-import { useQueries } from "@tanstack/react-query";
-import { createContext, useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useConnectionEdits } from "./connection-edits";
 import { connectionsRpc, DEFAULT_CONNECTION_ID, navSettings } from "../shared/contracts";
 import { linkProtocol, linksVersion, subscribeLinks, transportFor } from "./host-links";
 import { boardHost, hostButtons, onlyHost, resolveHosts, toggleHost, ALL_HOSTS, type HostButton, type HostSelection } from "./host-selection";
@@ -59,6 +60,12 @@ export function HostsProvider({ screenHost, pin, children }: { screenHost: strin
     }),
   });
   const listsKey = lists.map((list) => list.dataUpdatedAt).join(",");
+  // A connection added or removed in the settings: refetch every host's list now.
+  const queryClient = useQueryClient();
+  const edited = useConnectionEdits();
+  useEffect(() => {
+    if (edited > 0) void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] === "multica" && query.queryKey[2] === "connections" });
+  }, [edited]);
   const value = useMemo<ShownHosts>(() => {
     const listOf = new Map(linkedIds.map((hostId, index) => [hostId, lists[index]?.data ?? null]));
     const sourceFor = (hostId: string): Source =>

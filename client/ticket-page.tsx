@@ -12,7 +12,8 @@ import { useLiveUpdates } from "./live";
 import { scrollToView } from "./scroll";
 import { TicketActivity } from "./ticket-activity";
 import { Composer } from "./ticket-composer";
-import { statusColor, TicketProperties } from "./ticket-properties";
+import { TicketProperties } from "./ticket-properties";
+import { StatusIcon } from "./status-icon";
 import { TicketPrs } from "./ticket-prs";
 import { buildTimeline, isActive, workingLabel } from "./ticket-timeline";
 import { useNow } from "./use-now";
@@ -211,7 +212,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
             style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12 }}
           >
             <Text style={{ color: colors.foreground, fontWeight: "600" }}>Properties</Text>
-            <View style={{ width: 8, height: 8, borderRadius: 4, marginLeft: 4, backgroundColor: statusColor(theme, data.statusCategory) }} />
+            <StatusIcon theme={theme} category={data.statusCategory} size={13} />
             <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13 }}>
               {data.statusName} · {data.assigneeName ?? "Unassigned"}
             </Text>
@@ -243,7 +244,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
                   backgroundColor: pressed ? colors.surface2 : "transparent",
                 })}
               >
-                <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: statusColor(theme, child.statusCategory) }} />
+                <StatusIcon theme={theme} category={child.statusCategory} label={child.statusName} size={14} />
                 <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>{child.identifier}</Text>
                 <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontSize: 13 }}>
                   {child.title}
