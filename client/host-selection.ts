@@ -89,7 +89,7 @@ export function hostButtons(
       id: host.serverId,
       label: host.label,
       usable: false,
-      reason: `Multica isn't available on ${host.label}: the plugin is not installed or is disabled there, this device hasn't allowed it, or it is an older version. Install or update the multica plugin on that host.`,
+      reason: `Multica isn't available on ${host.label} from this device. In Paseo's Settings → Plugins for ${host.label}, check that multica is installed, enabled and up to date, and choose "Allow on this device" if it shows as blocked.`,
       dot: "unavailable",
     };
   });
