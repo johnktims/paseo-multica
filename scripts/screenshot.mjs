@@ -636,6 +636,90 @@ async function addSecondHost(page, compact) {
   }
 }
 
+// Paseo's header host picker (it shows once the plugin is on two hosts): the host it names.
+async function pickerLabel(page) {
+  return (await page.getByTestId("plugin-host-filter-trigger").filter({ visible: true }).first().innerText().catch(() => "")).trim();
+}
+
+async function expectPicker(page, name, where) {
+  const deadline = Date.now() + 15_000;
+  let seen = "";
+  while (Date.now() < deadline) {
+    seen = await pickerLabel(page);
+    if (seen === name) return;
+    await page.waitForTimeout(300);
+  }
+  throw new Error(`${where}: Paseo's header host picker says "${seen}", expected "${name}"`);
+}
+
+async function pickHost(page, name) {
+  await page.getByTestId("plugin-host-filter-trigger").filter({ visible: true }).first().click();
+  await settle(page, 500);
+  await page.getByText(name, { exact: true }).filter({ visible: true }).last().click();
+  await settle(page, 1000);
+}
+
+// A ticket opens on its own host, so the header picker names it (issue #56). Laptop has LUM-
+// tickets, Build box OPS- ones. The wide inbox is a merged view: its pane keeps the screen's host
+// and tags the ticket's. Changing the picker on a ticket shows the picked host's list instead.
+async function shootHeaderHost(page, label, compact) {
+  const ROW = { "Laptop": /^Retry failed card payments/, "Build box": /^Page the on-call when the billing export/ };
+  if (compact) {
+    await page.getByRole("button", { name: ROW["Build box"] }).first().click();
+    await page.getByRole("textbox", { name: "Comment", exact: true }).waitFor({ timeout: 30_000 });
+    await expectPicker(page, "Build box", "a Build box ticket opened from the merged inbox");
+    await settle(page, 1200);
+    await shoot(page, `${label}-hosts-picker-ticket`);
+    await pickHost(page, "Laptop");
+    await page.getByRole("button", { name: "Open OPS-1 on Build box" }).waitFor({ timeout: 15_000 });
+    await expectPicker(page, "Laptop", "after picking Laptop on the Build box ticket");
+    await settle(page, 1200);
+    await shoot(page, `${label}-hosts-picker-moved`);
+    await page.goBack();
+    await settle(page, 800);
+    console.log(`${label}: the header picker named each ticket's host`);
+    return;
+  }
+  const screenHost = await pickerLabel(page);
+  const other = screenHost === "Laptop" ? "Build box" : "Laptop";
+  // The merged inbox's pane: the other host's ticket, tagged, on the same screen.
+  await page.getByRole("button", { name: ROW[other] }).first().click();
+  await page.getByRole("textbox", { name: "Comment", exact: true }).waitFor({ timeout: 30_000 });
+  await page.getByLabel(`On ${other}`, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+  await expectPicker(page, screenHost, "the merged inbox's ticket pane");
+  await settle(page, 1200);
+  await shoot(page, `${label}-hosts-pane-tag`);
+  // A pinned ticket of the other host: that host's Multica screen shows it.
+  await page.getByRole("button", { name: other === "Laptop" ? "Pinned issue LUM-3" : "Pinned issue OPS-3" }).first().click();
+  await page.getByRole("textbox", { name: "Comment", exact: true }).waitFor({ timeout: 30_000 });
+  await expectPicker(page, other, "a pinned ticket of the other host");
+  await settle(page, 1200);
+  await shoot(page, `${label}-hosts-picker-ticket`);
+  // Working: a ticket of the screen's first host goes back to that host.
+  await page.getByRole("button", { name: /^Working, / }).first().click();
+  await settle(page, 800);
+  await page.getByRole("button", { name: screenHost === "Laptop" ? /Retry failed card payments/ : /Page the on-call when the billing export/ }).first().click();
+  await page.getByRole("textbox", { name: "Comment", exact: true }).waitFor({ timeout: 30_000 });
+  await expectPicker(page, screenHost, "a Working ticket of the first host");
+  // Changing the picker on a ticket: the picked host's Multica (here the Working list it was opened
+  // from), never the ticket under the other host's name.
+  await pickHost(page, other);
+  await expectPicker(page, other, "after changing the picker");
+  await page.getByRole("textbox", { name: "Comment", exact: true }).waitFor({ state: "hidden", timeout: 10_000 }).catch(() => {
+    throw new Error("the picker change kept showing the other host's ticket");
+  });
+  await settle(page, 1200);
+  await shoot(page, `${label}-hosts-picker-moved`);
+  // Back: the screen before, as it was left (the other host's, showing Working).
+  await page.goBack();
+  await expectPicker(page, other, "back from the moved screen");
+  // And back to where the run started.
+  await page.goBack();
+  await expectPicker(page, screenHost, "back to the merged inbox");
+  await settle(page, 800);
+  console.log(`${label}: the header picker named each ticket's host`);
+}
+
 async function hostChip(page, name) {
   return page.getByRole("button", { name, exact: true }).first();
 }
@@ -659,6 +743,7 @@ async function shootHosts(context, label, compact) {
   await page.getByLabel("On Build box", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page, 1500);
   await shoot(page, `${label}-hosts-all-inbox`);
+  await shootHeaderHost(page, label, compact);
   if (compact) {
     await navTo(page, compact, "New issue");
     await page.getByText("New issue on which host?").waitFor({ timeout: 10_000 });
@@ -696,7 +781,11 @@ async function shootHosts(context, label, compact) {
     await shoot(page, `${label}-hosts-single-board`);
   }
 
-  // A host without the plugin: its button is disabled and says why.
+  // A host without the plugin: its button is disabled and says why. Shown from Laptop's Multica
+  // screen (a Build box list opens on Build box, whose screen goes once its plugin does).
+  await page.goto(`${url}h/${encodeURIComponent(readFileSync(join(home, "server-id"), "utf8").trim())}/plugin/multica/surface/board`);
+  await (await hostChip(page, "Host Laptop")).waitFor({ timeout: 30_000 });
+  await expectPicker(page, "Laptop", "Laptop's Multica screen");
   paseoOn(secondHome, "plugin", "disable", "multica");
   try {
     // Back to both on, then the second host loses its plugin: its button is disabled.

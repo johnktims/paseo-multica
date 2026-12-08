@@ -12,41 +12,59 @@ const DEFAULTS: ViewSettings = viewSettings.schema.parse({});
 
 type Settings = ReturnType<typeof useSettings<typeof viewSettings.schema>>;
 
-// Local edits not yet saved, as change functions (see settings-queue.ts).
-const queue = new ChangeQueue<ViewSettings>(DEFAULTS);
-let latest: Settings | null = null;
-let timer: ReturnType<typeof setTimeout> | null = null;
-let version = 0;
-const listeners = new Set<() => void>();
+// Local edits not yet saved, as change functions (see settings-queue.ts). Shared by every host's
+// copy of this module on the device (on globalThis), so a screen opened by another host's copy
+// right after an edit (routing.ts) already shows it. The key carries a version: a copy with a
+// different queue shape keeps its own.
+interface Shared {
+  queue: ChangeQueue<ViewSettings>;
+  latest: Settings | null;
+  timer: ReturnType<typeof setTimeout> | null;
+  version: number;
+  listeners: Set<() => void>;
+}
+
+const SHARED_KEY = Symbol.for("paseo-plugin-multica.view-settings.v1");
+const shared: Shared = ((globalThis as unknown as Record<symbol, Shared | undefined>)[SHARED_KEY] ??= {
+  queue: new ChangeQueue<ViewSettings>(DEFAULTS),
+  latest: null,
+  timer: null,
+  version: 0,
+  listeners: new Set(),
+});
+const queue = shared.queue;
 
 function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  shared.listeners.add(listener);
+  return () => shared.listeners.delete(listener);
 }
 
 function emit() {
-  version += 1;
-  for (const listener of listeners) listener();
+  shared.version += 1;
+  for (const listener of [...shared.listeners]) listener();
 }
 
 const port: SettingsPort<ViewSettings> = {
-  read: () => (latest?.status === "ready" ? { status: "ready", values: latest.values, revision: latest.revision } : { status: latest?.status === "invalid" || latest?.status === "error" ? latest.status : "loading" }),
-  save: (values, revision) => (latest?.status === "ready" ? latest.save(values, revision) : Promise.resolve(false)),
+  read: () => {
+    const latest = shared.latest;
+    return latest?.status === "ready" ? { status: "ready", values: latest.values, revision: latest.revision } : { status: latest?.status === "invalid" || latest?.status === "error" ? latest.status : "loading" };
+  },
+  save: (values, revision) => (shared.latest?.status === "ready" ? shared.latest.save(values, revision) : Promise.resolve(false)),
   reload: async () => {
-    if (latest?.status === "ready") await latest.reload();
+    if (shared.latest?.status === "ready") await shared.latest.reload();
   },
 };
 
 async function flush() {
-  timer = null;
+  shared.timer = null;
   const result = await queue.flush(port);
   // Not loaded yet, or a conflict: try again shortly (the next render brings the fresh values).
   if (result !== "done" || queue.pending) scheduleSave();
 }
 
 function scheduleSave() {
-  if (timer) clearTimeout(timer);
-  timer = setTimeout(() => void flush(), SAVE_DELAY_MS);
+  if (shared.timer) clearTimeout(shared.timer);
+  shared.timer = setTimeout(() => void flush(), SAVE_DELAY_MS);
 }
 
 export function updateViewSettings(change: (current: ViewSettings) => ViewSettings) {
@@ -57,8 +75,8 @@ export function updateViewSettings(change: (current: ViewSettings) => ViewSettin
 
 export function useViewSettings(): { settings: ViewSettings; ready: boolean } {
   const settings = useSettings(viewSettings);
-  latest = settings;
-  const seen = useSyncExternalStore(subscribe, () => version);
+  shared.latest = settings;
+  const seen = useSyncExternalStore(subscribe, () => shared.version);
   const ready = settings.status === "ready" || settings.status === "invalid" || settings.status === "error";
   const base = settings.status === "ready" ? settings.values : null;
   // Same edits over the same values give the same object, so memoised consumers stay put.

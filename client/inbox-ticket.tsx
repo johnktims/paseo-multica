@@ -9,6 +9,7 @@ import { nextAfter, rowKey } from "./inbox-list";
 import { useShownHosts } from "./hosts";
 import { RapidBanner, RapidBar, useRapid } from "./rapid-view";
 import { SourceProvider, sourceOf, sourceParams } from "./source";
+import { useOpener } from "./open-on";
 import { TicketPage } from "./ticket-page";
 import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
 
@@ -41,14 +42,15 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
   const { colors } = theme;
   const [panel, setPanel] = useState<"snooze" | "more" | null>(null);
   const hosts = useShownHosts();
+  const opener = useOpener(openScreen);
   const { rows } = useInboxRows("inbox", hosts.shown);
   const { act, undo } = useInboxActions();
   const key = rowKey(source.hostId, issueId, source.connection);
   const row = rows.find((candidate) => candidate.key === key);
   const rapid = useRapid({
     currentId: issueId,
-    jump: (target) => onSelect({ ...target.source, issueId: target.issueId }),
-    openBoard: () => openScreen({ screenId: "board", params: { section: "board" } }),
+    jump: (target) => onSelect({ ...target.source, issueId: target.issueId, ...(target.identifier ? { identifier: target.identifier } : {}) }),
+    openBoard: opener.openBoard,
   });
 
   function leave(change: "archive" | "snooze", until: Until | null = null) {
@@ -64,7 +66,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
     act(row, change, until);
     if (next?.unread) act(next, "read");
     setPanel(null);
-    onSelect(next ? { ...sourceOf(next), issueId: next.issueId } : null);
+    onSelect(next ? { ...sourceOf(next), issueId: next.issueId, identifier: next.identifier } : null);
   }
 
   // Keyboard: E archives, H opens the snooze times, U marks read or unread; Z first undoes what Jump
@@ -76,7 +78,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
     const next = at < 0 ? rows[0] : rows[at + by];
     if (!next) return false;
     if (next.unread) act(next, "read");
-    onSelect({ ...sourceOf(next), issueId: next.issueId });
+    onSelect({ ...sourceOf(next), issueId: next.issueId, identifier: next.identifier });
   };
   useShortcut("inbox.archive", () => (row ? leave("archive") : false), { scope });
   useShortcut("inbox.snooze", () => (row ? setPanel(panel === "snooze" ? null : "snooze") : false), { scope });
@@ -88,7 +90,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
       if (!compact) return false;
       const back = undo();
       if (!back) return false;
-      onSelect({ ...sourceOf(back), issueId: back.issueId });
+      onSelect({ ...sourceOf(back), issueId: back.issueId, identifier: back.identifier });
     },
     { scope },
   );
@@ -156,8 +158,8 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
         issueId={issueId}
         hostKey={hostKey}
         highlightCommentId={row?.commentId ?? undefined}
-        onOpenPr={(repo, number) => openScreen({ screenId: "pr", params: { repo, number: String(number), issueId, ...sourceParams(source) } })}
-        onOpenIssue={(id, identifier) => openScreen({ screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source), ...(identifier ? { identifier } : {}) } })}
+        onOpenPr={(repo, number) => opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId, ...sourceParams(source) } })}
+        onOpenIssue={(id, identifier) => opener.open(source.hostId, { screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source), ...(identifier ? { identifier } : {}) } })}
         rapid={
           <>
             <RapidBar theme={theme} rapid={rapid} compact={compact} />

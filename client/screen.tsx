@@ -19,7 +19,11 @@ import { applyNavTarget, Nav, parseSection, type NavTarget, type Section } from 
 import { useSharedCurrent, useSidebarViewShown } from "./sidebar-presence";
 import { ListEmpty, ListError } from "./list-state";
 import { ScreenRoot } from "./screen-root";
-import { keyFor, SourceProvider, useKey, useRpc, type Source, sourceKey, sourceOf, sourceParams } from "./source";
+import { keyFor, recordSource, SourceProvider, useKey, useRpc, type Source, sourceKey, sourceOf, sourceParams } from "./source";
+import { useOpenOn } from "./open-on";
+import { MovedNote } from "./moved-note";
+import { hasDraft, ticketDraftPrefix } from "./drafts";
+import { movedByPicker, sectionHost } from "./routing";
 import { TicketScreen } from "./ticket-screen";
 import { applyChange } from "./view-prefs-model";
 import { updateViewSettings, useViewSettings } from "./view-prefs";
@@ -50,9 +54,21 @@ export function rememberTicket(ticket: OpenTicket) {
   updateViewSettings((current) => applyChange(current, sourceKey(ticket), { lastTicket: { issueId: ticket.issueId, scope: ticket.scope, ...(ticket.identifier ? { identifier: ticket.identifier } : {}) } }));
 }
 
-function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & { openScreen: OpenScreen }) {
+// `params.ticket` (with `scope`, `host`, `connection`, `identifier`) opens with that ticket shown, on
+// wide layouts: a ticket of another host opens this screen on that host (routing.ts).
+export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginScreenProps, "theme" | "layout" | "params"> & { openScreen: OpenScreen }) {
   const { colors } = theme;
   const hosts = useShownHosts();
+  const here = hosts.screenHost;
+  const open = useOpenOn(openScreen, here);
+  // Paseo's host picker moved this screen here from the host it was opened on: show this host
+  // (turned on, and as the board), never the other host's ticket.
+  const moved = movedByPicker(params, here);
+  useEffect(() => {
+    if (moved) hosts.focus(here);
+  }, [moved, here]);
+  // Its note about the ticket it showed, until you go somewhere from here.
+  const [movedNote, setMovedNote] = useState(moved && Boolean(params.ticket));
   // The Multica sidebar view, when it is the selected Paseo sidebar view, replaces the rail.
   const sidebarShown = useSidebarViewShown();
   const { settings } = useViewSettings();
@@ -60,7 +76,9 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
   // (`view: "inbox"`). On a phone, no section means the navigation itself.
   const paramSection = parseSection(params.section) ?? (params.view === "inbox" ? "inbox" : null);
   const [section, setSectionState] = useState<Section>(paramSection ?? rememberedSection);
-  const [ticket, setTicket] = useState<OpenTicket | null>(null);
+  const paramTicket: OpenTicket | null =
+    params.ticket && !moved && !layout.compact ? { ...recordSource(params, here), issueId: params.ticket, scope: params.scope ?? "all", ...(params.identifier ? { identifier: params.identifier } : {}) } : null;
+  const [ticket, setTicket] = useState<OpenTicket | null>(paramTicket);
   const [creating, setCreating] = useState<Source | null>(null);
   const [choosingHost, setChoosingHost] = useState(false);
   // Bumped by the Search and Projects shortcuts: the board focuses its search or opens its picker.
@@ -84,7 +102,9 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
       setSection("board");
     } else if (paramSection) setSection(paramSection);
     if (params.projects === "1") setPickerRequest(Date.now());
-  }, [paramSection, params.boardView, params.projects, params.at]);
+    // After the section, which clears the ticket.
+    if (paramTicket) setTicket(paramTicket);
+  }, [paramSection, params.boardView, params.projects, params.at, params.ticket]);
 
   // Keyboard: go to a section in place, on the hosts the navigation shows.
   useShortcut("go.inbox", () => navigate({ section: "inbox" }));
@@ -108,17 +128,26 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
     if (params.create === "1") newIssue();
   }, [params.create, params.at]);
 
+  // A ticket opens on its own host, so Paseo's header names it: its own screen on a phone; on wide
+  // layouts in place here, or, for another host's ticket, this screen on that host.
   function showTicket(next: OpenTicket) {
+    setMovedNote(false);
     rememberTicket(next);
-    if (layout.compact) openScreen({ screenId: "issue", params: { issueId: next.issueId, scope: next.scope, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}) } });
-    else setTicket(next);
+    const ref = { scope: next.scope, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}) };
+    if (layout.compact) open(next.hostId, { screenId: "issue", params: { issueId: next.issueId, ...ref } });
+    else if (next.hostId === here) setTicket(next);
+    else open(next.hostId, { screenId: "board", params: { section, ticket: next.issueId, ...ref, at: String(Date.now()) } });
   }
 
+  // A section opens on the host it shows (the board's host; a list's one host), else stays here.
   function navigate(target: NavTarget) {
+    setMovedNote(false);
     if (target.section === "ticket") return showTicket({ ...target.ticket, scope: "all" });
+    const board = target.section === "board" ? (target.hostId ?? hosts.board.hostId) : hosts.board.hostId;
     const next = applyNavTarget(target, hosts);
     if (next === "ticket") return;
-    if (layout.compact) openScreen({ screenId: "board", params: { section: next } });
+    const host = sectionHost(next, { here, board, shown: hosts.shown.map((source) => source.hostId) });
+    if (layout.compact || host !== here) open(host, { screenId: "board", params: { section: next } });
     else setSection(next);
   }
 
@@ -202,7 +231,7 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
         theme={theme}
         compact={layout.compact}
         sources={hosts.shown}
-        onOpenPr={(source, row) => openScreen({ screenId: "pr", params: { repo: row.repo, number: String(row.number), issueId: row.issueId, ...sourceParams(source) } })}
+        onOpenPr={(source, row) => open(source.hostId, { screenId: "pr", params: { repo: row.repo, number: String(row.number), issueId: row.issueId, ...sourceParams(source) } })}
         onOpenTicket={(source, row) => showTicket({ ...source, issueId: row.issueId, scope: "all", identifier: row.identifier })}
       />
     );
@@ -214,6 +243,17 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
       <SourceProvider key={sourceKey(board)} source={board}>
         <BoardSection theme={theme} layout={layout} searchRequest={searchRequest} pickerRequest={pickerRequest} onRequestsDone={() => { setSearchRequest(0); setPickerRequest(0); }} onShowTicket={(target: DialogTarget) => showTicket({ ...board, ...target })} />
       </SourceProvider>
+    );
+  }
+
+  // This screen showed another host's ticket until the picker moved it here.
+  if (movedNote && params.ticket && !layout.compact) {
+    const label = params.identifier ?? null;
+    content = (
+      <View style={{ flex: 1 }}>
+        <MovedNote theme={theme} compact={false} label={label} recordHost={params.host || params.onHost} draft={hasDraft(ticketDraftPrefix(sourceKey(recordSource(params, here)), params.ticket))} openScreen={openScreen} back={{ screenId: "board", params }} />
+        <View style={{ flex: 1 }}>{content}</View>
+      </View>
     );
   }
 

@@ -42,6 +42,9 @@ export interface ShownHosts {
   // Turns a host on or off; false (and nothing changes) when it is the last one on.
   toggle(hostId: string): boolean;
   setBoardHost(hostId: string): void;
+  // Paseo's host picker moved a screen to this host: turn it on (keeping the others) and show its
+  // board.
+  focus(hostId: string): void;
 }
 
 const NO_OVERRIDES: Record<string, string> = {};
@@ -119,6 +122,12 @@ export function HostsProvider({ screenHost, pin, children }: { screenHost: strin
         return true;
       },
       setBoardHost: (hostId) => updateViewSettings((current) => ({ ...current, boardHost: hostId })),
+      focus: (hostId) =>
+        updateViewSettings((current) => {
+          const currentOff = hostsOff(current.hostsOff, current.hostSelection, knownIds);
+          if (current.boardHost === hostId && !currentOff.includes(hostId)) return current;
+          return { ...current, boardHost: hostId, hostsOff: currentOff.filter((id) => id !== hostId) };
+        }),
     };
   }, [paseoHosts, links, screenHost, pin?.hostId, pin?.connection, settingOn, overrides, settings.hostSelection, settings.hostsOff, settings.boardHost, settings.connections, listsKey]);
   return <HostsContext.Provider value={value}>{children}</HostsContext.Provider>;

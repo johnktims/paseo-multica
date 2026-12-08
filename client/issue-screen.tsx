@@ -4,7 +4,12 @@ import type { TicketRef } from "./inbox-data";
 import { InboxTicket } from "./inbox-ticket";
 import { InboxView } from "./inbox-view";
 import { ScreenRoot } from "./screen-root";
-import { recordSource } from "./source";
+import { recordSource, sourceKey, sourceParams } from "./source";
+import { ticketDraftPrefix } from "./drafts";
+import { MovedScreen } from "./moved";
+import { useOpener } from "./open-on";
+import { movedByPicker } from "./routing";
+import { useShownHosts } from "./hosts";
 import { INBOX_LIST_SCOPE, INBOX_TICKET_SCOPE, TicketQueue } from "./ticket-queue";
 
 // "inbox" is what older builds stored as the last ticket for the unread queue.
@@ -16,8 +21,14 @@ export function isInboxScope(scope: string | undefined): boolean {
 
 // `host` and `connection` name where the ticket lives; without them (older links, pushes from the
 // host itself) it is the screen's host and the connection the push names, else the default one.
-export function IssueScreen({ theme, layout, params, host, openScreen }: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void }) {
+export function IssueScreen(props: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void }) {
+  const { theme, layout, params, host, openScreen } = props;
   const source = recordSource(params, host.id);
+  // A ticket moved by Paseo's host picker (routing.ts). Lists aren't: they show the hosts the
+  // navigation has on, whichever host renders them.
+  if (params.issueId && movedByPicker(params, host.id)) {
+    return <MovedScreen {...props} screenId="issue" label={params.identifier ?? null} draftKey={ticketDraftPrefix(sourceKey(source), params.issueId)} />;
+  }
   if (LIST_SCOPES.has(params.scope ?? "")) {
     // A connection's burst push opens that connection's inbox; older pushes the usual merged one.
     return (
@@ -40,11 +51,19 @@ export function IssueScreen({ theme, layout, params, host, openScreen }: PluginS
 }
 
 // A ticket pushed from the compact inbox list. Archiving or snoozing it shows the next row's ticket
-// here, on whichever host it is; with none left, the list takes this screen's place. It is rendered
-// here, not opened as another screen, so that going back leaves the inbox instead of walking through
-// a history of lists.
+// here when it is on this screen's host; with none left, the list takes this screen's place. It is
+// rendered here, not opened as another screen, so that going back leaves the inbox instead of
+// walking through a history of lists. A next ticket on another host opens that host's screen, so
+// Paseo's header names its host.
 function InboxTicketScreen({ theme, compact, first, hostKey, openScreen }: { theme: PluginScreenProps["theme"]; compact: boolean; first: TicketRef; hostKey?: string; openScreen(input: PluginOpenScreenInput): void }) {
   const [current, setCurrent] = useState<TicketRef | null>(first);
-  if (current) return <InboxTicket theme={theme} compact={compact} ticket={current} onSelect={setCurrent} openScreen={openScreen} hostKey={hostKey} />;
+  const hosts = useShownHosts();
+  const opener = useOpener(openScreen);
+  const select = (next: TicketRef | null) => {
+    if (next && next.hostId !== hosts.screenHost) {
+      opener.open(next.hostId, { screenId: "issue", params: { issueId: next.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}) } });
+    } else setCurrent(next);
+  };
+  if (current) return <InboxTicket theme={theme} compact={compact} ticket={current} onSelect={select} openScreen={openScreen} hostKey={hostKey} />;
   return <InboxView theme={theme} compact={compact} openScreen={openScreen} />;
 }

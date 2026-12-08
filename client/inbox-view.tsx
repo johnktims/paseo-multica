@@ -9,6 +9,7 @@ import { rowKey } from "./inbox-list";
 import { InboxList } from "./inbox-list-view";
 import { InboxTicket } from "./inbox-ticket";
 import { sourceOf, sourceParams } from "./source";
+import { useOpener } from "./open-on";
 import { INBOX_TICKET_SCOPE } from "./ticket-queue";
 
 export const LIST_WIDTH = 360;
@@ -35,6 +36,7 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
   // Keyboard (wide): J / K move the selection and the ticket pane follows; Z undoes the last archive,
   // snooze or read toggle and shows that ticket again. The open ticket takes E, H and U.
   const hosts = useShownHosts();
+  const opener = useOpener(openScreen);
   const { rows } = useInboxRows(filter, hosts.shown);
   const { act, undo } = useInboxActions();
   const scope = useShortcutScope("inbox", !compact);
@@ -67,7 +69,7 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
       selectedKey={compact || !selected ? null : rowKey(selected.hostId, selected.issueId, selected.connection)}
       onOpen={(row) =>
         compact
-          ? openScreen({ screenId: "issue", params: { issueId: row.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(row), ...(row.identifier ? { identifier: row.identifier } : {}) } })
+          ? opener.open(row.hostId, { screenId: "issue", params: { issueId: row.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(row), ...(row.identifier ? { identifier: row.identifier } : {}) } })
           : setSelected({ ...sourceOf(row), issueId: row.issueId })
       }
     />

@@ -1,6 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useRpc, useKey, useSource, sourceParams } from "./source";
+import { useOpener } from "./open-on";
 import { Loading, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Text, View } from "react-native";
@@ -35,6 +36,7 @@ export function TicketQueue(props: TicketQueueProps) {
 
 function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, backToBoard }: TicketQueueProps) {
   const source = useSource();
+  const opener = useOpener(openScreen);
   const qk = useKey();
   const params = { scope, issueId };
   const layout = { compact };
@@ -75,7 +77,7 @@ function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, 
         issueId={params.issueId}
         hostKey={hostKey}
         issues={issues.data}
-        onBack={backToBoard ? () => openScreen({ screenId: "board" }) : undefined}
+        onBack={backToBoard ? () => opener.open(opener.here, { screenId: "board" }) : undefined}
         openScreen={openScreen}
       />
     );
@@ -95,7 +97,7 @@ function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, 
         onSendReply={sendReply}
         compact={layout.compact}
         onRefresh={() => issues.refetch()}
-        onOpenPr={(repo, number, issueId) => openScreen({ screenId: "pr", params: { repo, number: String(number), issueId, ...sourceParams(source) } })}
+        onOpenPr={(repo, number, issueId) => opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId, ...sourceParams(source) } })}
       />
     );
   }

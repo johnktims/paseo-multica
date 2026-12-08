@@ -1,6 +1,10 @@
 import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl } from "@getpaseo/plugin/client";
-import { recordSource, sourceParams, useKey, useRpc } from "./source";
+import { recordSource, sourceKey, sourceParams, useKey, useRpc, useSource } from "./source";
+import { prDraftKey, readDraft, writeDraft } from "./drafts";
+import { MovedScreen } from "./moved";
+import { useOpener } from "./open-on";
+import { movedByPicker } from "./routing";
 import { RapidBanner, RapidBar, useRapid } from "./rapid-view";
 import { ScreenRoot } from "./screen-root";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
@@ -17,7 +21,7 @@ import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { DraftNotes, LineComposer, PendingBar } from "./pr-composer";
 import { PrConversation, QuickSend } from "./pr-conversation";
 import { PrFiles } from "./pr-files";
-import { INITIAL_REVIEW, pendingCount, reviewReducer, savingReview } from "./pr-review-state";
+import { INITIAL_REVIEW, pendingCount, reviewReducer, savingReview, type ReviewState } from "./pr-review-state";
 import { SubmitReviewSheet } from "./pr-submit";
 import { Button, MONO, Pill, prPageKey, usePrOp } from "./pr-ui";
 import { ChecksBadge } from "./ticket-prs";
@@ -108,8 +112,13 @@ function TabButton({ theme, tab, onTab, value, label }: { theme: PluginTheme; ta
 type PrScreenProps = PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void };
 
 export function PrScreen(props: PrScreenProps) {
+  const source = recordSource(props.params, props.host.id);
+  if (movedByPicker(props.params, props.host.id)) {
+    const { repo = "", number = "" } = props.params;
+    return <MovedScreen {...props} screenId="pr" label={`${repo.split("/").pop()}#${number}`} draftKey={prDraftKey(sourceKey(source), repo, Number(number))} />;
+  }
   return (
-    <ScreenRoot screenHost={props.host.id} source={recordSource(props.params, props.host.id)} keys={{ theme: props.theme, compact: props.layout.compact }}>
+    <ScreenRoot screenHost={props.host.id} source={source} keys={{ theme: props.theme, compact: props.layout.compact }}>
       <PrBody {...props} />
     </ScreenRoot>
   );
@@ -128,15 +137,19 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   const key = prPageKey(qk, repo, number);
   const page = useQuery({ queryKey: key, queryFn: () => getPage({ repo, number }), enabled: Boolean(repo && number) });
   const [tab, setTab] = useState<Tab>("files");
-  const [review, dispatch] = useReducer(reviewReducer, INITIAL_REVIEW);
+  // An unsent line comment or reply survives leaving the pull request (drafts.ts).
+  const draftKey = prDraftKey(sourceKey(useSource()), repo, number);
+  const [review, dispatch] = useReducer(reviewReducer, undefined, () => ({ ...INITIAL_REVIEW, ...readDraft<Pick<ReviewState, "selection" | "composer" | "body">>(draftKey) }));
+  useEffect(() => writeDraft(draftKey, review.composer && review.body.trim() ? { selection: review.selection, composer: review.composer, body: review.body } : null), [draftKey, review.composer, review.selection, review.body]);
+  const opener = useOpener(openScreen);
   const threadOp = usePrOp(repo, number);
   const [manage, setManage] = useState<{ open: boolean; view: ManageView }>({ open: false, view: "menu" });
   const [quick, setQuick] = useState(false);
   // Rapid review: "next" leaves the PR for the next ticket's page.
   const rapid = useRapid({
     currentId: issueId,
-    jump: (target) => openScreen({ screenId: "issue", params: { issueId: target.issueId, scope: "all", ...sourceParams(target.source), ...(target.identifier ? { identifier: target.identifier } : {}) } }),
-    openBoard: () => openScreen({ screenId: "board", params: { section: "board" } }),
+    jump: (target) => opener.open(target.source.hostId, { screenId: "issue", params: { issueId: target.issueId, scope: "all", ...sourceParams(target.source), ...(target.identifier ? { identifier: target.identifier } : {}) } }),
+    openBoard: opener.openBoard,
   });
   // The page the user has looked at. When a reload brings a new head commit (a push, or an op
   // refused because the branch moved), a notice says what changed until they acknowledge it.

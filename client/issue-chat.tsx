@@ -1,5 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc, useKey } from "./source";
+import { sourceKey, useRpc, useKey, useSource } from "./source";
+import { readDraft, ticketDraftPrefix, writeDraft } from "./drafts";
 import { Loading, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
@@ -46,7 +47,13 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
   const queryClient = useQueryClient();
   const toast = useToast();
   const failed = background?.failed;
-  const [draft, setDraft] = useState(failed?.content ?? "");
+  // The text survives leaving the ticket (drafts.ts).
+  const draftKey = ticketDraftPrefix(sourceKey(useSource()), issueId) + "chat";
+  const [draft, setDraftState] = useState(() => failed?.content ?? readDraft<string>(draftKey) ?? "");
+  const setDraft = (text: string) => {
+    writeDraft(draftKey, text);
+    setDraftState(text);
+  };
   const [replyTarget, setReplyTarget] = useState<{ id: string; authorName: string } | null>(
     failed?.parentId ? { id: failed.parentId, authorName: failed.parentAuthor ?? "thread" } : null,
   );
