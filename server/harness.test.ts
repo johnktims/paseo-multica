@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 
 const fake = resolve(import.meta.dirname, "../scripts/fake-multica");
+const fakeGh = resolve(import.meta.dirname, "../scripts/fake-gh/gh");
 const dir = mkdtempSync(join(tmpdir(), "fake-multica-test-"));
 let server: ChildProcess;
 let handlers: typeof import("./handlers.ts");
@@ -18,6 +19,9 @@ before(async () => {
   process.env.FAKE_MULTICA_LOG = join(dir, "calls.log");
   process.env.PASEO_MULTICA_BIN = join(fake, "multica");
   process.env.PASEO_MULTICA_CONFIG = config;
+  process.env.PASEO_GH_BIN = fakeGh;
+  process.env.FAKE_GH_STATE = join(dir, "gh-state.json");
+  process.env.FAKE_GH_LOG = join(dir, "gh-calls.log");
   server = spawn(process.execPath, [join(fake, "api-server.mjs"), "--config", config], { stdio: "ignore", env: process.env });
   for (let i = 0; i < 100 && !existsSync(config); i++) await new Promise((done) => setTimeout(done, 50));
   handlers = await import("./handlers.ts");
@@ -288,4 +292,197 @@ test("bulk actions: mark all read, archive read, archive completed, archive all"
   await handlers.runInboxBulk({ action: "archive_read" });
   assert.deepEqual(await inbox(), []);
   assert.ok((await handlers.getInboxList({ filter: "archived" })).length >= read.length);
+});
+
+// ---- Pull requests, against the fake gh (scripts/fake-gh) ----
+
+const CHECKOUT = "lumen-demo/checkout-web";
+
+async function prs() {
+  return {
+    review: await import("./pr-review.ts"),
+    list: await import("./pr-list.ts"),
+    tickets: await import("./prs.ts"),
+    diff: await import("../shared/pr-diff.ts"),
+    rules: await import("../shared/pr-rules.ts"),
+  };
+}
+
+async function ghCalls(): Promise<string[][]> {
+  const { readFileSync } = await import("node:fs");
+  return readFileSync(process.env.FAKE_GH_LOG!, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line.slice(line.indexOf(" ") + 1)) as string[]);
+}
+
+test("PR page: metadata, threads (resolved, outdated, left side), checks, merge facts in one query plus the diff", async () => {
+  const { review, diff, rules } = await prs();
+  const before = (await ghCalls().catch(() => [])).length;
+  const page = await review.getPrPage({ repo: CHECKOUT, number: 101 });
+  const calls = (await ghCalls()).slice(before);
+  assert.deepEqual(calls.map((args) => args.slice(0, 2).join(" ")).sort(), ["api graphql", "pr diff"]);
+  assert.equal(page.pr.state, "OPEN");
+  assert.equal(page.pr.mergeStateStatus, "BEHIND");
+  assert.equal(page.pr.reviewDecision, "REVIEW_REQUIRED");
+  assert.deepEqual(page.repo.mergeMethods, ["squash", "rebase"]);
+  assert.equal(page.viewer.permission, "ADMIN");
+  assert.equal(page.viewer.isAuthor, false);
+  assert.equal(page.files.length, 5);
+  assert.equal(page.files.find((f) => f.path === "src/payments/retry.test.ts")?.status, "added");
+  assert.equal(page.threads.length, 5);
+  assert.equal(page.threads.filter((t) => t.isResolved).length, 1);
+  assert.equal(page.threads.filter((t) => t.isOutdated).length, 1);
+  const retry = page.files.find((f) => f.path === "src/payments/retry.ts")!;
+  const placed = diff.placeThreads(retry, page.threads);
+  assert.equal(placed.detached.length, 1, "the outdated thread sits above the file");
+  assert.equal(placed.inline.size, 1);
+  const client = page.files.find((f) => f.path === "src/payments/client.ts")!;
+  const left = diff.placeThreads(client, page.threads);
+  assert.ok([...left.inline.keys()].some((key) => key.startsWith("LEFT:")), "a thread on a deleted line");
+  assert.deepEqual(
+    page.checks.map((c) => c.result),
+    ["passed", "failed", "passed", "pending", "skipped"],
+  );
+  assert.deepEqual(rules.failedRunIds(page.checks), [9001]);
+  const verdicts = rules.availability(page);
+  assert.equal(verdicts.approve.ok, true);
+  assert.equal(verdicts.merge.ok, false);
+  assert.match(verdicts.merge.reason!, /behind/);
+  assert.equal(verdicts.update_branch.ok, true);
+  assert.equal(verdicts.admin_merge.ok, true);
+  assert.equal(verdicts.rerun_failed.ok, true);
+});
+
+test("PR file lines and editor options", async () => {
+  const { review } = await prs();
+  const page = await review.getPrPage({ repo: CHECKOUT, number: 101 });
+  const lines = await review.getFileLines({ repo: CHECKOUT, sha: page.pr.headSha, path: "src/payments/client.ts", start: 1, end: 3 });
+  assert.deepEqual(lines, { start: 1, lines: ["export interface ChargeRequest {", "  amountCents: number;", "  cardToken: string;"] });
+  await assert.rejects(review.getFileLines({ repo: "not a repo", sha: page.pr.headSha, path: "a", start: 1, end: 2 }), /Not a repo/);
+  const options = await review.getPrOptions({ repo: CHECKOUT });
+  assert.ok(options.users.some((u) => u.login === "riley-qa"));
+  assert.ok(options.labels.some((l) => l.name === "payments"));
+});
+
+test("PR review: comment now, queue a pending review, reply, resolve, submit, dismiss", async () => {
+  const { review } = await prs();
+  const target = { repo: CHECKOUT, number: 101 };
+  const run = (op: Parameters<typeof review.runPrOp>[0]["op"]) => review.runPrOp({ ...target, op });
+  await run({ kind: "comment", body: "Top-level note." });
+  await run({ kind: "line_comment", path: "src/payments/retry.ts", side: "RIGHT", line: 10, startLine: null, body: "Now.", pending: false });
+  // A range on the same hunk, queued in a pending review.
+  const first = await review.previewPrOp({ ...target, op: { kind: "line_comment", path: "src/payments/retry.ts", side: "RIGHT", line: 14, startLine: 13, body: "Queue me", pending: true } });
+  assert.match(first.commands[0], /^gh api graphql -f 'query=mutation StartReview/);
+  await run({ kind: "line_comment", path: "src/payments/retry.ts", side: "RIGHT", line: 14, startLine: 13, body: "Queue me", pending: true });
+  await run({ kind: "line_comment", path: "src/payments/client.ts", side: "LEFT", line: 17, startLine: null, body: "Queue a deleted line", pending: true });
+  await assert.rejects(run({ kind: "line_comment", path: "src/payments/retry.ts", side: "RIGHT", line: 400, startLine: null, body: "Off the diff", pending: true }), /part of the diff/);
+  let page = await review.getPrPage(target);
+  assert.equal(page.pendingReview?.comments, 2);
+  assert.equal(page.threads.filter((t) => t.comments.some((c) => c.pending)).length, 2);
+  const open = page.threads.find((t) => !t.isResolved && !t.isOutdated && t.comments[0].author === "morgan-ops")!;
+  await run({ kind: "reply", threadId: open.id, body: "Thanks, a cap isn't needed." });
+  await run({ kind: "resolve", threadId: open.id, resolved: true });
+  page = await review.getPrPage(target);
+  assert.equal(page.threads.find((t) => t.id === open.id)?.isResolved, true);
+  await run({ kind: "resolve", threadId: open.id, resolved: false });
+  // Approving with a pending review submits it, queued comments included.
+  const submit = await review.previewPrOp({ ...target, op: { kind: "review", event: "APPROVE", body: "Ship it." } });
+  assert.match(submit.commands[0], /mutation SubmitReview/);
+  await run({ kind: "review", event: "APPROVE", body: "Ship it." });
+  page = await review.getPrPage(target);
+  assert.equal(page.pendingReview, null);
+  assert.equal(page.pr.reviewDecision, "APPROVED");
+  assert.ok(page.threads.every((t) => t.comments.every((c) => !c.pending)));
+  const riley = page.latestReviews.find((r) => r.author === "riley-qa")!;
+  await run({ kind: "dismiss", reviewId: riley.id, message: "Retest after the rebase." });
+  page = await review.getPrPage(target);
+  assert.equal(page.pr.reviewDecision, "REVIEW_REQUIRED");
+  // Discarding a pending review drops its comments.
+  await run({ kind: "line_comment", path: "docs/payments.md", side: "RIGHT", line: 7, startLine: null, body: "Draft", pending: true });
+  await run({ kind: "discard_review" });
+  page = await review.getPrPage(target);
+  assert.equal(page.pendingReview, null);
+  assert.ok(!page.threads.some((t) => t.comments.some((c) => c.body === "Draft")));
+});
+
+test("PR actions: update branch, re-run failed jobs, auto-merge, edit, draft, close, reopen", async () => {
+  const { review, rules } = await prs();
+  const target = { repo: CHECKOUT, number: 101 };
+  const run = (op: Parameters<typeof review.runPrOp>[0]["op"], t = target) => review.runPrOp({ ...t, op });
+  const before = await review.getPrPage(target);
+  assert.deepEqual((await review.previewPrOp({ ...target, op: { kind: "update_branch", rebase: true } })).commands, [`gh pr update-branch 101 --repo ${CHECKOUT} --rebase`]);
+  await run({ kind: "update_branch", rebase: true });
+  let page = await review.getPrPage(target);
+  assert.notEqual(page.pr.headSha, before.pr.headSha, "a new head commit");
+  assert.equal(rules.availability(page).update_branch.ok, false);
+  assert.deepEqual((await review.previewPrOp({ ...target, op: { kind: "rerun_failed" } })).commands, [`gh run rerun 9001 --failed --repo ${CHECKOUT}`]);
+  await run({ kind: "rerun_failed" });
+  page = await review.getPrPage(target);
+  assert.equal(page.checks.filter((c) => c.result === "failed").length, 0);
+  await run({ kind: "merge", method: "squash", mode: "auto", deleteBranch: false });
+  page = await review.getPrPage(target);
+  assert.equal(page.pr.autoMergeMethod, "squash");
+  await run({ kind: "auto_off" });
+  await run({
+    kind: "edit", title: "Retry card payments once on timeout", body: null,
+    addAssignees: ["casey-dev"], removeAssignees: ["lumen-builder"], addReviewers: ["morgan-ops"], removeReviewers: [], addLabels: ["needs-tests"], removeLabels: [],
+  });
+  page = await review.getPrPage(target);
+  assert.equal(page.pr.title, "Retry card payments once on timeout");
+  assert.deepEqual(page.pr.assignees, ["casey-dev"]);
+  assert.ok(page.pr.reviewRequests.includes("morgan-ops"));
+  assert.deepEqual(page.pr.labels.map((l) => l.name), ["payments", "needs-tests"]);
+  await run({ kind: "to_draft" });
+  assert.equal((await review.getPrPage(target)).pr.isDraft, true);
+  await run({ kind: "ready" });
+  await run({ kind: "close", deleteBranch: false, comment: "Superseded for a moment." });
+  page = await review.getPrPage(target);
+  assert.equal(page.pr.state, "CLOSED");
+  assert.equal(rules.availability(page).reopen.ok, true);
+  await run({ kind: "reopen" });
+  assert.equal((await review.getPrPage(target)).pr.state, "OPEN");
+});
+
+test("PR merge: blocked with a reason on conflicts, admin merge, normal merge with delete branch", async () => {
+  const { review, rules } = await prs();
+  const conflict = { repo: "lumen-demo/mobile-app", number: 31 };
+  const page = await review.getPrPage(conflict);
+  const verdicts = rules.availability(page);
+  assert.match(verdicts.merge.reason!, /conflicts/);
+  assert.match(verdicts.admin_merge.reason!, /conflicts/);
+  assert.match(verdicts.update_branch.reason!, /conflicts/);
+  await assert.rejects(review.runPrOp({ ...conflict, op: { kind: "merge", method: "squash", mode: "now", deleteBranch: false } }), /conflicts/);
+  // The viewer's own approved PR: it can't be approved again, and it merges cleanly.
+  const own = { repo: "lumen-demo/status-page", number: 7 };
+  const ownPage = await review.getPrPage(own);
+  assert.match(rules.availability(ownPage).approve.reason!, /your own/);
+  assert.equal(rules.availability(ownPage).merge.ok, true);
+  assert.equal(rules.availability(ownPage).admin_merge.ok, false);
+  const preview = await review.previewPrOp({ ...own, op: { kind: "merge", method: "merge", mode: "now", deleteBranch: true } });
+  assert.deepEqual(preview.commands, [`gh pr merge 7 --repo lumen-demo/status-page --merge --delete-branch --match-head-commit ${ownPage.pr.headSha}`]);
+  await review.runPrOp({ ...own, op: { kind: "merge", method: "merge", mode: "now", deleteBranch: true } });
+  assert.equal((await review.getPrPage(own)).pr.state, "MERGED");
+  // Admin merge bypasses the missing approvals on #101.
+  await review.runPrOp({ repo: CHECKOUT, number: 101, op: { kind: "merge", method: "rebase", mode: "admin", deleteBranch: false } });
+  assert.equal((await review.getPrPage({ repo: CHECKOUT, number: 101 })).pr.state, "MERGED");
+});
+
+test("Pull requests list: open PRs linked to tickets, one batched GitHub query", async () => {
+  const { list, rules } = await prs();
+  const before = (await ghCalls()).length;
+  const result = await list.getPrList({ refresh: true });
+  const calls = (await ghCalls()).slice(before);
+  assert.equal(calls.length, 1, "one gh call for every PR");
+  assert.deepEqual(result.errors, []);
+  // #101 and #7 were merged by the tests above; the draft and the conflicting one stay.
+  assert.deepEqual(result.rows.map((row) => `${row.identifier} ${row.repo}#${row.number}`).sort(), ["LUM-13 lumen-demo/mobile-app#31", "LUM-3 lumen-demo/checkout-web#102"]);
+  const groups = rules.groupPrs(result.rows);
+  assert.deepEqual(groups.map((g) => g.group), ["draft", "failing"]);
+  // Cached for a minute; nothing new goes to GitHub.
+  await list.getPrList({});
+  assert.equal((await ghCalls()).length, before + 1);
+});
+
+test("every gh call the PR tests made is one the fake knows", async () => {
+  const calls = await ghCalls();
+  assert.ok(calls.length > 20);
+  for (const args of calls) assert.ok(["api", "pr", "run"].includes(args[0]), args.join(" "));
 });

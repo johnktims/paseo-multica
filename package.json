@@ -16,7 +16,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test server/*.test.ts server/watch/*.test.ts client/*.test.ts",
+    "test": "node --experimental-strip-types --test server/*.test.ts server/watch/*.test.ts client/*.test.ts shared/*.test.ts",
     "prepare": "git config core.hooksPath .githooks || true",
     "compat": "sh scripts/compat.sh"
   },

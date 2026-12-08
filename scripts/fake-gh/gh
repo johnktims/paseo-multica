@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+// Fake `gh` for the dev harness. See scripts/fake-gh/cli.mjs.
+import("./cli.mjs");
