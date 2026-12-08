@@ -11,6 +11,7 @@ import { COLUMN_LABELS, groupByCategory } from "./board";
 import { PriorityIcon } from "./card-icons";
 import { StatusIcon } from "./status-icon";
 import { timeAgo } from "./format";
+import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 
 const DESKTOP_COLUMN_WIDTH = 280;
 const PREFERRED_PHONE_COLUMN = "in_progress";
@@ -40,9 +41,11 @@ function DraggableCard({
   measureColumns,
   onHover,
   onDrop,
+  focused,
 }: {
   theme: PluginTheme;
   issue: IssueCard;
+  focused?: boolean;
   onPress(): void;
   measureColumns(): Promise<Rect[]>;
   onHover(category: string | null): void;
@@ -80,7 +83,7 @@ function DraggableCard({
       {...responder.panHandlers}
       style={{ transform: offset.getTranslateTransform(), zIndex: dragging ? 10 : 0, opacity: dragging ? 0.85 : 1 }}
     >
-      <Card theme={theme} issue={issue} onPress={onPress} />
+      <Card theme={theme} issue={issue} onPress={onPress} focused={focused} />
     </Animated.View>
   );
 }
@@ -112,7 +115,8 @@ function Chip({ theme, children, label, shrink = false }: { theme: PluginTheme; 
 
 const MAX_LABELS = 2;
 
-export function Card({ theme, issue, onPress }: { theme: PluginTheme; issue: IssueCard; onPress(): void }) {
+// `focused`: the card J and K moved to on a wide board (O opens it).
+export function Card({ theme, issue, onPress, focused = false }: { theme: PluginTheme; issue: IssueCard; onPress(): void; focused?: boolean }) {
   const { colors } = theme;
   const customStatus = issue.statusName !== issue.statusCategory && issue.statusName !== COLUMN_LABELS[issue.statusCategory];
   const labels = issue.labels ?? [];
@@ -124,6 +128,7 @@ export function Card({ theme, issue, onPress }: { theme: PluginTheme; issue: Iss
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${issue.identifier}: ${issue.title}`}
+      accessibilityState={focused ? { selected: true } : undefined}
       onPress={onPress}
       style={({ pressed }) => ({
         paddingHorizontal: 10,
@@ -131,7 +136,7 @@ export function Card({ theme, issue, onPress }: { theme: PluginTheme; issue: Iss
         marginBottom: 6,
         borderRadius: 8,
         borderWidth: 1,
-        borderColor: colors.border,
+        borderColor: focused ? colors.accent : colors.border,
         backgroundColor: pressed ? colors.surface2 : colors.surface1,
         gap: 5,
       })}
@@ -331,6 +336,19 @@ function DesktopBoard({
   const { colors } = theme;
   const columnRefs = useRef(new Map<string, View>());
   const [hover, setHover] = useState<string | null>(null);
+  // Keyboard: J / K walk the cards column by column, O opens the one they rest on. (Arrow keys and
+  // Enter are left out: Paseo would hand them to the board while you type in a field.)
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const order = columns.flatMap((column) => column.issues.map((issue) => issue.id));
+  const scope = useShortcutScope("board");
+  const step = (by: number) => {
+    if (order.length === 0) return false;
+    const at = focusedId ? order.indexOf(focusedId) : -1;
+    setFocusedId(order[at < 0 ? (by > 0 ? 0 : order.length - 1) : Math.min(order.length - 1, Math.max(0, at + by))]);
+  };
+  useShortcut("board.next", () => step(1), { scope });
+  useShortcut("board.previous", () => step(-1), { scope });
+  useShortcut("board.open", () => (focusedId && order.includes(focusedId) ? onOpenIssue(focusedId) : false), { scope });
 
   function measureColumns(): Promise<Rect[]> {
     return Promise.all(
@@ -381,6 +399,7 @@ function DesktopBoard({
                 key={issue.id}
                 theme={theme}
                 issue={issue}
+                focused={issue.id === focusedId}
                 onPress={() => onOpenIssue(issue.id)}
                 measureColumns={measureColumns}
                 onHover={setHover}
@@ -390,7 +409,7 @@ function DesktopBoard({
                 }}
               />
             ) : (
-              <Card key={issue.id} theme={theme} issue={issue} onPress={() => onOpenIssue(issue.id)} />
+              <Card key={issue.id} theme={theme} issue={issue} focused={issue.id === focusedId} onPress={() => onOpenIssue(issue.id)} />
             ),
           )}
         </View>

@@ -11,7 +11,9 @@
 // - `KeyboardAwareScrollView` scrolls the focused input (one of ours, below) into that visible part,
 //   when it gains focus, when the keyboard opens and as a multiline input grows.
 // - `TextInput` is the host's sheet-aware input that reports focus and growth to the nearest
-//   `KeyboardAwareScrollView`.
+//   `KeyboardAwareScrollView`. Given `onSend`, it is a comment box: Paseo's `send` action
+//   (Mod+Enter) sends it while it has focus, and so does Enter with "Enter sends" on (a hardware
+//   keyboard on a wide layout only; see client/composer-keys.ts).
 // - `KeyboardInHostSheet` wraps the body of a `Modal.Content`: the sheet already lifts itself, so
 //   `KeyboardAwareView`s inside it stay put while scroll views inside still reveal their inputs.
 //
@@ -45,10 +47,16 @@ import {
   type ScrollView,
   type ScrollViewProps,
   type TextInput as NativeTextInput,
+  type TextInputKeyPressEventData,
   type TextInputProps,
   type ViewProps,
 } from "react-native";
+import { useSettings } from "@getpaseo/plugin/client";
+import { keyboardSettings } from "../shared/contracts";
+import { composerKeyAction, type ComposerKey } from "./composer-keys";
 import { keyboardOverlap, keyboardTop, revealDelta } from "./keyboard-geometry";
+import { KeypressGate } from "./send-guard";
+import { shortcutSupport, useCompactKeys, useShortcut, useShortcutScope } from "./shortcut-runtime";
 
 const ENABLED = Platform.OS === "ios" || Platform.OS === "android";
 
@@ -283,27 +291,75 @@ export const KeyboardAwareScrollView = forwardRef<ScrollView, ScrollViewProps>(f
 
 // --- TextInput -----------------------------------------------------------------------------------
 
+export interface ComposerProps {
+  // Makes the input a comment box: called for Mod+Enter (or Enter, with "Enter sends" on).
+  onSend?(): void;
+  // False while there is nothing to send or a send is in flight; the keys then do nothing.
+  canSend?: boolean;
+}
+
+// The send keys of a comment box. Mod+Enter is Paseo's `send` action, taken while this box has focus
+// (its `composer` scope is active only then); the field's own key handler covers Enter with "Enter
+// sends" on, and Mod+Enter on apps without actions. One press sends once, whichever path it takes.
+function useComposerKeys(onSend: (() => void) | undefined, canSend: boolean) {
+  const compact = useCompactKeys();
+  const keyboard = useSettings(keyboardSettings);
+  const enterSends = keyboard.status === "ready" && keyboard.values.enterSends;
+  const [focused, setFocused] = useState(false);
+  const gate = useRef(new KeypressGate()).current;
+  const latest = useRef({ onSend, canSend });
+  latest.current = { onSend, canSend };
+  const fire = () => {
+    const { onSend: send, canSend: ready } = latest.current;
+    if (!send || !ready || !gate.claim()) return false;
+    send();
+    return true;
+  };
+  const scope = useShortcutScope("composer", Boolean(onSend) && focused);
+  useShortcut("send", () => fire(), { scope, enabled: Boolean(onSend) });
+  return {
+    focused: setFocused,
+    onKeyPress(event: NativeSyntheticEvent<TextInputKeyPressEventData>) {
+      // Native apps: the soft keyboard's return key keeps typing a new line, and a hardware
+      // keyboard's Mod+Enter reaches the `send` action through Paseo.
+      if (!onSend || Platform.OS !== "web") return;
+      const action = composerKeyAction(event.nativeEvent as unknown as ComposerKey, { enterSends: enterSends && !compact, modEnter: !shortcutSupport().actions });
+      if (action !== "send") return;
+      // No new line, even when there is nothing to send yet.
+      event.preventDefault();
+      fire();
+    },
+  };
+}
+
 // The host's TextInput (it registers focus with a host sheet so the sheet can lift it), reporting
 // focus and growth to the nearest KeyboardAwareScrollView.
-export const TextInput = forwardRef<NativeTextInput, TextInputProps>(function TextInput({ onFocus, onBlur, onContentSizeChange, ...rest }, forwardedRef) {
+export const TextInput = forwardRef<NativeTextInput, TextInputProps & ComposerProps>(function TextInput({ onFocus, onBlur, onContentSizeChange, onKeyPress, onSend, canSend = true, ...rest }, forwardedRef) {
   const reveal = useContext(RevealContext);
   const ref = useRef<NativeTextInput>(null);
   const setRef = useMergedRef(ref, forwardedRef);
+  const keys = useComposerKeys(onSend, canSend);
   return (
     <HostTextInput
       ref={setRef}
       {...rest}
       onFocus={(event) => {
         if (ref.current) reveal?.focus(ref.current);
+        keys.focused(true);
         onFocus?.(event);
       }}
       onBlur={(event) => {
         if (ref.current) reveal?.blur(ref.current);
+        keys.focused(false);
         onBlur?.(event);
       }}
       onContentSizeChange={(event) => {
         if (ref.current) reveal?.grow(ref.current);
         onContentSizeChange?.(event);
+      }}
+      onKeyPress={(event) => {
+        onKeyPress?.(event);
+        keys.onKeyPress(event);
       }}
     />
   );

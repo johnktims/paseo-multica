@@ -4,13 +4,12 @@ import { useKey, useRpc } from "./source";
 import { Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
-import { Platform, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { addCommentRpc, type PrPage } from "../shared/contracts";
 import { availability } from "../shared/pr-rules";
 import { TextInput } from "./keyboard";
 import { dismissableReviewIds } from "./pr-action-logic";
 import { DismissReview } from "./pr-actions";
-import { isSendShortcut } from "./pr-composer";
 import { Button, Pill, usePrOp } from "./pr-ui";
 import { timeAgo } from "./format";
 import { sendInBackground } from "./session";
@@ -92,15 +91,14 @@ export function QuickSend({ theme, page, issueId, compact, onSent, onClose }: { 
         autoFocus
         value={body}
         onChangeText={setBody}
-        onKeyPress={(event) => {
-          if (Platform.OS === "web" && isSendShortcut(event) && body.trim() && !both.pending) send();
-        }}
+        onSend={send}
+        canSend={Boolean(body.trim()) && !both.pending && verdict.ok}
         multiline
         style={{ flex: compact ? undefined : 1, minHeight: 40, maxHeight: 140, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: 6, padding: 8, backgroundColor: colors.surface0 }}
       />
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
         <Button theme={theme} small={!compact} label="Cancel" accessibilityLabel="Close quick comment" onPress={onClose} />
-        <Button theme={theme} small={!compact} tone="primary" label={both.posting ? "Sending…" : "Send"} accessibilityLabel={issueId ? "Send to the PR and the agent" : "Send to the PR"} disabled={!body.trim() || both.pending || !verdict.ok} onPress={send} />
+        <Button theme={theme} small={!compact} tone="primary" label={both.posting ? "Sending…" : "Send"} accessibilityLabel={issueId ? "Send to the PR and the agent" : "Send to the PR"} disabled={!body.trim() || both.pending || !verdict.ok} shortcut="send" onPress={send} />
       </View>
     </View>
   );
@@ -158,9 +156,8 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
           editable={verdict.ok}
           value={body}
           onChangeText={setBody}
-          onKeyPress={(event) => {
-            if (Platform.OS === "web" && isSendShortcut(event) && body.trim() && !busy) (issueId ? postBoth() : post());
-          }}
+          onSend={issueId ? postBoth : post}
+          canSend={Boolean(body.trim()) && !busy && verdict.ok}
           multiline
           style={{ minHeight: 80, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: 6, padding: 8, backgroundColor: colors.surface0 }}
         />
@@ -178,7 +175,7 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
               }}
             />
           )}
-          <Button theme={theme} tone={issueId ? "plain" : "primary"} label={op.isPending ? "Posting…" : "Comment"} accessibilityLabel="Post comment" disabled={!body.trim() || busy || !verdict.ok} onPress={post} />
+          <Button theme={theme} tone={issueId ? "plain" : "primary"} label={op.isPending ? "Posting…" : "Comment"} accessibilityLabel="Post comment" disabled={!body.trim() || busy || !verdict.ok} shortcut={issueId ? undefined : "send"} onPress={post} />
           {issueId && (
             <Button
               theme={theme}
@@ -186,6 +183,7 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
               label={both.posting ? "Sending…" : "Comment and tell the agent"}
               accessibilityLabel="Post comment and tell the agent"
               disabled={!body.trim() || busy || !verdict.ok}
+              shortcut="send"
               onPress={postBoth}
             />
           )}

@@ -610,6 +610,15 @@ export const rapidSettings = defineSettings({
   schema: z.object({ jumpToNext: z.boolean().default(false) }),
 });
 
+// Keyboard (issue #49), per device: Enter sends a comment and Shift+Enter types a new line, in every
+// comment box, on a hardware keyboard. Off: Enter types a new line and Mod+Enter sends.
+export const keyboardSettings = defineSettings({
+  id: "keyboard",
+  scope: "device",
+  version: 1,
+  schema: z.object({ enterSends: z.boolean().default(false) }),
+});
+
 // Phone push for new inbox items, chosen per host (the daemon sends the pushes): a master switch
 // and the kinds of inbox item to push. A kind is the Multica notification type, with comments split
 // by who wrote them. server/watch/push.ts maps a notification to its kind.

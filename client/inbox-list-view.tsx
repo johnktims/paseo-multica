@@ -11,6 +11,7 @@ import { useShownHosts } from "./hosts";
 import { bulkNeedsConfirm, EMPTY_TEXT, FILTER_LABELS, menuActions, ROW_ACTION_LABELS, unreadCount, type BulkAction, type HostRow } from "./inbox-list";
 import { InboxRowView } from "./inbox-row";
 import { SourceProvider, sourceOf } from "./source";
+import { KeyHint } from "./shortcut-runtime";
 
 interface InboxListProps {
   theme: PluginTheme;
@@ -21,6 +22,9 @@ interface InboxListProps {
   selectedKey: string | null;
   onOpen(row: HostRow): void;
 }
+
+// The keys that do a row action on the open ticket, shown beside it in the row's menu.
+const ROW_SHORTCUTS: Partial<Record<string, string>> = { archive: "inbox.archive", read: "inbox.unread", unread: "inbox.unread" };
 
 type Menu = { kind: "row"; row: HostRow; stage: "main" | "snooze" } | { kind: "header"; stage: "main" | "confirm" } | null;
 
@@ -40,7 +44,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
     onOpen(row);
   }
 
-  const choice = (label: string, onPress: () => void, accessibilityLabel = label, danger = false) => (
+  const choice = (label: string, onPress: () => void, accessibilityLabel = label, danger = false, shortcut?: string) => (
     <Pressable
       key={label}
       accessibilityRole="button"
@@ -48,7 +52,10 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
       onPress={onPress}
       style={{ paddingVertical: 12, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: colors.border }}
     >
-      <Text style={{ color: danger ? colors.statusDanger : colors.foreground, fontSize: 15 }}>{label}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Text style={{ flex: 1, color: danger ? colors.statusDanger : colors.foreground, fontSize: 15 }}>{label}</Text>
+        {shortcut ? <KeyHint action={shortcut} /> : null}
+      </View>
     </Pressable>
   );
 
@@ -80,8 +87,8 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
         <View>
           {menuActions(filter, row.unread).map((action) =>
             action === "snooze"
-              ? choice("Snooze ▸", () => setMenu({ ...menu, stage: "snooze" }), "Snooze")
-              : choice(ROW_ACTION_LABELS[action], () => runRowAction(row, action), ROW_ACTION_LABELS[action]),
+              ? choice("Snooze ▸", () => setMenu({ ...menu, stage: "snooze" }), "Snooze", false, "inbox.snooze")
+              : choice(ROW_ACTION_LABELS[action], () => runRowAction(row, action), ROW_ACTION_LABELS[action], false, ROW_SHORTCUTS[action]),
           )}
         </View>
       );

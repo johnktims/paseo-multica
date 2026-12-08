@@ -3,6 +3,7 @@ import { openExternalUrl } from "@getpaseo/plugin/client";
 import { recordSource, sourceParams, useKey, useRpc } from "./source";
 import { RapidBanner, RapidBar, useRapid } from "./rapid-view";
 import { ScreenRoot } from "./screen-root";
+import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useReducer, useRef, useState } from "react";
@@ -108,7 +109,7 @@ type PrScreenProps = PluginScreenProps & { openScreen(input: PluginOpenScreenInp
 
 export function PrScreen(props: PrScreenProps) {
   return (
-    <ScreenRoot screenHost={props.host.id} source={recordSource(props.params, props.host.id)}>
+    <ScreenRoot screenHost={props.host.id} source={recordSource(props.params, props.host.id)} keys={{ theme: props.theme, compact: props.layout.compact }}>
       <PrBody {...props} />
     </ScreenRoot>
   );
@@ -146,6 +147,12 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
     if (now && (!seen || seen.pr.repo !== now.pr.repo || seen.pr.number !== now.pr.number)) setSeen(now);
   }, [page.data, seen]);
   const pad = compact ? 12 : 24;
+  // Keyboard: A opens the review sheet (Approve picked when allowed), R the quick comment (or the
+  // Conversation tab without a ticket), M the merge box.
+  const scope = useShortcutScope("pr");
+  useShortcut("pr.approve", () => (page.data ? dispatch({ type: "sheet", open: true }) : false), { scope });
+  useShortcut("pr.comment", () => (!page.data ? false : issueId ? setQuick(true) : setTab("conversation")), { scope });
+  useShortcut("pr.merge", () => (page.data?.pr.state === "OPEN" ? setManage({ open: true, view: "merge" }) : false), { scope });
 
   if (!page.data) {
     return (
@@ -220,10 +227,11 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
             accessibilityLabel={pending > 0 ? "Finish your review" : "Review changes"}
             disabled={saving || (!verdicts.review_comment.ok && !data.pendingReview)}
             icon={<Icon name="ClipboardCheck" size={14} color={pending > 0 ? colors.accentForeground : colors.foreground} />}
+            shortcut="pr.approve"
             onPress={() => dispatch({ type: "sheet", open: true })}
           />
           {!compact && data.pr.state === "OPEN" ? (
-            <Button theme={theme} label="Merge" accessibilityLabel="Merge options" icon={<Icon name="GitMerge" size={14} color={colors.foreground} />} onPress={() => setManage({ open: true, view: "merge" })} />
+            <Button theme={theme} label="Merge" accessibilityLabel="Merge options" icon={<Icon name="GitMerge" size={14} color={colors.foreground} />} shortcut="pr.merge" onPress={() => setManage({ open: true, view: "merge" })} />
           ) : null}
           <Button theme={theme} small={compact} label="" accessibilityLabel="More pull request actions" icon={<Icon name="Ellipsis" size={16} color={colors.foreground} />} onPress={() => setManage({ open: true, view: "menu" })} />
         </View>
@@ -231,7 +239,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
       {unseen ? <HeadChangedNotice theme={theme} change={unseen} pad={pad} compact={compact} onFiles={() => setTab("files")} onDismiss={() => setSeen(data)} /> : null}
       {issueId ? (
         <RapidBar theme={theme} rapid={rapid} compact={compact}>
-          {!quick && <Button theme={theme} small label="Quick comment" accessibilityLabel="Quick comment to the PR and the agent" icon={<Icon name="MessageSquarePlus" size={13} color={colors.foreground} />} onPress={() => setQuick(true)} />}
+          {!quick && <Button theme={theme} small label="Quick comment" accessibilityLabel="Quick comment to the PR and the agent" icon={<Icon name="MessageSquarePlus" size={13} color={colors.foreground} />} shortcut="pr.comment" onPress={() => setQuick(true)} />}
         </RapidBar>
       ) : null}
       {quick ? (

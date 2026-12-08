@@ -8,7 +8,8 @@
 #
 # Everything lives in $PASEO_DEV_HOME (default: $TMPDIR/paseo-multica-dev). It never touches
 # ~/.paseo, the daemon on 6767, ~/.multica, a real Multica server or GitHub.
-# Env: PASEO_DEV_PORT (default: first free port from 6800), KEEP_STATE=1 to keep fixture edits.
+# Env: PASEO_DEV_PORT (default: first free port from 6800), KEEP_STATE=1 to keep fixture edits,
+# PASEO_DEV_BIN (default: `paseo` on PATH) to run another Paseo release's CLI, daemon and web UI.
 #
 # Opt-ins for verifying against real services, both off by default. Only for the throwaway testbed:
 #   PASEO_DEV_REAL_GH=1       the plugin runs your logged-in `gh`, so its review and merge actions
@@ -23,6 +24,9 @@ fake="$repo/scripts/fake-multica"
 fake_gh="$repo/scripts/fake-gh"
 real_gh=${PASEO_DEV_REAL_GH:-}
 real_multica=${PASEO_DEV_REAL_MULTICA:-}
+# The paseo CLI that runs the daemon and installs the plugin. Defaults to the one on PATH; point it at
+# another release (e.g. an npm-installed @getpaseo/cli in a temp dir) to try a newer app and daemon.
+paseo_bin=${PASEO_DEV_BIN:-paseo}
 home=${PASEO_DEV_HOME:-${TMPDIR:-/tmp}/paseo-multica-dev}
 case "$home" in /*) ;; *) home="$PWD/$home" ;; esac
 if [ "$home" = "$HOME/.paseo" ] || [ "$home" = "$HOME" ]; then
@@ -66,7 +70,7 @@ free_port() {
 
 url() { echo "http://127.0.0.1:$(cat "$home/port")/"; }
 
-paseo_dev() { paseo --home "$home" "$@"; }
+paseo_dev() { "$paseo_bin" --home "$home" "$@"; }
 
 install_plugin() {
   # Install refuses an ID that is already configured, so drop this home's copy first (a no-op on start).
@@ -123,7 +127,7 @@ JSON
   fi
 
   PASEO_WEB_UI_ENABLED=true PASEO_LISTEN="127.0.0.1:$port" PASEO_RELAY_ENABLED=false \
-    nohup paseo --home "$home" daemon run >"$home/daemon.out" 2>&1 &
+    nohup "$paseo_bin" --home "$home" daemon run >"$home/daemon.out" 2>&1 &
   echo $! >"$home/daemon.pid"
   for _ in $(seq 120); do
     curl -fsS "http://127.0.0.1:$port/api/health" >/dev/null 2>&1 && break

@@ -4,6 +4,7 @@ import { useKey, useRpc, type QueryKey } from "./source";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import { KeyHint } from "./shortcut-runtime";
 import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { prOpRunRpc, type PrOp } from "../shared/contracts";
 
@@ -41,9 +42,11 @@ interface ButtonProps {
   tall?: boolean;
   icon?: ReactNode;
   style?: StyleProp<ViewStyle>;
+  // An action from client/shortcuts.ts whose keys show after the label (wide layouts with a keyboard).
+  shortcut?: string;
 }
 
-export function Button({ theme, label, onPress, accessibilityLabel, tone = "plain", disabled, small, tall, icon, style }: ButtonProps) {
+export function Button({ theme, label, onPress, accessibilityLabel, tone = "plain", disabled, small, tall, icon, style, shortcut }: ButtonProps) {
   const { colors } = theme;
   const fill = tone === "primary" ? colors.accent : tone === "danger" ? colors.statusDanger : null;
   const text = disabled ? colors.foregroundMuted : fill ? colors.accentForeground : tone === "warning" ? colors.statusWarning : colors.foreground;
@@ -76,6 +79,7 @@ export function Button({ theme, label, onPress, accessibilityLabel, tone = "plai
     >
       {icon}
       {label ? <Text style={{ color: text, fontSize: small ? 12 : 14, fontWeight: tone === "primary" ? "600" : "400" }}>{label}</Text> : null}
+      {shortcut ? <KeyHint action={shortcut} /> : null}
     </Pressable>
   );
 }

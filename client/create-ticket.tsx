@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { KeyboardAwareScrollView, KeyboardInHostSheet, TextInput } from "./keyboard";
+import { KeyHint } from "./shortcut-runtime";
 import { createIssueRpc, quickCreateRpc, statusesRpc, usableAgentsRpc } from "../shared/contracts";
 import { useMe } from "./assignee-chips";
 import { COLUMN_LABELS } from "./board";
@@ -190,6 +191,8 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
             placeholderTextColor={colors.foregroundMuted}
             value={prompt}
             onChangeText={setPrompt}
+            onSend={() => send.mutate()}
+            canSend={canSubmit}
             multiline
             autoFocus
             style={{ ...inputStyle, minHeight: 96, textAlignVertical: "top" }}
@@ -203,6 +206,8 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
             placeholderTextColor={colors.foregroundMuted}
             value={title}
             onChangeText={setTitle}
+            onSend={() => send.mutate()}
+            canSend={canSubmit}
             autoFocus
             style={inputStyle}
           />
@@ -212,6 +217,8 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
             placeholderTextColor={colors.foregroundMuted}
             value={description}
             onChangeText={setDescription}
+            onSend={() => send.mutate()}
+            canSend={canSubmit}
             multiline
             style={{ ...inputStyle, minHeight: 96, textAlignVertical: "top" }}
           />
@@ -229,7 +236,10 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
         onPress={() => send.mutate()}
         style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6, backgroundColor: canSubmit ? colors.accent : colors.surface2 }}
       >
-        <Text style={{ color: canSubmit ? colors.accentForeground : colors.foregroundMuted }}>{send.isPending ? "Creating..." : "Create"}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Text style={{ color: canSubmit ? colors.accentForeground : colors.foregroundMuted }}>{send.isPending ? "Creating..." : "Create"}</Text>
+          <KeyHint action="send" />
+        </View>
       </Pressable>
     </View>
   );

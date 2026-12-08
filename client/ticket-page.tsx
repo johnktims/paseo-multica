@@ -13,6 +13,8 @@ import { scrollToView } from "./scroll";
 import { TicketActivity } from "./ticket-activity";
 import { Composer } from "./ticket-composer";
 import { TicketProperties } from "./ticket-properties";
+import type { FieldRequest } from "./ticket-details";
+import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { StatusIcon } from "./status-icon";
 import { TicketPrs } from "./ticket-prs";
 import { buildTimeline, isActive, workingLabel } from "./ticket-timeline";
@@ -92,6 +94,12 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const [panelChoice, setPanelOpen] = useState<boolean | null>(null);
   const panelOpen = panelChoice ?? (pageWidth === 0 || pageWidth >= PANEL_WIDTH + PANEL_MIN_COLUMN);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
+  // Keyboard: S, A, P, L, Shift+D and Shift+P open that property's editor (showing the properties
+  // first), R focuses the comment box, J / K go to the next and previous ticket where the page has
+  // them, Mod+I shows or hides the properties.
+  const [fieldRequest, setFieldRequest] = useState<FieldRequest | null>(null);
+  const [replyRequest, setReplyRequest] = useState(0);
+  const scope = useShortcutScope("ticket");
   const [refreshing, setRefreshing] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
   const contentRef = useRef<View>(null);
@@ -117,6 +125,22 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const now = useNow(working);
 
   const data = issue.data;
+  const editField = (field: FieldRequest["field"]) => {
+    if (!data) return false;
+    if (compact) setPropertiesOpen(true);
+    else setPanelOpen(true);
+    setFieldRequest({ field, at: Date.now() });
+  };
+  useShortcut("ticket.status", () => editField("status"), { scope });
+  useShortcut("ticket.assignee", () => editField("assignee"), { scope });
+  useShortcut("ticket.priority", () => editField("priority"), { scope });
+  useShortcut("ticket.labels", () => editField("labels"), { scope });
+  useShortcut("ticket.due-date", () => editField("dueDate"), { scope });
+  useShortcut("ticket.project", () => editField("project"), { scope });
+  useShortcut("ticket.reply", () => (data ? setReplyRequest(Date.now()) : false), { scope });
+  useShortcut("ticket.next", () => (navigation ? navigation.onNext() : false), { scope });
+  useShortcut("ticket.previous", () => (navigation ? navigation.onPrevious() : false), { scope });
+  useShortcut("ticket.properties", () => (compact ? setPropertiesOpen(!propertiesOpen) : setPanelOpen(!panelOpen)), { scope });
   const items = comments.data && activity.data ? buildTimeline(comments.data.threads, activity.data.events, runs) : [];
   const chip = workingLabel(runs);
   const agents = comments.data?.agents ?? data?.agents ?? [];
@@ -205,7 +229,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     );
   }
 
-  const properties = <TicketProperties theme={theme} issue={data} runs={runs} now={now} />;
+  const properties = <TicketProperties theme={theme} issue={data} runs={runs} now={now} request={fieldRequest} />;
   const children = activity.data?.children ?? [];
 
   const column: ReactNode = (
@@ -293,7 +317,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
 
   const composer = (
     <View style={{ width: "100%", maxWidth: compact ? undefined : COLUMN_MAX_WIDTH, alignSelf: "center", paddingHorizontal: compact ? 8 : 24, paddingTop: 8, paddingBottom: compact ? 8 : 16 }}>
-      <Composer theme={theme} issueId={data.id} parentId={null} agents={agents} placeholder="Leave a comment…" accessibilityLabel="Comment" onSent={onCommentSent} />
+      <Composer theme={theme} issueId={data.id} parentId={null} agents={agents} placeholder="Leave a comment…" accessibilityLabel="Comment" onSent={onCommentSent} focusRequest={replyRequest} />
     </View>
   );
 

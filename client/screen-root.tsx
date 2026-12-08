@@ -1,6 +1,8 @@
+import type { PluginTheme } from "@getpaseo/plugin";
 import { useEffect, type ReactNode } from "react";
 import { noteOwnHost } from "./host-links";
 import { HostsProvider, useShownHosts } from "./hosts";
+import { ShortcutLayer } from "./shortcut-layer";
 import { SourceProvider, type Source } from "./source";
 
 // Every surface of the plugin renders under this: the hosts the navigation shows, and the source
@@ -8,14 +10,24 @@ import { SourceProvider, type Source } from "./source";
 // its params (see recordSource): pushes and links name their host and connection, and the record
 // stays there whatever the device picks later. Without `source` (the board, the navigation) the
 // screen reads its own host with the connection chosen for it on this device. `pin` limits the
-// navigation's hosts to one source (an inbox list opened from a connection's push).
-export function ScreenRoot({ screenHost, source, pin, children }: { screenHost: string; source?: Source; pin?: Source; children: ReactNode }) {
+// navigation's hosts to one source (an inbox list opened from a connection's push). A screen (not
+// the sidebar view) passes `keys`, its theme and layout, for the keyboard shortcuts it takes.
+export function ScreenRoot({ screenHost, source, pin, keys, children }: { screenHost: string; source?: Source; pin?: Source; keys?: { theme: PluginTheme; compact: boolean }; children: ReactNode }) {
   useEffect(() => noteOwnHost(screenHost), [screenHost]);
+  const body = (
+    <ScreenSource screenHost={screenHost} source={source ?? pin}>
+      {children}
+    </ScreenSource>
+  );
   return (
     <HostsProvider screenHost={screenHost} pin={pin}>
-      <ScreenSource screenHost={screenHost} source={source ?? pin}>
-        {children}
-      </ScreenSource>
+      {keys ? (
+        <ShortcutLayer theme={keys.theme} compact={keys.compact}>
+          {body}
+        </ShortcutLayer>
+      ) : (
+        body
+      )}
     </HostsProvider>
   );
 }

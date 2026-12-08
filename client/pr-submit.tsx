@@ -33,6 +33,7 @@ export function SubmitReviewSheet({ theme, page, pendingCount, open, onOpenChang
   const verdicts = availability(page);
   const [event, setEvent] = useState<Event>(verdicts.approve.ok ? "APPROVE" : "COMMENT");
   const [body, setBody] = useState("");
+  const [trigger, setTrigger] = useState(0);
   const choice = CHOICES.find((c) => c.event === event)!;
   const blocked = verdicts[choice.rule].ok ? null : verdicts[choice.rule].reason;
   const needsBody = (event === "REQUEST_CHANGES" || event === "COMMENT") && !body.trim() && pendingCount === 0;
@@ -52,6 +53,9 @@ export function SubmitReviewSheet({ theme, page, pendingCount, open, onOpenChang
               placeholderTextColor={colors.foregroundMuted}
               value={body}
               onChangeText={setBody}
+              // Mod+Enter presses the submit button: the first time it shows the command.
+              onSend={() => setTrigger((n) => n + 1)}
+              canSend={!blocked && !needsBody}
               multiline
               style={{ minHeight: 90, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: 6, padding: 8 }}
             />
@@ -85,6 +89,7 @@ export function SubmitReviewSheet({ theme, page, pendingCount, open, onOpenChang
               op={blocked || needsBody ? null : { kind: "review", event, body, pendingReviewId: page.pendingReview?.id ?? null, headSha: page.pr.headSha }}
               label={choice.title === "Comment" ? "Submit review" : choice.title}
               unavailable={blocked}
+              trigger={trigger}
               onDone={() => {
                 setBody("");
                 onSubmitted(event);

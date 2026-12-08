@@ -7,7 +7,9 @@ import { ConnectionSettings } from "./client/connection-settings";
 import { NavSettings } from "./client/nav-settings";
 import { PrScreen } from "./client/pr-screen";
 import { PushSettings } from "./client/push-settings";
-import { RapidSettings } from "./client/rapid-view";
+import { KeyboardSettings } from "./client/keyboard-settings";
+import { RapidSettings, toggleJumpToNext, useJumpToNext } from "./client/rapid-view";
+import { registerShortcuts } from "./client/shortcut-runtime";
 import { MulticaScreen } from "./client/screen";
 import { MulticaSidebarView } from "./client/sidebar-view";
 import { lastTicketSource } from "./client/view-prefs-model";
@@ -17,6 +19,8 @@ import { sourceParams, parseSourceKey } from "./client/source";
 // Opens Multica. The first open of a session returns to the last ticket, on its own host.
 function MulticaItem({ currentScreen, openScreen, host }: PluginSidebarItemProps) {
   const { settings } = useViewSettings();
+  // Keeps Jump to next readable for the Command Center's toggle while no Multica screen is open.
+  useJumpToNext();
   function open() {
     openScreen({ screenId: "board" });
     const ticket = settings.lastTicket;
@@ -50,8 +54,25 @@ export default function contribute(client: PluginClientContext) {
   client.addSettingsScreen({ id: "navigation", title: "Navigation", icon: "PanelLeft", Component: NavSettings });
   client.addSettingsScreen({ id: "connections", title: "Connections", icon: "Database", Component: ConnectionSettings });
   client.addSettingsScreen({ id: "rapid-review", title: "Rapid review", icon: "FastForward", Component: RapidSettings });
+  client.addSettingsScreen({ id: "keyboard", title: "Keyboard", icon: "Keyboard", Component: KeyboardSettings });
+  // Keyboard shortcuts (client/shortcuts.ts), on apps that have them. An action run from the
+  // Command Center, or with keys on a Multica screen that doesn't take them, opens the Multica
+  // screen; that screen shows the hosts the navigation has selected on this device.
+  const stopShortcuts = registerShortcuts(client, {
+    open(context, run) {
+      const at = String(Date.now());
+      if (run.kind === "rapid") {
+        toggleJumpToNext();
+      } else if (run.kind === "create") {
+        context.openScreen({ screenId: "board", params: { create: "1", at } });
+      } else {
+        context.openScreen({ screenId: "board", params: { section: run.section, at, ...(run.view ? { boardView: run.view } : {}), ...(run.projects ? { projects: "1" } : {}) } });
+      }
+    },
+  });
   const stopLive = connectLive();
   return () => {
+    stopShortcuts();
     stopLive();
     stopLink();
   };

@@ -4,7 +4,7 @@ A [Paseo](https://github.com/getpaseo/paseo) plugin that puts your [Multica](htt
 
 ![Inbox across two hosts](docs/screenshots/desktop-hosts-all-inbox.png)
 
-See [OVERVIEW.md](OVERVIEW.md) for everything it does.
+See [OVERVIEW.md](OVERVIEW.md) for everything it does. On a Paseo app newer than 0.19.2 it has keyboard shortcuts that follow Multica's (press ? on a Multica screen).
 
 ## Quick start
 

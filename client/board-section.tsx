@@ -3,7 +3,7 @@ import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useKey, useRpc, useSource } from "./source";
 import { Icon, Loading, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, RefreshControl, Switch, Text, View, type LayoutChangeEvent, type ScrollView } from "react-native";
 import { ListError } from "./list-state";
 import { type BoardViewName, type IssueCard, setStatusRpc as setIssueStatusRpc, statusesRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts";
@@ -41,11 +41,16 @@ interface BoardSectionProps {
   layout: PluginScreenProps["layout"];
   // Shows a ticket of this board: its own screen on a phone, a full page on wide layouts.
   onShowTicket(target: DialogTarget): void;
+  // Bumped by the Search and Projects shortcuts.
+  searchRequest?: number;
+  pickerRequest?: number;
+  // Called once the board has acted on them, so a later visit doesn't act again.
+  onRequestsDone?(): void;
 }
 
 // The board of one host: the project picker, view and filter controls, and the columns. Navigation
 // (inbox, agents, other hosts) is the rail's, so the header carries none of it.
-export function BoardSection({ theme, layout, onShowTicket }: BoardSectionProps) {
+export function BoardSection({ theme, layout, onShowTicket, searchRequest, pickerRequest, onRequestsDone }: BoardSectionProps) {
   const qk = useKey();
   const { colors } = theme;
   const prefs = useViewPrefs();
@@ -102,6 +107,16 @@ export function BoardSection({ theme, layout, onShowTicket }: BoardSectionProps)
   const active = issues;
   const error = tree.error ?? active.error;
   const refreshing = active.isRefetching || tree.isRefetching;
+
+  // The search bar sits above the top: scroll back to it for the Search shortcut.
+  useEffect(() => {
+    if (!searchRequest && !pickerRequest) return;
+    if (searchRequest) {
+      searchHidden.current = true;
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    }
+    onRequestsDone?.();
+  }, [searchRequest, pickerRequest]);
 
   function hideSearchOnce() {
     const offset = (layout.compact ? 12 : 24) + searchBarHeight.current;
@@ -223,7 +238,7 @@ export function BoardSection({ theme, layout, onShowTicket }: BoardSectionProps)
       }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.foregroundMuted} />}
     >
-      <OmniSearch theme={theme} query={searchQuery} onQuery={setSearchQuery} onOpen={openSearchResult} onBarLayout={(event: LayoutChangeEvent) => {
+      <OmniSearch theme={theme} query={searchQuery} onQuery={setSearchQuery} onOpen={openSearchResult} focusRequest={searchRequest} onBarLayout={(event: LayoutChangeEvent) => {
           searchBarHeight.current = event.nativeEvent.layout.height;
           hideSearchOnce();
         }} />
@@ -239,6 +254,7 @@ export function BoardSection({ theme, layout, onShowTicket }: BoardSectionProps)
             pinnedIds={pinnedIds}
             onTogglePin={(projectId) => togglePin.mutate(projectId)}
             favorites={favorites}
+            openRequest={pickerRequest}
             accessory={
               <>
                 <ViewSwitcher theme={theme} view={view} onChange={setView} />
@@ -260,6 +276,7 @@ export function BoardSection({ theme, layout, onShowTicket }: BoardSectionProps)
                   onSelect={select}
                   pinnedIds={pinnedIds}
                   onTogglePin={(projectId) => togglePin.mutate(projectId)}
+                  openRequest={pickerRequest}
                 />
               </View>
               {selection.kind === "project" && (

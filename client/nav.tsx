@@ -18,6 +18,7 @@ import { applyChange } from "./view-prefs-model";
 import { updateViewSettings } from "./view-prefs";
 import { allIssuesKey, useWorking } from "./working";
 import { usePrNeedsReviewAcross } from "./pr-list";
+import { KeyHint } from "./shortcut-runtime";
 
 export const SECTIONS = ["board", "inbox", "working", "prs", "agents"] as const;
 export type Section = (typeof SECTIONS)[number];
@@ -330,6 +331,7 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
           >
             <Icon name="Plus" size={15} color={colors.foreground} />
             <Text style={{ color: colors.foreground, fontSize: compact ? 15 : 13 }}>New issue</Text>
+            <KeyHint action="issue.create" />
           </Pressable>
         </View>
       </ScrollView>
