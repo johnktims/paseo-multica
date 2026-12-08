@@ -3,7 +3,8 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Loading, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { Keyboard, Pressable, Text, TextInput, View, type EmitterSubscription } from "react-native";
+import { Keyboard, Pressable, Text, View, type EmitterSubscription, type TextInput as NativeTextInput } from "react-native";
+import { TextInput } from "./keyboard";
 import { addCommentRpc, commentsRpc, type Comment } from "../shared/contracts";
 import { applyMention, mentionQuery, mentionSuggestions } from "./mention";
 import { newestCommentId } from "./newest";
@@ -48,7 +49,7 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
   const [replyTarget, setReplyTarget] = useState<{ id: string; authorName: string } | null>(
     failed?.parentId ? { id: failed.parentId, authorName: failed.parentAuthor ?? "thread" } : null,
   );
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<NativeTextInput>(null);
   const keyboardShown = useRef<EmitterSubscription | null>(null);
   const newestRef = useRef<View>(null);
   const scrolledToNewest = useRef(false);

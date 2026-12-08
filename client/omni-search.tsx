@@ -3,7 +3,8 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { Pressable, Text, TextInput, View, type LayoutChangeEvent } from "react-native";
+import { Pressable, Text, View, type LayoutChangeEvent } from "react-native";
+import { TextInput } from "./keyboard";
 import { searchRpc } from "../shared/contracts";
 import { COLUMN_LABELS } from "./board";
 

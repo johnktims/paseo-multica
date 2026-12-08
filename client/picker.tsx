@@ -1,7 +1,8 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState, type ReactNode } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
+import { TextInput } from "./keyboard";
 import type { ProjectSummary, Tree } from "../shared/contracts";
 import { searchTree } from "./fuzzy";
 import { StarIcon } from "./star";

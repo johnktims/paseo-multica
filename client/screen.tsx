@@ -3,7 +3,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Loading, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Switch, Text, View, type LayoutChangeEvent } from "react-native";
+import { Pressable, RefreshControl, Switch, Text, View, type LayoutChangeEvent, type ScrollView } from "react-native";
 import { type BoardViewName, type IssueCard, setStatusRpc as setIssueStatusRpc, statusesRpc, inboxCountRpc, agentsRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts";
 import { AgentsView } from "./agents-view";
 import { AssigneeFilterButton, useAssigneeFilter, useMe } from "./assignee-chips";
@@ -12,6 +12,7 @@ import { agentEmojiFor, applyView, busiestAgent, workingCount } from "./views";
 import { BoardView } from "./board-view";
 import { CreateTicketDialog } from "./create-ticket";
 import { formatTime } from "./format";
+import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { useLiveUpdates } from "./live";
 import { OmniSearch } from "./omni-search";
 import { StarIcon } from "./star";
@@ -241,7 +242,7 @@ export function MulticaScreen({ theme, layout, params, openScreen }: PluginScree
   );
   const favorites =
     pinnedIds.size > 0 && tree.data ? (
-      <HostScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingHorizontal: layout.compact ? 8 : 0, paddingVertical: layout.compact ? 4 : 0 }}>
+      <HostScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingHorizontal: layout.compact ? 8 : 0, paddingVertical: layout.compact ? 4 : 0 }}>
         {[...pinnedIds].map((projectId) => {
           const selected = selection.kind === "project" && selection.id === projectId;
           return (
@@ -293,6 +294,7 @@ export function MulticaScreen({ theme, layout, params, openScreen }: PluginScree
         <InboxView theme={theme} compact={layout.compact} openScreen={openScreen} />
         <CreateTicketDialog
           theme={theme}
+          compact={layout.compact}
           open={creating !== null}
           project={null}
           onClose={() => setCreating(null)}
@@ -321,11 +323,10 @@ export function MulticaScreen({ theme, layout, params, openScreen }: PluginScree
   }
 
   return (
-    <ScrollView
+    <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
+    <KeyboardAwareScrollView
       ref={scrollRef}
-      keyboardShouldPersistTaps="handled"
-      automaticallyAdjustKeyboardInsets
-      style={{ flex: 1, backgroundColor: colors.surface0 }}
+      style={{ flex: 1 }}
       contentContainerStyle={{ padding: layout.compact ? 12 : 24, gap: 12, minHeight: viewportHeight + SEARCH_BAR_ROOM }}
       onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
       onContentSizeChange={(_width, height) => {
@@ -455,12 +456,14 @@ export function MulticaScreen({ theme, layout, params, openScreen }: PluginScree
       )}
       <CreateTicketDialog
         theme={theme}
+        compact={layout.compact}
         open={creating !== null}
         statusCategory={creating?.category ?? null}
         project={selection.kind === "project" && tree.data ? { id: selection.id, label: selectionLabel(tree.data, selection) } : null}
         onClose={() => setCreating(null)}
         onCreated={(issueId) => showTicket({ issueId, scope: "all" })}
       />
-    </ScrollView>
+    </KeyboardAwareScrollView>
+    </KeyboardAwareView>
   );
 }
