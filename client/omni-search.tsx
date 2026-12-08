@@ -13,7 +13,7 @@ interface OmniSearchProps {
   theme: PluginTheme;
   query: string;
   onQuery(query: string): void;
-  onOpen(issueId: string): void;
+  onOpen(issueId: string, identifier: string): void;
   onBarLayout(event: LayoutChangeEvent): void;
 }
 
@@ -84,7 +84,7 @@ export function OmniSearch({ theme, query, onQuery, onOpen, onBarLayout }: OmniS
               key={issue.id}
               accessibilityRole="button"
               accessibilityLabel={`${issue.identifier}: ${issue.title}`}
-              onPress={() => onOpen(issue.id)}
+              onPress={() => onOpen(issue.id, issue.identifier)}
               style={({ pressed }) => ({
                 padding: 10,
                 borderRadius: 8,

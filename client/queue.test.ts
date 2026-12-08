@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { IssueCard } from "../shared/contracts.ts";
-import { buildQueue, categoriesIncluding, queuePages, wrapIndex } from "./queue.ts";
+import { buildNavigationQueue, buildQueue, categoriesIncluding, queuePages, wrapIndex } from "./queue.ts";
 
 const card = (id: string, statusCategory: string, lastActivityAt: string): IssueCard => ({
   id,
@@ -61,4 +61,18 @@ test("moving past either end wraps to the other end", () => {
 test("opening a ticket whose status is not selected adds that status so the ticket stays in the queue", () => {
   assert.deepEqual(categoriesIncluding(["in_progress", "todo"], "backlog"), ["in_progress", "todo", "backlog"]);
   assert.deepEqual(categoriesIncluding(["in_progress", "todo"], "todo"), ["in_progress", "todo"]);
+});
+
+test("previous / next follow the active view, and keep the ticket you are on", () => {
+  const me = { userId: "u-me", agentIds: ["a-mine"] };
+  const mine = { ...card("mine", "todo", "2026-12-03T01:00:00Z"), assigneeId: "u-me", assigneeType: "member" };
+  const others = { ...card("others", "todo", "2026-12-03T02:00:00Z"), assigneeId: "u-x", assigneeType: "member" };
+  const running = { ...card("running", "in_progress", "2026-12-03T03:00:00Z"), assigneeId: "u-x", activity: { state: "running" as const } };
+  const all = [mine, others, running];
+  const ids = (view: "all" | "mine" | "working", current: string) =>
+    buildNavigationQueue(all, view, me, ["in_progress", "todo"], current).map((issue) => issue.id);
+  assert.deepEqual(ids("all", "mine"), ["running", "others", "mine"]);
+  assert.deepEqual(ids("mine", "mine"), ["mine"]);
+  assert.deepEqual(ids("working", "running"), ["running"]);
+  assert.deepEqual(ids("working", "mine"), ["running", "mine"]);
 });

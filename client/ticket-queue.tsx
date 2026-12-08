@@ -21,6 +21,8 @@ interface TicketQueueProps {
   compact: boolean;
   scope: string | undefined;
   issueId: string | undefined;
+  // The ticket key the host already shows in its title.
+  hostKey?: string;
   openScreen(input: PluginOpenScreenInput): void;
   // On its own wide screen, the ticket page gets a back button to the board.
   backToBoard?: boolean;
@@ -31,7 +33,7 @@ export function TicketQueue(props: TicketQueueProps) {
   return <TicketQueueBody {...props} />;
 }
 
-function TicketQueueBody({ theme, compact, scope, issueId, openScreen, backToBoard }: TicketQueueProps) {
+function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, backToBoard }: TicketQueueProps) {
   const params = { scope, issueId };
   const layout = { compact };
   const selection = parseSelection(params.scope);
@@ -69,6 +71,7 @@ function TicketQueueBody({ theme, compact, scope, issueId, openScreen, backToBoa
         compact={layout.compact}
         scope={selectionKey(selection)}
         issueId={params.issueId}
+        hostKey={hostKey}
         issues={issues.data}
         onBack={backToBoard ? () => openScreen({ screenId: "board" }) : undefined}
         openScreen={openScreen}

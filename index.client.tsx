@@ -25,7 +25,7 @@ export default function contribute(client: PluginClientContext) {
   });
   client.addScreen({
     id: "issue",
-    title: (params) => (isInboxScope(params.scope) && !params.issueId ? "Inbox" : "Ticket"),
+    title: (params) => (isInboxScope(params.scope) && !params.issueId ? "Inbox" : (params.identifier ?? "Ticket")),
     Component: (props) => <IssueScreen {...props} openScreen={client.openScreen} />,
   });
   client.addScreen({ id: "pr", title: "Pull request", Component: PrScreen });

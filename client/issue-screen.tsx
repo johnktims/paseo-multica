@@ -17,7 +17,7 @@ export function IssueScreen({ theme, layout, params, openScreen }: PluginScreenP
     return <InboxTicketScreen theme={theme} compact={layout.compact} first={params.issueId} openScreen={openScreen} />;
   }
   if (LIST_SCOPES.has(params.scope ?? "")) return <InboxView theme={theme} compact={layout.compact} openScreen={openScreen} />;
-  return <TicketQueue theme={theme} compact={layout.compact} scope={params.scope} issueId={params.issueId} openScreen={openScreen} backToBoard={!layout.compact} />;
+  return <TicketQueue theme={theme} compact={layout.compact} scope={params.scope} issueId={params.issueId} hostKey={params.identifier} openScreen={openScreen} backToBoard={!layout.compact} />;
 }
 
 // A ticket pushed from the compact inbox list. Archiving or snoozing it shows the next row's ticket
