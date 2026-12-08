@@ -7,6 +7,7 @@ import { buildNavigationQueue, wrapIndex } from "./queue";
 import { RapidBanner, RapidBar, useRapid, type RapidTarget } from "./rapid-view";
 import { TicketPage } from "./ticket-page";
 import { sourceKey, sourceParams, useSource } from "./source";
+import { useOpener } from "./open-on";
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 
 interface TicketScreenProps {
@@ -26,6 +27,7 @@ interface TicketScreenProps {
 // selection (the saved status chips and assignee filter, ordered by status then newest activity).
 export function TicketScreen({ theme, compact, scope, issueId, hostKey, issues, onBack, openScreen }: TicketScreenProps) {
   const source = useSource();
+  const opener = useOpener(openScreen);
   const updateViewPrefs = useUpdateViewPrefs();
   const me = useMe();
   const { categories, boardView } = useViewPrefs().prefs;
@@ -42,10 +44,11 @@ export function TicketScreen({ theme, compact, scope, issueId, hostKey, issues, 
     updateViewPrefs({ lastTicket: { issueId: id, scope, ...(identifier ? { identifier } : {}) } });
   }
 
-  // Next can lead to another host's ticket (an unread inbox item there): that opens its own screen.
+  // Next can lead to another host's ticket (an unread inbox item there): that opens its own screen,
+  // on its host.
   const jump = (target: RapidTarget) =>
-    sourceKey(target.source) === sourceKey(source) ? open(target.issueId, target.identifier) : openScreen({ screenId: "issue", params: { issueId: target.issueId, scope: "all", ...sourceParams(target.source), ...(target.identifier ? { identifier: target.identifier } : {}) } });
-  const rapid = useRapid({ currentId: current, jump, openBoard: () => (onBack ? onBack() : openScreen({ screenId: "board", params: { section: "board" } })) });
+    sourceKey(target.source) === sourceKey(source) ? open(target.issueId, target.identifier) : opener.open(target.source.hostId, { screenId: "issue", params: { issueId: target.issueId, scope: "all", ...sourceParams(target.source), ...(target.identifier ? { identifier: target.identifier } : {}) } });
+  const rapid = useRapid({ currentId: current, jump, openBoard: () => (onBack ? onBack() : opener.openBoard()) });
 
   function move(delta: number) {
     const next = queue[wrapIndex(index + delta, queue.length)];
@@ -61,7 +64,7 @@ export function TicketScreen({ theme, compact, scope, issueId, hostKey, issues, 
       hostKey={hostKey}
       onBack={onBack}
       navigation={index >= 0 && queue.length > 1 ? { onPrevious: () => move(-1), onNext: () => move(1) } : undefined}
-      onOpenPr={(repo, number) => openScreen({ screenId: "pr", params: { repo, number: String(number), issueId: current, ...sourceParams(source) } })}
+      onOpenPr={(repo, number) => opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId: current, ...sourceParams(source) } })}
       onOpenIssue={open}
       rapid={
         <>

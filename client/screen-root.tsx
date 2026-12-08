@@ -1,5 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useEffect, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState, type ReactNode } from "react";
+import { adoptHandoff } from "./open-on";
 import { noteOwnHost } from "./host-links";
 import { HostsProvider, useShownHosts } from "./hosts";
 import { ShortcutLayer } from "./shortcut-layer";
@@ -14,6 +16,9 @@ import { SourceProvider, type Source } from "./source";
 // the sidebar view) passes `keys`, its theme and layout, for the keyboard shortcuts it takes.
 export function ScreenRoot({ screenHost, source, pin, keys, children }: { screenHost: string; source?: Source; pin?: Source; keys?: { theme: PluginTheme; compact: boolean }; children: ReactNode }) {
   useEffect(() => noteOwnHost(screenHost), [screenHost]);
+  // What another host's copy had loaded when it opened this screen (open-on.ts), before anything reads.
+  const cache = useQueryClient();
+  useState(() => adoptHandoff(screenHost, cache));
   const body = (
     <ScreenSource screenHost={screenHost} source={source ?? pin}>
       {children}

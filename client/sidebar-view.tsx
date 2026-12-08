@@ -8,9 +8,12 @@ import { ScreenRoot } from "./screen-root";
 import { rememberTicket } from "./screen";
 import { useCurrentOnScreen, useSidebarViewPresence } from "./sidebar-presence";
 import { sourceParams } from "./source";
+import { useOpener } from "./open-on";
+import { sectionHost } from "./routing";
 
 // The navigation as a Paseo sidebar view (Settings → Sidebar → Sidebar view). Paseo renders it once
-// for all hosts, from one host's installation; entries open the Multica screen there.
+// for all hosts, from one host's installation. A ticket opens on its own host, the board on the
+// board's host, a list shown from one host on that host and a merged list here (routing.ts).
 export function MulticaSidebarView(props: PluginSidebarViewProps & { openScreen(input: PluginOpenScreenInput): void }) {
   const host = useOwnHostId();
   // While this view is on screen, a wide Multica screen drops its own rail (a phone has none).
@@ -27,21 +30,23 @@ export function MulticaSidebarView(props: PluginSidebarViewProps & { openScreen(
 
 function SidebarNav({ theme, layout, dismiss, openScreen }: PluginSidebarViewProps & { openScreen(input: PluginOpenScreenInput): void }) {
   const hosts = useShownHosts();
+  const opener = useOpener(openScreen);
   const current = useCurrentOnScreen<{ section: Section; view: BoardViewName }>();
   function navigate(target: NavTarget) {
     if (target.section === "ticket") {
       rememberTicket({ ...target.ticket, scope: "all" });
-      openScreen({ screenId: "issue", params: { issueId: target.ticket.issueId, scope: "all", ...sourceParams(target.ticket), ...(target.ticket.identifier ? { identifier: target.ticket.identifier } : {}) } });
+      opener.open(target.ticket.hostId, { screenId: "issue", params: { issueId: target.ticket.issueId, scope: "all", ...sourceParams(target.ticket), ...(target.ticket.identifier ? { identifier: target.ticket.identifier } : {}) } });
     } else {
+      const board = target.section === "board" ? (target.hostId ?? hosts.board.hostId) : hosts.board.hostId;
       const section = applyNavTarget(target, hosts);
-      openScreen({ screenId: "board", params: { section } });
+      if (section !== "ticket") opener.open(sectionHost(section, { here: opener.here, board, shown: hosts.shown.map((source) => source.hostId) }), { screenId: "board", params: { section } });
     }
     dismiss();
   }
   return (
     <View style={{ flex: 1 }}>
       <Nav theme={theme} compact={layout.compact} current={layout.compact ? null : current} onNavigate={navigate} onNewIssue={() => {
-          openScreen({ screenId: "board", params: { section: "board", create: "1" } });
+          opener.open(opener.here, { screenId: "board", params: { section: "board", create: "1" } });
           dismiss();
         }} />
     </View>

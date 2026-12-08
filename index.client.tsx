@@ -15,8 +15,12 @@ import { MulticaSidebarView } from "./client/sidebar-view";
 import { lastTicketSource } from "./client/view-prefs-model";
 import { useViewSettings } from "./client/view-prefs";
 import { sourceParams, parseSourceKey } from "./client/source";
+import { openOn } from "./client/open-on";
+import { movedByPicker } from "./client/routing";
+import { ownHostId } from "./client/host-links";
 
-// Opens Multica. The first open of a session returns to the last ticket, on its own host.
+// Opens Multica. The first open of a session returns to the last ticket, opened by its own host's
+// copy of the plugin (routing.ts) so Paseo's header names that host.
 function MulticaItem({ currentScreen, openScreen, host }: PluginSidebarItemProps) {
   const { settings } = useViewSettings();
   // Keeps Jump to next readable for the Command Center's toggle while no Multica screen is open.
@@ -26,10 +30,18 @@ function MulticaItem({ currentScreen, openScreen, host }: PluginSidebarItemProps
     const ticket = settings.lastTicket;
     const ticketSource = lastTicketSource(settings, host.id);
     // A moment later, so the board is on the stack first and back from the ticket returns to it.
-    if (!currentScreen && ticket && ticketSource) setTimeout(() => openScreen({ screenId: "issue", params: { issueId: ticket.issueId, scope: ticket.scope, ...sourceParams(parseSourceKey(ticketSource)), ...(ticket.identifier ? { identifier: ticket.identifier } : {}) } }), 50);
+    if (!currentScreen && ticket && ticketSource) {
+      const source = parseSourceKey(ticketSource);
+      const input = { screenId: "issue", params: { issueId: ticket.issueId, scope: ticket.scope, ...sourceParams(source), ...(ticket.identifier ? { identifier: ticket.identifier } : {}) } };
+      setTimeout(() => openOn(source.hostId, input, { host: host.id, openScreen }), 50);
+    }
   }
   return <SidebarRow icon="LayoutDashboard" active={currentScreen !== null} onPress={open} />;
 }
+
+// A screen Paseo's host picker moved to another host shows that host's Multica (client/moved.tsx),
+// and its title says so. The title runs in the copy of the plugin that renders the screen.
+const movedHere = (params: Record<string, string>) => movedByPicker(params, ownHostId());
 
 export default function contribute(client: PluginClientContext) {
   const stopLink = registerInstallation(client);
@@ -40,11 +52,11 @@ export default function contribute(client: PluginClientContext) {
   });
   client.addScreen({
     id: "issue",
-    title: (params) => (isInboxScope(params.scope) && !params.issueId ? "Inbox" : (params.identifier ?? "Ticket")),
+    title: (params) => (isInboxScope(params.scope) && (!params.issueId || movedHere(params)) ? "Inbox" : params.issueId && movedHere(params) ? "Multica" : (params.identifier ?? "Ticket")),
     Component: (props) => <IssueScreen {...props} openScreen={client.openScreen} />,
   });
   // A phone shows the title in its header bar, so it names the pull request ("checkout-web#101").
-  client.addScreen({ id: "pr", title: (params) => (params.repo && params.number ? `${params.repo.split("/").pop()}#${params.number}` : "Pull request"), Component: (props) => <PrScreen {...props} openScreen={client.openScreen} /> });
+  client.addScreen({ id: "pr", title: (params) => (movedHere(params) ? "Pull requests" : params.repo && params.number ? `${params.repo.split("/").pop()}#${params.number}` : "Pull request"), Component: (props) => <PrScreen {...props} openScreen={client.openScreen} /> });
   client.addSidebarHeaderItem({ id: "board", title: "Multica", Component: MulticaItem });
   // Older apps have no sidebar views; the screen's rail covers them.
   if (typeof client.addSidebarView === "function") {

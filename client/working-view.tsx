@@ -36,7 +36,7 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
             key={`${hostId}/${connection ?? ""}:${item.id}`}
             accessibilityRole="button"
             accessibilityLabel={`${item.identifier}: ${item.title}`}
-            onPress={() => onOpen({ hostId, connection, issueId: item.id })}
+            onPress={() => onOpen({ hostId, connection, issueId: item.id, identifier: item.identifier })}
             style={{ gap: 4, paddingHorizontal: compact ? 12 : 16, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}
           >
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

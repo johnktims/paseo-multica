@@ -13,6 +13,10 @@
 // A host whose plugin is missing, disabled, not approved on this device, or older than the registry
 // never registers, so it shows as unavailable. When an installation stops (reload, disable, host
 // removed) it unregisters.
+//
+// Later fields, all optional: `openScreen`, the installation's own `client.openScreen`, which opens
+// a screen on its host, so Paseo's header host picker names that host (see routing.ts). Copies
+// that predate it leave it out; callers then open the screen here with `host` in its params.
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { useSyncExternalStore } from "react";
 import { MIN_LINK_PROTOCOL } from "./host-selection";
@@ -21,10 +25,12 @@ import { MIN_LINK_PROTOCOL } from "./host-selection";
 export const LINK_PROTOCOL = 2;
 
 type Transport = Pick<PluginClientContext, "rpc" | "subscribe">;
+type OpenScreen = PluginClientContext["openScreen"];
 
 export interface HostLink extends Transport {
   protocol: number;
   serverId: string;
+  openScreen?: OpenScreen;
 }
 
 interface Registry {
@@ -61,12 +67,12 @@ export function subscribeLinks(listener: () => void): () => void {
 }
 
 // This installation: its own host-bound calls, and its host's id once known.
-let own: Transport | null = null;
+let own: (Transport & { openScreen?: OpenScreen }) | null = null;
 let ownLink: HostLink | null = null;
 
 function register(serverId: string) {
   if (!own || ownLink) return;
-  ownLink = { protocol: LINK_PROTOCOL, serverId, rpc: own.rpc, subscribe: own.subscribe };
+  ownLink = { protocol: LINK_PROTOCOL, serverId, rpc: own.rpc, subscribe: own.subscribe, ...(own.openScreen ? { openScreen: own.openScreen } : {}) };
   registry().links.set(serverId, ownLink);
   changed();
 }
@@ -77,7 +83,7 @@ export function ownHostId(): string | null {
 
 // Called once from the client entry. Returns the cleanup.
 export function registerInstallation(client: PluginClientContext): () => void {
-  own = { rpc: client.rpc, subscribe: client.subscribe };
+  own = { rpc: client.rpc, subscribe: client.subscribe, ...(typeof client.openScreen === "function" ? { openScreen: client.openScreen } : {}) };
   let stopped = false;
   void client.paseo.hosts
     .list()
@@ -111,6 +117,13 @@ export function linkProtocol(serverId: string): number | null {
 export function transportFor(serverId: string): Transport | null {
   const link = getLink(serverId);
   return link && link.protocol >= MIN_LINK_PROTOCOL ? link : null;
+}
+
+// The host's own `openScreen`, or null when its copy of the plugin is older, unreachable or too old
+// to use (MIN_LINK_PROTOCOL).
+export function openerFor(serverId: string): OpenScreen | null {
+  const link = getLink(serverId);
+  return link && link.protocol >= MIN_LINK_PROTOCOL && typeof link.openScreen === "function" ? link.openScreen : null;
 }
 
 // This installation's host id, once known; re-renders when it becomes known.

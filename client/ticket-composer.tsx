@@ -1,5 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc, useKey } from "./source";
+import { sourceKey, useRpc, useKey, useSource } from "./source";
+import { readDraft, ticketDraftPrefix, writeDraft } from "./drafts";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -31,7 +32,13 @@ export function Composer({ theme, issueId, parentId, agents, placeholder, access
   const postComment = useRpc(addCommentRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [draft, setDraft] = useState("");
+  // The text survives leaving the ticket (drafts.ts).
+  const draftKey = ticketDraftPrefix(sourceKey(useSource()), issueId) + (parentId ?? "");
+  const [draft, setDraftState] = useState(() => readDraft<string>(draftKey) ?? "");
+  const setDraft = (text: string) => {
+    writeDraft(draftKey, text);
+    setDraftState(text);
+  };
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<NativeTextInput>(null);
   const reply = parentId !== null;

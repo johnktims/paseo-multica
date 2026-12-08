@@ -179,7 +179,8 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       }}
     >
       {onBack && <HeaderButton theme={theme} compact={compact} icon="ArrowLeft" label={backLabel} onPress={onBack} />}
-      {hosts?.multi ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null}
+      {/* Whose ticket: with several hosts on, or when this screen's host (Paseo's header) is another. */}
+      {hosts && (hosts.multi || source.hostId !== hosts.screenHost) ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null}
       {hostShowsKey ? (
         <View style={{ flex: 1 }} />
       ) : (

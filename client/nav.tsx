@@ -21,12 +21,8 @@ import { allIssuesKey, useWorking } from "./working";
 import { usePrNeedsReviewAcross } from "./pr-list";
 import { KeyHint } from "./shortcut-runtime";
 
-export const SECTIONS = ["board", "inbox", "working", "prs", "agents"] as const;
-export type Section = (typeof SECTIONS)[number];
-
-export function parseSection(value: string | undefined): Section | null {
-  return SECTIONS.find((section) => section === value) ?? null;
-}
+import type { Section } from "./nav-sections";
+export { SECTIONS, parseSection, type Section } from "./nav-sections";
 
 // Where a navigation entry leads. Board entries can also pick the board's host, its project or
 // folder, and its view.
