@@ -121,3 +121,14 @@ export function pickConnection(chosen: string | undefined, available: readonly C
   if (available && !available.some((item) => item.id === chosen)) return null;
   return chosen;
 }
+
+// Button order: hosts you can use first, then those on their way (connecting), then hosts that are
+// reachable but have no usable plugin, then offline ones. Paseo's own order is kept within a group.
+const DOT_RANK: Record<HostButton["dot"], number> = { ok: 0, connecting: 1, unavailable: 2, offline: 3 };
+
+export function sortHostButtons(buttons: readonly HostButton[]): HostButton[] {
+  return buttons
+    .map((button, index) => ({ button, index }))
+    .sort((a, b) => DOT_RANK[a.button.dot] - DOT_RANK[b.button.dot] || a.index - b.index)
+    .map((entry) => entry.button);
+}
