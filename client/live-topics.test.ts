@@ -18,10 +18,11 @@ test("runs refresh the board, inbox rows and agents, without duplicates", () => 
   ]);
 });
 
-test("a ticket topic refreshes that ticket and its conversation", () => {
+test("a ticket topic refreshes that ticket, its conversation and its activity", () => {
   assert.deepEqual(keysForTopics(["issue:abc"]), [
     ["multica", "issue", "abc"],
     ["multica", "comments", "abc"],
+    ["multica", "activity", "abc"],
   ]);
 });
 

@@ -41,12 +41,13 @@ function Chip({ theme, label, color }: { theme: PluginTheme; label: string; colo
   );
 }
 
-export function TicketDetails({ theme, issue, wide }: { theme: PluginTheme; issue: Issue; wide: boolean }) {
+// `panel`: the ticket page's properties panel, which draws its own frame and "Created by" line.
+export function TicketDetails({ theme, issue, wide, panel = false }: { theme: PluginTheme; issue: Issue; wide: boolean; panel?: boolean }) {
   const { colors } = theme;
   const [width, setWidth] = useState(0);
   const [editing, setEditing] = useState<EditableField | null>(null);
   const { details } = issue;
-  const twoColumns = wide && width > 520;
+  const twoColumns = wide && !panel && width > 520;
   const rows: [string, ReactNode, EditableField?][] = [];
   const text = (value: string) => <Text style={{ color: colors.foreground, fontSize: 13 }}>{value}</Text>;
   const empty = (value: string) => <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>{value}</Text>;
@@ -80,9 +81,11 @@ export function TicketDetails({ theme, issue, wide }: { theme: PluginTheme; issu
   rows.push(["Start", details.startDate ? text(details.startDate) : empty("No start date"), "startDate"]);
   rows.push(["Due", details.dueDate ? text(details.dueDate) : empty("No due date"), "dueDate"]);
   for (const property of details.properties) rows.push([property.name, text(property.value)]);
-  if (details.createdBy) rows.push(["Created by", text(details.createdBy)]);
-  rows.push(["Created", text(formatTime(details.createdAt))]);
-  rows.push(["Updated", text(formatTime(details.updatedAt))]);
+  if (!panel) {
+    if (details.createdBy) rows.push(["Created by", text(details.createdBy)]);
+    rows.push(["Created", text(formatTime(details.createdAt))]);
+    rows.push(["Updated", text(formatTime(details.updatedAt))]);
+  }
 
   const editorProps = { theme, issue, onDone: () => setEditing(null) };
   const editorLabel = rows.find(([, , field]) => field === editing)?.[0];
@@ -91,7 +94,7 @@ export function TicketDetails({ theme, issue, wide }: { theme: PluginTheme; issu
     <View style={{ gap: 8 }}>
       <View
         onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
-        style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 8, columnGap: 16, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.border }}
+        style={{ flexDirection: "row", flexWrap: "wrap", rowGap: panel ? 12 : 8, columnGap: 16, padding: panel ? 0 : 10, borderRadius: 8, borderWidth: panel ? 0 : 1, borderColor: colors.border }}
       >
         {rows.map(([label, value, field]) => (
           <View key={label} style={{ width: twoColumns ? "47%" : "100%", flexDirection: "row", alignItems: "flex-start", gap: 8 }}>

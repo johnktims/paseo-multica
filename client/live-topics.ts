@@ -21,10 +21,11 @@ export function keysForTopics(topics: readonly string[]): QueryKey[] {
       const id = topic.slice("issue:".length);
       add("multica", "issue", id);
       add("multica", "comments", id);
+      add("multica", "activity", id);
     }
   }
   return [...keys.values()];
 }
 
 // After the stream was down (reconnect, plugin reload) events may have been missed.
-export const RESYNC_KEYS: QueryKey[] = [...keysForTopics(["inbox", "runs"]), ["multica", "issue"], ["multica", "comments"]];
+export const RESYNC_KEYS: QueryKey[] = [...keysForTopics(["inbox", "runs"]), ["multica", "issue"], ["multica", "comments"], ["multica", "activity"]];

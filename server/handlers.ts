@@ -1,10 +1,11 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxQueueRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import type { cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxQueueRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { issueActivity, summarizeRuns, toRun, usableAgents, type InvocableAgent, type IssueActivity, type RawRun } from "./agents.ts";
 import { fetchFolders, listPinnedProjectIds, multicaApi, setProjectPin } from "./api.ts";
 import { runMultica, runMulticaExact, runMulticaWithStdin } from "./cli.ts";
 import { buildThreads } from "./comments.ts";
 import { buildDetails, type RawDetailsIssue } from "./details.ts";
+import { latestStep, runsNeedingSteps, toActivityEvents, toRunEntries, toTranscript, type RawActivity, type RawRunDetail, type RawRunMessage } from "./runs.ts";
 import { projectInfo, updateArgs, assignArgs, groupInbox, withSeverity, inboxActionArgs, inboxListArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
 import { loadRuns } from "./task-snapshot.ts";
 import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
@@ -342,4 +343,53 @@ export async function updateIssue({ issueId, change }: RpcInput<typeof updateIss
 export async function listLabels(_: RpcInput<typeof labelsRpc>): Promise<RpcOutput<typeof labelsRpc>> {
   const labels = (await runMultica(["label", "list"])) as { id: string; name: string; color: string }[];
   return labels.map(({ id, name, color }) => ({ id, name, color })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// Ticket page: events, runs (with the live step of work in flight) and sub-issues, in one call.
+export async function getTicketActivity({ issueId }: RpcInput<typeof ticketActivityRpc>): Promise<RpcOutput<typeof ticketActivityRpc>> {
+  const optional = <T,>(request: Promise<T>, fallback: T) => request.catch(() => fallback);
+  const [activities, runs, people, statuses, children] = await Promise.all([
+    optional(runMultica(["issue", "timeline", issueId, "--activity-only"]) as Promise<RawActivity[] | null>, []),
+    runMultica(["issue", "runs", issueId]) as Promise<RawRunDetail[] | null>,
+    loadPeople(),
+    optional(runMultica(["issue-status", "list"]) as Promise<{ key: string; name: string; category: string }[]>, []),
+    optional(runMultica(["issue", "children", issueId]) as Promise<RawChildren | null>, null),
+  ]);
+  const steps = new Map(
+    await Promise.all(
+      runsNeedingSteps(runs ?? []).map(async (run): Promise<[string, string | null]> => {
+        const messages = await optional(runMultica(["issue", "run-messages", run.id]) as Promise<RawRunMessage[] | null>, null);
+        return [run.id, latestStep(messages ?? [])];
+      }),
+    ),
+  );
+  const statusNames = new Map((statuses ?? []).map((status) => [status.key, status.name]));
+  const childIssues = [...(children?.stages ?? []).flatMap((stage) => stage.issues ?? []), ...(children?.unstaged ?? [])];
+  return {
+    events: toActivityEvents(activities ?? [], people, statusNames),
+    runs: toRunEntries(runs ?? [], people, steps),
+    children: childIssues.map((child) => ({
+      id: child.id,
+      identifier: child.identifier,
+      title: child.title,
+      statusCategory: child.status_category,
+      statusName: child.status_name || statusNames.get(child.status) || child.status,
+    })),
+  };
+}
+
+interface RawChildren {
+  stages?: { issues?: RawIssue[] | null }[] | null;
+  unstaged?: RawIssue[] | null;
+}
+
+export async function getRunTranscript({ issueId, runId }: RpcInput<typeof runTranscriptRpc>): Promise<RpcOutput<typeof runTranscriptRpc>> {
+  const messages = (await runMultica(["issue", "run-messages", runId, "--issue", issueId])) as RawRunMessage[] | null;
+  return toTranscript(messages ?? []);
+}
+
+export async function cancelRun({ issueId, runId }: RpcInput<typeof cancelRunRpc>): Promise<RpcOutput<typeof cancelRunRpc>> {
+  await runMultica(["issue", "cancel-task", runId, "--issue", issueId]);
+  publish([TOPICS.runs, issueTopic(issueId)]);
+  return { ok: true };
 }

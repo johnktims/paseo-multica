@@ -15,7 +15,9 @@ import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: "string" } } });
+const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: "string" }, only: { type: "string" } } });
+// --only ticket: just the ticket page shots (faster while working on it).
+const only = values.only ?? null;
 const home = process.env.PASEO_DEV_HOME || join(process.env.TMPDIR || tmpdir(), "paseo-multica-dev");
 const url = values.url ?? `http://127.0.0.1:${readFileSync(join(home, "port"), "utf8").trim()}/`;
 const out = resolve(values.out ?? join(repo, "docs/screenshots"));
@@ -58,16 +60,69 @@ async function openBoard(page, compact) {
   }
   await page.getByTestId("plugin-sidebar-multica-board").click();
   // The sidebar reopens the last ticket viewed on this device; go back to the board.
-  const previous = page.getByRole("button", { name: "Previous ticket" });
-  if (await previous.isVisible({ timeout: 3000 }).catch(() => false)) await closeTicket(page, compact);
+  const comment = page.getByRole("textbox", { name: "Comment", exact: true });
+  if (await comment.isVisible({ timeout: 3000 }).catch(() => false)) await closeTicket(page, compact);
   await page.getByText("Updated ", { exact: false }).first().waitFor({ timeout: 30_000 });
   await settle(page);
 }
 
 async function closeTicket(page, compact) {
   if (compact) await page.goBack();
-  else await page.keyboard.press("Escape");
+  else await page.getByRole("button", { name: "Back to board" }).click();
   await settle(page, 500);
+}
+
+async function openTicket(page, name, waitForText) {
+  await page.getByRole("button", { name }).first().click();
+  await page.getByText(waitForText, { exact: false }).first().waitFor({ timeout: 30_000 });
+  await settle(page);
+}
+
+// The ticket page: LUM-1 has a running agent, LUM-3 older activities and a review thread.
+async function shootTicket(page, label, compact) {
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  await shoot(page, `${label}-ticket`);
+  const runRow = page.getByLabel("Builder is working", { exact: true }).last();
+  await runRow.scrollIntoViewIfNeeded();
+  await settle(page, 1200);
+  await shoot(page, `${label}-ticket-run`);
+  await page.getByRole("button", { name: "Show transcript", exact: true }).click();
+  await page.getByText('rg -n "isRetryable"', { exact: false }).first().waitFor({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Hide transcript", exact: true }).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await settle(page, 800);
+  await shoot(page, `${label}-ticket-transcript`);
+  await page.getByRole("button", { name: "Hide transcript", exact: true }).click();
+  await page.getByRole("button", { name: "Stop run", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm stop run" }).waitFor({ timeout: 10_000 });
+  await settle(page, 600);
+  await shoot(page, `${label}-ticket-stop`);
+  // Only looks: the run keeps going.
+  await page.getByRole("button", { name: "Keep running" }).click();
+  await settle(page, 600);
+
+  // LUM-3 is LUM-1's sub-issue.
+  await page.getByRole("button", { name: "Open sub-issue LUM-3" }).click();
+  await page.getByText("Review notes", { exact: false }).first().waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: /^Show \d+ activities$/ }).first().waitFor({ timeout: 15_000 });
+  await page.getByText("Review notes", { exact: false }).first().scrollIntoViewIfNeeded();
+  await settle(page, 600);
+  await shoot(page, `${label}-ticket-thread`);
+  await page.getByRole("button", { name: /^Show \d+ activities$/ }).first().click();
+  await settle(page, 600);
+  await shoot(page, `${label}-ticket-activities`);
+  if (compact) {
+    const toggle = page.getByRole("button", { name: "Show properties" });
+    await toggle.scrollIntoViewIfNeeded();
+    await toggle.click();
+    await page.getByText("Execution log", { exact: true }).waitFor({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Hide properties" }).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  } else {
+    await page.getByRole("button", { name: "Change status" }).click();
+    await page.getByRole("button", { name: "Set status Done" }).waitFor({ timeout: 10_000 });
+  }
+  await settle(page, 600);
+  await shoot(page, `${label}-ticket-properties`);
+  await closeTicket(page, compact);
 }
 
 async function shoot(page, name) {
@@ -160,6 +215,11 @@ try {
     const page = await context.newPage();
     await openApp(page, compact);
     await openBoard(page, compact);
+    if (only === "ticket") {
+      await shootTicket(page, label, compact);
+      await context.close();
+      continue;
+    }
     await shoot(page, `${label}-board`);
     await shootActivity(page, label);
 
@@ -194,12 +254,7 @@ try {
     await page.getByPlaceholder("Search folders and projects").waitFor({ state: "hidden", timeout: 5000 });
     await settle(page, 300);
 
-    await page.getByRole("button", { name: TICKET }).first().click();
-    await page.getByRole("button", { name: "Next ticket" }).waitFor({ timeout: 30_000 });
-    await page.getByText("Understood, timeouts only", { exact: false }).first().waitFor({ timeout: 30_000 });
-    await settle(page);
-    await shoot(page, `${label}-ticket`);
-    await closeTicket(page, compact);
+    await shootTicket(page, label, compact);
 
     // The inbox list: every item in one list, then a row's actions open, then the queue of unread.
     await page.getByRole("button", { name: /^Open inbox/ }).click();
@@ -220,8 +275,11 @@ try {
     await page.getByRole("button", { name: "Next ticket" }).waitFor({ timeout: 30_000 });
     await settle(page, 1500);
     await shoot(page, `${label}-inbox`);
+    // The inbox still opens in a dialog on wide layouts.
     if (compact) await page.goBack();
-    await closeTicket(page, compact);
+    if (compact) await page.goBack();
+    else await page.keyboard.press("Escape");
+    await settle(page, 500);
 
     if (compact) await page.getByRole("button", { name: "Show agents" }).click();
     else await page.getByText("Agents", { exact: true }).first().click();

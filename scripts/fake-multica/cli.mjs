@@ -4,7 +4,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { createIssue, findIssue, load, mutate, nextId } from "./store.mjs";
 
 const BOOLEAN_FLAGS = new Set([
-  "active", "unread", "include-closed", "no-start", "unassign", "content-stdin", "description-stdin", "archived", "snoozed",
+  "active", "unread", "include-closed", "no-start", "unassign", "content-stdin", "description-stdin", "archived", "snoozed", "activity-only",
 ]);
 const ACTIVE = ["queued", "dispatched", "running", "waiting_local_directory"];
 
@@ -46,6 +46,35 @@ function issueView(state, issue) {
     .map((other) => ({ id: other.id, identifier: other.identifier, status: other.status }));
   const openBlockers = blockedBy.filter((item) => item.status !== "done" && item.status !== "cancelled").length;
   return { ...issue, blocked_by: blockedBy, blocking, blocked_count: openBlockers };
+}
+
+// An activity record like the ones `issue timeline` returns, written by the logged-in user.
+function recordActivity(state, issue, action, details) {
+  state.activities ??= [];
+  state.activities.push({ id: nextId(state, "61"), issue_id: issue.id, type: "activity", action, actor_type: "member", actor_id: state.me, details, created_at: new Date().toISOString() });
+}
+
+// `issue timeline`: a "created" record, the stored activities, task records for finished runs and
+// (without --activity-only) the comments, oldest first.
+function timeline(state, issue, activityOnly) {
+  const created = { id: `created-${issue.id}`, type: "activity", action: "created", actor_type: issue.creator_type, actor_id: issue.creator_id, details: {}, created_at: issue.created_at };
+  const tasks = state.runs
+    .filter((run) => run.issue_id === issue.id && (run.status === "completed" || run.status === "failed") && run.completed_at)
+    .map((run) => ({ id: `task-${run.id}`, type: "activity", action: run.status === "completed" ? "task_completed" : "task_failed", actor_type: "agent", actor_id: run.agent_id, details: {}, created_at: run.completed_at }));
+  const activities = (state.activities ?? []).filter((item) => item.issue_id === issue.id).map(({ issue_id: _issueId, ...item }) => item);
+  const comments = activityOnly
+    ? []
+    : state.comments
+        .filter((comment) => comment.issue_id === issue.id)
+        .map((comment) => ({ id: comment.id, type: "comment", actor_type: comment.author_type, actor_id: comment.author_id, content: comment.content, parent_id: comment.parent_id, created_at: comment.created_at }));
+  return [created, ...activities, ...tasks, ...comments].sort((a, b) => a.created_at.localeCompare(b.created_at));
+}
+
+function findRun(state, ref, issueRef) {
+  const issue = issueRef ? findIssue(state, issueRef) : null;
+  const matches = state.runs.filter((run) => (run.id === ref || run.id.startsWith(ref)) && (!issue || run.issue_id === issue.id));
+  if (matches.length !== 1) throw new Error(matches.length ? `run "${ref}" is ambiguous` : `run "${ref}" not found`);
+  return matches[0];
 }
 
 function touch(issue) {
@@ -175,6 +204,21 @@ function run(argv) {
       const issue = findIssue(state, b);
       return state.runs.filter((item) => item.issue_id === issue.id && (!flags.active || ACTIVE.includes(item.status)));
     }
+    case "issue timeline":
+      return timeline(state, findIssue(state, b), Boolean(flags["activity-only"]));
+    case "issue run-messages": {
+      const target = findRun(state, b, flags.issue);
+      const since = flags.since === undefined ? -1 : Number(flags.since);
+      return (state.runMessages ?? []).filter((message) => message.task_id === target.id && message.seq > since).sort((x, y) => x.seq - y.seq);
+    }
+    case "issue cancel-task":
+      return mutate((draft) => {
+        const target = findRun(draft, b, flags.issue);
+        if (!ACTIVE.includes(target.status)) throw new Error(`run ${target.id} is already ${target.status}`);
+        target.status = "cancelled";
+        target.completed_at = new Date().toISOString();
+        return target;
+      });
     case "issue children": {
       const issue = findIssue(state, b);
       const children = state.issues.filter((item) => item.parent_issue_id === issue.id).map((item) => issueView(state, item));
@@ -216,12 +260,15 @@ function run(argv) {
     case "issue status":
       return mutate((draft) => {
         const issue = findIssue(draft, b);
+        const from = issue.status;
         setStatus(draft, issue, c);
+        if (from !== issue.status) recordActivity(draft, issue, "status_changed", { from, to: issue.status });
         return issueView(draft, issue);
       });
     case "issue assign":
       return mutate((draft) => {
         const issue = findIssue(draft, b);
+        const from = issue.assignee_id;
         if (flags.unassign) {
           issue.assignee_id = null;
           issue.assignee_type = null;
@@ -232,6 +279,7 @@ function run(argv) {
           issue.assignee_id = flags["to-id"];
           issue.assignee_type = agent ? "agent" : "member";
         }
+        if (from !== issue.assignee_id) recordActivity(draft, issue, "assignee_changed", { from, to: issue.assignee_id });
         touch(issue);
         return issueView(draft, issue);
       });
@@ -239,7 +287,10 @@ function run(argv) {
       return mutate((draft) => {
         const issue = findIssue(draft, b);
         const value = (key) => (flags[key] === "" ? null : flags[key]);
-        if ("priority" in flags) issue.priority = flags.priority || "none";
+        if ("priority" in flags && (flags.priority || "none") !== issue.priority) {
+          recordActivity(draft, issue, "priority_changed", { from: issue.priority, to: flags.priority || "none" });
+          issue.priority = flags.priority || "none";
+        }
         if ("project" in flags) issue.project_id = value("project");
         if ("parent" in flags) issue.parent_issue_id = value("parent") ? findIssue(draft, flags.parent).id : null;
         if ("due-date" in flags) issue.due_date = value("due-date");

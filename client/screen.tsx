@@ -17,7 +17,8 @@ import { OmniSearch } from "./omni-search";
 import { StarIcon } from "./star";
 import { statusForColumn } from "./statuses";
 import { COLUMN_LABELS } from "./board";
-import { INBOX_LIST_SCOPE } from "./ticket-queue";
+import { INBOX_LIST_SCOPE, INBOX_SCOPE } from "./ticket-queue";
+import { TicketScreen } from "./ticket-screen";
 import { TicketDialog, type DialogTarget } from "./ticket-dialog";
 import { parseSelection, Picker, projectIdsFor, selectionKey, selectionLabel, type Selection } from "./picker";
 import { updateViewPrefs, useViewPrefs } from "./view-prefs";
@@ -57,11 +58,14 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
   // null: closed. category: the board column whose + opened it (null for the header +).
   const [creating, setCreating] = useState<{ category: string | null } | null>(null);
+  // Wide layouts show a ticket as a full page in place of the board, with a back button.
+  const [page, setPage] = useState<DialogTarget | null>(null);
 
   function showTicket(target: DialogTarget) {
     updateViewPrefs({ lastTicket: target });
     if (layout.compact) openScreen({ screenId: "issue", params: { ...target } });
-    else setDialog(target);
+    else if (target.scope === INBOX_LIST_SCOPE || target.scope === INBOX_SCOPE) setDialog(target);
+    else setPage(target);
   }
 
   const pins = useQuery({ queryKey: ["multica", "pins"], queryFn: () => getPins({}), refetchInterval: poll });
@@ -258,6 +262,24 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
         })}
       </HostScrollView>
     ) : null;
+
+  if (page && !layout.compact) {
+    return (
+      <TicketScreen
+        key={page.issueId}
+        theme={theme}
+        compact={false}
+        scope={page.scope}
+        issueId={page.issueId}
+        issues={issues.data}
+        onBack={() => {
+          searchHidden.current = false;
+          setPage(null);
+        }}
+        openScreen={openScreen}
+      />
+    );
+  }
 
   return (
     <ScrollView
