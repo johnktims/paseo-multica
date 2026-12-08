@@ -15,6 +15,7 @@ let handlers: typeof import("./handlers.ts");
 before(async () => {
   const config = join(dir, "config.json");
   process.env.FAKE_MULTICA_STATE = join(dir, "state.json");
+  process.env.FAKE_MULTICA_LOG = join(dir, "calls.log");
   process.env.PASEO_MULTICA_BIN = join(fake, "multica");
   process.env.PASEO_MULTICA_CONFIG = config;
   server = spawn(process.execPath, [join(fake, "api-server.mjs"), "--config", config], { stdio: "ignore", env: process.env });
@@ -60,7 +61,7 @@ test("board covers every status", async () => {
   assert.deepEqual((await handlers.getIssue({ id: "LUM-15" })).activity?.state, "queued");
   assert.equal((await handlers.getIssue({ id: "LUM-6" })).activity?.agentName, "Docs Bot");
   const inbox = await handlers.getInboxList({ filter: "inbox" });
-  assert.equal(inbox.find((entry) => entry.card.identifier === "LUM-1")?.card.activity?.state, "running");
+  assert.equal(inbox.find((entry) => entry.identifier === "LUM-1")?.activity?.state, "running");
 });
 
 test("the task snapshot route has every active task and each agent's latest finished one", async () => {
@@ -127,46 +128,75 @@ test("mutations persist", async () => {
 
 test("inbox read, done and snooze", async () => {
   const unreadBefore = await handlers.getInboxCount({});
-  const queue = await handlers.getInboxQueue({});
+  const queue = await handlers.getInboxList({ filter: "inbox" });
   assert.ok(queue.length >= 3);
   const [first, second, third] = queue;
-  await handlers.runInboxAction({ issueId: first!.card.id, notificationId: first!.notificationId, action: "read", until: null });
-  await handlers.runInboxAction({ issueId: second!.card.id, notificationId: second!.notificationId, action: "done", until: null });
-  await handlers.runInboxAction({ issueId: third!.card.id, notificationId: third!.notificationId, action: "snooze", until: "tomorrow" });
-  const remaining = await handlers.getInboxQueue({});
-  assert.equal(remaining.length, queue.length - 3);
+  await handlers.runInboxAction({ issueId: first!.issueId, notificationId: first!.notificationId, action: "read", until: null });
+  await handlers.runInboxAction({ issueId: second!.issueId, notificationId: second!.notificationId, action: "done", until: null });
+  await handlers.runInboxAction({ issueId: third!.issueId, notificationId: third!.notificationId, action: "snooze", until: "1d" });
+  const remaining = await handlers.getInboxList({ filter: "inbox" });
+  assert.equal(remaining.length, queue.length - 2);
   assert.ok((await handlers.getInboxCount({})).unread < unreadBefore.unread);
 });
 
-test("the unread count is tickets, and action required comes from the API", async () => {
+test("a row has the actor, text, ticket status and no severity", async () => {
   const list = await handlers.getInboxList({ filter: "inbox" });
   assert.equal((await handlers.getInboxCount({})).unread, list.filter((entry) => !entry.read).length);
-  assert.ok(list.some((entry) => entry.actionRequired));
+  const builder = list.find((entry) => entry.actor.name === "Builder");
+  assert.deepEqual(builder?.actor, { name: "Builder", kind: "agent", emoji: "🛠️" });
+  assert.ok(list.every((entry) => entry.title.length > 0 && entry.status !== null && !("actionRequired" in entry)));
+  assert.equal(list.find((entry) => entry.kind === "mentioned")?.preview, "Mentioned");
+  assert.equal(list.find((entry) => entry.kind === "issue_assigned")?.preview, "Assigned to you");
+  assert.equal(list.find((entry) => entry.kind === "status_changed")?.preview, "Set status to In Review");
+  assert.equal(list.find((entry) => entry.kind === "task_failed")?.preview, "Run failed");
+  const comment = list.find((entry) => entry.kind === "new_comment" && entry.actor.name === "Sam Okafor");
+  assert.match(comment!.preview, /^Crash log: NullPointer/);
+  assert.equal(comment!.identifier, "LUM-12");
+  assert.equal(comment!.activity?.state, "running");
+  assert.equal(list.find((entry) => entry.identifier === "LUM-3")?.activity, null);
+});
+
+test("opening the inbox costs one inbox list, one issue list, one agent list and one task snapshot", async () => {
+  const { readFileSync, writeFileSync } = await import("node:fs");
+  const log = process.env.FAKE_MULTICA_LOG!;
+  writeFileSync(log, "");
+  await handlers.getInboxList({ filter: "inbox" });
+  const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => line.replace(/^\S+ multica /, ""));
+  const count = (prefix: string) => calls.filter((call) => call.startsWith(prefix)).length;
+  assert.equal(count("inbox list"), 1);
+  assert.equal(count("issue list"), 1);
+  assert.equal(count("issue get"), 0);
+  assert.equal(count("agent list"), 1);
+  assert.equal(count("agent tasks"), 0);
+  assert.equal(count("workspace member list"), 0);
 });
 
 test("inbox list shows read items and the snoozed and archived filters", async () => {
   const all = await handlers.getInboxList({ filter: "inbox" });
   assert.ok(all.some((entry) => entry.read) && all.some((entry) => !entry.read));
-  assert.ok(all.some((entry) => entry.actionRequired));
   assert.deepEqual(all.map((entry) => entry.at), [...all.map((entry) => entry.at)].sort().reverse());
   const archived = await handlers.getInboxList({ filter: "archived" });
   assert.ok(archived.length >= 1);
   const snoozed = await handlers.getInboxList({ filter: "snoozed" });
   assert.ok(snoozed.length >= 1);
+  assert.ok(snoozed.every((entry) => entry.status !== null));
   const [target] = all.filter((entry) => !entry.read);
-  await handlers.runInboxAction({ issueId: target!.card.id, notificationId: target!.notificationId, action: "read", until: null });
-  const reread = await handlers.getInboxList({ filter: "inbox" });
-  assert.equal(reread.find((entry) => entry.card.id === target!.card.id)?.read, true);
-  await handlers.runInboxAction({ issueId: target!.card.id, notificationId: target!.notificationId, action: "unread", until: null });
-  assert.equal((await handlers.getInboxList({ filter: "inbox" })).find((entry) => entry.card.id === target!.card.id)?.read, false);
-  await handlers.runInboxAction({ issueId: target!.card.id, notificationId: target!.notificationId, action: "done", until: null });
-  assert.equal((await handlers.getInboxList({ filter: "archived" })).some((entry) => entry.card.id === target!.card.id), true);
-  await handlers.runInboxAction({ issueId: target!.card.id, notificationId: target!.notificationId, action: "unarchive", until: null });
-  assert.equal((await handlers.getInboxList({ filter: "inbox" })).some((entry) => entry.card.id === target!.card.id), true);
-  await handlers.runInboxAction({ issueId: target!.card.id, notificationId: target!.notificationId, action: "snooze", until: "3h" });
-  assert.equal((await handlers.getInboxList({ filter: "snoozed" })).some((entry) => entry.card.id === target!.card.id), true);
-  await handlers.runInboxAction({ issueId: target!.card.id, notificationId: target!.notificationId, action: "unsnooze", until: null });
-  assert.equal((await handlers.getInboxList({ filter: "inbox" })).some((entry) => entry.card.id === target!.card.id), true);
+  const id = target!.issueId;
+  const act = (action: "read" | "unread" | "done" | "unarchive" | "snooze" | "unsnooze", until: "3h" | null = null) =>
+    handlers.runInboxAction({ issueId: id, notificationId: target!.notificationId, action, until });
+  const has = async (filter: "inbox" | "snoozed" | "archived") => (await handlers.getInboxList({ filter })).some((entry) => entry.issueId === id);
+  await act("read");
+  assert.equal((await handlers.getInboxList({ filter: "inbox" })).find((entry) => entry.issueId === id)?.read, true);
+  await act("unread");
+  assert.equal((await handlers.getInboxList({ filter: "inbox" })).find((entry) => entry.issueId === id)?.read, false);
+  await act("done");
+  assert.equal(await has("archived"), true);
+  await act("unarchive");
+  assert.equal(await has("inbox"), true);
+  await act("snooze", "3h");
+  assert.equal(await has("snoozed"), true);
+  await act("unsnooze");
+  assert.equal(await has("inbox"), true);
 });
 
 test("watcher snapshot sees run, inbox and field changes; mutations publish topics", async () => {
@@ -234,4 +264,21 @@ test("ticket activity: events, runs with the live step, transcript and stop", as
   const changed = await handlers.getTicketActivity({ issueId: lum9.id });
   assert.equal(changed.events.at(-1)?.text.endsWith("to Blocked"), true);
   assert.equal(changed.events.at(-1)?.actorName, "Alex Rivera");
+});
+
+test("bulk actions: mark all read, archive read, archive completed, archive all", async () => {
+  const inbox = async () => handlers.getInboxList({ filter: "inbox" });
+  const before = await inbox();
+  assert.ok(before.some((entry) => !entry.read) && before.some((entry) => entry.read));
+  await handlers.runInboxBulk({ action: "archive_completed" });
+  const afterCompleted = await inbox();
+  assert.ok(afterCompleted.length < before.length || before.every((entry) => entry.status?.category !== "done"));
+  assert.ok(afterCompleted.every((entry) => entry.status?.category !== "done" && entry.status?.category !== "cancelled"));
+  await handlers.runInboxBulk({ action: "read_all" });
+  const read = await inbox();
+  assert.ok(read.every((entry) => entry.read));
+  assert.equal((await handlers.getInboxCount({})).unread, 0);
+  await handlers.runInboxBulk({ action: "archive_read" });
+  assert.deepEqual(await inbox(), []);
+  assert.ok((await handlers.getInboxList({ filter: "archived" })).length >= read.length);
 });

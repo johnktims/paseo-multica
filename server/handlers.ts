@@ -1,12 +1,13 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxQueueRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import type { cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { issueActivity, summarizeRuns, toRun, usableAgents, type InvocableAgent, type IssueActivity, type RawRun } from "./agents.ts";
 import { fetchFolders, listPinnedProjectIds, multicaApi, setProjectPin } from "./api.ts";
 import { runMultica, runMulticaExact, runMulticaWithStdin } from "./cli.ts";
+import { emojiAvatar, previewText } from "../shared/inbox-text.ts";
 import { buildThreads } from "./comments.ts";
 import { buildDetails, type RawDetailsIssue } from "./details.ts";
 import { latestStep, runsNeedingSteps, toActivityEvents, toRunEntries, toTranscript, type RawActivity, type RawRunDetail, type RawRunMessage } from "./runs.ts";
-import { projectInfo, updateArgs, assignArgs, groupInbox, withSeverity, inboxActionArgs, inboxListArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
+import { projectInfo, updateArgs, assignArgs, groupInbox, inboxBulkArgs, inboxActionArgs, inboxListArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
 import { loadRuns } from "./task-snapshot.ts";
 import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
 import { issueTopic, TOPICS } from "./watch/diff.ts";
@@ -14,6 +15,7 @@ import { publish } from "./watch/hub.ts";
 
 interface RawAgent extends InvocableAgent {
   runtime_id: string;
+  avatar_url?: string | null;
 }
 
 interface RawComment {
@@ -265,40 +267,63 @@ export async function searchIssues({ query }: RpcInput<typeof searchRpc>): Promi
   }));
 }
 
-const INBOX_LIMIT = 30;
+const INBOX_LIST_LIMIT = 60;
+const STATUS_FIELDS = "id,identifier,title,status,status_name,status_category";
+const STATUS_PAGES = 5;
 
-export async function getInboxQueue(_: RpcInput<typeof inboxQueueRpc>): Promise<RpcOutput<typeof inboxQueueRpc>> {
-  const [notifications, people] = await Promise.all([
-    runMultica(["inbox", "list", "--unread"]) as Promise<RawNotification[] | null>,
-    loadPeople(),
-  ]);
-  const entries = groupInbox(notifications ?? []).slice(0, INBOX_LIMIT);
-  const issues = await Promise.all(
-    entries.map((entry) => (runMultica(["issue", "get", entry.issueId]) as Promise<RawIssue>).catch(() => null)),
-  );
-  return entries.flatMap((entry, index) => {
-    const issue = issues[index];
-    return issue ? [{ card: toCard(issue, people), notificationId: entry.notificationId, at: entry.at, from: entry.from, fromAgent: entry.fromAgent, summary: entry.summary }] : [];
-  });
+interface TicketFacts {
+  title: string;
+  status: { name: string; category: string };
 }
 
-const INBOX_LIST_LIMIT = 60;
+// Titles and statuses for the tickets in view. A few `issue list` pages (100 tickets each, stopping
+// as soon as every ticket is found) instead of one `issue get` per row; only tickets the list
+// does not return (closed ones, say) fall back to `issue get`.
+async function loadTicketFacts(issueIds: string[]): Promise<Map<string, TicketFacts>> {
+  const wanted = new Set(issueIds);
+  const facts = new Map<string, TicketFacts>();
+  const note = (issue: RawIssue) => facts.set(issue.id, { title: issue.title, status: { name: issue.status_name || issue.status, category: issue.status_category } });
+  for (let offset = 0; wanted.size > facts.size && offset < STATUS_PAGES * 100; offset += 100) {
+    const page = (await runMultica(["issue", "list", "--limit", "100", "--offset", String(offset), "--fields", STATUS_FIELDS])) as { issues: RawIssue[]; has_more: boolean };
+    for (const issue of page.issues) if (wanted.has(issue.id)) note(issue);
+    if (!page.has_more || page.issues.length === 0) break;
+  }
+  const missing = issueIds.filter((id) => !facts.has(id));
+  const fetched = await Promise.all(missing.map((id) => (runMultica(["issue", "get", id]) as Promise<RawIssue>).catch(() => null)));
+  for (const issue of fetched) if (issue) note(issue);
+  return facts;
+}
 
 export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): Promise<RpcOutput<typeof inboxListRpc>> {
   const agentList = listAgents();
-  const [rawNotifications, severities, people, active] = await Promise.all([
+  // The Working mark only matters on the Inbox tab.
+  const [rawNotifications, agents, activity] = await Promise.all([
     runMultica(inboxListArgs(filter)) as Promise<RawNotification[] | null>,
-    multicaApi("GET", "/api/inbox").catch(() => null),
-    loadPeople(agentList),
-    loadActivity(agentList),
+    agentList.catch(() => [] as RawAgent[]),
+    filter === "inbox" ? loadActivity(agentList) : Promise.resolve(new Map<string, IssueActivity>()),
   ]);
-  const entries = groupInbox(withSeverity(rawNotifications ?? [], severities)).slice(0, INBOX_LIST_LIMIT);
-  const issues = await Promise.all(
-    entries.map((entry) => (runMultica(["issue", "get", entry.issueId]) as Promise<RawIssue>).catch(() => null)),
-  );
-  return entries.flatMap(({ issueId: _issueId, ...entry }, index) => {
-    const issue = issues[index];
-    return issue ? [{ ...entry, card: toCard(issue, people, active.get(issue.id)) }] : [];
+  const entries = groupInbox(rawNotifications ?? []).slice(0, INBOX_LIST_LIMIT);
+  const facts = await loadTicketFacts(entries.map((entry) => entry.issueId));
+  const avatars = new Map(agents.map((agent) => [agent.id, emojiAvatar(agent.avatar_url)]));
+  return entries.flatMap((entry) => {
+    const ticket = facts.get(entry.issueId);
+    if (!ticket) return [];
+    return [
+      {
+        issueId: entry.issueId,
+        identifier: entry.identifier,
+        title: ticket.title,
+        notificationId: entry.notificationId,
+        commentId: entry.commentId,
+        at: entry.at,
+        read: entry.read,
+        kind: entry.kind,
+        preview: previewText(entry.kind, entry.summary),
+        actor: { name: entry.actorName, kind: entry.actorKind, emoji: entry.actorKind === "agent" && entry.actorId ? (avatars.get(entry.actorId) ?? null) : null },
+        status: ticket.status,
+        activity: activity.get(entry.issueId) ?? null,
+      },
+    ];
   });
 }
 
@@ -308,8 +333,14 @@ export async function runInboxAction({ issueId, notificationId, action, until }:
   return { ok: true };
 }
 
+export async function runInboxBulk({ action }: RpcInput<typeof inboxBulkRpc>): Promise<RpcOutput<typeof inboxBulkRpc>> {
+  await runMultica(inboxBulkArgs(action));
+  publish([TOPICS.inbox]);
+  return { ok: true };
+}
+
 export async function getInboxCount(_: RpcInput<typeof inboxCountRpc>): Promise<RpcOutput<typeof inboxCountRpc>> {
-  // Tickets with something unread, the same unit as the inbox list's "Work through unread". `inbox count`
+  // Tickets with something unread, the same unit as the Inbox tab's count. `inbox count`
   // counts notifications, so a ticket with two unread comments counted twice.
   const notifications = (await runMultica(["inbox", "list", "--unread"])) as RawNotification[] | null;
   return { unread: groupInbox(notifications ?? []).filter((entry) => !entry.read).length };

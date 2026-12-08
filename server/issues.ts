@@ -33,11 +33,12 @@ export function projectInfo(projects: { id: string; title: string; icon?: string
 
 const PAGE_SIZE = 100;
 
-export async function listIssues(run: RunMultica, projectId: string | null): Promise<RawIssue[]> {
+export async function listIssues(run: RunMultica, projectId: string | null, fields: string | null = null): Promise<RawIssue[]> {
   const issues: RawIssue[] = [];
   for (;;) {
     const args = ["issue", "list", "--limit", String(PAGE_SIZE), "--offset", String(issues.length)];
     if (projectId) args.push("--project", projectId);
+    if (fields) args.push("--fields", fields);
     const page = (await run(args)) as { issues: RawIssue[]; has_more: boolean };
     issues.push(...page.issues);
     if (!page.has_more || page.issues.length === 0) return issues;
@@ -109,9 +110,12 @@ export function searchArgs(query: string): string[] {
 export interface RawNotification {
   id: string;
   issue_id: string | null;
+  issue_identifier?: string | null;
+  comment_id?: string | null;
   type?: string | null;
   created_at: string;
   actor_type: string | null;
+  actor_id?: string | null;
   actor: string | null;
   summary: string | null;
   read?: boolean;
@@ -132,14 +136,16 @@ export function withSeverity(notifications: RawNotification[], apiItems: unknown
 
 export interface InboxEntry {
   issueId: string;
+  identifier: string;
   notificationId: string;
+  commentId: string | null;
   at: string;
-  from: string;
-  fromAgent: boolean;
+  actorName: string;
+  actorKind: "agent" | "member";
+  actorId: string | null;
   summary: string;
   kind: string;
   read: boolean;
-  actionRequired: boolean;
 }
 
 // Multica's severity for an inbox item; only "action_required" counts. A missing severity does not.
@@ -153,17 +159,13 @@ export function actorName(notification: RawNotification): string {
 }
 
 // One entry per ticket, from its newest notification. The ticket is unread while any of its
-// notifications is, and needs action while an unread one is marked action_required.
+// notifications is.
 export function groupInbox(notifications: RawNotification[]): InboxEntry[] {
   const newest = new Map<string, RawNotification>();
   const unread = new Set<string>();
-  const urgent = new Set<string>();
   for (const notification of notifications) {
     if (!notification.issue_id) continue;
-    if (notification.read === false) {
-      unread.add(notification.issue_id);
-      if (needsAction(notification)) urgent.add(notification.issue_id);
-    }
+    if (notification.read === false) unread.add(notification.issue_id);
     const current = newest.get(notification.issue_id);
     if (!current || notification.created_at > current.created_at) newest.set(notification.issue_id, notification);
   }
@@ -171,14 +173,16 @@ export function groupInbox(notifications: RawNotification[]): InboxEntry[] {
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
     .map((notification) => ({
       issueId: notification.issue_id!,
+      identifier: notification.issue_identifier ?? "",
       notificationId: notification.id,
+      commentId: notification.comment_id ?? null,
       at: notification.created_at,
-      from: actorName(notification),
-      fromAgent: notification.actor_type === "agent",
+      actorName: actorName(notification),
+      actorKind: notification.actor_type === "agent" ? "agent" : "member",
+      actorId: notification.actor_id ?? null,
       summary: notification.summary ?? "",
       kind: notification.type ?? "",
       read: !unread.has(notification.issue_id!),
-      actionRequired: urgent.has(notification.issue_id!),
     }));
 }
 
@@ -186,6 +190,21 @@ export type InboxFilter = "inbox" | "snoozed" | "archived";
 
 export function inboxListArgs(filter: InboxFilter): string[] {
   return filter === "inbox" ? ["inbox", "list"] : ["inbox", "list", `--${filter}`];
+}
+
+export type InboxBulk = "read_all" | "archive_read" | "archive_completed" | "archive_all";
+
+export function inboxBulkArgs(action: InboxBulk): string[] {
+  switch (action) {
+    case "read_all":
+      return ["inbox", "read", "--all", "--yes"];
+    case "archive_read":
+      return ["inbox", "archive", "--read", "--yes"];
+    case "archive_completed":
+      return ["inbox", "archive", "--completed", "--yes"];
+    case "archive_all":
+      return ["inbox", "archive", "--all", "--yes"];
+  }
 }
 
 export type InboxAction = "read" | "unread" | "done" | "unarchive" | "snooze" | "unsnooze";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assignArgs, groupInbox, inboxActionArgs, inboxListArgs, listIssues, searchArgs, updateArgs, withSeverity } from "./issues.ts";
+import { assignArgs, groupInbox, inboxActionArgs, inboxBulkArgs, inboxListArgs, listIssues, searchArgs, updateArgs, withSeverity } from "./issues.ts";
 
 test("pages until has_more is false", async () => {
   const calls: string[][] = [];
@@ -32,7 +32,7 @@ test("groups the inbox to one entry per ticket, newest notification first", () =
     { id: "n3", issue_id: "a", created_at: "2026-12-04T02:00:00Z", actor_type: "member", actor: "member:Sam", summary: "newer on a" },
     { id: "n4", issue_id: null, created_at: "2026-12-04T04:00:00Z", actor_type: "agent", actor: null, summary: "no ticket" },
   ]);
-  assert.deepEqual(inbox.map((entry) => [entry.issueId, entry.notificationId, entry.from, entry.summary]), [
+  assert.deepEqual(inbox.map((entry) => [entry.issueId, entry.notificationId, entry.actorName, entry.summary]), [
     ["b", "n2", "Bot", "newest"],
     ["a", "n3", "Sam", "newer on a"],
   ]);
@@ -41,7 +41,7 @@ test("groups the inbox to one entry per ticket, newest notification first", () =
 test("inbox actions map to Multica's own read, archive, and snooze", () => {
   assert.deepEqual(inboxActionArgs("issue-1", "n1", "read", null), ["inbox", "read", "--issue", "issue-1"]);
   assert.deepEqual(inboxActionArgs("issue-1", "n1", "done", null), ["inbox", "archive", "n1"]);
-  assert.deepEqual(inboxActionArgs("issue-1", "n1", "snooze", "tomorrow"), ["inbox", "snooze", "n1", "--until", "tomorrow"]);
+  assert.deepEqual(inboxActionArgs("issue-1", "n1", "snooze", "1d"), ["inbox", "snooze", "n1", "--until", "1d"]);
   assert.throws(() => inboxActionArgs("issue-1", "n1", "snooze", null), /needs a time/);
 });
 
@@ -70,19 +70,26 @@ test("inbox list covers read items and the snoozed and archived filters", () => 
   assert.deepEqual(inboxActionArgs("i", "n1", "unsnooze", null), ["inbox", "unsnooze", "n1"]);
 });
 
-test("a ticket is unread while any notification is, and urgent only while an unread one is action_required", () => {
-  const raw = (id: string, issue: string, at: string, read: boolean, severity?: string) => ({
-    id, issue_id: issue, created_at: at, actor_type: "member", actor: "member:Ada", summary: "", read, severity, type: "comment",
+test("a ticket is unread while any notification is; the newest one supplies the actor", () => {
+  const raw = (id: string, issue: string, at: string, read: boolean, actor = "member:Ada") => ({
+    id, issue_id: issue, issue_identifier: "LUM-1", created_at: at, actor_type: actor.split(":")[0]!, actor_id: `id-${actor}`, actor, summary: "", read, type: "comment",
   });
   const entries = groupInbox([
-    raw("a", "i1", "2026-01-01T10:00:00Z", false, "action_required"),
-    raw("b", "i1", "2026-01-01T11:00:00Z", true),
-    raw("c", "i2", "2026-01-01T09:00:00Z", true, "action_required"),
+    raw("a", "i1", "2026-01-01T10:00:00Z", false),
+    raw("b", "i1", "2026-01-01T11:00:00Z", true, "agent:Bot"),
+    raw("c", "i2", "2026-01-01T09:00:00Z", true),
   ]);
-  assert.deepEqual(entries.map((entry) => [entry.issueId, entry.notificationId, entry.read, entry.actionRequired]), [
-    ["i1", "b", false, true],
-    ["i2", "c", true, false],
+  assert.deepEqual(entries.map((entry) => [entry.issueId, entry.notificationId, entry.read, entry.actorName, entry.actorKind, entry.actorId, entry.identifier]), [
+    ["i1", "b", false, "Bot", "agent", "id-agent:Bot", "LUM-1"],
+    ["i2", "c", true, "Ada", "member", "id-member:Ada", "LUM-1"],
   ]);
+});
+
+test("bulk inbox actions map to the CLI's own bulk flags", () => {
+  assert.deepEqual(inboxBulkArgs("read_all"), ["inbox", "read", "--all", "--yes"]);
+  assert.deepEqual(inboxBulkArgs("archive_read"), ["inbox", "archive", "--read", "--yes"]);
+  assert.deepEqual(inboxBulkArgs("archive_completed"), ["inbox", "archive", "--completed", "--yes"]);
+  assert.deepEqual(inboxBulkArgs("archive_all"), ["inbox", "archive", "--all", "--yes"]);
 });
 
 test("severity comes from the API rows, matched by notification id", () => {

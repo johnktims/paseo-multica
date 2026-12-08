@@ -5,8 +5,8 @@
 //
 // Without --url it reads the port of the dev daemon from $PASEO_DEV_HOME (the same default as
 // dev-daemon.sh). Uses the Playwright Chromium build that matches the pinned playwright package.
-// Shots that open the inbox list mark nothing read (rows are not opened); the script only views. Restart the dev daemon
-// for fresh fixtures before taking a set meant for a PR.
+// The inbox shots archive and snooze tickets and finally archive everything, so restart the dev daemon before each
+// run (and between sizes, with --size) to reseed the fixtures.
 import { mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -15,9 +15,12 @@ import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: "string" }, only: { type: "string" } } });
+const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: "string" }, only: { type: "string" }, size: { type: "string" } } });
 // --only ticket: just the ticket page shots (faster while working on it).
 const only = values.only ?? null;
+// --size desktop|phone: one size only. The inbox shots archive and snooze for real, so for a clean set run each size
+// against a freshly started dev daemon.
+const sizes = values.size ? [values.size] : ["desktop", "phone"];
 const home = process.env.PASEO_DEV_HOME || join(process.env.TMPDIR || tmpdir(), "paseo-multica-dev");
 const url = values.url ?? `http://127.0.0.1:${readFileSync(join(home, "port"), "utf8").trim()}/`;
 const out = resolve(values.out ?? join(repo, "docs/screenshots"));
@@ -176,25 +179,20 @@ async function shootActivity(page, label) {
   if ([...firstTitles, ...secondTitles].some((value) => value !== 1)) throw new Error(`${label}: a card title is faded`);
 }
 
-// The inbox list still fades a running row's title: the running ticket's row title pulses, an idle one's does not.
-// `.last()`: on wide screens the board's cards (same names, never faded) sit behind the inbox dialog.
-async function measureInboxPulse(page, label) {
-  const title = (name) => page.getByRole("button", { name }).last().getByText(/^(Retry failed|Move status page)/).first();
-  const opacityOf = (locator) => locator.evaluate((el) => Number(getComputedStyle(el.parentElement).opacity));
-  const running = title(/^LUM-1: /);
-  const idle = title(/^LUM-10: /);
-  await running.evaluate(
-    (el) =>
-      new Promise((done) => {
-        const check = () => (Number(getComputedStyle(el.parentElement).opacity) >= 0.97 ? done() : requestAnimationFrame(check));
-        check();
-      }),
-  );
-  const first = [await opacityOf(running), await opacityOf(idle)];
-  await page.waitForTimeout(1000);
-  const second = [await opacityOf(running), await opacityOf(idle)];
-  console.log(`${label}: inbox row LUM-1 opacity ${first[0]} -> ${second[0]}, idle LUM-10 opacity ${first[1]} -> ${second[1]}`);
-  if (!(first[0] >= 0.97 && second[0] < 0.9 && first[1] === 1 && second[1] === 1)) throw new Error(`${label}: inbox row pulse not as expected`);
+// Swipes a row left with the mouse, the way a finger would drag it.
+async function swipeLeft(page, locator, distance = 110) {
+  // After a sheet has been opened and closed, the web build's responder needs one click on an empty spot
+  // before it takes a mouse drag again (finger input is not affected).
+  await page.mouse.click(5, page.viewportSize().height - 20);
+  await page.waitForTimeout(300);
+  const box = await locator.boundingBox();
+  const y = box.y + box.height / 2;
+  const x = box.x + box.width * 0.6;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let step = 1; step <= 8; step++) await page.mouse.move(x - (distance * step) / 8, y);
+  await page.mouse.up();
+  await page.waitForTimeout(500);
 }
 
 // Settings → Plugins → multica: the phone push switches.
@@ -209,7 +207,8 @@ async function shootPushSettings(page, label) {
 
 const browser = await chromium.launch();
 try {
-  for (const [label, viewport] of Object.entries(SIZES)) {
+  for (const label of sizes) {
+    const viewport = SIZES[label];
     const compact = label === "phone";
     const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
     const page = await context.newPage();
@@ -256,29 +255,87 @@ try {
 
     await shootTicket(page, label, compact);
 
-    // The inbox list: every item in one list, then a row's actions open, then the queue of unread.
+    // The inbox: one row per ticket. Wide layouts show the selected ticket beside the list.
     await page.getByRole("button", { name: /^Open inbox/ }).click();
-    await page.getByRole("button", { name: "Work through unread" }).waitFor({ timeout: 30_000 });
-    await page.getByRole("button", { name: /^LUM-\d+: / }).first().waitFor({ timeout: 30_000 });
+    await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
     await settle(page, 1500);
-    await measureInboxPulse(page, label);
-    await shoot(page, `${label}-inbox-list`);
+    if (compact) await shoot(page, `${label}-inbox-list`);
+    else {
+      await shoot(page, `${label}-inbox-empty-detail`);
+      await page.getByRole("button", { name: /^Retry failed card payments.*unread$/ }).click();
+      await page.getByText("Understood, timeouts only", { exact: false }).first().waitFor({ timeout: 30_000 });
+      await settle(page, 1200);
+      await shoot(page, `${label}-inbox-list`);
+    }
+    // Archiving or snoozing the open ticket moves on to the next row.
+    const ticketOf = (title) => page.getByRole("button", { name: new RegExp(`^${title}.*, (un)?read$`) });
+    const openFromInbox = async (title, text) => {
+      await ticketOf(title).first().click();
+      await page.getByText(text, { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+      await settle(page, 800);
+    };
+    // Each size works through its own run of rows, because the desktop pass archives and snoozes for real.
+    const [first, second, third] = compact
+      ? ["Add a latency chart to the status page", "Dark mode for the settings screen", "Index comment text for search"]
+      : ["Rank exact title matches", "Split the checkout form into three steps", "Push notifications arrive twice"];
+    await openFromInbox(first, first);
+    if (compact) await shoot(page, `${label}-inbox-ticket`);
+    await page.getByRole("button", { name: "Archive this ticket" }).click();
+    await page.getByText(second, { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Snooze this ticket" }).click();
+    await settle(page, 400);
+    if (compact) await shoot(page, `${label}-inbox-ticket-snooze`);
+    await page.getByRole("button", { name: "Snooze for 1 hour" }).click();
+    await page.getByText(third, { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    console.log(`${label}: Archive and Snooze on an open ticket each moved to the next row`);
+    if (compact) {
+      await page.goBack();
+      await page.getByRole("tab", { name: "Show Archived" }).waitFor({ timeout: 30_000 });
+    }
+    await settle(page, 800);
     await page.getByRole("button", { name: /^Actions for / }).nth(1).click();
-    await page.getByRole("button", { name: /^Snooze LUM-/ }).first().click();
     await settle(page, 500);
-    await shoot(page, `${label}-inbox-actions`);
+    await shoot(page, `${label}-inbox-menu`);
+    await page.getByRole("button", { name: "Snooze", exact: true }).click();
+    await settle(page, 500);
+    await shoot(page, `${label}-inbox-snooze`);
+    await page.keyboard.press("Escape");
+    await settle(page, 400);
+    await page.getByRole("button", { name: "Inbox actions", exact: true }).click();
+    await settle(page, 500);
+    await shoot(page, `${label}-inbox-bulk`);
+    await page.keyboard.press("Escape");
+    await settle(page, 400);
+    if (compact) {
+      const row = page.getByRole("button", { name: /^Retry failed card payments.*, (un)?read$/ }).first();
+      await swipeLeft(page, row);
+      await shoot(page, `${label}-inbox-swiped`);
+      // Swiping only reveals Archive: nothing is archived until the button is tapped.
+      const rows = page.getByRole("button", { name: /, (un)?read$/ });
+      const before = await rows.count();
+      await page.waitForTimeout(500);
+      if ((await rows.count()) !== before) throw new Error("a swipe archived a row by itself");
+      await page.getByRole("button", { name: /^Archive Retry failed card payments/ }).click();
+      await settle(page, 800);
+      if ((await rows.count()) !== before - 1) throw new Error("tapping Archive did not remove the row");
+      console.log(`${label}: swipe revealed Archive, tapping it removed the row (${before} -> ${before - 1} rows)`);
+    }
     await page.getByRole("tab", { name: "Show Archived" }).click();
     await settle(page, 1500);
     await shoot(page, `${label}-inbox-archived`);
     await page.getByRole("tab", { name: "Show Inbox" }).click();
-    await page.getByRole("button", { name: "Work through unread" }).click();
-    await page.getByRole("button", { name: "Next ticket" }).waitFor({ timeout: 30_000 });
-    await settle(page, 1500);
-    await shoot(page, `${label}-inbox`);
-    // The inbox still opens in a dialog on wide layouts.
-    if (compact) await page.goBack();
-    if (compact) await page.goBack();
-    else await page.keyboard.press("Escape");
+    await settle(page, 800);
+    // Archive all empties the inbox for the rest of the run, so it only happens on the last size.
+    if (compact) {
+      await page.getByRole("button", { name: "Inbox actions", exact: true }).click();
+      await page.getByRole("button", { name: "Archive all", exact: true }).click();
+      await shoot(page, `${label}-inbox-confirm-archive-all`);
+      await page.getByRole("button", { name: "Confirm archive all" }).click();
+      await page.getByText("You're all caught up").first().waitFor({ timeout: 30_000 });
+      await settle(page, 800);
+      await shoot(page, `${label}-inbox-empty`);
+    }
+    await page.getByRole("button", { name: "Show board" }).click();
     await settle(page, 500);
 
     if (compact) await page.getByRole("button", { name: "Show agents" }).click();
