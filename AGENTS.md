@@ -31,7 +31,7 @@ The client runs on phones as well as in browsers.
 
 ## Dev harness
 
-Run the plugin from this working tree in an isolated Paseo daemon, against a fake `multica`:
+Run the plugin from this working tree in an isolated Paseo daemon, against a fake `multica` and a fake `gh`:
 
 ```sh
 npm ci
@@ -45,6 +45,8 @@ scripts/dev-daemon.sh stop
 - The daemon home is `$PASEO_DEV_HOME` (default `$TMPDIR/paseo-multica-dev`, or `/tmp/paseo-multica-dev`). It enables plugins and the web UI there only, turns off agent providers and dictation, and picks the first free port from 6800 (`PASEO_DEV_PORT` to choose).
 - `scripts/fake-multica/multica` answers every CLI command the plugin uses from invented fixtures (`fixtures.mjs`). Writes (comments, status, assignment, fields, labels, new tickets, inbox read/done/snooze) persist in `$PASEO_DEV_HOME/fake-multica/state.json`, reseeded on each `start` unless `KEEP_STATE=1`. Every call is logged to `calls.log` beside it; an unsupported command fails with a clear error.
 - `scripts/fake-multica/api-server.mjs` serves the HTTP routes the plugin calls directly (project folders, pins, Quick Create) and writes a throwaway config with a random token.
-- The plugin finds the fakes through `PASEO_MULTICA_BIN` and `PASEO_MULTICA_CONFIG`, which only the harness sets. A stub `gh` on the daemon's `PATH` refuses to run, so nothing reaches GitHub.
-- When the plugin starts using a new CLI command or route, add it to the fake and to `server/harness.test.ts`, which runs the real handlers against the fakes.
+- `scripts/fake-gh/gh` answers every `gh` command and GraphQL operation the plugin uses (`pr diff|comment|review|merge|update-branch|ready|close|reopen|edit`, `run rerun --failed`, `api` for file contents and job logs, and `api graphql` by operation name: `PrPage`, `PrSummaries`, `PrOptions` and the review mutations) from invented PRs in `scripts/fake-gh/fixtures.mjs`: `lumen-demo/checkout-web#101` (needs review, threads, mixed checks, behind base), `#102` (draft, 3,000-line file), `lumen-demo/status-page#7` (yours, approved, mergeable) and `lumen-demo/mobile-app#31` (conflicts). Diffs are real `git diff --no-index` output of the fixture files. Writes persist in `$PASEO_DEV_HOME/fake-gh/state.json`, reseeded with the multica state; calls go to `fake-gh/calls.log`; an unsupported command or operation fails with a clear error.
+- The plugin finds the fakes through `PASEO_MULTICA_BIN`, `PASEO_MULTICA_CONFIG` and `PASEO_GH_BIN`, which only the harness sets. `PASEO_GH_BIN` wins over `/usr/bin/gh` and the other install paths, so the real `gh` is never picked up by accident.
+- Real services only by explicit opt-in, for the throwaway testbed repo: `PASEO_DEV_REAL_GH=1` gives the dev daemon your logged-in `gh` (its actions really change GitHub), `PASEO_DEV_REAL_MULTICA=1` uses your real `multica` CLI and its server (check `multica config show` says localhost first). Both default off.
+- When the plugin starts using a new CLI command, `gh` command, GraphQL operation or route, add it to the fake and to `server/harness.test.ts`, which runs the real handlers against the fakes.
 - `scripts/screenshot.mjs` uses the pinned `playwright` package; its Chromium build must be installed (`npx playwright install chromium` if it is missing).

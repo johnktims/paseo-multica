@@ -5,7 +5,7 @@ import { diffView } from "./diff.ts";
 import { gh, graphql } from "./gh.ts";
 import { displayCommand, extractPrRefs, prActionArgs, prCommentArgs, summarizeChecks, type PrRef, type RawCheck } from "./pr-refs.ts";
 
-const SUMMARY_FIELDS = `
+export const SUMMARY_FIELDS = `
   number title url isDraft state additions deletions changedFiles headRefOid reviewDecision mergeStateStatus
   viewerCanMergeAsAdmin viewerCanEnableAutoMerge viewerCanDisableAutoMerge
   autoMergeRequest { mergeMethod }
@@ -16,7 +16,7 @@ const SUMMARY_FIELDS = `
     ... on StatusContext { context state targetUrl }
   } } } } } }`;
 
-interface RawPr {
+export interface RawPr {
   number: number;
   title: string;
   url: string;
@@ -83,16 +83,17 @@ function splitRepo(repo: string): PrRef & { repoValid: boolean } {
   return { owner: owner ?? "", name: name ?? "", number: 0, repoValid: valid };
 }
 
-async function fetchPrs(refs: PrRef[], extraFields = ""): Promise<(RawPr | null)[]> {
+export async function fetchPrs<T = RawPr>(refs: PrRef[], extraFields = ""): Promise<(T | null)[]> {
   if (refs.length === 0) return [];
-  const query = `query { ${refs
+  // Named so the dev harness's fake gh can tell it apart; one aliased lookup per PR, in one request.
+  const query = `query PrSummaries { ${refs
     .map((ref, i) => `p${i}: repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.name)}) { pullRequest(number: ${ref.number}) { ${SUMMARY_FIELDS} ${extraFields} } }`)
     .join(" ")} }`;
-  const data = await graphql<Record<string, { pullRequest: RawPr | null } | null>>(query);
+  const data = await graphql<Record<string, { pullRequest: T | null } | null>>(query);
   return refs.map((_, i) => data?.[`p${i}`]?.pullRequest ?? null);
 }
 
-async function ticketPrRefs(issueId: string): Promise<PrRef[]> {
+export async function ticketPrRefs(issueId: string): Promise<PrRef[]> {
   const [issue, comments, linked] = await Promise.all([
     runMultica(["issue", "get", issueId]) as Promise<{ description: string | null }>,
     runMultica(["issue", "comment", "list", issueId]) as Promise<{ content: string }[] | null>,

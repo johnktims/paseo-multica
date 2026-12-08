@@ -57,6 +57,13 @@ const LABELS = [
   { n: 4, name: "design", color: "#0ea5e9" },
 ];
 
+// Pull requests linked in Multica, by ticket number. They live in the fake gh (scripts/fake-gh).
+const LINKED_PRS = {
+  1: ["https://github.com/lumen-demo/checkout-web/pull/101"],
+  3: ["https://github.com/lumen-demo/checkout-web/pull/102"],
+  9: ["https://github.com/lumen-demo/status-page/pull/7"],
+};
+
 // [number, project, status, priority, assignee, title, description, minutesAgo, extras]
 const ISSUES = [
   [1, 1, "in_progress", "high", "builder", "Retry failed card payments once before showing an error", "Card declines caused by network blips should get one silent retry.\n\nAcceptance:\n- one retry with the same idempotency key\n- the error copy only shows after the retry fails", 4, { labels: [1, 2, 3, 4], due: 2 }],
@@ -71,7 +78,7 @@ const ISSUES = [
   [10, 3, "done", "low", "reviewer", "Move status page hosting to the static bucket", "", 20000, {}],
   [11, 3, "cancelled", "none", null, "Self-host the uptime checker", "Dropped in favour of the managed checker.", 30000, {}],
   [12, 4, "todo", "high", "builder", "Fix crash when rotating the camera screen", "Crash log attached in the thread. Reproduces on the simulator too.", 240, { labels: [1, 4] }],
-  [13, 4, "in_review", "medium", "me", "Dark mode for the settings screen", "Use the theme tokens, not hard-coded colours.", 180, { labels: [4] }],
+  [13, 4, "in_review", "medium", "me", "Dark mode for the settings screen", "Use the theme tokens, not hard-coded colours.\n\nPR: https://github.com/lumen-demo/mobile-app/pull/31", 180, { labels: [4] }],
   [14, 5, "backlog", "medium", "samsHelper", "Adopt the new splash screen API", "", 7000, { labels: [3] }],
   [15, 5, "in_progress", "high", "reviewer", "Push notifications arrive twice after reinstall", "Probably two registrations for the same device id.", 45, { labels: [1] }],
   [16, 6, "todo", "low", "docsBot", "Write a getting started guide for new contributors", "Cover the local setup, the test commands and how to open a PR.", 600, {}],
@@ -311,6 +318,10 @@ export function seed(now = Date.now()) {
   return {
     workspace_id: WORKSPACE_ID,
     me: ids.me,
+    // `issue pull-requests`: PRs linked to a ticket (the fake gh in scripts/fake-gh has them).
+    pullRequests: Object.fromEntries(
+      Object.entries(LINKED_PRS).map(([n, urls]) => [issueId(Number(n)), urls.map((url) => ({ url, number: Number(url.split("/").pop()) }))]),
+    ),
     nextIssueNumber: ISSUES.length + 1,
     profile: { id: ids.me, name: "Alex Rivera", email: "alex@example.com", created_at: at(500000) },
     members: [

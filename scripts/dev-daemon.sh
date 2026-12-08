@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Isolated Paseo daemon for developing this plugin against the fake multica CLI.
+# Isolated Paseo daemon for developing this plugin against the fake multica CLI and the fake gh.
 #
 #   scripts/dev-daemon.sh start    # fresh fixtures, daemon + web UI, plugin installed from this tree
 #   scripts/dev-daemon.sh status
@@ -7,12 +7,22 @@
 #   scripts/dev-daemon.sh stop
 #
 # Everything lives in $PASEO_DEV_HOME (default: $TMPDIR/paseo-multica-dev). It never touches
-# ~/.paseo, the daemon on 6767, ~/.multica or a real Multica server.
+# ~/.paseo, the daemon on 6767, ~/.multica, a real Multica server or GitHub.
 # Env: PASEO_DEV_PORT (default: first free port from 6800), KEEP_STATE=1 to keep fixture edits.
+#
+# Opt-ins for verifying against real services, both off by default. Only for the throwaway testbed:
+#   PASEO_DEV_REAL_GH=1       the plugin runs your logged-in `gh`, so its review and merge actions
+#                             really change GitHub. Use it only with PRs in a throwaway repo.
+#   PASEO_DEV_REAL_MULTICA=1  the plugin runs your real `multica` CLI and its config, instead of the
+#                             fake CLI and fake API server. Check `multica config show` points at a
+#                             local instance first.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 fake="$repo/scripts/fake-multica"
+fake_gh="$repo/scripts/fake-gh"
+real_gh=${PASEO_DEV_REAL_GH:-}
+real_multica=${PASEO_DEV_REAL_MULTICA:-}
 home=${PASEO_DEV_HOME:-${TMPDIR:-/tmp}/paseo-multica-dev}
 case "$home" in /*) ;; *) home="$PWD/$home" ;; esac
 if [ "$home" = "$HOME/.paseo" ] || [ "$home" = "$HOME" ]; then
@@ -25,9 +35,22 @@ unset PASEO_HOST PASEO_PASSWORD
 export PASEO_HOME="$home"
 export FAKE_MULTICA_STATE="$home/fake-multica/state.json"
 export FAKE_MULTICA_LOG="$home/fake-multica/calls.log"
-export PASEO_MULTICA_BIN="$fake/multica"
-export PASEO_MULTICA_CONFIG="$home/fake-multica/config.json"
-export PATH="$fake:$PATH"
+export FAKE_GH_STATE="$home/fake-gh/state.json"
+export FAKE_GH_LOG="$home/fake-gh/calls.log"
+if [ "$real_multica" = 1 ]; then
+  unset PASEO_MULTICA_BIN PASEO_MULTICA_CONFIG
+else
+  export PASEO_MULTICA_BIN="$fake/multica"
+  export PASEO_MULTICA_CONFIG="$home/fake-multica/config.json"
+  export PATH="$fake:$PATH"
+fi
+if [ "$real_gh" = 1 ]; then
+  unset PASEO_GH_BIN
+else
+  # The plugin prefers PASEO_GH_BIN over /usr/bin/gh and friends; PATH covers anything else.
+  export PASEO_GH_BIN="$fake_gh/gh"
+  export PATH="$fake_gh:$PATH"
+fi
 
 alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
 
@@ -57,8 +80,10 @@ start() {
     echo "already running: $(url)"
     exit 0
   fi
-  mkdir -p "$home/fake-multica"
-  if [ "${KEEP_STATE:-}" != 1 ]; then rm -f "$FAKE_MULTICA_STATE" "$FAKE_MULTICA_LOG"; fi
+  mkdir -p "$home/fake-multica" "$home/fake-gh"
+  if [ "${KEEP_STATE:-}" != 1 ]; then rm -f "$FAKE_MULTICA_STATE" "$FAKE_MULTICA_LOG" "$FAKE_GH_STATE" "$FAKE_GH_LOG"; fi
+  [ "$real_gh" = 1 ] && echo "PASEO_DEV_REAL_GH=1: the plugin will run your real gh; its actions change GitHub" >&2
+  [ "$real_multica" = 1 ] && echo "PASEO_DEV_REAL_MULTICA=1: the plugin will use your real multica CLI and its server" >&2
 
   port=${PASEO_DEV_PORT:-$(free_port 6800)}
   if [ "$port" = 6767 ]; then
@@ -83,11 +108,13 @@ start() {
 }
 JSON
 
-  rm -f "$PASEO_MULTICA_CONFIG"
-  nohup node "$fake/api-server.mjs" --config "$PASEO_MULTICA_CONFIG" >"$home/fake-multica/api.log" 2>&1 &
-  echo $! >"$home/api.pid"
-  for _ in $(seq 50); do [ -f "$PASEO_MULTICA_CONFIG" ] && break; sleep 0.1; done
-  [ -f "$PASEO_MULTICA_CONFIG" ] || { echo "fake API server did not start, see $home/fake-multica/api.log" >&2; exit 1; }
+  if [ "$real_multica" != 1 ]; then
+    rm -f "$PASEO_MULTICA_CONFIG"
+    nohup node "$fake/api-server.mjs" --config "$PASEO_MULTICA_CONFIG" >"$home/fake-multica/api.log" 2>&1 &
+    echo $! >"$home/api.pid"
+    for _ in $(seq 50); do [ -f "$PASEO_MULTICA_CONFIG" ] && break; sleep 0.1; done
+    [ -f "$PASEO_MULTICA_CONFIG" ] || { echo "fake API server did not start, see $home/fake-multica/api.log" >&2; exit 1; }
+  fi
 
   PASEO_WEB_UI_ENABLED=true PASEO_LISTEN="127.0.0.1:$port" PASEO_RELAY_ENABLED=false \
     nohup paseo --home "$home" daemon run >"$home/daemon.out" 2>&1 &
@@ -101,7 +128,8 @@ JSON
 
   install_plugin
   echo "dev home: $home"
-  echo "fake multica calls: $FAKE_MULTICA_LOG"
+  [ "$real_multica" = 1 ] || echo "fake multica calls: $FAKE_MULTICA_LOG"
+  [ "$real_gh" = 1 ] || echo "fake gh calls: $FAKE_GH_LOG"
   echo "web UI: $(url)"
 }
 
@@ -120,7 +148,7 @@ stop() {
 
 status() {
   if alive "$home/daemon.pid"; then echo "daemon running: $(url) (home $home)"; else echo "daemon stopped"; fi
-  if alive "$home/api.pid"; then echo "fake API running: $(node -p "require('$PASEO_MULTICA_CONFIG').server_url")"; else echo "fake API stopped"; fi
+  if alive "$home/api.pid"; then echo "fake API running: $(node -p "require('$home/fake-multica/config.json').server_url")"; else echo "fake API stopped"; fi
 }
 
 case "${1:-}" in

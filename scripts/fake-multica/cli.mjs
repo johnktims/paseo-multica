@@ -224,9 +224,10 @@ function run(argv) {
       const children = state.issues.filter((item) => item.parent_issue_id === issue.id).map((item) => issueView(state, item));
       return { stages: [], unstaged: children, total: children.length };
     }
-    case "issue pull-requests":
-      findIssue(state, b);
-      return { pull_requests: [], auto_complete: { state: "off", issue_disabled: false, workspace_enabled: false, pull_request_ids: [], target_status: "" } };
+    case "issue pull-requests": {
+      const issue = findIssue(state, b);
+      return { pull_requests: state.pullRequests?.[issue.id] ?? [], auto_complete: { state: "off", issue_disabled: false, workspace_enabled: false, pull_request_ids: [], target_status: "" } };
+    }
     case "issue search": {
       const query = positional.slice(2).join(" ");
       return { issues: searchIssues(state, query, Boolean(flags["include-closed"]), Number(flags.limit ?? 20)) };

@@ -259,6 +259,210 @@ export const prActRpc = defineRpc({
   output: z.object({ message: z.string() }),
 });
 
+// ---- Pull request review (issue #20) ----
+
+export const MERGE_METHODS = ["merge", "squash", "rebase"] as const;
+export type MergeMethod = (typeof MERGE_METHODS)[number];
+const side = z.enum(["LEFT", "RIGHT"]);
+const ghLogin = z.string().regex(/^[\w.-]+(\/[\w.-]+)?(\[bot\])?$/, "Not a GitHub login");
+const nodeId = z.string().regex(/^[\w=-]+$/, "Not a GitHub node id").max(200);
+const repoName = z.string().regex(/^[\w.-]+\/[\w.-]+$/, "Not a repo");
+const prNumber = z.number().int().positive();
+const lineNo = z.number().int().positive();
+// A repository path as it appears in a diff: no "..", no leading slash, no control characters.
+export const filePath = z
+  .string()
+  .min(1)
+  .max(1000)
+  .refine((path) => !path.startsWith("/") && !path.split("/").includes("..") && !/[\0-\x1f]/.test(path), "Not a file path");
+
+const patchLine = z.object({ kind: z.enum(["add", "del", "ctx"]), old: z.number().nullable(), new: z.number().nullable(), text: z.string() });
+const patchFile = z.object({
+  path: z.string(),
+  oldPath: z.string().nullable(),
+  status: z.enum(["added", "deleted", "renamed", "modified"]),
+  binary: z.boolean(),
+  additions: z.number(),
+  deletions: z.number(),
+  truncated: z.boolean(),
+  hunks: z.array(z.object({ oldStart: z.number(), oldLines: z.number(), newStart: z.number(), newLines: z.number(), section: z.string(), lines: z.array(patchLine) })),
+});
+
+const check = z.object({
+  name: z.string(),
+  result: z.enum(["passed", "skipped", "failed", "pending"]),
+  url: z.string().nullable(),
+  jobId: z.number().nullable(),
+  runId: z.number().nullable().optional(),
+});
+
+const reviewThread = z.object({
+  id: z.string(),
+  path: z.string(),
+  line: z.number().nullable(),
+  startLine: z.number().nullable(),
+  originalLine: z.number().nullable(),
+  originalStartLine: z.number().nullable(),
+  side,
+  isResolved: z.boolean(),
+  isOutdated: z.boolean(),
+  canReply: z.boolean(),
+  canResolve: z.boolean(),
+  canUnresolve: z.boolean(),
+  comments: z.array(z.object({ id: z.string(), author: z.string(), body: z.string(), at: z.string(), pending: z.boolean(), diffHunk: z.string() })),
+});
+
+export const prPageSchema = z.object({
+  pr: z.object({
+    id: z.string(),
+    repo: z.string(),
+    number: z.number(),
+    title: z.string(),
+    body: z.string(),
+    url: z.string(),
+    state: z.enum(["OPEN", "CLOSED", "MERGED"]),
+    isDraft: z.boolean(),
+    locked: z.boolean(),
+    author: z.string(),
+    headRef: z.string(),
+    baseRef: z.string(),
+    headSha: z.string(),
+    additions: z.number(),
+    deletions: z.number(),
+    changedFiles: z.number(),
+    reviewDecision: z.string().nullable(),
+    mergeable: z.string(),
+    mergeStateStatus: z.string(),
+    autoMergeMethod: z.string().nullable(),
+    assignees: z.array(z.string()),
+    labels: z.array(z.object({ name: z.string(), color: z.string() })),
+    reviewRequests: z.array(z.string()),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  }),
+  viewer: z.object({
+    login: z.string(),
+    permission: z.string().nullable(),
+    isAuthor: z.boolean(),
+    canAdminMerge: z.boolean(),
+    canEnableAutoMerge: z.boolean(),
+    canDisableAutoMerge: z.boolean(),
+    canUpdate: z.boolean(),
+    canUpdateBranch: z.boolean(),
+    canClose: z.boolean(),
+    canReopen: z.boolean(),
+    canAssign: z.boolean(),
+    canLabel: z.boolean(),
+  }),
+  repo: z.object({ mergeMethods: z.array(z.enum(MERGE_METHODS)), defaultMethod: z.enum(MERGE_METHODS), deleteBranchOnMerge: z.boolean(), autoMergeAllowed: z.boolean() }),
+  reviews: z.array(z.object({ id: z.string(), author: z.string(), state: z.string(), body: z.string(), at: z.string(), isViewer: z.boolean() })),
+  latestReviews: z.array(z.object({ id: z.string(), author: z.string(), state: z.string() })),
+  comments: z.array(z.object({ id: z.string(), author: z.string(), body: z.string(), at: z.string() })),
+  threads: z.array(reviewThread),
+  pendingReview: z.object({ id: z.string(), comments: z.number() }).nullable(),
+  checks: z.array(check),
+  files: z.array(patchFile),
+  truncated: z.boolean(),
+});
+
+export type PrPage = z.infer<typeof prPageSchema>;
+export type ReviewThread = z.infer<typeof reviewThread>;
+
+export const prOpSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("comment"), body: z.string() }),
+  z.object({ kind: z.literal("review"), event: z.enum(["APPROVE", "REQUEST_CHANGES", "COMMENT"]), body: z.string() }),
+  z.object({ kind: z.literal("line_comment"), path: filePath, side, line: lineNo, startLine: lineNo.nullable(), body: z.string(), pending: z.boolean() }),
+  z.object({ kind: z.literal("reply"), threadId: nodeId, body: z.string() }),
+  z.object({ kind: z.literal("resolve"), threadId: nodeId, resolved: z.boolean() }),
+  z.object({ kind: z.literal("discard_review") }),
+  z.object({ kind: z.literal("delete_pending_comment"), commentId: nodeId }),
+  z.object({ kind: z.literal("dismiss"), reviewId: nodeId, message: z.string() }),
+  z.object({ kind: z.literal("merge"), method: z.enum(MERGE_METHODS), mode: z.enum(["now", "admin", "auto"]), deleteBranch: z.boolean() }),
+  z.object({ kind: z.literal("auto_off") }),
+  z.object({ kind: z.literal("update_branch"), rebase: z.boolean() }),
+  z.object({ kind: z.literal("ready") }),
+  z.object({ kind: z.literal("to_draft") }),
+  z.object({ kind: z.literal("close"), deleteBranch: z.boolean(), comment: z.string() }),
+  z.object({ kind: z.literal("reopen") }),
+  z.object({
+    kind: z.literal("edit"),
+    title: z.string().nullable(),
+    body: z.string().nullable(),
+    addAssignees: z.array(ghLogin),
+    removeAssignees: z.array(ghLogin),
+    addReviewers: z.array(ghLogin),
+    removeReviewers: z.array(ghLogin),
+    addLabels: z.array(z.string().min(1).max(100)),
+    removeLabels: z.array(z.string().min(1).max(100)),
+  }),
+  z.object({ kind: z.literal("rerun_failed") }),
+]);
+export type PrOp = z.infer<typeof prOpSchema>;
+
+const prTarget = z.object({ repo: repoName, number: prNumber });
+
+export const prPageRpc = defineRpc({
+  name: "multica.pr.page",
+  input: prTarget,
+  output: prPageSchema,
+});
+
+// Lines of a file at a commit, for expanding diff context. 1-based and inclusive.
+export const prFileLinesRpc = defineRpc({
+  name: "multica.pr.file-lines",
+  input: z.object({ repo: repoName, sha: z.string().regex(/^[0-9a-f]{7,64}$/), path: filePath, start: lineNo, end: lineNo }),
+  output: z.object({ start: z.number(), lines: z.array(z.string()) }),
+});
+
+// Who can be assigned or asked to review, and the repo's labels: for the editors.
+export const prOptionsRpc = defineRpc({
+  name: "multica.pr.options",
+  input: z.object({ repo: repoName }),
+  output: z.object({ users: z.array(z.object({ login: z.string(), name: z.string().nullable() })), labels: z.array(z.object({ name: z.string(), color: z.string() })) }),
+});
+
+export const prOpPreviewRpc = defineRpc({
+  name: "multica.pr.op-preview",
+  input: prTarget.extend({ op: prOpSchema }),
+  output: z.object({ commands: z.array(z.string()) }),
+});
+
+export const prOpRunRpc = defineRpc({
+  name: "multica.pr.op-run",
+  input: prTarget.extend({ op: prOpSchema }),
+  output: z.object({ message: z.string() }),
+});
+
+const prListRow = z.object({
+  issueId: z.string(),
+  identifier: z.string(),
+  ticketTitle: z.string(),
+  repo: z.string(),
+  number: z.number(),
+  title: z.string(),
+  url: z.string(),
+  author: z.string(),
+  isDraft: z.boolean(),
+  additions: z.number(),
+  deletions: z.number(),
+  changedFiles: z.number(),
+  checks: z.object({ passed: z.number(), skipped: z.number(), failed: z.number(), pending: z.number() }),
+  reviewDecision: z.string().nullable(),
+  viewerReview: z.string().nullable(),
+  viewerIsAuthor: z.boolean(),
+  reviewRequested: z.boolean(),
+  mergeStateStatus: z.string().nullable(),
+  updatedAt: z.string(),
+});
+export type PrListRow = z.infer<typeof prListRow>;
+
+// Open PRs linked to Multica tickets: from links, descriptions and comments.
+export const prListRpc = defineRpc({
+  name: "multica.pr.list",
+  input: z.object({ refresh: z.boolean().optional() }),
+  output: z.object({ rows: z.array(prListRow), errors: z.array(z.string()), fetchedAt: z.string() }),
+});
+
 export const jobStepsRpc = defineRpc({
   name: "multica.job.steps",
   input: z.object({ repo: z.string(), jobId: z.number() }),
