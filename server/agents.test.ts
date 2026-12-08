@@ -86,3 +86,8 @@ test("activity per ticket: running wins over queued, and names the agent", () =>
     i3: { state: "queued", agentId: "ag3" },
   });
 });
+
+test("activity carries the agent's emoji when it has one", () => {
+  const activity = issueActivity([{ id: "a", issue_id: "i1", status: "running", agent_id: "ag1", created_at: "2026-12-03T01:00:00Z", started_at: "2026-12-03T01:00:00Z" }], new Map([["ag1", "Builder"]]), new Map([["ag1", "🛠️"]]));
+  assert.deepEqual(activity.get("i1"), { state: "running", agentId: "ag1", agentName: "Builder", agentEmoji: "🛠️" });
+});

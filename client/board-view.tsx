@@ -183,7 +183,7 @@ export function Card({ theme, issue, onPress }: { theme: PluginTheme; issue: Iss
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {issue.assigneeName && (
             <>
-              <Avatar theme={theme} name={issue.assigneeName} size={16} />
+              <Avatar theme={theme} name={issue.assigneeEmoji ?? issue.assigneeName} size={16} />
               <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foregroundMuted, fontSize: 12 }}>
                 {issue.assigneeName}
               </Text>
@@ -194,6 +194,21 @@ export function Card({ theme, issue, onPress }: { theme: PluginTheme; issue: Iss
         </View>
       )}
     </Pressable>
+  );
+}
+
+const FADE_WIDTH = 24;
+const FADE_STEPS = [0.2, 0.45, 0.7, 0.9];
+
+// A right-edge fade built from a few translucent strips of the page colour (React Native has no
+// gradient primitive). It lets taps through.
+function EdgeFade({ color }: { color: string }) {
+  return (
+    <View pointerEvents="none" style={{ position: "absolute", top: 0, bottom: 0, right: 0, flexDirection: "row", width: FADE_WIDTH }}>
+      {FADE_STEPS.map((opacity) => (
+        <View key={opacity} style={{ flex: 1, backgroundColor: color, opacity }} />
+      ))}
+    </View>
   );
 }
 
@@ -248,18 +263,40 @@ export function BoardView({ theme, compact, issues, showDone, onOpenIssue, onMov
     return (
       <View style={{ gap: 10 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <HostScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 4 }}>
-            {columns.map((column) => (
-              <ColumnPill
-                key={column.category}
-                theme={theme}
-                column={column}
-                selected={column.category === active.category}
-                onPress={() => setActiveCategory(column.category)}
-              />
-            ))}
-          </HostScrollView>
+          {/* The switcher gets the width the accessory leaves and clips to it, so pills never
+              slide under the filter button; a fade marks that there is more to scroll to. */}
+          <View style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
+            <HostScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 4, paddingRight: FADE_WIDTH }}>
+              {columns.map((column) => (
+                <ColumnPill
+                  key={column.category}
+                  theme={theme}
+                  column={column}
+                  selected={column.category === active.category}
+                  onPress={() => setActiveCategory(column.category)}
+                />
+              ))}
+            </HostScrollView>
+            <EdgeFade color={theme.colors.surface0} />
+          </View>
           {switcherAccessory}
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 28, paddingHorizontal: 2 }}>
+          <StatusIcon theme={theme} category={active.category} />
+          <Text style={{ color: theme.colors.foreground, fontWeight: "600", fontSize: 13 }}>{COLUMN_LABELS[active.category] ?? active.category}</Text>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{active.issues.length}</Text>
+          <View style={{ flex: 1 }} />
+          {onCreateInColumn && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`New ticket in ${COLUMN_LABELS[active.category] ?? active.category}`}
+              onPress={() => onCreateInColumn(active.category)}
+              hitSlop={6}
+              style={({ pressed }) => ({ padding: 4, borderRadius: 6, backgroundColor: pressed ? theme.colors.surface2 : "transparent" })}
+            >
+              <Icon name="Plus" size={16} color={theme.colors.foregroundMuted} />
+            </Pressable>
+          )}
         </View>
         {active.issues.length === 0 ? (
           <EmptyColumn theme={theme} />

@@ -2,7 +2,7 @@
 // so the fake stays in step with every command and route the plugin uses.
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
@@ -54,9 +54,13 @@ test("board covers every status", async () => {
   assert.equal((await handlers.getIssue({ id: "LUM-3" })).active, false);
   // Queued versus running, with the agent, from GET /api/agent-task-snapshot.
   const byKey = new Map(issues.map((issue) => [issue.identifier, issue]));
-  assert.deepEqual(byKey.get("LUM-15")?.activity, { state: "queued", agentId: byKey.get("LUM-15")?.activity?.agentId, agentName: "Reviewer" });
+  assert.deepEqual(byKey.get("LUM-15")?.activity, { state: "queued", agentId: byKey.get("LUM-15")?.activity?.agentId, agentName: "Reviewer", agentEmoji: "🔍" });
   assert.equal(byKey.get("LUM-12")?.activity?.state, "running");
   assert.equal(byKey.get("LUM-12")?.activity?.agentName, "Builder");
+  // Agents with an emoji avatar show it on the card and the badge; people and plain agents don't.
+  assert.equal(byKey.get("LUM-12")?.activity?.agentEmoji, "🛠️");
+  assert.equal(byKey.get("LUM-12")?.assigneeEmoji, "🛠️");
+  assert.equal(byKey.get("LUM-2")?.assigneeEmoji, undefined);
   assert.equal(byKey.get("LUM-3")?.activity, undefined);
   assert.deepEqual((await handlers.getIssue({ id: "LUM-15" })).activity?.state, "queued");
   assert.equal((await handlers.getIssue({ id: "LUM-6" })).activity?.agentName, "Docs Bot");
@@ -96,6 +100,9 @@ test("ticket, comments, runs and agents", async () => {
   assert.deepEqual(active.workingAgents, ["Builder"]);
   const agents = await handlers.getAgents({});
   assert.ok(agents.some((agent) => agent.working) && agents.some((agent) => !agent.runtimeOnline));
+  // The Agents screen reads the task snapshot once, not `agent tasks` per agent.
+  const calls = readFileSync(process.env.FAKE_MULTICA_LOG!, "utf8");
+  assert.ok(!calls.includes("agent tasks"), "agent tasks was called");
   const me = await handlers.whoami({});
   assert.equal(me.agentIds.length, 2);
   assert.equal((await handlers.getUsableAgents({})).length, 3);

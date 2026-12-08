@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { IssueCard } from "../shared/contracts.ts";
 import { activityOf, initials, isWorking } from "./activity.ts";
-import { applyView, busiestAgent, workingCount } from "./views.ts";
+import { agentEmojiFor, applyView, busiestAgent, workingCount } from "./views.ts";
 
 const me = { userId: "u-me", agentIds: ["a-mine"] };
 
@@ -62,4 +62,11 @@ test("avatar initials", () => {
   assert.equal(initials("🤖 Robo"), "🤖");
   assert.equal(initials(""), "?");
   assert.equal(initials(null), "?");
+});
+
+test("the working chip shows the busiest agent's emoji when it has one", () => {
+  const withEmoji = card("7", { activity: { state: "running", agentName: "Builder", agentEmoji: "🛠️" } });
+  assert.equal(agentEmojiFor([withEmoji], "Builder"), "🛠️");
+  assert.equal(agentEmojiFor([withEmoji], "Other"), undefined);
+  assert.equal(agentEmojiFor([withEmoji], undefined), undefined);
 });

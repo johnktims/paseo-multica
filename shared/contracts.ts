@@ -30,6 +30,8 @@ const issueCard = z.object({
   statusKey: z.string(),
   priority: z.string(),
   assigneeName: z.string().nullable(),
+  // An agent assignee's emoji avatar, when it has one; people and other agents show initials.
+  assigneeEmoji: z.string().nullable().optional(),
   assigneeId: z.string().nullable(),
   assigneeType: z.string().nullable(),
   creatorId: z.string().nullable(),
@@ -41,7 +43,7 @@ const issueCard = z.object({
   // Which: `running` when a run has status running, `queued` when the only active runs are queued,
   // dispatched or waiting for a local directory. Absent when nothing is active.
   activity: z
-    .object({ state: z.enum(["running", "queued"]), agentId: z.string().optional(), agentName: z.string().optional() })
+    .object({ state: z.enum(["running", "queued"]), agentId: z.string().optional(), agentName: z.string().optional(), agentEmoji: z.string().optional() })
     .optional(),
   // Card anatomy (issue #8). Optional so older servers and hand-built cards still parse.
   projectName: z.string().nullable().optional(),
@@ -278,20 +280,35 @@ export type BoardViewName = (typeof BOARD_VIEWS)[number];
 
 export const VIEW_DEFAULTS = {
   selection: "all",
-  assignees: ["me", "my-agents", "unassigned-mine"],
+  // null is Everyone. A list is the chips the filter button has selected.
+  assignees: null as string[] | null,
   categories: ["in_progress", "todo"],
   lastTicket: null as { issueId: string; scope: string } | null,
   quickCreateAgentId: null as string | null,
   boardView: "all" as BoardViewName,
 };
 
+// Version 1 defaulted the assignee filter to Me, My agents and Unassigned · mine, which hid tickets
+// without the user asking. That exact list was the default, not a choice, so it becomes Everyone;
+// any other list was picked by the user and stays.
+const OLD_DEFAULT_ASSIGNEES = ["me", "my-agents", "unassigned-mine"];
+
+export function migrateViewSettings(values: unknown, fromVersion: number): unknown {
+  if (fromVersion >= 2 || !values || typeof values !== "object") return values;
+  const saved = values as { assignees?: unknown };
+  const list = Array.isArray(saved.assignees) ? (saved.assignees as unknown[]) : null;
+  const wasDefault = list !== null && list.length === OLD_DEFAULT_ASSIGNEES.length && OLD_DEFAULT_ASSIGNEES.every((key) => list.includes(key));
+  return wasDefault ? { ...values, assignees: null } : values;
+}
+
 export const viewSettings = defineSettings({
   id: "view",
   scope: "device",
-  version: 1,
+  version: 2,
+  migrate: migrateViewSettings,
   schema: z.object({
     selection: z.string().default(VIEW_DEFAULTS.selection),
-    assignees: z.array(z.string()).default(VIEW_DEFAULTS.assignees),
+    assignees: z.array(z.string()).nullable().default(VIEW_DEFAULTS.assignees),
     categories: z.array(z.string()).default(VIEW_DEFAULTS.categories),
     lastTicket: z.object({ issueId: z.string(), scope: z.string() }).nullable().default(null),
     quickCreateAgentId: z.string().nullable().default(null),

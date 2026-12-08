@@ -89,7 +89,7 @@ export function ActivityBadge({ theme, activity, showName = false }: { theme: Pl
       accessibilityLabel={running ? `${who}working` : `${who}queued`}
       style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}
     >
-      {activity.agentName && <Avatar theme={theme} name={activity.agentName} size={16} dim={!running} />}
+      {activity.agentName && <Avatar theme={theme} name={activity.agentEmoji ?? activity.agentName} size={16} dim={!running} />}
       {showName && activity.agentName && (
         <Text numberOfLines={1} style={{ color: running ? colors.foreground : colors.foregroundMuted, fontSize: 12, maxWidth: 120 }}>
           {activity.agentName}

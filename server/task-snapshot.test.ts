@@ -28,3 +28,13 @@ test("falls back to agent tasks per agent when the route fails or returns someth
     assert.deepEqual(calls, ["agent tasks a1 --limit 20", "agent tasks a2 --limit 20"]);
   }
 });
+
+test("the fallback tags each run with its agent when the CLI leaves agent_id out", async () => {
+  const { agent_id: _omit, ...bare } = task;
+  const result = await loadRuns(
+    async () => Promise.reject(new Error("HTTP 404")),
+    async () => [bare],
+    async () => [{ id: "a1" }],
+  );
+  assert.equal(result.runs[0]?.agent_id, "a1");
+});

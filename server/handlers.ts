@@ -33,8 +33,16 @@ interface RawMember {
   name: string;
 }
 
-const RECENT_RUNS_PER_AGENT = "20";
 const RUNS_IN_ISSUE_DETAIL = 5;
+
+function agentEmojis(agents: RawAgent[]): Map<string, string> {
+  const emojis = new Map<string, string>();
+  for (const agent of agents) {
+    const emoji = emojiAvatar(agent.avatar_url);
+    if (emoji) emojis.set(agent.id, emoji);
+  }
+  return emojis;
+}
 
 async function listAgents(): Promise<RawAgent[]> {
   return (await runMultica(["agent", "list"])) as RawAgent[];
@@ -89,7 +97,7 @@ async function loadActivity(agentList: Promise<RawAgent[]>): Promise<Map<string,
       loadRuns((path) => multicaApi("GET", path), runMultica, () => agentList),
       agentList.catch(() => [] as RawAgent[]),
     ]);
-    return issueActivity(runs, new Map(agents.map((agent) => [agent.id, agent.name])));
+    return issueActivity(runs, new Map(agents.map((agent) => [agent.id, agent.name])), agentEmojis(agents));
   } catch {
     return new Map();
   }
@@ -97,8 +105,9 @@ async function loadActivity(agentList: Promise<RawAgent[]>): Promise<Map<string,
 
 export async function getIssues({ projectIds }: RpcInput<typeof issuesRpc>): Promise<RpcOutput<typeof issuesRpc>> {
   const agentList = listAgents();
-  const [people, active, projects, pages] = await Promise.all([
+  const [people, emojis, active, projects, pages] = await Promise.all([
     loadPeople(agentList),
+    agentList.then(agentEmojis, () => new Map<string, string>()),
     loadActivity(agentList),
     // One call for every card's project name and icon; a failure only costs the project chips.
     (runMultica(["project", "list"]) as Promise<RawProject[]>).then(projectInfo, () => new Map()),
@@ -106,7 +115,7 @@ export async function getIssues({ projectIds }: RpcInput<typeof issuesRpc>): Pro
       ? listIssues(runMultica, null).then((issues) => [issues])
       : Promise.all(projectIds.map((id) => listIssues(runMultica, id))),
   ]);
-  return pages.flat().map((issue) => toCard(issue, people, active.get(issue.id), projects));
+  return pages.flat().map((issue) => toCard(issue, people, active.get(issue.id), projects, emojis));
 }
 
 export async function getIssue({ id }: RpcInput<typeof issueRpc>): Promise<RpcOutput<typeof issueRpc>> {
@@ -148,27 +157,27 @@ export async function getIssue({ id }: RpcInput<typeof issueRpc>): Promise<RpcOu
 }
 
 export async function getAgents(_: RpcInput<typeof agentsRpc>): Promise<RpcOutput<typeof agentsRpc>> {
-  const [agents, runtimes, issues] = await Promise.all([
-    listAgents(),
+  const agentList = listAgents();
+  const [agents, runtimes, issues, { runs: allRuns }] = await Promise.all([
+    agentList,
     runMultica(["runtime", "list"]) as Promise<{ id: string; status: string }[]>,
     listIssues(runMultica, null),
+    // One snapshot call for every agent's runs, or `agent tasks` per agent if that route fails.
+    loadRuns((path) => multicaApi("GET", path), runMultica, () => agentList),
   ]);
   const onlineRuntimes = new Set(runtimes.filter((r) => r.status === "online").map((r) => r.id));
   const issueNames = new Map(issues.map((issue) => [issue.id, { identifier: issue.identifier, title: issue.title }]));
-  return Promise.all(
-    agents.map(async (agent) => {
-      const runs = ((await runMultica(["agent", "tasks", agent.id, "--limit", RECENT_RUNS_PER_AGENT])) ?? []) as RawRun[];
-      const { working, activeRuns, lastRun } = summarizeRuns(runs);
-      return {
-        id: agent.id,
-        name: agent.name,
-        runtimeOnline: onlineRuntimes.has(agent.runtime_id),
-        working,
-        activeRuns: activeRuns.map((run) => toRun(run, agent.name, issueNames)),
-        lastRun: lastRun ? toRun(lastRun, agent.name, issueNames) : null,
-      };
-    }),
-  );
+  return agents.map((agent) => {
+    const { working, activeRuns, lastRun } = summarizeRuns(allRuns.filter((run) => run.agent_id === agent.id));
+    return {
+      id: agent.id,
+      name: agent.name,
+      runtimeOnline: onlineRuntimes.has(agent.runtime_id),
+      working,
+      activeRuns: activeRuns.map((run) => toRun(run, agent.name, issueNames)),
+      lastRun: lastRun ? toRun(lastRun, agent.name, issueNames) : null,
+    };
+  });
 }
 
 export async function getComments({ issueId }: RpcInput<typeof commentsRpc>): Promise<RpcOutput<typeof commentsRpc>> {

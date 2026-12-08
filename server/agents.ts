@@ -20,7 +20,7 @@ export type IssueActivity = NonNullable<IssueCard["activity"]>;
 
 // Per ticket with an active run: `running` when any run is running (that run's agent), else
 // `queued` (the newest queued, dispatched or waiting run's agent).
-export function issueActivity(runs: RawRun[], agentNames: Map<string, string> = new Map()): Map<string, IssueActivity> {
+export function issueActivity(runs: RawRun[], agentNames: Map<string, string> = new Map(), agentEmojis: Map<string, string> = new Map()): Map<string, IssueActivity> {
   const newestFirst = runs
     .filter((run) => run.issue_id && isActiveRun(run.status))
     .sort((a, b) => (b.started_at ?? b.created_at ?? "").localeCompare(a.started_at ?? a.created_at ?? ""));
@@ -31,7 +31,8 @@ export function issueActivity(runs: RawRun[], agentNames: Map<string, string> = 
     const current = activity.get(issueId);
     if (current && (current.state === "running" || state === "queued")) continue;
     const name = run.agent_id ? agentNames.get(run.agent_id) : undefined;
-    activity.set(issueId, { state, ...(run.agent_id ? { agentId: run.agent_id } : {}), ...(name ? { agentName: name } : {}) });
+    const emoji = run.agent_id ? agentEmojis.get(run.agent_id) : undefined;
+    activity.set(issueId, { state, ...(run.agent_id ? { agentId: run.agent_id } : {}), ...(name ? { agentName: name } : {}), ...(emoji ? { agentEmoji: emoji } : {}) });
   }
   return activity;
 }
