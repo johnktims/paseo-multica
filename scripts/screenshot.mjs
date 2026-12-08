@@ -16,7 +16,7 @@ import { chromium } from "playwright";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: "string" }, only: { type: "string" }, size: { type: "string" } } });
-// --only ticket|pr: just the ticket page or pull request shots (faster while working on them).
+// --only ticket|pr|pr-actions|pr-list: just the ticket page or pull request shots (faster while working on them).
 const only = values.only ?? null;
 // --size desktop|phone: one size only. The inbox shots archive and snooze for real, so for a clean set run each size
 // against a freshly started dev daemon.
@@ -314,6 +314,27 @@ async function shootPrActions(page, label, compact) {
   await closeSheet();
 }
 
+// PR chips on the board and in the inbox, the Pull requests list, and opening a PR from it.
+async function shootPrList(page, label, compact) {
+  const chip = page.getByLabel(/^Pull request lumen-demo\/checkout-web number 101: /).filter({ visible: true }).first();
+  await chip.waitFor({ timeout: 30_000 });
+  await settle(page, 600);
+  await shoot(page, `${label}-board-pr-chips`);
+  await page.getByRole("button", { name: /^Open inbox, / }).first().click();
+  await page.getByLabel(/^Pull request lumen-demo\/.* number \d+: /).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 600);
+  await shoot(page, `${label}-inbox-pr-chips`);
+  await page.getByRole("button", { name: "Show board", exact: true }).first().click();
+  await settle(page, 600);
+  await page.getByRole("button", { name: /^Open pull requests, \d+ need your review$/ }).first().click();
+  await page.getByText("Needs my review", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 600);
+  await shoot(page, `${label}-pr-list`);
+  await page.getByRole("button", { name: /^Open pull request lumen-demo\/checkout-web number 101: / }).first().click();
+  await page.getByText("Retry card payments once on a gateway timeout").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  console.log(`${label}: opened a PR from the list`);
+}
+
 async function shoot(page, name) {
   const path = join(out, `${name}.png`);
   await page.screenshot({ path });
@@ -405,8 +426,8 @@ try {
       await context.close();
       continue;
     }
-    if (only === "pr" || only === "pr-actions") {
-      await (only === "pr" ? shootPr : shootPrActions)(page, label, compact);
+    if (only === "pr" || only === "pr-actions" || only === "pr-list") {
+      await { pr: shootPr, "pr-actions": shootPrActions, "pr-list": shootPrList }[only](page, label, compact);
       await context.close();
       continue;
     }

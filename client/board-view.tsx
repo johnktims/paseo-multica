@@ -1,3 +1,4 @@
+import { PrChips, usePrsFor } from "./pr-list";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, ScrollView as HostScrollView } from "@getpaseo/plugin/client/ui";
 import { useRef, useState, type ReactNode } from "react";
@@ -116,6 +117,7 @@ export function Card({ theme, issue, onPress }: { theme: PluginTheme; issue: Iss
   const chipText = { color: colors.foregroundMuted, fontSize: 11, flexShrink: 1 } as const;
   const hasChips = Boolean(issue.projectName) || labels.length > 0 || customStatus || issue.blockedCount > 0;
   const updated = issue.updatedAt ?? issue.lastActivityAt;
+  const prs = usePrsFor(issue.id);
   return (
     <Pressable
       accessibilityRole="button"
@@ -179,7 +181,7 @@ export function Card({ theme, issue, onPress }: { theme: PluginTheme; issue: Iss
           )}
         </View>
       )}
-      {(issue.assigneeName || updated) && (
+      {(issue.assigneeName || updated || prs.length > 0) && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {issue.assigneeName && (
             <>
@@ -190,6 +192,7 @@ export function Card({ theme, issue, onPress }: { theme: PluginTheme; issue: Iss
             </>
           )}
           <View style={{ flex: 1 }} />
+          <PrChips theme={theme} issueId={issue.id} />
           {updated && <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>Updated {updatedAgo(updated)}</Text>}
         </View>
       )}

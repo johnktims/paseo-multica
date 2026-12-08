@@ -19,6 +19,7 @@ import { StarIcon } from "./star";
 import { statusForColumn } from "./statuses";
 import { COLUMN_LABELS } from "./board";
 import { InboxView } from "./inbox-view";
+import { PrListView, usePrNeedsReview } from "./pr-list";
 import { TicketScreen } from "./ticket-screen";
 import { parseSelection, Picker, projectIdsFor, selectionKey, selectionLabel, type Selection } from "./picker";
 import { updateViewPrefs, useViewPrefs } from "./view-prefs";
@@ -35,7 +36,7 @@ interface DialogTarget {
   identifier?: string;
 }
 
-type Tab = "board" | "agents" | "inbox";
+type Tab = "board" | "agents" | "inbox" | "prs";
 
 // Kept while the app runs, so coming back from a pushed ticket lands on the same tab.
 let rememberedTab: Tab = "board";
@@ -44,7 +45,7 @@ export function MulticaScreen({ theme, layout, params, openScreen }: PluginScree
   const { colors } = theme;
   const prefs = useViewPrefs();
   const selection = parseSelection(prefs.prefs.selection);
-  const [tab, setTabState] = useState<Tab>(params.view === "inbox" ? "inbox" : rememberedTab === "inbox" ? "inbox" : "board");
+  const [tab, setTabState] = useState<Tab>(params.view === "inbox" || params.view === "prs" ? params.view : rememberedTab === "inbox" || rememberedTab === "prs" ? rememberedTab : "board");
   const setTab = (next: Tab) => {
     rememberedTab = next;
     setTabState(next);
@@ -182,6 +183,7 @@ export function MulticaScreen({ theme, layout, params, openScreen }: PluginScree
     );
   }
 
+  const needsReview = usePrNeedsReview();
   const unread = inboxCount.data?.unread ?? 0;
   const inboxButton = (
     <Pressable
@@ -204,6 +206,31 @@ export function MulticaScreen({ theme, layout, params, openScreen }: PluginScree
           }}
         >
           <Text style={{ color: colors.accentForeground, fontSize: layout.compact ? 10 : 12, fontWeight: "700" }}>{unread}</Text>
+        </View>
+      )}
+    </Pressable>
+  );
+  const prsButton = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Open pull requests, ${needsReview} need your review`}
+      onPress={() => setTab("prs")}
+      hitSlop={4}
+      style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 32, paddingHorizontal: layout.compact ? 6 : 12, borderRadius: 6 }}
+    >
+      {layout.compact ? <Icon name="GitPullRequest" size={18} color={colors.foregroundMuted} /> : <Text style={{ color: colors.foregroundMuted }}>Pull requests</Text>}
+      {needsReview > 0 && (
+        <View
+          style={{
+            minWidth: layout.compact ? 16 : 20,
+            paddingHorizontal: layout.compact ? 4 : 6,
+            borderRadius: 999,
+            backgroundColor: colors.statusWarning,
+            alignItems: "center",
+            ...(layout.compact ? { position: "absolute" as const, top: 0, right: 0 } : null),
+          }}
+        >
+          <Text style={{ color: colors.accentForeground, fontSize: layout.compact ? 10 : 12, fontWeight: "700" }}>{needsReview}</Text>
         </View>
       )}
     </Pressable>
@@ -272,6 +299,35 @@ export function MulticaScreen({ theme, layout, params, openScreen }: PluginScree
         })}
       </HostScrollView>
     ) : null;
+
+  if (tab === "prs") {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: layout.compact ? 8 : 20, paddingVertical: 8 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Show board"
+            onPress={() => setTab("board")}
+            hitSlop={4}
+            style={{ flexDirection: "row", alignItems: "center", gap: 2, height: 32, paddingRight: 10, paddingLeft: 4, borderRadius: 6 }}
+          >
+            <Icon name="ChevronLeft" size={18} color={colors.foregroundMuted} />
+            <Text style={{ color: colors.foregroundMuted }}>Board</Text>
+          </Pressable>
+          <Text style={{ color: colors.foreground, fontWeight: "600", fontSize: 16 }}>Pull requests</Text>
+        </View>
+        <PrListView
+          theme={theme}
+          compact={layout.compact}
+          onOpenPr={(row) => openScreen({ screenId: "pr", params: { repo: row.repo, number: String(row.number), issueId: row.issueId } })}
+          onOpenTicket={(row) => {
+            setTab("board");
+            showTicket({ issueId: row.issueId, scope: "all", identifier: row.identifier });
+          }}
+        />
+      </View>
+    );
+  }
 
   if (tab === "inbox") {
     return (
@@ -355,6 +411,7 @@ export function MulticaScreen({ theme, layout, params, openScreen }: PluginScree
               <>
                 {tab === "board" && <ViewSwitcher theme={theme} view={view} onChange={setView} />}
                 {inboxButton}
+                {prsButton}
                 {agentsButton}
                 {newButton}
               </>
@@ -391,6 +448,7 @@ export function MulticaScreen({ theme, layout, params, openScreen }: PluginScree
               <TabButton value="board" label="Board" />
               <TabButton value="agents" label="Agents" />
               {inboxButton}
+              {prsButton}
               {newButton}
               {tab === "board" && (
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginLeft: 8 }}>
