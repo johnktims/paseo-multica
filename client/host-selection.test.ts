@@ -1,39 +1,43 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALL_HOSTS, boardHost, hostButtons, sortHostButtons, isSelected, mergeNewestFirst, onlyHost, resolveHosts, toggleHost } from "./host-selection.ts";
+import { boardHost, hostButtons, hostsOff, sortHostButtons, mergeNewestFirst, resolveHosts, toggleHost } from "./host-selection.ts";
 
 const usable = ["a", "b", "c"];
 
-test("a tap shows only that host", () => {
-  assert.deepEqual(onlyHost("b"), { all: false, hosts: ["b"] });
-  assert.deepEqual(resolveHosts(onlyHost("b"), usable, "a"), ["b"]);
+test("a tap turns a host off and on again", () => {
+  assert.deepEqual(toggleHost([], "b", usable), ["b"]);
+  assert.deepEqual(toggleHost(["b"], "b", usable), []);
+  assert.deepEqual(resolveHosts(["b"], usable, "a"), ["a", "c"]);
 });
 
-test("All shows every usable host, in button order", () => {
-  assert.deepEqual(resolveHosts(ALL_HOSTS, usable, "a"), ["a", "b", "c"]);
-  assert.ok(isSelected(ALL_HOSTS, "c"));
+test("the last host that is on can't be turned off", () => {
+  assert.equal(toggleHost(["a", "b"], "c", usable), null);
+  assert.deepEqual(toggleHost(["a", "b"], "a", usable), ["b"]);
 });
 
-test("a long press adds a host to the selection and takes it out again", () => {
-  const two = toggleHost(onlyHost("a"), "c", usable);
-  assert.deepEqual(two, { all: false, hosts: ["a", "c"] });
-  assert.deepEqual(resolveHosts(two, usable, "a"), ["a", "c"]);
-  assert.deepEqual(toggleHost(two, "a", usable), { all: false, hosts: ["c"] });
+test("an unusable host being on doesn't count as the last one", () => {
+  assert.equal(toggleHost(["b"], "a", ["a", "b"]), null);
+  assert.deepEqual(toggleHost([], "a", ["a", "b"]), ["a"]);
 });
 
-test("a long press on a host while All is on leaves the others", () => {
-  assert.deepEqual(toggleHost(ALL_HOSTS, "b", usable), { all: false, hosts: ["a", "c"] });
+test("a host added later is on; an unusable one keeps its state and shows nothing", () => {
+  assert.deepEqual(resolveHosts(["a"], ["a", "b", "new"], "a"), ["b", "new"]);
+  assert.deepEqual(resolveHosts(["c"], ["a", "b"], "a"), ["a", "b"]);
+  assert.deepEqual(toggleHost(["c"], "a", ["a", "b"]), ["c", "a"]);
 });
 
-test("the last host can't be taken out", () => {
-  const one = onlyHost("a");
-  assert.equal(toggleHost(one, "a", usable), one);
+test("with every chosen host unusable, the Paseo host is shown", () => {
+  assert.deepEqual(resolveHosts(["a", "b"], ["a", "b"], "a"), ["a"]);
 });
 
-test("an unusable chosen host drops out, and with none left the Paseo host is shown", () => {
-  assert.deepEqual(resolveHosts({ all: false, hosts: ["b", "x"] }, usable, "a"), ["b"]);
-  assert.deepEqual(resolveHosts({ all: false, hosts: ["x"] }, usable, "a"), ["a"]);
-  assert.deepEqual(resolveHosts(ALL_HOSTS, [], "a"), ["a"]);
+test("the old selection carries over: All turns nothing off, a list turns the others off", () => {
+  const known = ["a", "b", "c"];
+  assert.deepEqual(hostsOff(null, { all: true, hosts: [] }, known), []);
+  assert.deepEqual(hostsOff(null, { all: false, hosts: ["b"] }, known), ["a", "c"]);
+  assert.deepEqual(hostsOff(null, { all: false, hosts: ["a", "c"] }, known), ["b"]);
+  // Once the new list is saved, the old selection is ignored.
+  assert.deepEqual(hostsOff(["c"], { all: false, hosts: ["b"] }, known), ["c"]);
+  assert.deepEqual(hostsOff([], { all: false, hosts: ["b"] }, known), []);
 });
 
 test("the board keeps the remembered host while it is shown", () => {

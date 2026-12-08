@@ -21,6 +21,7 @@ test("version 1 settings move under the legacy source; device-wide ones stay", (
   assert.equal(settings.boardView, "mine");
   assert.deepEqual(settings.lastTicket, { source: LEGACY_SOURCE, issueId: "i1", scope: "project:p1" });
   assert.deepEqual(settings.hostSelection, { all: true, hosts: [] });
+  assert.equal(settings.hostsOff, null);
 });
 
 test("empty version 1 settings migrate to the defaults", () => {
@@ -58,4 +59,12 @@ test("version 2 settings (assignees may be Everyone) move under the legacy sourc
   const settings = viewSettings.schema.parse(migrateViewSettings({ selection: "folder:f1", assignees: null, boardView: "working" }, 2));
   assert.deepEqual(settings.sources[LEGACY_SOURCE], { selection: "folder:f1", assignees: null, quickCreateAgentId: null });
   assert.equal(settings.boardView, "working");
+});
+
+test("the Projects entry starts open: absent in settings saved before it existed, kept when closed", () => {
+  assert.equal(viewSettings.schema.parse({}).projectsOpen, true);
+  assert.equal(viewSettings.schema.parse(migrateViewSettings({ boardView: "all" }, 2)).projectsOpen, true);
+  assert.equal(viewSettings.schema.parse(migrateViewSettings({ boardView: "all", sources: {} }, 3)).projectsOpen, true);
+  assert.equal(viewSettings.schema.parse({ projectsOpen: false }).projectsOpen, false);
+  assert.equal(viewSettings.schema.parse({ projectsOpen: "nope" }).projectsOpen, true);
 });

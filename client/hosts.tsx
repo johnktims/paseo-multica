@@ -1,14 +1,16 @@
 // The hosts the Multica navigation shows on this device: every Paseo host as a button (usable when
 // its Multica plugin is reachable), the device's selection, and the Paseo-selected host as the
 // fallback when the host buttons are turned off or nothing chosen is usable.
+import type { PluginTheme } from "@getpaseo/plugin";
 import { useHosts as usePaseoHosts, useSettings } from "@getpaseo/plugin/client";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { useConnectionEdits } from "./connection-edits";
 import { connectionsRpc, DEFAULT_CONNECTION_ID, navSettings } from "../shared/contracts";
 import { linkProtocol, linksVersion, subscribeLinks, transportFor } from "./host-links";
-import { boardHost, hostButtons, onlyHost, resolveHosts, sortHostButtons, toggleHost, ALL_HOSTS, type HostButton, type HostSelection } from "./host-selection";
+import { boardHost, hostButtons, hostsOff, resolveHosts, sortHostButtons, toggleHost, type HostButton } from "./host-selection";
 import { pickConnection, type ConnectionChoice } from "./host-selection";
+import { hostColors, type HostColorKey } from "./host-color";
 import { callOn, keyFor, type Source } from "./source";
 import { updateViewSettings, useViewSettings } from "./view-prefs";
 
@@ -16,8 +18,10 @@ export interface ShownHosts {
   // The host the screen (or sidebar view) runs on.
   screenHost: string;
   buttons: HostButton[];
+  // The host row: on in the settings and more than one Paseo host.
   showButtons: boolean;
-  selection: HostSelection;
+  // Whether a host is turned on (an unusable one keeps its remembered state).
+  isOn(hostId: string): boolean;
   // The hosts on show, in button order.
   shown: Source[];
   // The one host the board, projects and agents show.
@@ -30,14 +34,17 @@ export interface ShownHosts {
   setConnection(hostId: string, connectionId: string): void;
   // The host's name, with the connection's when it isn't the default one.
   label(hostId: string): string;
+  // The host's colour from the theme (client/host-color.ts), for its button, tags and headings.
+  tint(hostId: string, theme: PluginTheme): string;
+  tintKey(hostId: string): HostColorKey;
   // Just the host's name.
   hostName(hostId: string): string;
-  tap(hostId: string): void;
-  longPress(hostId: string): void;
-  tapAll(): void;
+  // Turns a host on or off; false (and nothing changes) when it is the last one on.
+  toggle(hostId: string): boolean;
   setBoardHost(hostId: string): void;
 }
 
+const NO_OVERRIDES: Record<string, string> = {};
 const HostsContext = createContext<ShownHosts | null>(null);
 
 function useLinksVersion() {
@@ -49,7 +56,8 @@ export function HostsProvider({ screenHost, pin, children }: { screenHost: strin
   const links = useLinksVersion();
   const nav = useSettings(navSettings);
   const { settings } = useViewSettings();
-  const showButtons = nav.status === "ready" ? nav.values.showHostButtons : true;
+  const settingOn = nav.status === "ready" ? nav.values.showHostButtons : true;
+  const overrides = nav.status === "ready" ? nav.values.hostColors : NO_OVERRIDES;
   // Every usable host's connections, from its own copy of the plugin (cheap: a settings read).
   const linkedIds = paseoHosts.map((host) => host.serverId).filter((id) => transportFor(id) !== null);
   if (!linkedIds.includes(screenHost) && transportFor(screenHost)) linkedIds.unshift(screenHost);
@@ -73,19 +81,23 @@ export function HostsProvider({ screenHost, pin, children }: { screenHost: strin
     const known = paseoHosts.some((host) => host.serverId === screenHost) ? paseoHosts : [{ serverId: screenHost, label: "This host", status: "online" as const }, ...paseoHosts];
     const buttons = sortHostButtons(hostButtons(known, linkProtocol, screenHost));
     const usable = buttons.filter((button) => button.usable).map((button) => button.id);
-    const selection = settings.hostSelection;
-    const ids = pin ? [pin.hostId] : showButtons ? resolveHosts(selection, usable, screenHost) : [screenHost];
+    const knownIds = buttons.map((button) => button.id);
+    const showButtons = settingOn && buttons.length > 1;
+    const off = hostsOff(settings.hostsOff, settings.hostSelection, knownIds);
+    const ids = pin ? [pin.hostId] : settingOn ? resolveHosts(off, usable, screenHost) : [screenHost];
+    const saveOff = (change: (current: string[]) => string[]) =>
+      updateViewSettings((current) => ({ ...current, hostsOff: change(hostsOff(current.hostsOff, current.hostSelection, knownIds)) }));
     const labels = new Map(known.map((host) => [host.serverId, host.label]));
     const connectionLabel = (hostId: string) => {
       const chosen = sourceFor(hostId).connection;
       return chosen ? (listOf.get(hostId)?.find((item) => item.id === chosen)?.label ?? chosen) : null;
     };
-    const save = (next: HostSelection) => updateViewSettings((current) => ({ ...current, hostSelection: next }));
+    const colors = hostColors(buttons.map((button) => button.id), overrides);
     return {
       screenHost,
       buttons,
       showButtons,
-      selection,
+      isOn: (hostId) => !off.includes(hostId),
       shown: ids.map(sourceFor),
       board: sourceFor(boardHost(ids, settings.boardHost)),
       multi: ids.length > 1,
@@ -93,18 +105,22 @@ export function HostsProvider({ screenHost, pin, children }: { screenHost: strin
       sourceFor,
       setConnection: (hostId, connectionId) =>
         updateViewSettings((current) => ({ ...current, connections: { ...current.connections, [hostId]: connectionId === DEFAULT_CONNECTION_ID ? "" : connectionId } })),
+      tintKey: (hostId) => colors.get(hostId) ?? "accent",
+      tint: (hostId, theme) => theme.colors[colors.get(hostId) ?? "accent"],
       hostName: (hostId) => labels.get(hostId) ?? hostId,
       label: (hostId) => {
         const host = labels.get(hostId) ?? hostId;
         const connection = connectionLabel(hostId);
         return connection ? `${host} · ${connection}` : host;
       },
-      tap: (hostId) => save(onlyHost(hostId)),
-      longPress: (hostId) => save(toggleHost(selection, hostId, usable)),
-      tapAll: () => save(ALL_HOSTS),
+      toggle: (hostId) => {
+        if (toggleHost(off, hostId, usable) === null) return false;
+        saveOff((current) => toggleHost(current, hostId, usable) ?? current);
+        return true;
+      },
       setBoardHost: (hostId) => updateViewSettings((current) => ({ ...current, boardHost: hostId })),
     };
-  }, [paseoHosts, links, screenHost, pin?.hostId, pin?.connection, showButtons, settings.hostSelection, settings.boardHost, settings.connections, listsKey]);
+  }, [paseoHosts, links, screenHost, pin?.hostId, pin?.connection, settingOn, overrides, settings.hostSelection, settings.hostsOff, settings.boardHost, settings.connections, listsKey]);
   return <HostsContext.Provider value={value}>{children}</HostsContext.Provider>;
 }
 

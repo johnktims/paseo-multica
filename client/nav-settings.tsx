@@ -1,28 +1,76 @@
-import { useSettings } from "@getpaseo/plugin/client";
-import { SettingsCard, SettingsSection, SettingsSwitch } from "@getpaseo/plugin/client/ui";
-import { Text } from "react-native";
+import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { useHosts, useSettings } from "@getpaseo/plugin/client";
+import { SettingsCard, SettingsRow, SettingsSection, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { Pressable, Text, View } from "react-native";
 import { navSettings } from "../shared/contracts";
+import { HOST_COLOR_KEYS, HOST_COLOR_LABELS, hostColors, isHostColorKey, type HostColorKey } from "./host-color";
 
 // Settings → Plugins → Multica → Navigation. Stored on this device only.
-export function NavSettings() {
+export function NavSettings({ theme }: Pick<PluginSurfaceProps, "theme">) {
   const settings = useSettings(navSettings);
+  const hosts = useHosts();
   if (settings.status === "loading") return null;
   if (settings.status === "error") return <Text>{settings.error}</Text>;
   const ready = settings.status === "ready" ? settings : null;
   const show = ready?.values.showHostButtons ?? true;
+  const overrides = ready?.values.hostColors ?? {};
+  const error = settings.saveError ?? (settings.status === "invalid" ? settings.error : undefined);
+  const effective = hostColors(hosts.map((host) => host.serverId), overrides);
+  const { colors } = theme;
+  const choose = (hostId: string, key: HostColorKey | null) => {
+    if (!ready) return;
+    const next = { ...ready.values.hostColors };
+    if (key) next[hostId] = key;
+    else delete next[hostId];
+    void ready.save({ ...ready.values, hostColors: next }, ready.revision);
+  };
+  const swatch = (label: string, selected: boolean, onPress: () => void, fill: string | null) => (
+    <Pressable
+      key={label}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected, disabled: !ready || settings.saving }}
+      disabled={!ready || settings.saving}
+      onPress={onPress}
+      hitSlop={4}
+      style={{ minWidth: 28, height: 28, paddingHorizontal: fill ? 0 : 8, borderRadius: 14, alignItems: "center", justifyContent: "center", borderWidth: selected ? 2 : 1, borderColor: selected ? colors.foreground : colors.border, backgroundColor: colors.surface1 }}
+    >
+      {fill ? <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: fill }} /> : <Text style={{ color: colors.foreground, fontSize: 12 }}>{label}</Text>}
+    </Pressable>
+  );
   return (
-    <SettingsSection title="Navigation">
-      <SettingsCard>
-        <SettingsSwitch
-          testID="multica-show-host-buttons"
-          label="Show host buttons"
-          hint="A button per Paseo host at the top of the Multica navigation, to show one host's Multica or several at once. Off: Multica shows the host selected in Paseo. Applies to this device."
-          value={show}
-          disabled={!ready || settings.saving}
-          error={settings.saveError ?? (settings.status === "invalid" ? settings.error : undefined)}
-          onValueChange={(value) => ready && void ready.save({ ...ready.values, showHostButtons: value }, ready.revision)}
-        />
-      </SettingsCard>
-    </SettingsSection>
+    <>
+      <SettingsSection title="Navigation">
+        <SettingsCard>
+          <SettingsSwitch
+            testID="multica-show-host-buttons"
+            label="Show host buttons"
+            hint="A button per Paseo host at the top of the Multica navigation, to show one host's Multica or several at once. Off: Multica shows the host selected in Paseo. Applies to this device."
+            value={show}
+            disabled={!ready || settings.saving}
+            error={error}
+            onValueChange={(value) => ready && void ready.save({ ...ready.values, showHostButtons: value }, ready.revision)}
+          />
+        </SettingsCard>
+      </SettingsSection>
+      {hosts.length > 1 ? (
+        <SettingsSection title="Host colours">
+          <SettingsCard>
+            {hosts.map((host) => {
+              const own = overrides[host.serverId];
+              const chosen = isHostColorKey(own) ? own : null;
+              return (
+                <SettingsRow key={host.serverId} testID={`multica-host-color-${host.serverId}`} label={host.label} hint={chosen ? undefined : `Automatic: ${HOST_COLOR_LABELS[effective.get(host.serverId) ?? "accent"]}`}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    {swatch("Auto", chosen === null, () => choose(host.serverId, null), null)}
+                    {HOST_COLOR_KEYS.map((key) => swatch(`${HOST_COLOR_LABELS[key]} for ${host.label}`, chosen === key, () => choose(host.serverId, key), colors[key]))}
+                  </View>
+                </SettingsRow>
+              );
+            })}
+          </SettingsCard>
+        </SettingsSection>
+      ) : null}
+    </>
   );
 }

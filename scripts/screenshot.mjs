@@ -653,7 +653,6 @@ async function shootHosts(context, label, compact) {
   await addSecondHost(page, compact);
   await openMultica(page, compact);
   await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
-  await (await hostChip(page, "Show all hosts")).click();
   await settle(page, 500);
   await navTo(page, compact, /^Inbox, \d+ unread$/);
   await page.getByRole("button", { name: /^OPS-|, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
@@ -671,9 +670,20 @@ async function shootHosts(context, label, compact) {
     await settle(page, 600);
   }
 
-  // Tap: only that host.
-  if (compact) await navTo(page, compact, "Host Build box");
-  else await (await hostChip(page, "Host Build box")).click();
+  if (compact) {
+    // The phone home screen: both hosts on, Projects open.
+    const home = page.getByRole("button", { name: "New issue", exact: true });
+    for (let i = 0; i < 4 && !(await home.isVisible().catch(() => false)); i++) {
+      await page.goBack();
+      await settle(page, 500);
+    }
+    await settle(page, 800);
+    await shoot(page, `${label}-hosts-nav`);
+  }
+
+  // Tap: turn the first host off, leaving only the second.
+  if (compact) await navTo(page, compact, "Host Laptop");
+  else await (await hostChip(page, "Host Laptop")).click();
   await settle(page, 500);
   if (compact) await navTo(page, compact, /^Inbox, \d+ unread$/);
   await page.getByLabel("On Build box", { exact: true }).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 10_000 }).catch(() => {});
@@ -689,7 +699,9 @@ async function shootHosts(context, label, compact) {
   // A host without the plugin: its button is disabled and says why.
   paseoOn(secondHome, "plugin", "disable", "multica");
   try {
-    if (compact) await navTo(page, compact, "Show all hosts");
+    // Back to both on, then the second host loses its plugin: its button is disabled.
+    if (compact) await navTo(page, compact, "Host Laptop");
+    else await (await hostChip(page, "Host Laptop")).click();
     await page.getByRole("button", { name: "Host Build box", exact: true, disabled: true }).first().waitFor({ timeout: 30_000 }).catch(() => {});
     await settle(page, 1500);
     await shoot(page, `${label}-hosts-unavailable-buttons`);
@@ -709,6 +721,11 @@ async function shootHosts(context, label, compact) {
   await page.getByTestId("multica-show-host-buttons").first().waitFor({ timeout: 30_000 });
   await settle(page, 1000);
   await shoot(page, `${label}-hosts-setting`);
+  const colours = page.getByText("Host colours", { exact: true }).first();
+  await colours.waitFor({ timeout: 15_000 });
+  await colours.scrollIntoViewIfNeeded();
+  await settle(page, 600);
+  await shoot(page, `${label}-hosts-colours`);
   await page.close();
 }
 

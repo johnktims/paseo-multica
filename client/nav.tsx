@@ -5,17 +5,18 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { DEFAULT_CONNECTION_ID, inboxCountRpc, inboxListRpc, issuesRpc, pinsRpc, treeRpc, type BoardViewName, type Pins, type ProjectSummary, type Tree, type ViewSettings } from "../shared/contracts";
-import { HostTag } from "./host-tag";
+import { HostPip, HostTag } from "./host-tag";
+import type { HostButton } from "./host-selection";
 import { useShownHosts, type ShownHosts } from "./hosts";
 import { useUnreadCounts, type TicketRef } from "./inbox-data";
 import { selectionKey } from "./picker";
 import { callOn, keyFor, type Source, sourceKey } from "./source";
 import { StarIcon } from "./star";
 import { applyChange } from "./view-prefs-model";
-import { updateViewSettings } from "./view-prefs";
+import { updateViewSettings, useViewSettings } from "./view-prefs";
 import { allIssuesKey, useWorking } from "./working";
 import { usePrNeedsReviewAcross } from "./pr-list";
 import { KeyHint } from "./shortcut-runtime";
@@ -69,64 +70,54 @@ function usePrefetch(hosts: ShownHosts) {
 const DOT_COLOR = (theme: PluginTheme, dot: string) =>
   dot === "ok" ? theme.colors.statusSuccess : dot === "connecting" ? theme.colors.statusWarning : dot === "unavailable" ? theme.colors.statusDanger : theme.colors.foregroundMuted;
 
-// "All" and one button per host. Tap shows only that host; long press adds it to the selection or
-// takes it out. A host that can't be used says why when pressed.
+// One toggle per host: tap turns it on or off in the merged lists (one always stays on). A host that can't be used keeps its state,
+// is dimmed, and says why when pressed.
 export function HostButtons({ theme, compact }: { theme: PluginTheme; compact: boolean }) {
   const { colors } = theme;
   const hosts = useShownHosts();
   const toast = useToast();
   usePrefetch(hosts);
   if (!hosts.showButtons) return null;
-  const shownIds = hosts.shown.map((source) => source.hostId);
-  const several = hosts.buttons.length > 1;
-  const allActive = hosts.selection.all && several;
-  const chip = (key: string, label: string, selected: boolean, onPress: () => void, extra: { onLongPress?: () => void; dot?: string; disabled?: boolean; a11y: string; hint?: string }) => (
-    <Pressable
-      key={key}
-      accessibilityRole="button"
-      accessibilityLabel={extra.a11y}
-      accessibilityHint={extra.hint}
-      accessibilityState={{ selected, disabled: extra.disabled }}
-      onPress={onPress}
-      onLongPress={extra.onLongPress}
-      delayLongPress={400}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        height: compact ? 32 : 28,
-        paddingHorizontal: 10,
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: selected ? colors.accent : colors.border,
-        backgroundColor: selected ? colors.surface2 : colors.surface1,
-        opacity: extra.disabled ? 0.55 : 1,
-      }}
-    >
-      {extra.dot ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: DOT_COLOR(theme, extra.dot) }} /> : null}
-      <Text numberOfLines={1} style={{ color: selected ? colors.foreground : colors.foregroundMuted, fontSize: 13, maxWidth: 140, fontWeight: selected ? "600" : "400" }}>
-        {label}
-      </Text>
-    </Pressable>
-  );
+  const chip = (button: HostButton) => {
+    const on = hosts.isOn(button.id);
+    const tint = hosts.tint(button.id, theme);
+    const state = on ? "on" : "off";
+    return (
+      <Pressable
+        key={button.id}
+        accessibilityRole="button"
+        accessibilityLabel={`Host ${button.label}`}
+        accessibilityHint={button.usable ? `Turned ${state}. Tap to turn it ${on ? "off" : "on"}` : (button.reason ?? undefined)}
+        accessibilityState={{ selected: on, disabled: !button.usable }}
+        onPress={() => {
+          if (!button.usable) toast.error(button.reason ?? `${button.label} is unavailable.`);
+          else if (!hosts.toggle(button.id)) toast.show("At least one host stays on.");
+        }}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          height: compact ? 32 : 28,
+          paddingHorizontal: 10,
+          borderRadius: 999,
+          borderWidth: 1,
+          borderStyle: on ? "solid" : "dashed",
+          borderColor: on ? tint : colors.border,
+          backgroundColor: on ? colors.surface2 : "transparent",
+          opacity: button.usable ? 1 : 0.55,
+        }}
+      >
+        <HostPip color={tint} hollow={!on} />
+        <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: DOT_COLOR(theme, button.dot) }} />
+        <Text numberOfLines={1} style={{ color: on ? colors.foreground : colors.foregroundMuted, fontSize: 13, maxWidth: 140, fontWeight: on ? "600" : "400", textDecorationLine: on ? "none" : "line-through" }}>
+          {button.label}
+        </Text>
+      </Pressable>
+    );
+  };
   return (
     <HostScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0 }} contentContainerStyle={{ gap: 6, paddingHorizontal: 12, paddingVertical: 8, alignItems: "center" }}>
-      {several && chip("all", "All", allActive, hosts.tapAll, { a11y: "Show all hosts" })}
-      {hosts.buttons.map((button) =>
-        chip(
-          button.id,
-          button.label,
-          !allActive && shownIds.includes(button.id),
-          () => (button.usable ? hosts.tap(button.id) : toast.error(button.reason ?? `${button.label} is unavailable.`)),
-          {
-            onLongPress: button.usable ? () => hosts.longPress(button.id) : undefined,
-            dot: button.dot,
-            disabled: !button.usable,
-            a11y: `Host ${button.label}`,
-            hint: button.usable ? "Tap to show only this host; long press to add it to or remove it from the selection" : (button.reason ?? undefined),
-          },
-        ),
-      )}
+      {hosts.buttons.map(chip)}
     </HostScrollView>
   );
 }
@@ -220,7 +211,8 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
   const needsReview = usePrNeedsReviewAcross(hosts.shown);
   const trees = useTrees(hosts.shown);
   const pins = usePins(hosts.shown);
-  const [projectsOpen, setProjectsOpen] = useState(false);
+  const { settings } = useViewSettings();
+  const projectsOpen = settings.projectsOpen;
   const rowHeight = compact ? 44 : 30;
   const pad = compact ? 16 : 12;
 
@@ -248,7 +240,7 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
     </Text>
   );
   const on = (section: Section, view?: BoardViewName) => current?.section === section && (!view || current.view === view);
-  const tag = (hostId: string) => (hosts.multi ? <HostTag theme={theme} label={hosts.label(hostId)} /> : null);
+  const tag = (hostId: string) => (hosts.multi ? <HostTag theme={theme} label={hosts.label(hostId)} hostId={hostId} /> : null);
 
   const issuesRows = hosts.multi
     ? hosts.shown.map((source) =>
@@ -261,7 +253,14 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
         const tree = trees[index]?.data;
         const pinned = pins[index]?.data?.projectIds ?? [];
         if (!tree) return [];
-        const header = hosts.multi ? [<Text key={`ph-${source.hostId}`} style={{ color: colors.foregroundMuted, fontSize: 11, paddingLeft: pad + 34, paddingTop: 6 }}>{hosts.label(source.hostId)}</Text>] : [];
+        const header = hosts.multi
+          ? [
+              <View key={`ph-${source.hostId}`} style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: pad + 34, paddingTop: 6 }}>
+                <HostPip color={hosts.tint(source.hostId, theme)} size={6} />
+                <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>{hosts.label(source.hostId)}</Text>
+              </View>,
+            ]
+          : [];
         return [
           ...header,
           ...orderProjects(allProjects(tree), pinned).map((project) =>
@@ -312,7 +311,7 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
           "Projects",
           projectsOpen ? "ChevronDown" : "ChevronRight",
           false,
-          () => setProjectsOpen(!projectsOpen),
+          () => updateViewSettings((current) => ({ ...current, projectsOpen: !current.projectsOpen })),
           null,
           0,
           projectsOpen ? "Hide projects" : "Show projects",

@@ -179,7 +179,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       }}
     >
       {onBack && <HeaderButton theme={theme} compact={compact} icon="ArrowLeft" label={backLabel} onPress={onBack} />}
-      {hosts?.multi ? <HostTag theme={theme} label={hosts.label(source.hostId)} /> : null}
+      {hosts?.multi ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null}
       {hostShowsKey ? (
         <View style={{ flex: 1 }} />
       ) : (

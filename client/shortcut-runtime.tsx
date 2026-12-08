@@ -13,7 +13,7 @@ import * as sdkClient from "@getpaseo/plugin/client";
 import * as sdkUi from "@getpaseo/plugin/client/ui";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { createContext, useContext, type ComponentType } from "react";
-import { HOST_SHORTCUT_COUNT, SHORTCUTS, type ShortcutDef, type ShortcutRun, type ShortcutScope } from "./shortcuts";
+import { SHORTCUTS, type ShortcutDef, type ShortcutRun, type ShortcutScope } from "./shortcuts";
 import { detectShortcutSupport, NO_SHORTCUTS, type ShortcutHost, type ShortcutSupport } from "./shortcut-support";
 
 // An active scope, from useActionScope. Opaque.
@@ -128,10 +128,6 @@ export function KeyHint({ action }: { action: string }) {
   if (!support.hints || compact || !ui.Shortcut) return null;
   const Shortcut = ui.Shortcut;
   return <Shortcut action={action} />;
-}
-
-export function hostShortcutId(index: number): string | null {
-  return index >= 0 && index < HOST_SHORTCUT_COUNT ? `host.${index + 1}` : null;
 }
 
 export type { ShortcutDef };

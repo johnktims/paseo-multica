@@ -223,7 +223,7 @@ export function BoardSection({ theme, layout, onShowTicket, searchRequest, picke
       </HostScrollView>
     ) : null;
 
-  const hostTag = hosts.multi ? <HostTag theme={theme} label={hosts.label(source.hostId)} /> : null;
+  const hostTag = hosts.multi ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null;
 
   return (
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>

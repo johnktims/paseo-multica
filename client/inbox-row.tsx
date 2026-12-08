@@ -21,9 +21,11 @@ interface InboxRowViewProps {
   onArchive(): void;
   // In a merged list: the row's host.
   hostTag?: string | null;
+  // Which host the tag names, for its colour.
+  hostTagId?: string;
 }
 
-export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen, onOpen, onMenu, onArchive, hostTag }: InboxRowViewProps) {
+export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen, onOpen, onMenu, onArchive, hostTag, hostTagId }: InboxRowViewProps) {
   const { colors } = theme;
   const x = useRef(new Animated.Value(0)).current;
   const at = useRef(0);
@@ -104,7 +106,7 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
                 {row.preview}
               </Text>
               <PrChips theme={theme} issueId={row.issueId} max={1} />
-              {hostTag ? <HostTag theme={theme} label={hostTag} /> : null}
+              {hostTag ? <HostTag theme={theme} label={hostTag} hostId={hostTagId} /> : null}
               {row.status && <StatusIcon theme={theme} category={row.status.category} label={row.status.name} />}
               <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{row.age}</Text>
             </View>

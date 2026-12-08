@@ -54,7 +54,7 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
                 </Text>
               ) : null}
               <View style={{ flex: 1 }} />
-              {hosts.multi ? <HostTag theme={theme} label={hosts.label(hostId)} /> : null}
+              {hosts.multi ? <HostTag theme={theme} label={hosts.label(hostId)} hostId={hostId} /> : null}
               {updated ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{timeAgo(updated)}</Text> : null}
             </View>
           </Pressable>
