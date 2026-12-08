@@ -41,6 +41,8 @@ export FAKE_MULTICA_STATE="$home/fake-multica/state.json"
 export FAKE_MULTICA_LOG="$home/fake-multica/calls.log"
 export FAKE_GH_STATE="$home/fake-gh/state.json"
 export FAKE_GH_LOG="$home/fake-gh/calls.log"
+# Where the fake's agent runs "worked" (fixtures.mjs): the existing ones are created on seeding.
+export FAKE_MULTICA_WORKDIRS="$home/multica-runs"
 if [ "$real_multica" = 1 ]; then
   unset PASEO_MULTICA_BIN PASEO_MULTICA_CONFIG
 else
@@ -85,7 +87,7 @@ start() {
     exit 0
   fi
   mkdir -p "$home/fake-multica" "$home/fake-gh"
-  if [ "${KEEP_STATE:-}" != 1 ]; then rm -f "$FAKE_MULTICA_STATE" "${FAKE_MULTICA_STATE%.json}"-*.json "$FAKE_MULTICA_LOG" "$FAKE_GH_STATE" "$FAKE_GH_LOG"; fi
+  if [ "${KEEP_STATE:-}" != 1 ]; then rm -rf "$FAKE_MULTICA_STATE" "${FAKE_MULTICA_STATE%.json}"-*.json "$FAKE_MULTICA_LOG" "$FAKE_GH_STATE" "$FAKE_GH_LOG" "$FAKE_MULTICA_WORKDIRS" "$home/code"; fi
   [ "$real_gh" = 1 ] && echo "PASEO_DEV_REAL_GH=1: the plugin will run your real gh; its actions change GitHub" >&2
   [ "$real_multica" = 1 ] && echo "PASEO_DEV_REAL_MULTICA=1: the plugin will use your real multica CLI and its server" >&2
 
@@ -156,6 +158,33 @@ stop() {
   echo "stopped"
 }
 
+# Paseo workspaces and terminals for the navigation's Paseo section (issue #63), in this dev daemon
+# only: plain directories under $home/code, a git checkout on a fixture PR's branch, and the folder
+# the fake's run directories live in, so tickets link to it. Invented names; no agents (providers
+# are off). Run after start; again after a restart (the daemon keeps its workspaces in its home).
+seed_paseo() {
+  alive "$home/daemon.pid" || { echo "daemon not running" >&2; exit 1; }
+  local host="127.0.0.1:$(cat "$home/port")" slug=lumen
+  [ "${FAKE_MULTICA_FIXTURES:-}" = ops ] && slug=ops
+  # Seeding the fake's state creates the run directories that still exist.
+  "$fake/multica" issue list --output json >/dev/null
+  mkdir -p "$home/code/notes" "$home/code/checkout-web" "$FAKE_MULTICA_WORKDIRS/$slug"
+  if [ ! -d "$home/code/checkout-web/.git" ]; then
+    git -C "$home/code/checkout-web" init -q -b lum-1-retry-timeouts
+    echo "# checkout-web" >"$home/code/checkout-web/README.md"
+    git -C "$home/code/checkout-web" -c user.name=Dev -c user.email=dev@example.invalid add README.md
+    git -C "$home/code/checkout-web" -c user.name=Dev -c user.email=dev@example.invalid commit -qm "Initial commit"
+  fi
+  ws() { "$paseo_bin" --host "$host" workspace create --isolation local --path "$1" --title "$2" --json | node -pe 'JSON.parse(require("fs").readFileSync(0)).workspaceId'; }
+  local notes runs
+  notes=$(ws "$home/code/notes" "Release notes")
+  ws "$home/code/checkout-web" "Retry timeouts" >/dev/null
+  runs=$(ws "$FAKE_MULTICA_WORKDIRS/$slug" "Agent runs")
+  "$paseo_bin" --host "$host" terminal create --workspace "$notes" --name "dev server" --json >/dev/null
+  "$paseo_bin" --host "$host" terminal create --workspace "$runs" --name "logs" --json >/dev/null
+  echo "seeded Paseo workspaces and terminals in $home"
+}
+
 status() {
   if alive "$home/daemon.pid"; then echo "daemon running: $(url) (home $home)"; else echo "daemon stopped"; fi
   if alive "$home/api.pid"; then echo "fake API running: $(node -p "require('$home/fake-multica/config.json').server_url")"; else echo "fake API stopped"; fi
@@ -167,5 +196,6 @@ case "${1:-}" in
   status) status ;;
   reinstall) install_plugin ;;
   url) url ;;
-  *) echo "usage: $0 start|stop|status|reinstall|url" >&2; exit 2 ;;
+  seed-paseo) seed_paseo ;;
+  *) echo "usage: $0 start|stop|status|reinstall|url|seed-paseo" >&2; exit 2 ;;
 esac

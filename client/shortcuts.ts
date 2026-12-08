@@ -25,7 +25,7 @@ export type ShortcutGroup = (typeof SHORTCUT_GROUPS)[number];
 
 // What an action does when no mounted screen takes it (the Command Center, or a key on another
 // Multica screen): open a Multica section, a new issue, or toggle Jump to next.
-export type ShortcutRun = { kind: "section"; section: "search" | "inbox" | "working" | "prs" | "agents" | "board"; view?: "all" | "mine"; projects?: boolean } | { kind: "create" } | { kind: "rapid" };
+export type ShortcutRun = { kind: "section"; section: "search" | "inbox" | "working" | "prs" | "agents" | "board"; view?: "all" | "mine"; projects?: boolean } | { kind: "create" } | { kind: "rapid" } | { kind: "paseo" };
 
 export interface ShortcutDef {
   // Stable across versions: Settings → Shortcuts keeps the user's keys under it.
@@ -68,6 +68,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   go("pull-requests", "Open Pull requests", "R", "GitPullRequest", { kind: "section", section: "prs" }, true, ["multica", "review"]),
   go("agents", "Open Agents", "A", "Bot", { kind: "section", section: "agents" }, true, ["multica"]),
   go("working", "Open Working", "W", "Activity", { kind: "section", section: "working" }, false),
+  // The navigation's Paseo section (issue #63): expands it and shows the navigation.
+  go("paseo", "Show Paseo workspaces", "S", "Layers", { kind: "paseo" }, false),
 
   // Outside the input. Inside it the arrow keys move and Enter opens (the input's own keys, see
   // client/search-view.tsx), since Paseo doesn't hold Enter or arrows back while you type.

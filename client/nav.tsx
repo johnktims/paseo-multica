@@ -20,6 +20,7 @@ import { updateViewSettings, useViewSettings } from "./view-prefs";
 import { allIssuesKey, useWorking } from "./working";
 import { usePrNeedsReviewAcross } from "./pr-list";
 import { KeyHint } from "./shortcut-runtime";
+import { PaseoSection } from "./paseo-section";
 
 import type { Section } from "./nav-sections";
 export { SECTIONS, parseSection, type Section } from "./nav-sections";
@@ -330,6 +331,7 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
             <KeyHint action="issue.create" />
           </Pressable>
         </View>
+        <PaseoSection theme={theme} compact={compact} />
       </ScrollView>
     </View>
   );

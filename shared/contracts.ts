@@ -260,6 +260,8 @@ const prSummary = z.object({
   autoMergeOn: z.boolean(),
   mergeMethod: z.string(),
   headSha: z.string(),
+  // The PR's head branch, to find a Paseo workspace on it (issue #63). Null when unknown.
+  headBranch: z.string().nullable().optional(),
   error: z.string().nullable(),
 });
 
@@ -269,6 +271,25 @@ export const ticketPrsRpc = defineRpc({
   name: "multica.ticket.prs",
   input: z.object({ issueId: recordId }),
   output: z.array(prSummary),
+});
+
+// ---- Where agents work on this host (issue #63) ----
+
+// A ticket's run directory on this host: the newest run with a working directory (one in flight
+// first), when its runtime is this host's Multica daemon and the directory still exists. `path` is
+// the resolved real path; `rawPath` what Multica reported. `reason` says why there is none.
+export const ticketWorkDirRpc = defineRpc({
+  name: "multica.ticket.workdir",
+  input: z.object({ issueId: recordId }),
+  output: z.object({ path: z.string().nullable(), rawPath: z.string().nullable(), runId: z.string().nullable(), active: z.boolean(), reason: z.string().nullable() }),
+});
+
+// The run directories on this host that still exist, newest run per ticket, to show the ticket on
+// the Paseo workspace that contains one.
+export const runWorkDirsRpc = defineRpc({
+  name: "multica.workdirs",
+  input: z.object({}),
+  output: z.array(z.object({ issueId: z.string(), path: z.string(), rawPath: z.string(), active: z.boolean() })),
 });
 
 // ---- Pull request review (issue #20) ----
@@ -589,6 +610,8 @@ export const viewSettings = defineSettings({
     // Whether the navigation's Projects entry is expanded. Absent (settings saved before this
     // existed) means open, so no schema version bump is needed.
     projectsOpen: z.boolean().catch(true).default(true),
+    // Whether the navigation's Paseo section (issue #63) is expanded. Absent means open.
+    paseoOpen: z.boolean().catch(true).default(true),
     lastTicket: lastTicket.nullable().catch(null).default(null),
     sources: z.record(z.string(), sourcePrefs).default({}),
   }),
@@ -612,6 +635,8 @@ export const navSettings = defineSettings({
     hostColors: z.record(z.string(), z.string()).catch({}).default({}),
     // Tickets open scrolled to their newest activity (issue #57). Unset (older saves) is on.
     openAtLatest: z.boolean().catch(true).default(true),
+    // The navigation's Paseo section: workspaces, agents and terminals (issue #63). Unset is on.
+    showPaseo: z.boolean().catch(true).default(true),
   }),
 });
 

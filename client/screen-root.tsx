@@ -6,6 +6,7 @@ import { noteOwnHost } from "./host-links";
 import { HostsProvider, useShownHosts } from "./hosts";
 import { ShortcutLayer } from "./shortcut-layer";
 import { SourceProvider, type Source } from "./source";
+import { PaseoNavProvider, type PaseoNavInput } from "./paseo-nav";
 
 // Every surface of the plugin renders under this: the hosts the navigation shows, and the source
 // its components read from. A screen that shows one record (a ticket, a PR) passes `source`, from
@@ -13,16 +14,19 @@ import { SourceProvider, type Source } from "./source";
 // stays there whatever the device picks later. Without `source` (the board, the navigation) the
 // screen reads its own host with the connection chosen for it on this device. `pin` limits the
 // navigation's hosts to one source (an inbox list opened from a connection's push). A screen (not
-// the sidebar view) passes `keys`, its theme and layout, for the keyboard shortcuts it takes.
-export function ScreenRoot({ screenHost, source, pin, keys, children }: { screenHost: string; source?: Source; pin?: Source; keys?: { theme: PluginTheme; compact: boolean }; children: ReactNode }) {
+// the sidebar view) passes `keys`, its theme and layout, for the keyboard shortcuts it takes, and
+// `paseo`, Paseo's navigation, for opening Paseo's workspaces, agents and terminals (paseo-nav.tsx).
+export function ScreenRoot({ screenHost, source, pin, keys, paseo, children }: { screenHost: string; source?: Source; pin?: Source; keys?: { theme: PluginTheme; compact: boolean }; paseo?: PaseoNavInput; children: ReactNode }) {
   useEffect(() => noteOwnHost(screenHost), [screenHost]);
   // What another host's copy had loaded when it opened this screen (open-on.ts), before anything reads.
   const cache = useQueryClient();
   useState(() => adoptHandoff(screenHost, cache));
   const body = (
-    <ScreenSource screenHost={screenHost} source={source ?? pin}>
-      {children}
-    </ScreenSource>
+    <PaseoNavProvider input={paseo}>
+      <ScreenSource screenHost={screenHost} source={source ?? pin}>
+        {children}
+      </ScreenSource>
+    </PaseoNavProvider>
   );
   return (
     <HostsProvider screenHost={screenHost} pin={pin}>

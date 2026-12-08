@@ -16,6 +16,7 @@ import { scrollToView } from "./scroll";
 import { TicketActivity } from "./ticket-activity";
 import { Composer } from "./ticket-composer";
 import { TicketProperties } from "./ticket-properties";
+import { TicketWorkspaces } from "./ticket-workspaces";
 import type { FieldRequest } from "./ticket-details";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { StatusIcon } from "./status-icon";
@@ -425,6 +426,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       )}
 
       <TicketPrs theme={theme} issueId={data.id} onOpenPr={onOpenPr} />
+      <TicketWorkspaces theme={theme} compact={compact} issueId={data.id} identifier={data.identifier} />
 
       {(comments.isPending || activity.isPending) && <Loading />}
       {comments.error && <Text style={{ color: colors.statusDanger }}>{comments.error.message}</Text>}

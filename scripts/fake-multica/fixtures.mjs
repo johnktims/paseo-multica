@@ -1,6 +1,8 @@
 // Invented data for the fake multica CLI. Nothing here comes from a real Multica workspace.
 // Times are written as minutes before "now" and resolved when the state file is seeded, so
 // relative labels ("5m ago") look the same on every run.
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const WORKSPACE_ID = "0f000000-0000-4000-8000-000000000001";
 const OPS_WORKSPACE_ID = "0f000000-0000-4000-8000-000000000002";
@@ -141,6 +143,25 @@ const RUNS = [
   [16, "docsBot", "cancelled", 610, 605, "Assigned by Alex Rivera", ["issue_assignment", "me"], null],
 ];
 
+// Where each run worked (issue #63), keyed by its row in RUNS (1-based): [on disk, runtime]. The
+// directory is <FAKE_MULTICA_WORKDIRS>/<workspace slug>/<run id tail>/workdir; rows marked on disk
+// are created when the state is seeded (store.mjs), the others are gone as Multica can leave them.
+// "cloud" runs ran on another machine's runtime. Rows not listed have no directory (queued, cancelled).
+const RUN_DIRS = {
+  1: [true, "laptop"],
+  2: [false, "laptop"],
+  3: [true, "laptop"],
+  4: [true, "laptop"],
+  6: [true, "laptop"],
+  7: [false, "laptop"],
+  8: [false, "laptop"],
+  9: [true, "cloud"],
+};
+
+export function workDirRoot() {
+  return process.env.FAKE_MULTICA_WORKDIRS || join(tmpdir(), "fake-multica-runs");
+}
+
 // What agents did during a run, as `issue run-messages` returns it. Keyed by the run's row in RUNS (1-based).
 // [minutesAgo, type, tool, payload]: payload is the text for "text", the input for "tool_use", the output for "tool_result".
 const RUN_MESSAGES = {
@@ -255,6 +276,7 @@ const VARIANTS = {
 export function seed(now = Date.now(), variant = process.env.FAKE_MULTICA_FIXTURES) {
   const state = seedDefault(now);
   const alt = VARIANTS[variant ?? ""];
+  setWorkDirs(state, alt ? "ops" : "lumen");
   if (!alt) return state;
   state.workspace_name = alt.workspaceName;
   state.workspace_id = alt.workspaceId;
@@ -266,6 +288,17 @@ export function seed(now = Date.now(), variant = process.env.FAKE_MULTICA_FIXTUR
   const shift = (value) => new Date(Date.parse(value) - alt.shiftMinutes * 60_000).toISOString();
   for (const item of state.notifications) item.created_at = shift(item.created_at);
   return state;
+}
+
+// Fills in each run's work_dir and lists the ones that exist on disk (store.mjs creates them).
+function setWorkDirs(state, slug) {
+  state.existingWorkDirs = [];
+  state.runs.forEach((run, index) => {
+    const entry = RUN_DIRS[index + 1];
+    if (!entry) return;
+    run.work_dir = join(workDirRoot(), slug, run.id.slice(-8), "workdir");
+    if (entry[0]) state.existingWorkDirs.push(run.work_dir);
+  });
 }
 
 function seedDefault(now) {
@@ -334,7 +367,8 @@ function seedDefault(now) {
     created_at: at(started + 1),
     started_at: status === "queued" ? null : at(started),
     completed_at: completed === null ? null : at(completed),
-    runtime_id: ids.runtimeLaptop,
+    runtime_id: RUN_DIRS[index + 1]?.[1] === "cloud" ? ids.runtimeCloud : ids.runtimeLaptop,
+    work_dir: null,
   }));
 
   let messageCount = 0;

@@ -92,7 +92,8 @@ async function passOnboarding(page, compact) {
 
 async function openMultica(page, compact) {
   if (compact) {
-    const menu = page.getByTestId("menu-button");
+    // A workspace keeps its own menu button in the page beside the hidden ones of other screens.
+    const menu = page.getByTestId("menu-button").filter({ visible: true }).first();
     if (await menu.isVisible().catch(() => false)) await menu.click();
   }
   await page.getByTestId("plugin-sidebar-multica-board").click();
@@ -1008,6 +1009,112 @@ async function shootConnections(context, label, compact) {
   await page.close();
 }
 
+// The navigation's Paseo section (issue #63), with a second host: run `scripts/dev-daemon.sh
+// seed-paseo` on both dev daemons first. The rail (wide) or the home (phone) lists both hosts'
+// workspaces with their terminals; a terminal row opens it; "+" on a workspace opens a new terminal
+// there; a ticket whose run directory is in a workspace (or whose PR branch is one's) offers Open
+// workspace / Open terminal here.
+// Types `pwd` into the terminals it opens (check them with `paseo terminal capture`).
+async function backToMultica(page, compact) {
+  // Paseo's sidebar (the menu on a phone) leads back to Multica; Back on a phone goes to Paseo's home.
+  await openMultica(page, compact);
+  if (compact) {
+    // The phone reopens the Multica screen it showed last; its back arrow leads to the home.
+    const home = page.getByRole("button", { name: /^Inbox, \d+ unread$/ }).filter({ visible: true }).first();
+    for (let i = 0; i < 3 && !(await home.isVisible().catch(() => false)); i++) {
+      await page.goBack();
+      await settle(page, 800);
+    }
+  }
+  await page.getByRole("button", { name: /^Inbox, \d+ unread$/ }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 600);
+}
+
+async function typeInTerminal(page, text, compact) {
+  await settle(page, 1500);
+  // Paseo keeps other tabs' terminals in the page: click where the shown one is drawn.
+  const size = page.viewportSize();
+  await page.mouse.click(compact ? size.width / 2 : (320 + size.width) / 2, size.height / 3);
+  await page.keyboard.type(text);
+  await page.keyboard.press("Enter");
+  await settle(page, compact ? 3000 : 1200);
+}
+
+async function scrollToPaseo(page) {
+  const header = page.getByRole("button", { name: "Hide Paseo workspaces" }).filter({ visible: true }).first();
+  await header.waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: /^Terminal dev server/ }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  // The navigation scrolls on its own: wheel over it until the section's heading is near the top.
+  const box = await page.getByRole("button", { name: /^Inbox, \d+ unread$/ }).filter({ visible: true }).first().boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + 40);
+  for (let i = 0; i < 20; i++) {
+    const top = (await header.boundingBox())?.y ?? 0;
+    if (top < 220) break;
+    await page.mouse.wheel(0, Math.min(400, top - 160));
+    await page.waitForTimeout(150);
+  }
+  await settle(page, 600);
+}
+
+async function shootPaseo(context, label, compact) {
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await addSecondHost(page, compact);
+  await openMultica(page, compact);
+  await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
+  await scrollToPaseo(page);
+  await shoot(page, `${label}-paseo-nav`);
+
+  // A terminal row opens Paseo's terminal on that host.
+  await page.getByRole("button", { name: /^Terminal dev server/ }).filter({ visible: true }).first().click();
+  await typeInTerminal(page, "pwd", compact);
+  await shoot(page, `${label}-paseo-terminal`);
+  await backToMultica(page, compact);
+
+  // "+" on a workspace: a new terminal in that workspace's directory.
+  await scrollToPaseo(page);
+  await page.getByRole("button", { name: "New terminal in Release notes" }).filter({ visible: true }).first().click();
+  await typeInTerminal(page, "pwd", compact);
+  await shoot(page, `${label}-paseo-new-terminal`);
+  await backToMultica(page, compact);
+
+  // A ticket whose agent works inside the "Agent runs" workspace.
+  await navTo(page, compact, /^Issues on Laptop/);
+  await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  // LUM-1: its run directory is inside "Agent runs", and its PR's branch is the "Retry timeouts" checkout.
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  const here = page.getByRole("button", { name: "Open terminal in LUM-1's run directory" }).filter({ visible: true }).first();
+  await here.waitFor({ timeout: 30_000 });
+  await here.scrollIntoViewIfNeeded();
+  await settle(page, 600);
+  await shoot(page, `${label}-paseo-ticket`);
+  await here.click();
+  await typeInTerminal(page, "pwd", compact);
+  await shoot(page, `${label}-paseo-ticket-terminal`);
+  if (!compact) {
+    // The Multica sidebar view (Settings → Sidebar) in place of Paseo's own: the section is there
+    // too, with the workspace on screen highlighted.
+    await page.getByTestId("sidebar-settings").click();
+    await page.getByText("Sidebar", { exact: true }).first().click();
+    await page.getByText("Default view", { exact: true }).first().click();
+    await page.getByRole("menuitem", { name: "Multica" }).click();
+    await page.getByText("Back", { exact: true }).first().click();
+    await settle(page, 800);
+    await page.getByRole("button", { name: /^Workspace Agent runs/ }).filter({ visible: true }).first().click();
+    await settle(page, 1200);
+    const view = page.getByRole("button", { name: "Hide Paseo workspaces" }).filter({ visible: true }).first();
+    const box = await view.boundingBox();
+    await page.mouse.move(box.x + 40, 300);
+    for (let i = 0; i < 20 && ((await view.boundingBox())?.y ?? 0) > 200; i++) {
+      await page.mouse.wheel(0, 300);
+      await page.waitForTimeout(150);
+    }
+    await settle(page, 800);
+    await shoot(page, `${label}-paseo-sidebar-view`);
+  }
+  await page.close();
+}
+
 // Wide: the Multica sidebar view picked in Settings → Sidebar replaces the screen's own rail; with
 // the Paseo sidebar collapsed the rail comes back. The last wide shot: the view stays picked.
 async function shootSidebarView(page, label) {
@@ -1052,6 +1159,16 @@ try {
       await context.close();
     }
   }
+  if (only === "paseo") {
+    if (!secondHome) throw new Error("--only paseo needs --second-home");
+    for (const label of sizes) {
+      const compact = label === "phone";
+      // Scale 1 on phones too: headless Chromium draws Paseo's terminal blank at scale 2.
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      await shootPaseo(context, label, compact);
+      await context.close();
+    }
+  }
   if (only === "hosts") {
     if (!secondHome) throw new Error("--only hosts needs --second-home");
     for (const label of sizes) {
@@ -1061,7 +1178,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "hosts" || only === "connections" || only === "search" ? [] : sizes) {
+  for (const label of only === "hosts" || only === "connections" || only === "search" || only === "paseo" ? [] : sizes) {
     const viewport = SIZES[label];
     const compact = label === "phone";
     const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });

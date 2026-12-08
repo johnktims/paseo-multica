@@ -51,6 +51,14 @@ export function NavSettings({ theme }: Pick<PluginSurfaceProps, "theme">) {
             error={error}
             onValueChange={(value) => ready && void ready.save({ ...ready.values, showHostButtons: value }, ready.revision)}
           />
+          <SettingsSwitch
+            testID="multica-show-paseo"
+            label="Show Paseo workspaces"
+            hint="A Paseo section in the Multica navigation: the workspaces of the hosts that are on, with their agents and terminals, and a button to open a terminal in a workspace. Applies to this device."
+            value={ready?.values.showPaseo ?? true}
+            disabled={!ready || settings.saving}
+            onValueChange={(value) => ready && void ready.save({ ...ready.values, showPaseo: value }, ready.revision)}
+          />
         </SettingsCard>
       </SettingsSection>
       <SettingsSection title="Tickets">
