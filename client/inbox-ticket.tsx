@@ -7,6 +7,7 @@ import { INBOX_SNOOZES } from "../shared/contracts";
 import { useInboxActions, useInboxRows, type TicketRef, type Until } from "./inbox-data";
 import { nextAfter, rowKey } from "./inbox-list";
 import { useShownHosts } from "./hosts";
+import { RapidBanner, RapidBar, useRapid } from "./rapid-view";
 import { SourceProvider, sourceOf, sourceParams } from "./source";
 import { TicketPage } from "./ticket-page";
 
@@ -21,8 +22,17 @@ interface InboxTicketProps {
 }
 
 // An open inbox ticket: the ticket itself with Snooze, Archive and a menu above it. Archiving or
-// snoozing moves on to the next row.
-export function InboxTicket({ theme, compact, ticket, onSelect, openScreen }: InboxTicketProps) {
+// snoozing moves on to the next row; with rapid review's "Jump to next" on, it goes to the next
+// ticket needing you instead (unread inbox first), with Undo and Stay.
+export function InboxTicket(props: InboxTicketProps) {
+  return (
+    <SourceProvider source={sourceOf(props.ticket)}>
+      <InboxTicketBody {...props} />
+    </SourceProvider>
+  );
+}
+
+function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen }: InboxTicketProps) {
   const source = sourceOf(ticket);
   const { issueId } = ticket;
   const { colors } = theme;
@@ -32,9 +42,21 @@ export function InboxTicket({ theme, compact, ticket, onSelect, openScreen }: In
   const { act } = useInboxActions();
   const key = rowKey(source.hostId, issueId, source.connection);
   const row = rows.find((candidate) => candidate.key === key);
+  const rapid = useRapid({
+    currentId: issueId,
+    jump: (id) => onSelect({ ...source, issueId: id }),
+    openBoard: () => openScreen({ screenId: "board", params: { section: "board" } }),
+  });
 
   function leave(change: "archive" | "snooze", until: Until | null = null) {
     if (!row) return;
+    if (rapid.on) {
+      const gone = row;
+      act(gone, change, until);
+      setPanel(null);
+      rapid.handedBack(change === "archive" ? `Archived ${gone.identifier}.` : `Snoozed ${gone.identifier}.`, () => act(gone, change === "archive" ? "unarchive" : "unsnooze"));
+      return;
+    }
     const next = nextAfter(rows, key, (candidate) => candidate.key);
     act(row, change, until);
     if (next?.unread) act(next, "read");
@@ -91,7 +113,6 @@ export function InboxTicket({ theme, compact, ticket, onSelect, openScreen }: In
           )}
         </View>
       )}
-      <SourceProvider source={source}>
       <TicketPage
         key={key}
         theme={theme}
@@ -100,8 +121,14 @@ export function InboxTicket({ theme, compact, ticket, onSelect, openScreen }: In
         highlightCommentId={row?.commentId ?? undefined}
         onOpenPr={(repo, number) => openScreen({ screenId: "pr", params: { repo, number: String(number), issueId, ...sourceParams(source) } })}
         onOpenIssue={(id) => openScreen({ screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source) } })}
+        rapid={
+          <>
+            <RapidBar theme={theme} rapid={rapid} compact={compact} />
+            <RapidBanner theme={theme} rapid={rapid} compact={compact} />
+          </>
+        }
+        onCommentSent={() => rapid.handedBack("Sent to the agent.")}
       />
-      </SourceProvider>
     </View>
   );
 }

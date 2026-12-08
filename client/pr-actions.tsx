@@ -95,7 +95,7 @@ export function MoveTicketToDone({ theme, issueId }: { theme: PluginTheme; issue
 
 // The merge area at the end of the conversation (and in the Manage sheet): state, blockers, update
 // branch, auto-merge, and the merge itself.
-export function MergeBox({ theme, page, issueId }: { theme: PluginTheme; page: PrPage; issueId: string | null }) {
+export function MergeBox({ theme, page, issueId, onMerged }: { theme: PluginTheme; page: PrPage; issueId: string | null; onMerged?(): void }) {
   const { colors } = theme;
   const { pr, repo } = page;
   const verdicts = availability(page);
@@ -185,7 +185,15 @@ export function MergeBox({ theme, page, issueId }: { theme: PluginTheme; page: P
           {activeMode ? (
             <>
               <CheckBox theme={theme} label={`Delete ${pr.headRef} after merging`} checked={deleteBranch} onChange={setDeleteBranch} />
-              <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={{ kind: "merge", method, mode: activeMode, deleteBranch }} label={mergeButtonLabel(method, activeMode)} tone={activeMode === "admin" ? "danger" : "primary"} />
+              <ConfirmOp
+                theme={theme}
+                repo={pr.repo}
+                number={pr.number}
+                op={{ kind: "merge", method, mode: activeMode, deleteBranch }}
+                label={mergeButtonLabel(method, activeMode)}
+                tone={activeMode === "admin" ? "danger" : "primary"}
+                onDone={() => activeMode !== "auto" && onMerged?.()}
+              />
             </>
           ) : null}
         </Section>
@@ -341,7 +349,7 @@ export type ManageView = "menu" | "merge" | "edit" | "people" | "close";
 
 const VIEW_TITLE: Record<ManageView, string> = { menu: "Manage pull request", merge: "Merge", edit: "Title and description", people: "Assignees, reviewers and labels", close: "Close pull request" };
 
-export function ManageSheet({ theme, page, issueId, view, onView, open, onOpenChange }: { theme: PluginTheme; page: PrPage; issueId: string | null; view: ManageView; onView(view: ManageView): void; open: boolean; onOpenChange(open: boolean): void }) {
+export function ManageSheet({ theme, page, issueId, onMerged, view, onView, open, onOpenChange }: { theme: PluginTheme; page: PrPage; issueId: string | null; onMerged?(): void; view: ManageView; onView(view: ManageView): void; open: boolean; onOpenChange(open: boolean): void }) {
   const { colors } = theme;
   const { pr } = page;
   const verdicts = availability(page);
@@ -395,7 +403,7 @@ export function ManageSheet({ theme, page, issueId, view, onView, open, onOpenCh
                 </View>
               </View>
             ) : view === "merge" ? (
-              <MergeBox theme={theme} page={page} issueId={issueId} />
+              <MergeBox theme={theme} page={page} issueId={issueId} onMerged={onMerged} />
             ) : view === "people" ? (
               <PeopleEditor theme={theme} page={page} onDone={back} />
             ) : view === "edit" ? (

@@ -1,6 +1,7 @@
-import type { PluginScreenProps } from "@getpaseo/plugin/client";
+import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl } from "@getpaseo/plugin/client";
-import { useKey, useRpc } from "./source";
+import { sourceParams, useKey, useRpc, useSource } from "./source";
+import { RapidBanner, RapidBar, useRapid } from "./rapid-view";
 import { ScreenRoot } from "./screen-root";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -12,7 +13,7 @@ import { CheckRow } from "./job-view";
 import { ManageSheet, MergeBox, RerunFailed, type ManageView } from "./pr-actions";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { DraftNotes, LineComposer, PendingBar } from "./pr-composer";
-import { PrConversation } from "./pr-conversation";
+import { PrConversation, QuickSend } from "./pr-conversation";
 import { PrFiles } from "./pr-files";
 import { INITIAL_REVIEW, pendingCount, reviewReducer } from "./pr-review-state";
 import { SubmitReviewSheet } from "./pr-submit";
@@ -84,7 +85,9 @@ export function PrDetails({ theme, page }: { theme: PluginTheme; page: PrPage })
 }
 
 // `host` is the Paseo host of the ticket the pull request belongs to; gh runs there.
-export function PrScreen(props: PluginScreenProps) {
+type PrScreenProps = PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void };
+
+export function PrScreen(props: PrScreenProps) {
   return (
     <ScreenRoot screenHost={props.host.id} sourceHost={props.params.host} sourceConnection={props.params.connection}>
       <PrBody {...props} />
@@ -92,7 +95,7 @@ export function PrScreen(props: PluginScreenProps) {
   );
 }
 
-function PrBody({ theme, layout, params }: PluginScreenProps) {
+function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   const qk = useKey();
   const { colors } = theme;
   const repo = params.repo ?? "";
@@ -108,6 +111,14 @@ function PrBody({ theme, layout, params }: PluginScreenProps) {
   const [review, dispatch] = useReducer(reviewReducer, INITIAL_REVIEW);
   const threadOp = usePrOp(repo, number);
   const [manage, setManage] = useState<{ open: boolean; view: ManageView }>({ open: false, view: "menu" });
+  const source = useSource();
+  const [quick, setQuick] = useState(false);
+  // Rapid review: "next" leaves the PR for the next ticket's page.
+  const rapid = useRapid({
+    currentId: issueId,
+    jump: (id) => openScreen({ screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source) } }),
+    openBoard: () => openScreen({ screenId: "board", params: { section: "board" } }),
+  });
   const pad = compact ? 12 : 24;
 
   if (!page.data) {
@@ -192,6 +203,25 @@ function PrBody({ theme, layout, params }: PluginScreenProps) {
           <Button theme={theme} small={compact} label="" accessibilityLabel="More pull request actions" icon={<Icon name="Ellipsis" size={16} color={colors.foreground} />} onPress={() => setManage({ open: true, view: "menu" })} />
         </View>
       </View>
+      {issueId ? (
+        <RapidBar theme={theme} rapid={rapid} compact={compact}>
+          {!quick && <Button theme={theme} small label="Quick comment" accessibilityLabel="Quick comment to the PR and the agent" icon={<Icon name="MessageSquarePlus" size={13} color={colors.foreground} />} onPress={() => setQuick(true)} />}
+        </RapidBar>
+      ) : null}
+      {quick ? (
+        <QuickSend
+          theme={theme}
+          page={data}
+          issueId={issueId}
+          compact={compact}
+          onClose={() => setQuick(false)}
+          onSent={() => {
+            setQuick(false);
+            rapid.handedBack(issueId ? "Commented on the PR and told the agent." : "Commented on the PR.");
+          }}
+        />
+      ) : null}
+      <RapidBanner theme={theme} rapid={rapid} compact={compact} />
       {tab === "files" ? (
         <View style={{ flex: 1 }}>
           <PrFiles
@@ -228,7 +258,13 @@ function PrBody({ theme, layout, params }: PluginScreenProps) {
           {tab === "conversation" ? (
             <>
               {compact && <PrDetails theme={theme} page={data} />}
-              <PrConversation theme={theme} page={data} issueId={issueId} mergeBox={<MergeBox theme={theme} page={data} issueId={issueId} />} />
+              <PrConversation
+                theme={theme}
+                page={data}
+                issueId={issueId}
+                onQuickSent={() => rapid.handedBack("Commented on the PR and told the agent.")}
+                mergeBox={<MergeBox theme={theme} page={data} issueId={issueId} onMerged={() => rapid.handedBack("Merged.")} />}
+              />
             </>
           ) : data.checks.length ? (
             <>
@@ -242,8 +278,8 @@ function PrBody({ theme, layout, params }: PluginScreenProps) {
           )}
         </KeyboardAwareScrollView>
       )}
-      <SubmitReviewSheet theme={theme} page={data} pendingCount={pending} open={review.sheet} onOpenChange={(open) => dispatch({ type: "sheet", open })} onSubmitted={() => undefined} />
-      <ManageSheet theme={theme} page={data} issueId={issueId} view={manage.view} onView={(view) => setManage({ open: true, view })} open={manage.open} onOpenChange={(open) => setManage((m) => ({ ...m, open }))} />
+      <SubmitReviewSheet theme={theme} page={data} pendingCount={pending} open={review.sheet} onOpenChange={(open) => dispatch({ type: "sheet", open })} onSubmitted={(event) => rapid.handedBack(event === "APPROVE" ? "Approved." : event === "REQUEST_CHANGES" ? "Requested changes." : "Review submitted.")} />
+      <ManageSheet theme={theme} page={data} issueId={issueId} onMerged={() => rapid.handedBack("Merged.")} view={manage.view} onView={(view) => setManage({ open: true, view })} open={manage.open} onOpenChange={(open) => setManage((m) => ({ ...m, open }))} />
     </KeyboardAwareView>
   );
 }
