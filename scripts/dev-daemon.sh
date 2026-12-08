@@ -46,6 +46,8 @@ url() { echo "http://127.0.0.1:$(cat "$home/port")/"; }
 paseo_dev() { paseo --home "$home" "$@"; }
 
 install_plugin() {
+  # Install refuses an ID that is already configured, so drop this home's copy first (a no-op on start).
+  paseo_dev plugin remove multica >/dev/null 2>&1 || true
   paseo_dev plugin install "$repo" >/dev/null
   echo "plugin installed from $repo"
 }
