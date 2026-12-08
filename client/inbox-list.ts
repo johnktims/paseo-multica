@@ -31,16 +31,18 @@ export interface InboxRow {
 // A row in the list the navigation shows, which may hold several hosts' inboxes.
 export interface HostRow extends InboxRow {
   hostId: string;
-  // Unique across hosts: the same ticket id can't clash between two Multica servers.
+  // The host's connection the row came from (null: its default one).
+  connection: string | null;
+  // Unique across hosts and connections: the same ticket id can't clash between two Multica servers.
   key: string;
 }
 
-export function rowKey(hostId: string, issueId: string): string {
-  return `${hostId}:${issueId}`;
+export function rowKey(hostId: string, issueId: string, connection: string | null = null): string {
+  return connection ? `${hostId}/${connection}:${issueId}` : `${hostId}:${issueId}`;
 }
 
-export function tagRows(hostId: string, rows: InboxRow[]): HostRow[] {
-  return rows.map((row) => ({ ...row, hostId, key: rowKey(hostId, row.issueId) }));
+export function tagRows(hostId: string, rows: InboxRow[], connection: string | null = null): HostRow[] {
+  return rows.map((row) => ({ ...row, hostId, connection, key: rowKey(hostId, row.issueId, connection) }));
 }
 
 // "just now", "5m", "3h", "2d".

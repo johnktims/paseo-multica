@@ -18,7 +18,8 @@ import { chromium } from "playwright";
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: "string" }, only: { type: "string" }, size: { type: "string" }, "second-home": { type: "string" } } });
 // --only ticket|pr|pr-actions|pr-list: just the ticket page or pull request shots (faster while working on them).
-// --only hosts: the several-hosts shots (needs --second-home).
+// --only hosts: the several-hosts shots (needs --second-home). --only connections: adding a connection and
+// switching to it (run against a fresh dev daemon: the connection is saved on the host).
 const only = values.only ?? null;
 // --size desktop|phone: one size only. The inbox shots archive and snooze for real, so for a clean set run each size
 // against a freshly started dev daemon.
@@ -556,8 +557,78 @@ async function shootHosts(context, label, compact) {
   await page.close();
 }
 
+// Connections: add a second Multica instance (the fake's "ops" profile) in the settings, then switch
+// to it in the navigation.
+async function fillSetting(page, testId, text) {
+  const field = page.getByTestId(testId);
+  const input = (await field.evaluate((el) => el.tagName === "INPUT" || el.tagName === "TEXTAREA")) ? field : field.locator("input, textarea").first();
+  await input.fill(text);
+}
+
+async function shootConnections(context, label, compact) {
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await page.goto(`${url}settings`);
+  await page.getByText("Plugins", { exact: true }).first().click();
+  await page.getByText("multica", { exact: true }).first().click();
+  await page.getByTestId("plugin-settings-tab-connections").click();
+  await page.getByTestId("multica-connections").waitFor({ timeout: 30_000 });
+  // Connections are saved on the host and outlive a daemon restart: start from none.
+  const remove = page.getByTestId("multica-connections").getByText("Remove", { exact: true });
+  for (let i = 0; i < 10 && (await remove.count()) > 0; i++) {
+    await remove.first().click();
+    await settle(page, 600);
+  }
+  await fillSetting(page, "multica-connection-label", "Operations");
+  await fillSetting(page, "multica-connection-profile", "ops");
+  await page.getByText("The profile's default").first().waitFor({ timeout: 10_000 }).catch(() => {});
+  await settle(page, 1500);
+  await shoot(page, `${label}-connections-form`);
+  await page.getByTestId("multica-connection-add").getByRole("button").first().click().catch(() => page.getByTestId("multica-connection-add").click());
+  await page.getByTestId("multica-connection-operations").waitFor({ timeout: 15_000 });
+  await settle(page, 800);
+  await shoot(page, `${label}-connections-settings`);
+
+  await page.goto(url);
+  await passOnboarding(page, compact);
+  await openMultica(page, compact);
+  const operations = page.getByRole("button", { name: "Connection Operations", exact: true }).first();
+  await operations.waitFor({ timeout: 30_000 });
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 1000);
+  if (compact) {
+    await page.goBack();
+    await settle(page, 600);
+    await shoot(page, `${label}-connections-switcher`);
+    await operations.click();
+    await settle(page, 800);
+    await shoot(page, `${label}-connections-switched`);
+    await navTo(page, compact, /^Issues/);
+  } else {
+    await shoot(page, `${label}-connections-switcher`);
+    await operations.click();
+    await page.getByText("Page the on-call when the billing", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await settle(page, 1000);
+    await shoot(page, `${label}-connections-switched`);
+    await navTo(page, compact, /^Issues/);
+  }
+  await page.getByText("OPS-", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 1200);
+  await shoot(page, `${label}-connections-board`);
+  await page.close();
+}
+
 const browser = await chromium.launch();
 try {
+  if (only === "connections") {
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      await shootConnections(context, label, compact);
+      await context.close();
+    }
+  }
   if (only === "hosts") {
     if (!secondHome) throw new Error("--only hosts needs --second-home");
     for (const label of sizes) {
@@ -567,7 +638,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "hosts" ? [] : sizes) {
+  for (const label of only === "hosts" || only === "connections" ? [] : sizes) {
     const viewport = SIZES[label];
     const compact = label === "phone";
     const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });

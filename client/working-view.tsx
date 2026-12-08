@@ -34,14 +34,14 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
           <Text style={{ color: colors.foregroundMuted, textAlign: "center" }}>Tickets show here while an agent is queued or running on them.</Text>
         </View>
       )}
-      {working.tickets.map(({ hostId, item }) => {
+      {working.tickets.map(({ hostId, connection, item }) => {
         const updated = item.updatedAt ?? item.lastActivityAt;
         return (
           <Pressable
-            key={`${hostId}:${item.id}`}
+            key={`${hostId}/${connection ?? ""}:${item.id}`}
             accessibilityRole="button"
             accessibilityLabel={`${item.identifier}: ${item.title}`}
-            onPress={() => onOpen({ hostId, issueId: item.id })}
+            onPress={() => onOpen({ hostId, connection, issueId: item.id })}
             style={{ gap: 4, paddingHorizontal: compact ? 12 : 16, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}
           >
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

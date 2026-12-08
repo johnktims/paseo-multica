@@ -19,14 +19,14 @@ export function IssueScreen({ theme, layout, params, host, openScreen }: PluginS
   const ticketHost = params.host || host.id;
   let body;
   if (params.scope === INBOX_TICKET_SCOPE && params.issueId) {
-    body = <InboxTicketScreen theme={theme} compact={layout.compact} first={{ hostId: ticketHost, issueId: params.issueId }} openScreen={openScreen} />;
+    body = <InboxTicketScreen theme={theme} compact={layout.compact} first={{ hostId: ticketHost, connection: params.host ? params.connection || null : null, issueId: params.issueId }} openScreen={openScreen} />;
   } else if (LIST_SCOPES.has(params.scope ?? "")) {
     body = <InboxView theme={theme} compact={layout.compact} openScreen={openScreen} />;
   } else {
     body = <TicketQueue theme={theme} compact={layout.compact} scope={params.scope} issueId={params.issueId} hostKey={params.identifier} openScreen={openScreen} backToBoard={!layout.compact} />;
   }
   return (
-    <ScreenRoot screenHost={host.id} sourceHost={ticketHost}>
+    <ScreenRoot screenHost={host.id} sourceHost={params.host} sourceConnection={params.connection}>
       {body}
     </ScreenRoot>
   );
@@ -38,6 +38,6 @@ export function IssueScreen({ theme, layout, params, host, openScreen }: PluginS
 // a history of lists.
 function InboxTicketScreen({ theme, compact, first, openScreen }: { theme: PluginScreenProps["theme"]; compact: boolean; first: TicketRef; openScreen(input: PluginOpenScreenInput): void }) {
   const [current, setCurrent] = useState<TicketRef | null>(first);
-  if (current) return <InboxTicket theme={theme} compact={compact} hostId={current.hostId} issueId={current.issueId} onSelect={setCurrent} openScreen={openScreen} />;
+  if (current) return <InboxTicket theme={theme} compact={compact} ticket={current} onSelect={setCurrent} openScreen={openScreen} />;
   return <InboxView theme={theme} compact={compact} openScreen={openScreen} />;
 }

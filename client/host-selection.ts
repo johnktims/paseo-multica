@@ -79,14 +79,29 @@ export function hostButtons(
   });
 }
 
+// An item and the source (host and connection; null is the host's default one) it came from.
 export interface Tagged<T> {
   hostId: string;
+  connection: string | null;
   item: T;
 }
 
 // Several hosts' lists as one, newest first. Ties keep host order, then each list's own order.
-export function mergeNewestFirst<T>(lists: readonly { hostId: string; items: readonly T[] }[], at: (item: T) => string | null | undefined): Tagged<T>[] {
-  const tagged = lists.flatMap((list, hostIndex) => list.items.map((item, index) => ({ hostId: list.hostId, item, hostIndex, index })));
+export function mergeNewestFirst<T>(lists: readonly { hostId: string; connection?: string | null; items: readonly T[] }[], at: (item: T) => string | null | undefined): Tagged<T>[] {
+  const tagged = lists.flatMap((list, hostIndex) => list.items.map((item, index) => ({ hostId: list.hostId, connection: list.connection ?? null, item, hostIndex, index })));
   tagged.sort((a, b) => (at(b.item) ?? "").localeCompare(at(a.item) ?? "") || a.hostIndex - b.hostIndex || a.index - b.index);
-  return tagged.map(({ hostId, item }) => ({ hostId, item }));
+  return tagged.map(({ hostId, connection, item }) => ({ hostId, connection, item }));
+}
+
+export interface ConnectionChoice {
+  id: string;
+  label: string;
+}
+
+// The connection a host shows: the device's choice while the host still has it (or while its list
+// isn't known yet), else the default one (null).
+export function pickConnection(chosen: string | undefined, available: readonly ConnectionChoice[] | null): string | null {
+  if (!chosen || chosen === "default") return null;
+  if (available && !available.some((item) => item.id === chosen)) return null;
+  return chosen;
 }

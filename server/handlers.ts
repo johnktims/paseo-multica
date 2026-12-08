@@ -1,8 +1,9 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import type { workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { issueActivity, summarizeRuns, toRun, usableAgents, type InvocableAgent, type IssueActivity, type RawRun } from "./agents.ts";
 import { fetchFolders, listPins, multicaApi, setProjectPin } from "./api.ts";
 import { runMultica, runMulticaExact, runMulticaWithStdin } from "./cli.ts";
+import { DEFAULT_CONNECTION, perConnection, withConnection } from "./connection.ts";
 import { emojiAvatar, previewText } from "../shared/inbox-text.ts";
 import { buildThreads } from "./comments.ts";
 import { buildDetails, type RawDetailsIssue } from "./details.ts";
@@ -48,12 +49,17 @@ async function listAgents(): Promise<RawAgent[]> {
   return (await runMultica(["agent", "list"])) as RawAgent[];
 }
 
-let myUserId: Promise<string> | null = null;
+// Per connection: each profile is its own user.
+const myUserId = perConnection<Promise<string>>();
 
 function currentUserId(): Promise<string> {
-  myUserId ??= (runMultica(["user", "profile", "get"]) as Promise<{ id: string }>).then((profile) => profile.id);
-  myUserId.catch(() => (myUserId = null));
-  return myUserId;
+  let pending = myUserId.get();
+  if (!pending) {
+    pending = (runMultica(["user", "profile", "get"]) as Promise<{ id: string }>).then((profile) => profile.id);
+    myUserId.set(pending);
+    pending.catch(() => myUserId.clear());
+  }
+  return pending;
 }
 
 async function mentionableAgents(agentList: Promise<RawAgent[]>): Promise<{ id: string; name: string }[]> {
@@ -447,4 +453,10 @@ export async function cancelRun({ issueId, runId }: RpcInput<typeof cancelRunRpc
   await runMultica(["issue", "cancel-task", runId, "--issue", issueId]);
   publish([TOPICS.runs, issueTopic(issueId)]);
   return { ok: true };
+}
+
+// The workspaces a profile can open (the default login when null), for the connection settings.
+export async function listWorkspaces({ profile }: RpcInput<typeof workspacesRpc>): Promise<RpcOutput<typeof workspacesRpc>> {
+  const workspaces = (await withConnection({ ...DEFAULT_CONNECTION, profile }, () => runMultica(["workspace", "list"]))) as { id: string; name: string }[];
+  return workspaces.map(({ id, name }) => ({ id, name }));
 }

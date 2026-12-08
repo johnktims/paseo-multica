@@ -3,6 +3,7 @@ import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { registerInstallation } from "./client/host-links";
 import { IssueScreen, isInboxScope } from "./client/issue-screen";
 import { connectLive } from "./client/live";
+import { ConnectionSettings } from "./client/connection-settings";
 import { NavSettings } from "./client/nav-settings";
 import { PrScreen } from "./client/pr-screen";
 import { PushSettings } from "./client/push-settings";
@@ -10,6 +11,7 @@ import { MulticaScreen } from "./client/screen";
 import { MulticaSidebarView } from "./client/sidebar-view";
 import { lastTicketSource } from "./client/view-prefs-model";
 import { useViewSettings } from "./client/view-prefs";
+import { sourceParams, parseSourceKey } from "./client/source";
 
 // Opens Multica. The first open of a session returns to the last ticket, on its own host.
 function MulticaItem({ currentScreen, openScreen, host }: PluginSidebarItemProps) {
@@ -17,8 +19,8 @@ function MulticaItem({ currentScreen, openScreen, host }: PluginSidebarItemProps
   function open() {
     openScreen({ screenId: "board" });
     const ticket = settings.lastTicket;
-    const ticketHost = lastTicketSource(settings, host.id);
-    if (!currentScreen && ticket && ticketHost) openScreen({ screenId: "issue", params: { issueId: ticket.issueId, scope: ticket.scope, host: ticketHost } });
+    const ticketSource = lastTicketSource(settings, host.id);
+    if (!currentScreen && ticket && ticketSource) openScreen({ screenId: "issue", params: { issueId: ticket.issueId, scope: ticket.scope, ...sourceParams(parseSourceKey(ticketSource)) } });
   }
   return <SidebarRow icon="LayoutDashboard" active={currentScreen !== null} onPress={open} />;
 }
@@ -43,6 +45,7 @@ export default function contribute(client: PluginClientContext) {
   }
   client.addSettingsScreen({ id: "notifications", title: "Notifications", icon: "Bell", Component: PushSettings });
   client.addSettingsScreen({ id: "navigation", title: "Navigation", icon: "PanelLeft", Component: NavSettings });
+  client.addSettingsScreen({ id: "connections", title: "Connections", icon: "Database", Component: ConnectionSettings });
   const stopLive = connectLive();
   return () => {
     stopLive();

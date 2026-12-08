@@ -6,6 +6,7 @@ import type { InboxFilter, TicketRef } from "./inbox-data";
 import { rowKey } from "./inbox-list";
 import { InboxList } from "./inbox-list-view";
 import { InboxTicket } from "./inbox-ticket";
+import { sourceOf, sourceParams } from "./source";
 import { INBOX_TICKET_SCOPE } from "./ticket-queue";
 
 export const LIST_WIDTH = 360;
@@ -35,11 +36,11 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
       compact={compact}
       filter={filter}
       onFilter={setFilter}
-      selectedKey={compact || !selected ? null : rowKey(selected.hostId, selected.issueId)}
+      selectedKey={compact || !selected ? null : rowKey(selected.hostId, selected.issueId, selected.connection)}
       onOpen={(row) =>
         compact
-          ? openScreen({ screenId: "issue", params: { issueId: row.issueId, scope: INBOX_TICKET_SCOPE, host: row.hostId } })
-          : setSelected({ hostId: row.hostId, issueId: row.issueId })
+          ? openScreen({ screenId: "issue", params: { issueId: row.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(row) } })
+          : setSelected({ ...sourceOf(row), issueId: row.issueId })
       }
     />
   );
@@ -50,11 +51,10 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
       <View style={{ flex: 1 }}>
         {selected ? (
           <InboxTicket
-            key={rowKey(selected.hostId, selected.issueId)}
+            key={rowKey(selected.hostId, selected.issueId, selected.connection)}
             theme={theme}
             compact={false}
-            hostId={selected.hostId}
-            issueId={selected.issueId}
+            ticket={selected}
             onSelect={setSelected}
             openScreen={openScreen}
           />
