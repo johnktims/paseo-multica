@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import type { ProjectSummary, Tree } from "../shared/contracts";
 import { searchTree } from "./fuzzy";
@@ -35,7 +35,7 @@ export function projectIdsFor(tree: Tree, selection: Selection): string[] | null
 }
 
 export function selectionLabel(tree: Tree | undefined, selection: Selection): string {
-  if (selection.kind === "all") return "All issues";
+  if (selection.kind === "all") return "All projects";
   if (selection.kind === "folder") return tree?.folders.find((folder) => folder.id === selection.id)?.name ?? "Folder";
   const projects = [...(tree?.folders.flatMap((folder) => folder.projects) ?? []), ...(tree?.unfiled ?? [])];
   return projects.find((project) => project.id === selection.id)?.title ?? "Project";
@@ -58,9 +58,13 @@ interface PickerProps {
   onSelect(selection: Selection): void;
   pinnedIds: Set<string>;
   onTogglePin(projectId: string): void;
+  // Controls beside the button; the open list still spans the full width below them.
+  accessory?: ReactNode;
+  // Shown at the top of the open list (the phone puts favorite projects there).
+  favorites?: ReactNode;
 }
 
-export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePin }: PickerProps) {
+export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePin, accessory, favorites }: PickerProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -206,15 +210,19 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
 
   return (
     <View>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Choose project or folder"
         onPress={openPicker}
         style={{
+          flex: 1,
+          minWidth: 0,
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
-          padding: 10,
+          paddingHorizontal: 10,
+          height: 36,
           borderWidth: 1,
           borderColor: colors.border,
           borderRadius: 8,
@@ -226,6 +234,8 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
         </Text>
         <Icon name={open ? "ChevronUp" : "ChevronDown"} size={16} color={colors.foregroundMuted} />
       </Pressable>
+      {accessory}
+      </View>
       {open && tree && (
         <View
           style={{
@@ -256,11 +266,12 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
               backgroundColor: colors.surface0,
             }}
           />
+          {!query.trim() && favorites}
           {query.trim() ? (
             <SearchResults />
           ) : (
             <>
-          <Row label="All issues" depth={0} active={selection.kind === "all"} onPress={() => choose({ kind: "all" })} />
+          <Row label="All projects" depth={0} active={selection.kind === "all"} onPress={() => choose({ kind: "all" })} />
           {tree.foldersError && (
             <Text style={{ color: colors.statusWarning, paddingHorizontal: 8, paddingVertical: 4 }}>
               Folders unavailable: {tree.foldersError}

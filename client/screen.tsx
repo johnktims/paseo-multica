@@ -1,12 +1,14 @@
 import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, Loading, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Switch, Text, View, type LayoutChangeEvent } from "react-native";
-import { type IssueCard, setStatusRpc as setIssueStatusRpc, statusesRpc, inboxCountRpc, agentsRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts";
+import { type BoardViewName, type IssueCard, setStatusRpc as setIssueStatusRpc, statusesRpc, inboxCountRpc, agentsRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts";
 import { AgentsView } from "./agents-view";
-import { AssigneeChips, useAssigneeFilter, useMe } from "./assignee-chips";
+import { AssigneeFilterButton, useAssigneeFilter, useMe } from "./assignee-chips";
+import { ViewSwitcher, WorkingChip } from "./board-controls";
+import { applyView, busiestAgent, workingCount } from "./views";
 import { BoardView } from "./board-view";
 import { CreateTicketDialog } from "./create-ticket";
 import { formatTime } from "./format";
@@ -53,7 +55,8 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   const [searchQuery, setSearchQuery] = useState("");
   const [viewportHeight, setViewportHeight] = useState(0);
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
-  const [creating, setCreating] = useState(false);
+  // null: closed. category: the board column whose + opened it (null for the header +).
+  const [creating, setCreating] = useState<{ category: string | null } | null>(null);
 
   function showTicket(target: DialogTarget) {
     updateViewPrefs({ lastTicket: target });
@@ -86,6 +89,10 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
 
   const me = useMe();
   const visibleIssues = useAssigneeFilter(issues.data, me);
+  const view = prefs.prefs.boardView;
+  const setView = (next: BoardViewName) => updateViewPrefs({ boardView: next });
+  const boardIssues = visibleIssues && me ? applyView(visibleIssues, view, me) : undefined;
+  const working = visibleIssues ? workingCount(visibleIssues) : 0;
   const active = tab === "board" ? issues : agents;
   const error = tree.error ?? active.error;
   const refreshing = active.isRefetching || tree.isRefetching;
@@ -161,6 +168,97 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
     );
   }
 
+  const unread = inboxCount.data?.unread ?? 0;
+  const inboxButton = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Open inbox, ${unread} unread`}
+      onPress={openInbox}
+      hitSlop={4}
+      style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 32, paddingHorizontal: layout.compact ? 6 : 12, borderRadius: 6 }}
+    >
+      {layout.compact ? <Icon name="Inbox" size={18} color={colors.foregroundMuted} /> : <Text style={{ color: colors.foregroundMuted }}>Inbox</Text>}
+      {unread > 0 && (
+        <View
+          style={{
+            minWidth: layout.compact ? 16 : 20,
+            paddingHorizontal: layout.compact ? 4 : 6,
+            borderRadius: 999,
+            backgroundColor: colors.accent,
+            alignItems: "center",
+            ...(layout.compact ? { position: "absolute" as const, top: 0, right: 0 } : null),
+          }}
+        >
+          <Text style={{ color: colors.accentForeground, fontSize: layout.compact ? 10 : 12, fontWeight: "700" }}>{unread}</Text>
+        </View>
+      )}
+    </Pressable>
+  );
+  const agentsButton = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={tab === "agents" ? "Show board" : "Show agents"}
+      accessibilityState={{ selected: tab === "agents" }}
+      onPress={() => setTab(tab === "agents" ? "board" : "agents")}
+      hitSlop={4}
+      style={{ height: 32, width: 32, alignItems: "center", justifyContent: "center", borderRadius: 6, backgroundColor: tab === "agents" ? colors.surface2 : "transparent" }}
+    >
+      <Icon name="Bot" size={18} color={tab === "agents" ? colors.foreground : colors.foregroundMuted} />
+    </Pressable>
+  );
+  const newButton = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="New ticket"
+      onPress={() => setCreating({ category: null })}
+      hitSlop={4}
+      style={{ height: 32, width: 32, alignItems: "center", justifyContent: "center", borderRadius: 6 }}
+    >
+      <Icon name="Plus" size={18} color={colors.foregroundMuted} />
+    </Pressable>
+  );
+  const workingChip = (
+    <WorkingChip
+      theme={theme}
+      count={working}
+      agentName={visibleIssues ? busiestAgent(visibleIssues) : undefined}
+      selected={view === "working"}
+      onPress={() => setView(view === "working" ? "all" : "working")}
+    />
+  );
+  const favorites =
+    pinnedIds.size > 0 && tree.data ? (
+      <HostScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingHorizontal: layout.compact ? 8 : 0, paddingVertical: layout.compact ? 4 : 0 }}>
+        {[...pinnedIds].map((projectId) => {
+          const selected = selection.kind === "project" && selection.id === projectId;
+          return (
+            <Pressable
+              key={projectId}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              onPress={() => select({ kind: "project", id: projectId })}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: selected ? colors.accent : colors.border,
+                backgroundColor: selected ? colors.surface2 : colors.surface1,
+              }}
+            >
+              <StarIcon filled size={12} color={colors.statusWarning} />
+              <Text numberOfLines={1} style={{ color: colors.foreground, maxWidth: 220, fontSize: 13 }}>
+                {selectionLabel(tree.data, { kind: "project", id: projectId })}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </HostScrollView>
+    ) : null;
+
   return (
     <ScrollView
       ref={scrollRef}
@@ -180,10 +278,9 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
           hideSearchOnce();
         }} />
       {!searchQuery && (
-      <View style={{ gap: 12 }}>
-      <View style={{ flexDirection: layout.compact ? "column" : "row", gap: 12, alignItems: layout.compact ? "stretch" : "flex-start" }}>
-        <View style={{ flexDirection: "row", alignItems: "flex-start", flex: layout.compact ? undefined : 1, maxWidth: layout.compact ? undefined : 470 }}>
-          <View style={{ flex: 1 }}>
+      <View style={{ gap: layout.compact ? 10 : 12 }}>
+      {layout.compact ? (
+        <View style={{ zIndex: 20 }}>
           <Picker
             theme={theme}
             tree={tree.data}
@@ -191,78 +288,58 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
             onSelect={select}
             pinnedIds={pinnedIds}
             onTogglePin={(projectId) => togglePin.mutate(projectId)}
+            favorites={favorites}
+            accessory={
+              <>
+                {tab === "board" && <ViewSwitcher theme={theme} view={view} onChange={setView} />}
+                {inboxButton}
+                {agentsButton}
+                {newButton}
+              </>
+            }
           />
-          </View>
-        {selection.kind === "project" && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={pinnedIds.has(selection.id) ? "Unfavorite this project" : "Favorite this project"}
-            onPress={() => togglePin.mutate(selection.id)}
-            style={{ padding: 10 }}
-          >
-            <StarIcon filled={pinnedIds.has(selection.id)} size={18} color={pinnedIds.has(selection.id) ? colors.statusWarning : colors.foregroundMuted} />
-          </Pressable>
-        )}
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-          <TabButton value="board" label="Board" />
-          <TabButton value="agents" label="Agents" />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Open inbox, ${inboxCount.data?.unread ?? 0} unread`}
-            onPress={openInbox}
-            style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6 }}
-          >
-            <Text style={{ color: colors.foregroundMuted }}>Inbox</Text>
-            {(inboxCount.data?.unread ?? 0) > 0 && (
-              <View style={{ minWidth: 20, paddingHorizontal: 6, borderRadius: 999, backgroundColor: colors.accent, alignItems: "center" }}>
-                <Text style={{ color: colors.accentForeground, fontSize: 12, fontWeight: "700" }}>{inboxCount.data?.unread}</Text>
+      ) : (
+        <>
+          <View style={{ flexDirection: "row", gap: 12, alignItems: "flex-start" }}>
+            <View style={{ flexDirection: "row", alignItems: "center", flex: 1, maxWidth: 470 }}>
+              <View style={{ flex: 1 }}>
+                <Picker
+                  theme={theme}
+                  tree={tree.data}
+                  selection={selection}
+                  onSelect={select}
+                  pinnedIds={pinnedIds}
+                  onTogglePin={(projectId) => togglePin.mutate(projectId)}
+                />
               </View>
-            )}
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="New ticket"
-            onPress={() => setCreating(true)}
-            style={{ padding: 6, borderRadius: 6 }}
-          >
-            <Icon name="Plus" size={18} color={colors.foregroundMuted} />
-          </Pressable>
-          {tab === "board" && (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginLeft: 8 }}>
-              <Text style={{ color: colors.foregroundMuted }}>Done</Text>
-              <Switch accessibilityLabel="Show done issues" value={showDone} onValueChange={setShowDone} />
+              {selection.kind === "project" && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={pinnedIds.has(selection.id) ? "Unfavorite this project" : "Favorite this project"}
+                  onPress={() => togglePin.mutate(selection.id)}
+                  style={{ padding: 10 }}
+                >
+                  <StarIcon filled={pinnedIds.has(selection.id)} size={18} color={pinnedIds.has(selection.id) ? colors.statusWarning : colors.foregroundMuted} />
+                </Pressable>
+              )}
             </View>
-          )}
-        </View>
-      </View>
-
-      {pinnedIds.size > 0 && tree.data && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-          {[...pinnedIds].map((projectId) => {
-            const selected = selection.kind === "project" && selection.id === projectId;
-            return (
-              <Pressable
-                key={projectId}
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                onPress={() => select({ kind: "project", id: projectId })}
-                style={{
-                  paddingHorizontal: 10,
-                  paddingVertical: 6,
-                  borderRadius: 999,
-                  borderWidth: 1,
-                  borderColor: selected ? colors.accent : colors.border,
-                  backgroundColor: selected ? colors.surface2 : colors.surface1,
-                }}
-              >
-                <Text numberOfLines={1} style={{ color: colors.foreground, maxWidth: 220 }}>
-                  {selectionLabel(tree.data, { kind: "project", id: projectId })}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+            <View style={{ flex: 1 }} />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4, height: 36 }}>
+              <TabButton value="board" label="Board" />
+              <TabButton value="agents" label="Agents" />
+              {inboxButton}
+              {newButton}
+              {tab === "board" && (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginLeft: 8 }}>
+                  <Text style={{ color: colors.foregroundMuted }}>Done</Text>
+                  <Switch accessibilityLabel="Show done issues" value={showDone} onValueChange={setShowDone} />
+                </View>
+              )}
+            </View>
+          </View>
+          {favorites}
+        </>
       )}
 
       {error ? (
@@ -271,27 +348,40 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
           {active.dataUpdatedAt ? `. Showing data from ${formatTime(active.dataUpdatedAt)}.` : ""}
         </Text>
       ) : (
-        active.dataUpdatedAt > 0 && (
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
-            Updated {formatTime(active.dataUpdatedAt)}
-            {liveUpdates.error ? <Text style={{ color: colors.statusWarning }}> · Live updates paused: {liveUpdates.error}</Text> : null}
-          </Text>
+        liveUpdates.error && (
+          <Text style={{ color: colors.statusWarning, fontSize: 12 }}>Live updates paused: {liveUpdates.error}</Text>
         )
       )}
 
+      {tab === "board" && !layout.compact && issues.data && me && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, zIndex: 20 }}>
+          <ViewSwitcher theme={theme} view={view} onChange={setView} />
+          <AssigneeFilterButton theme={theme} issues={issues.data} me={me} />
+          {active.dataUpdatedAt > 0 && !error && (
+            <Text style={{ color: colors.foregroundMuted, fontSize: 12, marginLeft: 4 }}>Updated {formatTime(active.dataUpdatedAt)}</Text>
+          )}
+          <View style={{ flex: 1 }} />
+          {workingChip}
+        </View>
+      )}
+
       {tab === "board" ? (
-        issues.data && me && visibleIssues ? (
-          <>
-            <AssigneeChips theme={theme} issues={issues.data} me={me} />
-            <BoardView
-              theme={theme}
-              compact={layout.compact}
-              issues={visibleIssues}
-              showDone={showDone}
-              onOpenIssue={openIssue}
-              onMoveToColumn={(issue, category) => void moveToColumn(issue, category)}
-            />
-          </>
+        issues.data && me && boardIssues ? (
+          <BoardView
+            theme={theme}
+            compact={layout.compact}
+            issues={boardIssues}
+            showDone={showDone}
+            onOpenIssue={openIssue}
+            onMoveToColumn={(issue, category) => void moveToColumn(issue, category)}
+            onCreateInColumn={(category) => setCreating({ category })}
+            switcherAccessory={
+              <>
+                <AssigneeFilterButton theme={theme} issues={issues.data} me={me} />
+                {workingChip}
+              </>
+            }
+          />
         ) : (
           !error && <Loading />
         )
@@ -305,9 +395,10 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
       <TicketDialog theme={theme} target={dialog} onClose={() => setDialog(null)} openScreen={openScreen} />
       <CreateTicketDialog
         theme={theme}
-        open={creating}
+        open={creating !== null}
+        statusCategory={creating?.category ?? null}
         project={selection.kind === "project" && tree.data ? { id: selection.id, label: selectionLabel(tree.data, selection) } : null}
-        onClose={() => setCreating(false)}
+        onClose={() => setCreating(null)}
         onCreated={(issueId) => showTicket({ issueId, scope: "all" })}
       />
     </ScrollView>

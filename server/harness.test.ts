@@ -73,6 +73,19 @@ test("the task snapshot route has every active task and each agent's latest fini
   assert.ok(tasks.every((task) => typeof task.issue_id === "string" && "started_at" in task));
 });
 
+test("cards carry project, labels and updated time from the list call alone", async () => {
+  const issues = await handlers.getIssues({ projectIds: null });
+  const card = issues.find((issue) => issue.identifier === "LUM-1")!;
+  assert.equal(card.projectName, "Checkout revamp");
+  assert.equal(card.projectIcon, "🛒");
+  assert.ok((card.labels ?? []).length > 2);
+  assert.ok(card.updatedAt && !Number.isNaN(Date.parse(card.updatedAt)));
+  assert.equal(issues.find((issue) => issue.identifier === "LUM-9")?.projectIcon, null);
+  assert.equal(issues.find((issue) => issue.identifier === "LUM-17")?.projectName, null);
+  const created = await handlers.createIssue({ title: "Column ticket", description: "", projectId: card.projectId, status: "in_review" });
+  assert.equal((await handlers.getIssue({ id: created.id })).statusCategory, "in_review");
+});
+
 test("ticket, comments, runs and agents", async () => {
   const issue = await handlers.getIssue({ id: "LUM-3" });
   assert.equal(issue.details.parent?.identifier, "LUM-1");

@@ -1,9 +1,11 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
+import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { Pressable, ScrollView, Text } from "react-native";
+import { useState } from "react";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { whoamiRpc, type IssueCard } from "../shared/contracts";
-import { assigneeOptions, matchesAssignees, type Me } from "./assignee-filter";
+import { assigneeOptions, DEFAULT_ASSIGNEE_FILTER, matchesAssignees, type Me } from "./assignee-filter";
 import { updateViewPrefs, useViewPrefs } from "./view-prefs";
 
 export function useMe(): Me | undefined {
@@ -17,36 +19,88 @@ export function useAssigneeFilter(issues: IssueCard[] | undefined, me: Me | unde
   return issues.filter((issue) => issue.id === alwaysKeep || matchesAssignees(issue, assignees, me));
 }
 
-export function AssigneeChips({ theme, issues, me, onToggle }: { theme: PluginTheme; issues: IssueCard[]; me: Me; onToggle?(): void }) {
+export function AssigneeChips({ theme, issues, me, onToggle, wrap = false }: { theme: PluginTheme; issues: IssueCard[]; me: Me; onToggle?(): void; wrap?: boolean }) {
   const { colors } = theme;
   const { assignees } = useViewPrefs().prefs;
+  const chips = assigneeOptions(issues, me).map((option) => {
+    const selected = assignees.includes(option.key);
+    return (
+      <Pressable
+        key={option.key}
+        accessibilityRole="checkbox"
+        accessibilityLabel={`Assignee ${option.label}`}
+        accessibilityState={{ checked: selected }}
+        onPress={() => {
+          updateViewPrefs({ assignees: selected ? assignees.filter((key) => key !== option.key) : [...assignees, option.key] });
+          onToggle?.();
+        }}
+        style={{
+          paddingHorizontal: 10,
+          paddingVertical: 6,
+          borderRadius: 999,
+          borderWidth: 1,
+          borderColor: selected ? colors.accent : colors.border,
+          backgroundColor: selected ? colors.surface2 : colors.surface1,
+        }}
+      >
+        <Text style={{ color: selected ? colors.foreground : colors.foregroundMuted }}>{option.label}</Text>
+      </Pressable>
+    );
+  });
+  if (wrap) return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{chips}</View>;
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-      {assigneeOptions(issues, me).map((option) => {
-        const selected = assignees.includes(option.key);
-        return (
-          <Pressable
-            key={option.key}
-            accessibilityRole="checkbox"
-            accessibilityLabel={`Assignee ${option.label}`}
-            accessibilityState={{ checked: selected }}
-            onPress={() => {
-              updateViewPrefs({ assignees: selected ? assignees.filter((key) => key !== option.key) : [...assignees, option.key] });
-              onToggle?.();
-            }}
-            style={{
-              paddingHorizontal: 10,
-              paddingVertical: 6,
-              borderRadius: 999,
-              borderWidth: 1,
-              borderColor: selected ? colors.accent : colors.border,
-              backgroundColor: selected ? colors.surface2 : colors.surface1,
-            }}
-          >
-            <Text style={{ color: selected ? colors.foreground : colors.foregroundMuted }}>{option.label}</Text>
-          </Pressable>
-        );
-      })}
+      {chips}
     </ScrollView>
+  );
+}
+
+// The board's single filter button: opens the assignee chips in a sheet (phone) or dialog (wide).
+// Marked with an accent dot while it hides someone.
+export function AssigneeFilterButton({ theme, issues, me }: { theme: PluginTheme; issues: IssueCard[]; me: Me }) {
+  const { colors } = theme;
+  const [open, setOpen] = useState(false);
+  const { assignees } = useViewPrefs().prefs;
+  const options = assigneeOptions(issues, me);
+  const narrowed = options.some((option) => !assignees.includes(option.key));
+  const action = (label: string, onPress: () => void) => (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => ({ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+    >
+      <Text style={{ color: colors.accent }}>{label}</Text>
+    </Pressable>
+  );
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={narrowed ? "Filter by assignee, filtered" : "Filter by assignee"}
+        onPress={() => setOpen(true)}
+        hitSlop={4}
+        style={({ pressed }) => ({
+          width: 30,
+          height: 30,
+          alignItems: "center",
+          justifyContent: "center",
+          borderRadius: 6,
+          borderWidth: 1,
+          borderColor: narrowed ? colors.accent : colors.border,
+          backgroundColor: pressed ? colors.surface2 : colors.surface1,
+        })}
+      >
+        <Icon name="ListFilter" size={15} color={narrowed ? colors.accent : colors.foregroundMuted} />
+      </Pressable>
+      <Modal title="Filter by assignee" icon={<Icon name="ListFilter" size={18} color={colors.foreground} />} open={open} onOpenChange={setOpen}>
+        <Modal.Content style={{ backgroundColor: colors.surface0 }}>
+          <AssigneeChips theme={theme} issues={issues} me={me} wrap />
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 4 }}>
+            {action("Everyone", () => updateViewPrefs({ assignees: options.map((option) => option.key) }))}
+            {action("Reset", () => updateViewPrefs({ assignees: DEFAULT_ASSIGNEE_FILTER }))}
+          </View>
+        </Modal.Content>
+      </Modal>
+    </>
   );
 }
