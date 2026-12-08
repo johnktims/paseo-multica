@@ -1,6 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
-import { Modal, useToast } from "@getpaseo/plugin/client/ui";
+import { useRpc, useKey } from "./source";
+import { useToast } from "@getpaseo/plugin/client/ui";
+import { Modal } from "./modal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
@@ -12,7 +13,7 @@ import { StatusIcon } from "./card-icons";
 import { statusForColumn } from "./statuses";
 import { ProjectOptions, useProjects } from "./field-editors";
 import { ValueDropdown } from "./value-dropdown";
-import { updateViewPrefs, useViewPrefs } from "./view-prefs";
+import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 
 type Mode = "agent" | "manual";
 
@@ -49,12 +50,14 @@ export function CreateTicketDialog({ theme, compact: compactLayout, open, projec
 }
 
 function CreateTicketForm({ theme, compact, project, statusCategory, onClose, onCreated }: Omit<CreateTicketDialogProps, "open">) {
+  const updateViewPrefs = useUpdateViewPrefs();
+  const qk = useKey();
   const { colors } = theme;
   const toast = useToast();
   const queryClient = useQueryClient();
   const savedAgentId = useViewPrefs().prefs.quickCreateAgentId;
   const listAgents = useRpc(usableAgentsRpc);
-  const agents = useQuery({ queryKey: ["multica", "usable-agents"], queryFn: () => listAgents({}), staleTime: 5 * 60_000 }).data ?? [];
+  const agents = useQuery({ queryKey: qk("usable-agents"), queryFn: () => listAgents({}), staleTime: 5 * 60_000 }).data ?? [];
   // Quick Create can't take a status, so a column's + starts on "Write it myself".
   const [mode, setMode] = useState<Mode>(statusCategory ? "manual" : "agent");
   const [pickedAgentId, setPickedAgentId] = useState<string | null>(null);
@@ -79,7 +82,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
         const status = statusCategory
           ? statusForColumn(
               await queryClient.fetchQuery({
-                queryKey: ["multica", "statuses", projectId],
+                queryKey: qk("statuses", projectId),
                 queryFn: () => listStatuses({ projectId }),
                 staleTime: 5 * 60_000,
               }),
@@ -93,7 +96,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
       return null;
     },
     onSuccess: (created) => {
-      void queryClient.invalidateQueries({ queryKey: ["multica"] });
+      void queryClient.invalidateQueries({ queryKey: qk() });
       onClose();
       if (created) {
         toast.show(`Created ${created.identifier}`, { variant: "success" });

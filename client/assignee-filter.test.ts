@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { IssueCard } from "../shared/contracts.ts";
-import { migrateViewSettings } from "../shared/contracts.ts";
+import { LEGACY_SOURCE, migrateViewSettings, viewSettings } from "../shared/contracts.ts";
 import { assigneeOptions, DEFAULT_ASSIGNEE_FILTER, matchesAssignees, selectedKeys } from "./assignee-filter.ts";
 
 const card = (id: string, assigneeType: string | null, assigneeId: string | null, assigneeName: string | null, creatorId = "u-me"): IssueCard => ({
@@ -49,9 +49,11 @@ test("a filter that picks me, my agents and unassigned tickets I created hides t
 });
 
 test("the saved filter migrates: the old default becomes everyone, a chosen list stays", () => {
-  assert.deepEqual(migrateViewSettings({ selection: "all", assignees: ["my-agents", "me", "unassigned-mine"] }, 1), { selection: "all", assignees: null });
-  assert.deepEqual(migrateViewSettings({ assignees: ["me"] }, 1), { assignees: ["me"] });
-  assert.deepEqual(migrateViewSettings({ assignees: ["me", "my-agents", "unassigned-mine"] }, 2), { assignees: ["me", "my-agents", "unassigned-mine"] });
+  // Since version 3 the filter is saved per host; older values wait under the legacy source.
+  const saved = (values: unknown, version: number) => viewSettings.schema.parse(migrateViewSettings(values, version)).sources[LEGACY_SOURCE]?.assignees;
+  assert.equal(saved({ selection: "all", assignees: ["my-agents", "me", "unassigned-mine"] }, 1), null);
+  assert.deepEqual(saved({ assignees: ["me"] }, 1), ["me"]);
+  assert.deepEqual(saved({ assignees: ["me", "my-agents", "unassigned-mine"] }, 2), ["me", "my-agents", "unassigned-mine"]);
 });
 
 test("unassigned tickets created by anyone else sit behind their own chip", () => {

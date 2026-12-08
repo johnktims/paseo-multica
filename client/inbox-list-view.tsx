@@ -1,38 +1,41 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, Loading, Modal } from "@getpaseo/plugin/client/ui";
-import { useQuery } from "@tanstack/react-query";
+import { Icon, Loading } from "@getpaseo/plugin/client/ui";
+import { Modal } from "./modal";
 import { useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
-import { INBOX_BULK_ACTIONS, INBOX_FILTERS, INBOX_SNOOZES, inboxCountRpc } from "../shared/contracts";
-import { useInboxActions, useInboxRows, type InboxFilter } from "./inbox-data";
-import { bulkNeedsConfirm, EMPTY_TEXT, FILTER_LABELS, menuActions, ROW_ACTION_LABELS, unreadCount, type BulkAction, type InboxRow } from "./inbox-list";
+import { INBOX_BULK_ACTIONS, INBOX_FILTERS, INBOX_SNOOZES } from "../shared/contracts";
+import { useInboxActions, useInboxRows, useUnreadCounts, type InboxFilter } from "./inbox-data";
+import { useShownHosts } from "./hosts";
+import { bulkNeedsConfirm, EMPTY_TEXT, FILTER_LABELS, menuActions, ROW_ACTION_LABELS, unreadCount, type BulkAction, type HostRow } from "./inbox-list";
 import { InboxRowView } from "./inbox-row";
+import { SourceProvider } from "./source";
 
 interface InboxListProps {
   theme: PluginTheme;
   compact: boolean;
   filter: InboxFilter;
   onFilter(filter: InboxFilter): void;
-  selectedId: string | null;
-  onOpen(issueId: string): void;
+  // The open row's key (host and ticket), on wide layouts.
+  selectedKey: string | null;
+  onOpen(row: HostRow): void;
 }
 
-type Menu = { kind: "row"; row: InboxRow; stage: "main" | "snooze" } | { kind: "header"; stage: "main" | "confirm" } | null;
+type Menu = { kind: "row"; row: HostRow; stage: "main" | "snooze" } | { kind: "header"; stage: "main" | "confirm" } | null;
 
-export function InboxList({ theme, compact, filter, onFilter, selectedId, onOpen }: InboxListProps) {
+export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpen }: InboxListProps) {
   const { colors } = theme;
   const [menu, setMenu] = useState<Menu>(null);
   const [swiped, setSwiped] = useState<string | null>(null);
-  const { query: list, rows } = useInboxRows(filter);
-  const getCount = useRpc(inboxCountRpc);
-  const count = useQuery({ queryKey: ["multica", "inbox-count"], queryFn: () => getCount({}) });
-  const unread = filter === "inbox" ? unreadCount(rows) : (count.data?.unread ?? 0);
+  const hosts = useShownHosts();
+  const list = useInboxRows(filter, hosts.shown);
+  const { rows } = list;
+  const counts = useUnreadCounts(hosts.shown);
+  const unread = filter === "inbox" ? unreadCount(rows) : counts.total;
   const { act, bulk } = useInboxActions();
 
-  function open(row: InboxRow) {
+  function open(row: HostRow) {
     if (row.unread) act(row, "read");
-    onOpen(row.issueId);
+    onOpen(row);
   }
 
   const choice = (label: string, onPress: () => void, accessibilityLabel = label, danger = false) => (
@@ -47,7 +50,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedId, onOpen
     </Pressable>
   );
 
-  function runRowAction(row: InboxRow, action: string, until?: (typeof INBOX_SNOOZES)[number]["until"]) {
+  function runRowAction(row: HostRow, action: string, until?: (typeof INBOX_SNOOZES)[number]["until"]) {
     setMenu(null);
     setSwiped(null);
     if (action === "snooze" && until) act(row, "snooze", until);
@@ -56,7 +59,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedId, onOpen
 
   function runBulk(action: BulkAction) {
     setMenu(null);
-    bulk(action);
+    bulk(action, hosts.shown);
   }
 
   function menuBody() {
@@ -146,30 +149,38 @@ export function InboxList({ theme, compact, filter, onFilter, selectedId, onOpen
       <ScrollView
         style={{ flex: 1 }}
         keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={list.isRefetching} onRefresh={() => void list.refetch()} tintColor={colors.foregroundMuted} />}
+        refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refetch} tintColor={colors.foregroundMuted} />}
         contentContainerStyle={{ paddingBottom: 24 }}
       >
-        {list.error && <Text style={{ color: colors.statusDanger, padding: 12 }}>{list.error.message}</Text>}
-        {!list.data && !list.error && <Loading />}
-        {list.data && rows.length === 0 && (
+        {list.errors.map((error) => (
+          <Text key={error.hostId} style={{ color: colors.statusDanger, padding: 12 }}>
+            {hosts.multi ? `${hosts.label(error.hostId)}: ` : ""}
+            {error.message}
+          </Text>
+        ))}
+        {list.loading && rows.length === 0 && <Loading />}
+        {!list.loading && rows.length === 0 && (
           <View style={{ alignItems: "center", gap: 6, paddingVertical: 48, paddingHorizontal: 24 }}>
             <Text style={{ color: colors.foreground, fontSize: 16, fontWeight: "600" }}>{empty.title}</Text>
             {empty.hint ? <Text style={{ color: colors.foregroundMuted, textAlign: "center" }}>{empty.hint}</Text> : null}
           </View>
         )}
         {rows.map((row) => (
+          // Each row reads its own host's data (its PR chips).
+          <SourceProvider key={row.key} source={{ hostId: row.hostId }}>
           <InboxRowView
-            key={row.issueId}
             theme={theme}
             row={row}
-            selected={selectedId === row.issueId}
+            hostTag={hosts.multi ? hosts.label(row.hostId) : null}
+            selected={selectedKey === row.key}
             swipeable={compact && filter === "inbox"}
-            swipeOpen={swiped === row.issueId}
-            onSwipeOpen={(isOpen) => setSwiped(isOpen ? row.issueId : swiped === row.issueId ? null : swiped)}
+            swipeOpen={swiped === row.key}
+            onSwipeOpen={(isOpen) => setSwiped(isOpen ? row.key : swiped === row.key ? null : swiped)}
             onOpen={() => open(row)}
             onMenu={() => setMenu({ kind: "row", row, stage: "main" })}
             onArchive={() => runRowAction(row, "archive")}
           />
+          </SourceProvider>
         ))}
       </ScrollView>
       <Modal title={menu?.kind === "row" ? menu.row.title : "Inbox"} open={menu !== null} onOpenChange={(isOpen) => !isOpen && setMenu(null)}>

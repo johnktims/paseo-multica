@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useKey } from "./source";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pressable, Text, View } from "react-native";
@@ -15,13 +15,14 @@ interface StatusOptionsProps {
 }
 
 export function StatusOptions({ theme, issueId, currentKey, projectId, onDone }: StatusOptionsProps) {
+  const qk = useKey();
   const { colors } = theme;
   const listStatuses = useRpc(statusesRpc);
   const setStatus = useRpc(setStatusRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
   const statuses = useQuery({
-    queryKey: ["multica", "statuses", projectId],
+    queryKey: qk("statuses", projectId),
     queryFn: () => listStatuses({ projectId }),
     staleTime: 5 * 60_000,
   });
@@ -29,7 +30,7 @@ export function StatusOptions({ theme, issueId, currentKey, projectId, onDone }:
     mutationFn: (status: string) => setStatus({ issueId, status }),
     onSuccess: () => {
       onDone();
-      void queryClient.invalidateQueries({ queryKey: ["multica"] });
+      void queryClient.invalidateQueries({ queryKey: qk() });
     },
     onError: (failure: Error) => toast.error(`Status change failed: ${failure.message}`),
   });

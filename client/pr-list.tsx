@@ -1,20 +1,20 @@
 // The Pull requests list (open PRs linked to Multica tickets, grouped), its header count, and the
 // small PR chips on board cards and inbox rows. All read one cached `multica.pr.list` result.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { callOn, keyFor, useKey, useRpc, type Source } from "./source";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { prListRpc, type PrListRow } from "../shared/contracts";
 import { groupPrs, needsReviewCount, reviewState, type ReviewTone } from "../shared/pr-rules";
 import { ChecksBadge } from "./ticket-prs";
 import { relative } from "./pr-ui";
 
-export const PR_LIST_KEY = ["multica", "pr-list"] as const;
-
+// One list per source: ["multica", <source>, "pr-list"].
 export function usePrList(enabled = true) {
+  const qk = useKey();
   const list = useRpc(prListRpc);
-  return useQuery({ queryKey: PR_LIST_KEY, queryFn: () => list({}), enabled, staleTime: 60_000, refetchInterval: 120_000 });
+  return useQuery({ queryKey: qk("pr-list"), queryFn: () => list({}), enabled, staleTime: 60_000, refetchInterval: 120_000 });
 }
 
 export function usePrNeedsReview(): number {
@@ -22,12 +22,26 @@ export function usePrNeedsReview(): number {
   return rows ? needsReviewCount(rows) : 0;
 }
 
+// PRs that need your review, summed over several sources (the navigation's count).
+export function usePrNeedsReviewAcross(sources: readonly Source[]): number {
+  const lists = useQueries({
+    queries: sources.map((source) => ({
+      queryKey: keyFor(source, "pr-list"),
+      queryFn: () => callOn(source, prListRpc, {}),
+      staleTime: 60_000,
+      refetchInterval: 120_000,
+    })),
+  });
+  return lists.reduce((sum, list) => sum + (list.data ? needsReviewCount(list.data.rows) : 0), 0);
+}
+
 // The open PRs of one ticket, from the shared list.
 export function usePrsFor(issueId: string): PrListRow[] {
+  const qk = useKey();
   const list = useRpc(prListRpc);
   return (
     useQuery({
-      queryKey: PR_LIST_KEY,
+      queryKey: qk("pr-list"),
       queryFn: () => list({}),
       staleTime: 60_000,
       select: (data) => data.rows.filter((row) => row.issueId === issueId),
@@ -108,12 +122,13 @@ function PrRow({ theme, compact, row, onOpenPr, onOpenTicket }: { theme: PluginT
 
 export function PrListView({ theme, compact, onOpenPr, onOpenTicket }: { theme: PluginTheme; compact: boolean; onOpenPr(row: PrListRow): void; onOpenTicket(row: PrListRow): void }) {
   const { colors } = theme;
+  const qk = useKey();
   const list = useRpc(prListRpc);
   const queryClient = useQueryClient();
   const query = usePrList();
   const refresh = async () => {
     const fresh = await list({ refresh: true });
-    queryClient.setQueryData(PR_LIST_KEY, fresh);
+    queryClient.setQueryData(qk("pr-list"), fresh);
   };
   if (!query.data) {
     return <View style={{ flex: 1, padding: 16 }}>{query.error ? <Text style={{ color: colors.statusDanger }}>{query.error.message}</Text> : <Loading />}</View>;

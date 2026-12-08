@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useKey } from "./source";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
@@ -17,9 +17,10 @@ interface TicketHeaderProps {
 }
 
 export function TicketHeader({ theme, ticket }: TicketHeaderProps) {
+  const qk = useKey();
   const { colors } = theme;
   const getIssue = useRpc(issueRpc);
-  const detail = useQuery({ queryKey: ["multica", "issue", ticket.id], queryFn: () => getIssue({ id: ticket.id }) }).data;
+  const detail = useQuery({ queryKey: qk("issue", ticket.id), queryFn: () => getIssue({ id: ticket.id }) }).data;
   const live = detail ?? ticket;
   const [open, setOpen] = useState<"status" | "assignee" | null>(null);
   const toggle = (picker: "status" | "assignee") => setOpen(open === picker ? null : picker);

@@ -1,16 +1,18 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, Modal } from "@getpaseo/plugin/client/ui";
+import { useRpc, useKey } from "./source";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { Modal } from "./modal";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { whoamiRpc, type IssueCard } from "../shared/contracts";
 import { assigneeOptions, DEFAULT_ASSIGNEE_FILTER, matchesAssignees, selectedKeys, type Me } from "./assignee-filter";
-import { updateViewPrefs, useViewPrefs } from "./view-prefs";
+import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 
 export function useMe(): Me | undefined {
+  const qk = useKey();
   const whoami = useRpc(whoamiRpc);
-  return useQuery({ queryKey: ["multica", "whoami"], queryFn: () => whoami({}), staleTime: Infinity }).data;
+  return useQuery({ queryKey: qk("whoami"), queryFn: () => whoami({}), staleTime: Infinity }).data;
 }
 
 export function useAssigneeFilter(issues: IssueCard[] | undefined, me: Me | undefined, alwaysKeep?: string): IssueCard[] | undefined {
@@ -20,6 +22,7 @@ export function useAssigneeFilter(issues: IssueCard[] | undefined, me: Me | unde
 }
 
 export function AssigneeChips({ theme, issues, me, onToggle, wrap = false }: { theme: PluginTheme; issues: IssueCard[]; me: Me; onToggle?(): void; wrap?: boolean }) {
+  const updateViewPrefs = useUpdateViewPrefs();
   const { colors } = theme;
   const { assignees } = useViewPrefs().prefs;
   const options = assigneeOptions(issues, me);
@@ -60,6 +63,7 @@ export function AssigneeChips({ theme, issues, me, onToggle, wrap = false }: { t
 // The board's single filter button: opens the assignee chips in a sheet (phone) or dialog (wide).
 // Marked with an accent dot while it hides someone.
 export function AssigneeFilterButton({ theme, issues, me }: { theme: PluginTheme; issues: IssueCard[]; me: Me }) {
+  const updateViewPrefs = useUpdateViewPrefs();
   const { colors } = theme;
   const [open, setOpen] = useState(false);
   const { assignees } = useViewPrefs().prefs;

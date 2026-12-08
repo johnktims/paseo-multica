@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useKey } from "./source";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
@@ -25,6 +25,7 @@ interface EditorProps {
 }
 
 function useIssueChange(issueId: string, onSuccess?: () => void) {
+  const qk = useKey();
   const update = useRpc(updateIssueRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -32,7 +33,7 @@ function useIssueChange(issueId: string, onSuccess?: () => void) {
     mutationFn: (change: IssueChange) => update({ issueId, change }),
     onSuccess: () => {
       onSuccess?.();
-      void queryClient.invalidateQueries({ queryKey: ["multica"] });
+      void queryClient.invalidateQueries({ queryKey: qk() });
     },
     onError: (failure: Error) => toast.error(`Update failed: ${failure.message}`),
   });
@@ -138,8 +139,9 @@ export function PriorityEditor({ theme, issue, onDone }: EditorProps) {
 }
 
 export function LabelsEditor({ theme, issue }: EditorProps) {
+  const qk = useKey();
   const listLabels = useRpc(labelsRpc);
-  const labels = useQuery({ queryKey: ["multica", "labels"], queryFn: () => listLabels({}), staleTime: 5 * 60_000 });
+  const labels = useQuery({ queryKey: qk("labels"), queryFn: () => listLabels({}), staleTime: 5 * 60_000 });
   const change = useIssueChange(issue.id);
   const [query, setQuery] = useState("");
   const applied = new Set(issue.details.labels.map((label) => label.id));
@@ -169,8 +171,9 @@ export function LabelsEditor({ theme, issue }: EditorProps) {
 }
 
 export function useProjects() {
+  const qk = useKey();
   const getTree = useRpc(treeRpc);
-  const tree = useQuery({ queryKey: ["multica", "tree"], queryFn: () => getTree({}), staleTime: 60_000 });
+  const tree = useQuery({ queryKey: qk("tree"), queryFn: () => getTree({}), staleTime: 60_000 });
   return tree.data ? [...tree.data.folders.flatMap((folder) => folder.projects), ...tree.data.unfiled] : [];
 }
 
@@ -221,12 +224,13 @@ export function ProjectEditor({ theme, issue, onDone }: EditorProps) {
 }
 
 function useIssueSearch(excludeIds: string[]) {
+  const qk = useKey();
   const search = useRpc(searchRpc);
   const [text, setText] = useState("");
   const [term, setTerm] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const results = useQuery({
-    queryKey: ["multica", "search", term],
+    queryKey: qk("search", term),
     queryFn: () => search({ query: term }),
     enabled: term.length > 0,
     staleTime: 30_000,

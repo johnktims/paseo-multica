@@ -1,5 +1,5 @@
 import type { BoardViewName, IssueCard } from "../shared/contracts.ts";
-import { isWorking } from "./activity.ts";
+import { activityOf, isWorking } from "./activity.ts";
 import { matchesAssignees, type Me } from "./assignee-filter.ts";
 
 export const VIEW_LABELS: Record<BoardViewName, string> = {
@@ -38,4 +38,9 @@ export function busiestAgent(issues: IssueCard[]): string | undefined {
     if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
   }
   return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0];
+}
+
+// The Working list: tickets an agent is queued or running on.
+export function workingCards(cards: readonly IssueCard[]): IssueCard[] {
+  return cards.filter((card) => activityOf(card) !== null);
 }

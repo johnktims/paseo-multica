@@ -1,5 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useKey, useSource } from "./source";
+import { HostTag } from "./host-tag";
+import { useOptionalShownHosts } from "./hosts";
 import { Icon, Loading, Markdown } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
@@ -24,6 +26,7 @@ const LIVE_COMMENTS_REFRESH_MS = 10_000;
 const LIVE_STEP_REFRESH_MS = 5_000;
 const COLUMN_MAX_WIDTH = 760;
 const PANEL_WIDTH = 300;
+const PANEL_MIN_COLUMN = 420;
 
 export interface TicketPageProps {
   theme: PluginTheme;
@@ -64,22 +67,29 @@ function HeaderButton({ theme, icon, label, onPress, active = false }: { theme: 
 // with a live row for each run in flight, a composer docked at the bottom, and the properties in a side
 // panel (wide) or a collapsible section (phone). Hosts: the ticket screen and the inbox's detail pane.
 export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, onBack, backLabel = "Back to board", navigation, onOpenPr, onOpenIssue }: TicketPageProps) {
+  const qk = useKey();
+  const source = useSource();
+  const hosts = useOptionalShownHosts();
   const { colors } = theme;
   const getIssue = useRpc(issueRpc);
   const getComments = useRpc(commentsRpc);
   const getActivity = useRpc(ticketActivityRpc);
   const queryClient = useQueryClient();
   const { live } = useLiveUpdates();
-  const [panelOpen, setPanelOpen] = useState(true);
+  // The side panel starts open when the page is wide enough to keep a readable column beside it
+  // (the inbox shows a ticket next to the rail and the list); the header button overrides that.
+  const [pageWidth, setPageWidth] = useState(0);
+  const [panelChoice, setPanelOpen] = useState<boolean | null>(null);
+  const panelOpen = panelChoice ?? (pageWidth === 0 || pageWidth >= PANEL_WIDTH + PANEL_MIN_COLUMN);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
   const contentRef = useRef<View>(null);
   const highlighted = useRef(false);
 
-  const issue = useQuery({ queryKey: ["multica", "issue", issueId], queryFn: () => getIssue({ id: issueId }) });
+  const issue = useQuery({ queryKey: qk("issue", issueId), queryFn: () => getIssue({ id: issueId }) });
   const activity = useQuery({
-    queryKey: ["multica", "activity", issueId],
+    queryKey: qk("activity", issueId),
     queryFn: () => getActivity({ issueId }),
     refetchInterval: (query) => {
       const working = query.state.data?.runs.some(isActive) ?? false;
@@ -90,7 +100,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const runs = activity.data?.runs ?? [];
   const working = runs.some(isActive);
   const comments = useQuery({
-    queryKey: ["multica", "comments", issueId],
+    queryKey: qk("comments", issueId),
     queryFn: () => getComments({ issueId }),
     refetchInterval: () => (live ? (working ? LIVE_COMMENTS_REFRESH_MS : false) : working ? ACTIVE_REFRESH_MS : IDLE_REFRESH_MS),
   });
@@ -103,7 +113,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
 
   function refresh() {
     setRefreshing(true);
-    const keys = ["issue", "comments", "activity", "ticket-prs"].map((key) => ["multica", key, issueId]);
+    const keys = ["issue", "comments", "activity", "ticket-prs"].map((key) => qk(key, issueId));
     void Promise.all(keys.map((queryKey) => queryClient.refetchQueries({ queryKey }))).finally(() => setRefreshing(false));
   }
 
@@ -132,6 +142,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       }}
     >
       {onBack && <HeaderButton theme={theme} icon="ArrowLeft" label={backLabel} onPress={onBack} />}
+      {hosts?.multi ? <HostTag theme={theme} label={hosts.label(source.hostId)} /> : null}
       {hostShowsKey ? (
         <View style={{ flex: 1 }} />
       ) : (
@@ -268,7 +279,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   return (
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
       {bar}
-      <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
+      <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }} onLayout={(event) => setPageWidth(Math.round(event.nativeEvent.layout.width))}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <KeyboardAwareScrollView
             ref={scrollRef}

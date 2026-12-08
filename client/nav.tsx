@@ -1,0 +1,286 @@
+// The Multica navigation, like the left rail of Multica's desktop app: host buttons, then Inbox,
+// My issues, Working, the workspace (Issues, Projects, Agents), pins and New issue. One component,
+// shown as a rail beside the Multica screen on wide layouts, as the Multica home screen on phones,
+// and as an optional Paseo sidebar view.
+import type { PluginTheme } from "@getpaseo/plugin";
+import { Icon, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState, type ReactNode } from "react";
+import { Pressable, ScrollView, Text, View } from "react-native";
+import { inboxCountRpc, inboxListRpc, issuesRpc, pinsRpc, treeRpc, type BoardViewName, type Pins, type ProjectSummary, type Tree, type ViewSettings } from "../shared/contracts";
+import { HostTag } from "./host-tag";
+import { useShownHosts, type ShownHosts } from "./hosts";
+import { useUnreadCounts, type TicketRef } from "./inbox-data";
+import { selectionKey } from "./picker";
+import { callOn, keyFor, type Source } from "./source";
+import { StarIcon } from "./star";
+import { applyChange } from "./view-prefs-model";
+import { updateViewSettings } from "./view-prefs";
+import { allIssuesKey, useWorking } from "./working";
+import { usePrNeedsReviewAcross } from "./pr-list";
+
+export const SECTIONS = ["board", "inbox", "working", "prs", "agents"] as const;
+export type Section = (typeof SECTIONS)[number];
+
+export function parseSection(value: string | undefined): Section | null {
+  return SECTIONS.find((section) => section === value) ?? null;
+}
+
+// Where a navigation entry leads. Board entries can also pick the board's host, its project or
+// folder, and its view.
+export type NavTarget =
+  | { section: "inbox" | "working" | "prs" | "agents" }
+  | { section: "board"; view?: BoardViewName; hostId?: string; selection?: string }
+  | { section: "ticket"; ticket: TicketRef };
+
+// Saves what a target changes in the device's view settings; returns the section to show.
+export function applyNavTarget(target: NavTarget, hosts: ShownHosts): Section | "ticket" {
+  if (target.section !== "board") return target.section;
+  const hostId = target.hostId ?? hosts.board.hostId;
+  updateViewSettings((current) => {
+    let next: ViewSettings = { ...current, boardHost: hostId };
+    if (target.view) next = applyChange(next, hostId, { boardView: target.view });
+    if (target.selection) next = applyChange(next, hostId, { selection: target.selection, lastTicket: null });
+    return next;
+  });
+  return "board";
+}
+
+const PREFETCH_STALE_MS = 60_000;
+
+// Tapping a host should feel instant: every usable host's inbox, counts and board list are fetched
+// ahead, into the same cache the screens read.
+function usePrefetch(hosts: ShownHosts) {
+  const queryClient = useQueryClient();
+  const usable = hosts.buttons.filter((button) => button.usable).map((button) => button.id);
+  useEffect(() => {
+    for (const hostId of usable) {
+      const source = { hostId };
+      void queryClient.prefetchQuery({ queryKey: keyFor(source, "inbox-list", "inbox"), queryFn: () => callOn(source, inboxListRpc, { filter: "inbox" }), staleTime: PREFETCH_STALE_MS });
+      void queryClient.prefetchQuery({ queryKey: keyFor(source, "inbox-count"), queryFn: () => callOn(source, inboxCountRpc, {}), staleTime: PREFETCH_STALE_MS });
+      void queryClient.prefetchQuery({ queryKey: allIssuesKey(source), queryFn: () => callOn(source, issuesRpc, { projectIds: null }), staleTime: PREFETCH_STALE_MS });
+    }
+  }, [usable.join("\n")]);
+}
+
+const DOT_COLOR = (theme: PluginTheme, dot: string) =>
+  dot === "ok" ? theme.colors.statusSuccess : dot === "connecting" ? theme.colors.statusWarning : dot === "unavailable" ? theme.colors.statusDanger : theme.colors.foregroundMuted;
+
+// "All" and one button per host. Tap shows only that host; long press adds it to the selection or
+// takes it out. A host that can't be used says why when pressed.
+export function HostButtons({ theme, compact }: { theme: PluginTheme; compact: boolean }) {
+  const { colors } = theme;
+  const hosts = useShownHosts();
+  const toast = useToast();
+  usePrefetch(hosts);
+  if (!hosts.showButtons) return null;
+  const shownIds = hosts.shown.map((source) => source.hostId);
+  const several = hosts.buttons.length > 1;
+  const allActive = hosts.selection.all && several;
+  const chip = (key: string, label: string, selected: boolean, onPress: () => void, extra: { onLongPress?: () => void; dot?: string; disabled?: boolean; a11y: string; hint?: string }) => (
+    <Pressable
+      key={key}
+      accessibilityRole="button"
+      accessibilityLabel={extra.a11y}
+      accessibilityHint={extra.hint}
+      accessibilityState={{ selected, disabled: extra.disabled }}
+      onPress={onPress}
+      onLongPress={extra.onLongPress}
+      delayLongPress={400}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        height: compact ? 32 : 28,
+        paddingHorizontal: 10,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: selected ? colors.accent : colors.border,
+        backgroundColor: selected ? colors.surface2 : colors.surface1,
+        opacity: extra.disabled ? 0.55 : 1,
+      }}
+    >
+      {extra.dot ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: DOT_COLOR(theme, extra.dot) }} /> : null}
+      <Text numberOfLines={1} style={{ color: selected ? colors.foreground : colors.foregroundMuted, fontSize: 13, maxWidth: 140, fontWeight: selected ? "600" : "400" }}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+  return (
+    <HostScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0 }} contentContainerStyle={{ gap: 6, paddingHorizontal: 12, paddingVertical: 8, alignItems: "center" }}>
+      {several && chip("all", "All", allActive, hosts.tapAll, { a11y: "Show all hosts" })}
+      {hosts.buttons.map((button) =>
+        chip(
+          button.id,
+          button.label,
+          !allActive && shownIds.includes(button.id),
+          () => (button.usable ? hosts.tap(button.id) : toast.error(button.reason ?? `${button.label} is unavailable.`)),
+          {
+            onLongPress: button.usable ? () => hosts.longPress(button.id) : undefined,
+            dot: button.dot,
+            disabled: !button.usable,
+            a11y: `Host ${button.label}`,
+            hint: button.usable ? "Tap to show only this host; long press to add it to or remove it from the selection" : (button.reason ?? undefined),
+          },
+        ),
+      )}
+    </HostScrollView>
+  );
+}
+
+interface NavProps {
+  theme: PluginTheme;
+  compact: boolean;
+  // What the screen shows now, to highlight it; null on the phone home screen and in the sidebar.
+  current: { section: Section; view: BoardViewName } | null;
+  onNavigate(target: NavTarget): void;
+  onNewIssue(): void;
+}
+
+function useTrees(sources: readonly Source[]) {
+  return useQueries({
+    queries: sources.map((source) => ({ queryKey: keyFor(source, "tree"), queryFn: () => callOn(source, treeRpc, {}), staleTime: 60_000 })),
+  });
+}
+
+function usePins(sources: readonly Source[]) {
+  return useQueries({
+    queries: sources.map((source) => ({ queryKey: keyFor(source, "pins"), queryFn: () => callOn(source, pinsRpc, {}), staleTime: 60_000 })),
+  });
+}
+
+function allProjects(tree: Tree): ProjectSummary[] {
+  return [...tree.folders.flatMap((folder) => folder.projects), ...tree.unfiled];
+}
+
+// Pinned first (in pin order), then by latest activity.
+export function orderProjects(projects: readonly ProjectSummary[], pinnedIds: readonly string[]): ProjectSummary[] {
+  const pinned = pinnedIds.flatMap((id) => projects.filter((project) => project.id === id));
+  const rest = projects.filter((project) => !pinnedIds.includes(project.id)).sort((a, b) => (b.lastActivityAt ?? "").localeCompare(a.lastActivityAt ?? ""));
+  return [...pinned, ...rest];
+}
+
+export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProps) {
+  const { colors } = theme;
+  const hosts = useShownHosts();
+  const unread = useUnreadCounts(hosts.shown);
+  const working = useWorking(hosts.shown);
+  const needsReview = usePrNeedsReviewAcross(hosts.shown);
+  const trees = useTrees(hosts.shown);
+  const pins = usePins(hosts.shown);
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const rowHeight = compact ? 44 : 30;
+  const pad = compact ? 16 : 12;
+
+  const row = (key: string, label: string, icon: string, active: boolean, onPress: () => void, trailing?: ReactNode, indent = 0, a11y = label) => (
+    <Pressable
+      key={key}
+      accessibilityRole="button"
+      accessibilityLabel={a11y}
+      accessibilityState={{ selected: active }}
+      onPress={onPress}
+      style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: rowHeight, paddingLeft: pad + indent, paddingRight: pad, marginHorizontal: 6, borderRadius: 6, backgroundColor: active ? colors.surface2 : "transparent" }}
+    >
+      <Icon name={icon} size={compact ? 18 : 15} color={active ? colors.foreground : colors.foregroundMuted} />
+      <Text numberOfLines={1} style={{ flex: 1, color: active ? colors.foreground : colors.foreground, fontSize: compact ? 16 : 13, fontWeight: active ? "600" : "400" }}>
+        {label}
+      </Text>
+      {trailing}
+    </Pressable>
+  );
+  const count = (value: number, accent = false) =>
+    value > 0 ? <Text style={{ color: accent ? colors.accent : colors.foregroundMuted, fontSize: compact ? 14 : 12, fontWeight: accent ? "700" : "400" }}>{value}</Text> : null;
+  const heading = (label: string) => (
+    <Text key={`h-${label}`} style={{ color: colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.5, paddingHorizontal: pad + 6, paddingTop: 14, paddingBottom: 4 }}>
+      {label.toUpperCase()}
+    </Text>
+  );
+  const on = (section: Section, view?: BoardViewName) => current?.section === section && (!view || current.view === view);
+  const tag = (hostId: string) => (hosts.multi ? <HostTag theme={theme} label={hosts.label(hostId)} /> : null);
+
+  const issuesRows = hosts.multi
+    ? hosts.shown.map((source) =>
+        row(`issues-${source.hostId}`, "Issues", "LayoutDashboard", on("board") && current?.view !== "mine" && hosts.board.hostId === source.hostId, () => onNavigate({ section: "board", view: "all", hostId: source.hostId }), tag(source.hostId), 0, `Issues on ${hosts.label(source.hostId)}`),
+      )
+    : [row("issues", "Issues", "LayoutDashboard", on("board") && current?.view !== "mine", () => onNavigate({ section: "board", view: "all" }))];
+
+  const projectRows = projectsOpen
+    ? hosts.shown.flatMap((source, index) => {
+        const tree = trees[index]?.data;
+        const pinned = pins[index]?.data?.projectIds ?? [];
+        if (!tree) return [];
+        const header = hosts.multi ? [<Text key={`ph-${source.hostId}`} style={{ color: colors.foregroundMuted, fontSize: 11, paddingLeft: pad + 34, paddingTop: 6 }}>{hosts.label(source.hostId)}</Text>] : [];
+        return [
+          ...header,
+          ...orderProjects(allProjects(tree), pinned).map((project) =>
+            row(
+              `p-${source.hostId}-${project.id}`,
+              project.title,
+              "Folder",
+              false,
+              () => onNavigate({ section: "board", view: "all", hostId: source.hostId, selection: selectionKey({ kind: "project", id: project.id }) }),
+              pinned.includes(project.id) ? <StarIcon filled size={12} color={colors.statusWarning} /> : count(project.issueCount),
+              18,
+              `Project ${project.title}`,
+            ),
+          ),
+        ];
+      })
+    : [];
+
+  const pinnedRows = hosts.shown.flatMap((source, index) => {
+    const data: Pins | undefined = pins[index]?.data;
+    const tree = trees[index]?.data;
+    if (!data) return [];
+    const projects = tree ? allProjects(tree) : [];
+    return [
+      ...data.projectIds.flatMap((id) => {
+        const project = projects.find((item) => item.id === id);
+        if (!project) return [];
+        return [row(`pin-p-${source.hostId}-${id}`, project.title, "Star", false, () => onNavigate({ section: "board", view: "all", hostId: source.hostId, selection: selectionKey({ kind: "project", id }) }), tag(source.hostId), 0, `Pinned project ${project.title}`)];
+      }),
+      ...(data.issues ?? []).map((issue) =>
+        row(`pin-i-${source.hostId}-${issue.id}`, `${issue.identifier} ${issue.title}`, "CircleDot", false, () => onNavigate({ section: "ticket", ticket: { hostId: source.hostId, issueId: issue.id } }), tag(source.hostId), 0, `Pinned issue ${issue.identifier}`),
+      ),
+    ];
+  });
+
+  return (
+    <View style={{ flex: 1, backgroundColor: compact ? colors.surface0 : colors.surface1 }}>
+      <HostButtons theme={theme} compact={compact} />
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 16, paddingTop: 2 }}>
+        {row("inbox", "Inbox", "Inbox", on("inbox"), () => onNavigate({ section: "inbox" }), count(unread.total, true), 0, `Inbox, ${unread.total} unread`)}
+        {row("mine", "My issues", "CircleUser", on("board", "mine"), () => onNavigate({ section: "board", view: "mine" }))}
+        {row("working", "Working", "Activity", on("working"), () => onNavigate({ section: "working" }), count(working.running), 0, `Working, ${working.running} running`)}
+        {heading("Workspace")}
+        {issuesRows}
+        {row(
+          "projects",
+          "Projects",
+          projectsOpen ? "ChevronDown" : "ChevronRight",
+          false,
+          () => setProjectsOpen(!projectsOpen),
+          null,
+          0,
+          projectsOpen ? "Hide projects" : "Show projects",
+        )}
+        {projectRows}
+        {row("prs", "Pull requests", "GitPullRequest", on("prs"), () => onNavigate({ section: "prs" }), count(needsReview), 0, `Pull requests, ${needsReview} need your review`)}
+        {row("agents", "Agents", "Bot", on("agents"), () => onNavigate({ section: "agents" }))}
+        {pinnedRows.length > 0 && heading("Pinned")}
+        {pinnedRows}
+        <View style={{ paddingHorizontal: 12, paddingTop: 14 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="New issue"
+            onPress={onNewIssue}
+            style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, height: compact ? 40 : 32, borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface0 }}
+          >
+            <Icon name="Plus" size={15} color={colors.foreground} />
+            <Text style={{ color: colors.foreground, fontSize: compact ? 15 : 13 }}>New issue</Text>
+          </Pressable>
+        </View>
+      </ScrollView>
+    </View>
+  );
+}

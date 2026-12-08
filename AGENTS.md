@@ -49,4 +49,13 @@ scripts/dev-daemon.sh stop
 - The plugin finds the fakes through `PASEO_MULTICA_BIN`, `PASEO_MULTICA_CONFIG` and `PASEO_GH_BIN`, which only the harness sets. `PASEO_GH_BIN` wins over `/usr/bin/gh` and the other install paths, so the real `gh` is never picked up by accident.
 - Real services only by explicit opt-in, for the throwaway testbed repo: `PASEO_DEV_REAL_GH=1` gives the dev daemon your logged-in `gh` (its actions really change GitHub), `PASEO_DEV_REAL_MULTICA=1` uses your real `multica` CLI and its server (check `multica config show` says localhost first). Both default off.
 - When the plugin starts using a new CLI command, `gh` command, GraphQL operation or route, add it to the fake and to `server/harness.test.ts`, which runs the real handlers against the fakes.
-- `scripts/screenshot.mjs` uses the pinned `playwright` package; its Chromium build must be installed (`npx playwright install chromium` if it is missing).
+- `scripts/screenshot.mjs` uses the pinned `playwright` package; its Chromium build must be installed (`npx playwright install chromium` if it is missing). It relabels the host "Laptop" so the machine's name stays out of the PNGs. Its inbox steps archive and snooze for real, so restart the daemon before each size (`--size desktop|phone`).
+- Two hosts: start a second daemon with its own home, port and fixture set, then let the screenshot script add it to the web client as "Build box":
+
+  ```sh
+  PASEO_DEV_HOME=/tmp/pm-a PASEO_DEV_PORT=6800 scripts/dev-daemon.sh start
+  FAKE_MULTICA_FIXTURES=ops PASEO_DEV_HOME=/tmp/pm-b PASEO_DEV_PORT=6801 scripts/dev-daemon.sh start
+  PASEO_DEV_HOME=/tmp/pm-a node scripts/screenshot.mjs --only hosts --second-home /tmp/pm-b
+  ```
+
+  `FAKE_MULTICA_FIXTURES=ops` seeds a different invented workspace (OPS- keys) so merged lists show which host a row came from. The harness config lets any `127.0.0.1:6800-6899` origin connect, which a web client served by one dev daemon needs to reach the other. By hand, a host is added in the browser by appending `{serverId, label, connections: [{id: "direct:127.0.0.1:<port>", type: "directTcp", endpoint: "127.0.0.1:<port>"}], preferredConnectionId, createdAt, updatedAt}` to the `@paseo:daemon-registry` localStorage entry and reloading; the server id is in `<home>/server-id`. `paseo --home <home> plugin disable multica` makes a host "without the plugin". Stop both daemons afterwards.

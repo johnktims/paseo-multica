@@ -1,5 +1,7 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
+import { openExternalUrl } from "@getpaseo/plugin/client";
+import { useKey, useRpc } from "./source";
+import { ScreenRoot } from "./screen-root";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useReducer, useState } from "react";
@@ -81,7 +83,17 @@ export function PrDetails({ theme, page }: { theme: PluginTheme; page: PrPage })
   );
 }
 
-export function PrScreen({ theme, layout, params }: PluginScreenProps) {
+// `host` is the Paseo host of the ticket the pull request belongs to; gh runs there.
+export function PrScreen(props: PluginScreenProps) {
+  return (
+    <ScreenRoot screenHost={props.host.id} sourceHost={props.params.host}>
+      <PrBody {...props} />
+    </ScreenRoot>
+  );
+}
+
+function PrBody({ theme, layout, params }: PluginScreenProps) {
+  const qk = useKey();
   const { colors } = theme;
   const repo = params.repo ?? "";
   const number = Number(params.number);
@@ -90,7 +102,7 @@ export function PrScreen({ theme, layout, params }: PluginScreenProps) {
   const getPage = useRpc(prPageRpc);
   const runOp = useRpc(prOpRunRpc);
   const queryClient = useQueryClient();
-  const key = prPageKey(repo, number);
+  const key = prPageKey(qk, repo, number);
   const page = useQuery({ queryKey: key, queryFn: () => getPage({ repo, number }), enabled: Boolean(repo && number) });
   const [tab, setTab] = useState<Tab>("files");
   const [review, dispatch] = useReducer(reviewReducer, INITIAL_REVIEW);

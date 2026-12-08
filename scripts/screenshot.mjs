@@ -7,6 +7,7 @@
 // dev-daemon.sh). Uses the Playwright Chromium build that matches the pinned playwright package.
 // The inbox shots archive and snooze tickets and finally archive everything, so restart the dev daemon before each
 // run (and between sizes, with --size) to reseed the fixtures.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -15,8 +16,9 @@ import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: "string" }, only: { type: "string" }, size: { type: "string" } } });
+const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: "string" }, only: { type: "string" }, size: { type: "string" }, "second-home": { type: "string" } } });
 // --only ticket|pr|pr-actions|pr-list: just the ticket page or pull request shots (faster while working on them).
+// --only hosts: the several-hosts shots (needs --second-home).
 const only = values.only ?? null;
 // --size desktop|phone: one size only. The inbox shots archive and snooze for real, so for a clean set run each size
 // against a freshly started dev daemon.
@@ -38,8 +40,24 @@ async function settle(page, ms = 800) {
 }
 
 // First run in a fresh browser: skip onboarding and allow the plugin, in whatever order they show.
+// The host is relabelled "Laptop" so the machine's own name stays out of the screenshots.
 async function openApp(page, compact) {
   await page.goto(url);
+  await passOnboarding(page, compact);
+  const relabelled = await page.evaluate(() => {
+    const registry = JSON.parse(localStorage.getItem("@paseo:daemon-registry") || "[]");
+    if (!registry[0] || registry[0].label === "Laptop") return false;
+    registry[0].label = "Laptop";
+    localStorage.setItem("@paseo:daemon-registry", JSON.stringify(registry));
+    return true;
+  });
+  if (relabelled) {
+    await page.reload();
+    await passOnboarding(page, compact);
+  }
+}
+
+async function passOnboarding(page, compact) {
   const sidebarItem = page.getByTestId("plugin-sidebar-multica-board");
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
@@ -56,7 +74,7 @@ async function openApp(page, compact) {
   throw new Error("Paseo web UI did not get past onboarding and plugin approval");
 }
 
-async function openBoard(page, compact) {
+async function openMultica(page, compact) {
   if (compact) {
     const menu = page.getByTestId("menu-button");
     if (await menu.isVisible().catch(() => false)) await menu.click();
@@ -65,7 +83,30 @@ async function openBoard(page, compact) {
   // The sidebar reopens the last ticket viewed on this device; go back to the board.
   const comment = page.getByRole("textbox", { name: "Comment", exact: true });
   if (await comment.isVisible({ timeout: 3000 }).catch(() => false)) await closeTicket(page, compact);
-  await page.getByText("Updated ", { exact: false }).first().waitFor({ timeout: 30_000 });
+}
+
+// The Multica navigation: a rail on wide layouts, the home screen on a phone (back returns to it).
+async function navTo(page, compact, name) {
+  if (compact) {
+    const home = page.getByRole("button", { name: "New issue", exact: true });
+    for (let i = 0; i < 4 && !(await home.isVisible().catch(() => false)); i++) {
+      await page.goBack();
+      await settle(page, 500);
+    }
+  }
+  await page.getByRole("button", { name }).first().click();
+  await settle(page, 500);
+}
+
+async function openBoard(page, compact) {
+  await openMultica(page, compact);
+  if (compact) {
+    await page.getByRole("button", { name: "New issue", exact: true }).waitFor({ timeout: 30_000 });
+    await settle(page, 800);
+    await shoot(page, `${compact ? "phone" : "desktop"}-nav`);
+    await navTo(page, compact, /^Issues/);
+  }
+  await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page);
 }
 
@@ -320,13 +361,11 @@ async function shootPrList(page, label, compact) {
   await chip.waitFor({ timeout: 30_000 });
   await settle(page, 600);
   await shoot(page, `${label}-board-pr-chips`);
-  await page.getByRole("button", { name: /^Open inbox, / }).first().click();
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
   await page.getByLabel(/^Pull request lumen-demo\/.* number \d+: /).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page, 600);
   await shoot(page, `${label}-inbox-pr-chips`);
-  await page.getByRole("button", { name: "Show board", exact: true }).first().click();
-  await settle(page, 600);
-  await page.getByRole("button", { name: /^Open pull requests, \d+ need your review$/ }).first().click();
+  await navTo(page, compact, /^Pull requests, \d+ need your review$/);
   await page.getByText("Needs my review", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page, 600);
   await shoot(page, `${label}-pr-list`);
@@ -412,9 +451,123 @@ async function shootPushSettings(page, label) {
   await shoot(page, `${label}-push-settings`);
 }
 
+// Several hosts: with --second-home, a second dev daemon (started with FAKE_MULTICA_FIXTURES=ops) is added to the
+// web client's host list as "Build box", next to this one as "Laptop".
+const secondHome = values["second-home"] ? resolve(values["second-home"]) : null;
+
+function paseoOn(dir, ...args) {
+  execFileSync("paseo", ["--home", dir, ...args], { stdio: "ignore", env: { ...process.env, PASEO_HOST: "", PASEO_HOME: dir } });
+}
+
+async function addSecondHost(page, compact) {
+  const host = { serverId: readFileSync(join(secondHome, "server-id"), "utf8").trim(), port: readFileSync(join(secondHome, "port"), "utf8").trim() };
+  await page.evaluate((host) => {
+    const registry = JSON.parse(localStorage.getItem("@paseo:daemon-registry") || "[]");
+    registry[0].label = "Laptop";
+    const now = new Date().toISOString();
+    const connection = { id: `direct:127.0.0.1:${host.port}`, type: "directTcp", endpoint: `127.0.0.1:${host.port}` };
+    registry.push({ serverId: host.serverId, label: "Build box", connections: [connection], preferredConnectionId: connection.id, createdAt: now, updatedAt: now });
+    localStorage.setItem("@paseo:daemon-registry", JSON.stringify(registry));
+  }, host);
+  await page.goto(url);
+  await passOnboarding(page, compact);
+  // The second host's installation asks for approval once the client connects to it.
+  const allow = page.getByTestId("plugin-execution-approval-allow");
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (await allow.first().isVisible().catch(() => false)) await allow.first().click({ timeout: 2000 }).catch(() => {});
+    await page.waitForTimeout(400);
+  }
+}
+
+async function hostChip(page, name) {
+  return page.getByRole("button", { name, exact: true }).first();
+}
+
+async function shootHosts(context, label, compact) {
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await openMultica(page, compact);
+  await page.getByRole("button", { name: "New issue", exact: true }).waitFor({ timeout: 30_000 });
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 1200);
+  await shoot(page, `${label}-hosts-one`);
+
+  await addSecondHost(page, compact);
+  await openMultica(page, compact);
+  await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
+  await (await hostChip(page, "Show all hosts")).click();
+  await settle(page, 500);
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await page.getByRole("button", { name: /^OPS-|, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
+  await page.getByLabel("On Build box", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 1500);
+  await shoot(page, `${label}-hosts-all-inbox`);
+  if (compact) {
+    await navTo(page, compact, "New issue");
+    await page.getByText("New issue on which host?").waitFor({ timeout: 10_000 });
+    await settle(page, 500);
+    await shoot(page, `${label}-hosts-new-issue`);
+    await page.keyboard.press("Escape");
+    await settle(page, 400);
+    await page.goBack();
+    await settle(page, 600);
+  }
+
+  // Tap: only that host.
+  if (compact) await navTo(page, compact, "Host Build box");
+  else await (await hostChip(page, "Host Build box")).click();
+  await settle(page, 500);
+  if (compact) await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await page.getByLabel("On Build box", { exact: true }).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 10_000 }).catch(() => {});
+  await settle(page, 1200);
+  await shoot(page, `${label}-hosts-single`);
+  if (!compact) {
+    await navTo(page, compact, /^Issues/);
+    await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await settle(page, 1200);
+    await shoot(page, `${label}-hosts-single-board`);
+  }
+
+  // A host without the plugin: its button is disabled and says why.
+  paseoOn(secondHome, "plugin", "disable", "multica");
+  try {
+    if (compact) await navTo(page, compact, "Show all hosts");
+    await page.getByRole("button", { name: "Host Build box", exact: true, disabled: true }).first().waitFor({ timeout: 30_000 }).catch(() => {});
+    await settle(page, 1500);
+    await shoot(page, `${label}-hosts-unavailable-buttons`);
+    await (await hostChip(page, "Host Build box")).click({ force: true });
+    await page.getByText(/Multica isn't available on Build box/).first().waitFor({ timeout: 10_000 });
+    await settle(page, 400);
+    await shoot(page, `${label}-hosts-unavailable`);
+  } finally {
+    paseoOn(secondHome, "plugin", "enable", "multica");
+  }
+
+  // Settings → Plugins → multica: the device setting that hides the host buttons.
+  await page.goto(`${url}settings`);
+  await page.getByText("Plugins", { exact: true }).first().click();
+  await page.getByText("multica", { exact: true }).first().click();
+  await page.getByTestId("plugin-settings-tab-navigation").click();
+  await page.getByTestId("multica-show-host-buttons").first().waitFor({ timeout: 30_000 });
+  await settle(page, 1000);
+  await shoot(page, `${label}-hosts-setting`);
+  await page.close();
+}
+
 const browser = await chromium.launch();
 try {
-  for (const label of sizes) {
+  if (only === "hosts") {
+    if (!secondHome) throw new Error("--only hosts needs --second-home");
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      await shootHosts(context, label, compact);
+      await context.close();
+    }
+  }
+  for (const label of only === "hosts" ? [] : sizes) {
     const viewport = SIZES[label];
     const compact = label === "phone";
     const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
@@ -467,7 +620,7 @@ try {
     await shootTicket(page, label, compact);
 
     // The inbox: one row per ticket. Wide layouts show the selected ticket beside the list.
-    await page.getByRole("button", { name: /^Open inbox/ }).click();
+    await navTo(page, compact, /^Inbox, \d+ unread$/);
     await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
     await settle(page, 1500);
     if (compact) await shoot(page, `${label}-inbox-list`);
@@ -546,11 +699,7 @@ try {
       await settle(page, 800);
       await shoot(page, `${label}-inbox-empty`);
     }
-    await page.getByRole("button", { name: "Show board" }).click();
-    await settle(page, 500);
-
-    if (compact) await page.getByRole("button", { name: "Show agents" }).click();
-    else await page.getByText("Agents", { exact: true }).first().click();
+    await navTo(page, compact, /^Agents$/);
     await settle(page, 1500);
     await shoot(page, `${label}-agents`);
     await shootPushSettings(page, label);

@@ -39,8 +39,12 @@ test("tree has nested folders, unfiled projects and pins", async () => {
   assert.ok(tree.unfiled.length > 0);
   const pins = await handlers.getPins({});
   assert.equal(pins.projectIds.length, 1);
+  // Pinned issues come with their key and title, for the navigation's Pinned section.
+  assert.deepEqual(pins.issues?.map((issue) => issue.identifier), ["LUM-3"]);
+  assert.ok(pins.issues?.[0]?.title);
   const added = await handlers.setPin({ projectId: tree.unfiled[0]!.id, pinned: true });
   assert.equal(added.projectIds.length, 2);
+  assert.equal(added.issues?.length, 1);
   const removed = await handlers.setPin({ projectId: tree.unfiled[0]!.id, pinned: false });
   assert.equal(removed.projectIds.length, 1);
 });
@@ -486,4 +490,14 @@ test("every gh call the PR tests made is one the fake knows", async () => {
   const calls = await ghCalls();
   assert.ok(calls.length > 20);
   for (const args of calls) assert.ok(["api", "pr", "run"].includes(args[0]), args.join(" "));
+});
+
+test("the ops fixture set is another workspace, with notifications interleaving the default set's", async () => {
+  const { seed } = (await import(resolve(fake, "fixtures.mjs"))) as { seed(now?: number, variant?: string): { issues: { identifier: string; title: string }[]; notifications: { created_at: string }[] } };
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  const base = seed(now, "default");
+  const ops = seed(now, "ops");
+  assert.equal(ops.issues[0]!.identifier, "OPS-1");
+  assert.notEqual(ops.issues[0]!.title, base.issues[0]!.title);
+  assert.ok(ops.notifications.every((item, index) => item.created_at < base.notifications[index]!.created_at));
 });

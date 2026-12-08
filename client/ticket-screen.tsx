@@ -5,7 +5,8 @@ import type { IssueCard } from "../shared/contracts";
 import { useAssigneeFilter, useMe } from "./assignee-chips";
 import { buildNavigationQueue, wrapIndex } from "./queue";
 import { TicketPage } from "./ticket-page";
-import { updateViewPrefs, useViewPrefs } from "./view-prefs";
+import { useSource } from "./source";
+import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 
 interface TicketScreenProps {
   theme: PluginTheme;
@@ -23,6 +24,8 @@ interface TicketScreenProps {
 // A ticket opened from the board or search: the ticket page, with previous / next through the same
 // selection (the saved status chips and assignee filter, ordered by status then newest activity).
 export function TicketScreen({ theme, compact, scope, issueId, hostKey, issues, onBack, openScreen }: TicketScreenProps) {
+  const source = useSource();
+  const updateViewPrefs = useUpdateViewPrefs();
   const me = useMe();
   const { categories, boardView } = useViewPrefs().prefs;
   const [current, setCurrent] = useState(issueId);
@@ -51,7 +54,7 @@ export function TicketScreen({ theme, compact, scope, issueId, hostKey, issues, 
       hostKey={hostKey}
       onBack={onBack}
       navigation={index >= 0 && queue.length > 1 ? { onPrevious: () => move(-1), onNext: () => move(1) } : undefined}
-      onOpenPr={(repo, number) => openScreen({ screenId: "pr", params: { repo, number: String(number), issueId: current } })}
+      onOpenPr={(repo, number) => openScreen({ screenId: "pr", params: { repo, number: String(number), issueId: current, host: source.hostId } })}
       onOpenIssue={open}
     />
   );

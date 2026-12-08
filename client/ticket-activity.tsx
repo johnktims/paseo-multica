@@ -1,6 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, Loading, Markdown, Modal, useToast } from "@getpaseo/plugin/client/ui";
+import { useRpc, useKey } from "./source";
+import { Icon, Loading, Markdown, useToast } from "@getpaseo/plugin/client/ui";
+import { Modal } from "./modal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
@@ -266,6 +267,7 @@ function LiveRunRow({ theme, compact, issueId, run, now }: { theme: PluginTheme;
 }
 
 function StopRunDialog({ theme, issueId, run, open, onClose }: { theme: PluginTheme; issueId: string; run: RunEntry; open: boolean; onClose(): void }) {
+  const qk = useKey();
   const { colors } = theme;
   const cancel = useRpc(cancelRunRpc);
   const queryClient = useQueryClient();
@@ -275,8 +277,8 @@ function StopRunDialog({ theme, issueId, run, open, onClose }: { theme: PluginTh
     onSuccess: () => {
       onClose();
       toast.show(`Stopped ${run.agentName}'s run`, { variant: "success" });
-      for (const key of ["activity", "comments", "issue"]) void queryClient.invalidateQueries({ queryKey: ["multica", key, issueId] });
-      void queryClient.invalidateQueries({ queryKey: ["multica", "issues"] });
+      for (const key of ["activity", "comments", "issue"]) void queryClient.invalidateQueries({ queryKey: qk(key, issueId) });
+      void queryClient.invalidateQueries({ queryKey: qk("issues") });
     },
     onError: (failure: Error) => toast.error(`Couldn't stop the run: ${failure.message}`),
   });
@@ -314,11 +316,12 @@ function StopRunDialog({ theme, issueId, run, open, onClose }: { theme: PluginTh
 }
 
 function Transcript({ theme, issueId, runId, live }: { theme: PluginTheme; issueId: string; runId: string; live: boolean }) {
+  const qk = useKey();
   const { colors } = theme;
   const getTranscript = useRpc(runTranscriptRpc);
   const [all, setAll] = useState(false);
   const transcript = useQuery({
-    queryKey: ["multica", "transcript", runId],
+    queryKey: qk("transcript", runId),
     queryFn: () => getTranscript({ issueId, runId }),
     refetchInterval: live ? TRANSCRIPT_REFRESH_MS : false,
   });

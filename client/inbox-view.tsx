@@ -2,7 +2,8 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import type { InboxFilter } from "./inbox-data";
+import type { InboxFilter, TicketRef } from "./inbox-data";
+import { rowKey } from "./inbox-list";
 import { InboxList } from "./inbox-list-view";
 import { InboxTicket } from "./inbox-ticket";
 import { INBOX_TICKET_SCOPE } from "./ticket-queue";
@@ -23,7 +24,7 @@ interface InboxViewProps {
 export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
   const { colors } = theme;
   const [filter, setFilterState] = useState<InboxFilter>(rememberedFilter);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<TicketRef | null>(null);
   const setFilter = (next: InboxFilter) => {
     rememberedFilter = next;
     setFilterState(next);
@@ -34,8 +35,12 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
       compact={compact}
       filter={filter}
       onFilter={setFilter}
-      selectedId={compact ? null : selected}
-      onOpen={(issueId) => (compact ? openScreen({ screenId: "issue", params: { issueId, scope: INBOX_TICKET_SCOPE } }) : setSelected(issueId))}
+      selectedKey={compact || !selected ? null : rowKey(selected.hostId, selected.issueId)}
+      onOpen={(row) =>
+        compact
+          ? openScreen({ screenId: "issue", params: { issueId: row.issueId, scope: INBOX_TICKET_SCOPE, host: row.hostId } })
+          : setSelected({ hostId: row.hostId, issueId: row.issueId })
+      }
     />
   );
   if (compact) return <View style={{ flex: 1 }}>{list}</View>;
@@ -44,7 +49,15 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
       <View style={{ width: LIST_WIDTH, borderRightWidth: 1, borderRightColor: colors.border }}>{list}</View>
       <View style={{ flex: 1 }}>
         {selected ? (
-          <InboxTicket key={selected} theme={theme} compact={false} issueId={selected} onSelect={setSelected} openScreen={openScreen} />
+          <InboxTicket
+            key={rowKey(selected.hostId, selected.issueId)}
+            theme={theme}
+            compact={false}
+            hostId={selected.hostId}
+            issueId={selected.issueId}
+            onSelect={setSelected}
+            openScreen={openScreen}
+          />
         ) : (
           <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface0 }}>
             <Text style={{ color: colors.foregroundMuted }}>Select a notification to view details</Text>

@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useKey } from "./source";
 import { useQuery } from "@tanstack/react-query";
 import { Pressable, Text, View } from "react-native";
 import { ticketPrsRpc, type PrSummary } from "../shared/contracts";
@@ -25,9 +25,10 @@ export function ChecksBadge({ theme, checks }: { theme: PluginTheme; checks: PrS
 }
 
 export function TicketPrs({ theme, issueId, onOpenPr }: { theme: PluginTheme; issueId: string; onOpenPr(repo: string, number: number): void }) {
+  const qk = useKey();
   const { colors } = theme;
   const getPrs = useRpc(ticketPrsRpc);
-  const prs = useQuery({ queryKey: ["multica", "ticket-prs", issueId], queryFn: () => getPrs({ issueId }), staleTime: 60_000 });
+  const prs = useQuery({ queryKey: qk("ticket-prs", issueId), queryFn: () => getPrs({ issueId }), staleTime: 60_000 });
   if (!prs.data?.length) return null;
   const toneColor = { open: colors.statusSuccess, merged: colors.accent, closed: colors.statusDanger, unknown: colors.foregroundMuted };
   return (

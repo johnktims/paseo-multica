@@ -150,16 +150,24 @@ export const addCommentRpc = defineRpc({
   output: z.object({ id: z.string() }),
 });
 
+// Multica pins: projects (favorites) and, from newer servers, issues.
+const pins = z.object({
+  projectIds: z.array(z.string()),
+  issues: z.array(z.object({ id: z.string(), identifier: z.string(), title: z.string() })).optional(),
+});
+
+export type Pins = z.infer<typeof pins>;
+
 export const pinsRpc = defineRpc({
   name: "multica.pins",
   input: z.object({}),
-  output: z.object({ projectIds: z.array(z.string()) }),
+  output: pins,
 });
 
 export const setPinRpc = defineRpc({
   name: "multica.pin.set",
   input: z.object({ projectId: z.string(), pinned: z.boolean() }),
-  output: z.object({ projectIds: z.array(z.string()) }),
+  output: pins,
 });
 
 export const assignRpc = defineRpc({
@@ -459,40 +467,81 @@ export const VIEW_DEFAULTS = {
   // null is Everyone. A list is the chips the filter button has selected.
   assignees: null as string[] | null,
   categories: ["in_progress", "todo"],
-  lastTicket: null as { issueId: string; scope: string } | null,
   quickCreateAgentId: null as string | null,
   boardView: "all" as BoardViewName,
 };
+
+// Saved before this version, when the plugin showed one host: those per-host values now sit under
+// this key until a host claims them (see client/view-prefs.ts).
+export const LEGACY_SOURCE = "*";
+
+// Per Multica source (a host, or one of its connections): project ids, people and agents differ.
+const sourcePrefs = z.object({
+  selection: z.string().default(VIEW_DEFAULTS.selection),
+  assignees: z.array(z.string()).nullable().default(VIEW_DEFAULTS.assignees),
+  quickCreateAgentId: z.string().nullable().default(null),
+});
+
+export type SourcePrefs = z.infer<typeof sourcePrefs>;
+
+const lastTicket = z.object({ source: z.string(), issueId: z.string(), scope: z.string() });
+
+export type LastTicket = z.infer<typeof lastTicket>;
 
 // Version 1 defaulted the assignee filter to Me, My agents and Unassigned · mine, which hid tickets
 // without the user asking. That exact list was the default, not a choice, so it becomes Everyone;
 // any other list was picked by the user and stays.
 const OLD_DEFAULT_ASSIGNEES = ["me", "my-agents", "unassigned-mine"];
 
-export function migrateViewSettings(values: unknown, fromVersion: number): unknown {
-  if (fromVersion >= 2 || !values || typeof values !== "object") return values;
-  const saved = values as { assignees?: unknown };
-  const list = Array.isArray(saved.assignees) ? (saved.assignees as unknown[]) : null;
+function fromVersion1(values: Record<string, unknown>): Record<string, unknown> {
+  const list = Array.isArray(values.assignees) ? (values.assignees as unknown[]) : null;
   const wasDefault = list !== null && list.length === OLD_DEFAULT_ASSIGNEES.length && OLD_DEFAULT_ASSIGNEES.every((key) => list.includes(key));
   return wasDefault ? { ...values, assignees: null } : values;
+}
+
+// Versions 1 and 2 had one host's values at the top level; version 3 keeps them per source.
+export function migrateViewSettings(values: unknown, fromVersion: number): unknown {
+  if (fromVersion >= 3) return values;
+  let old = (values && typeof values === "object" ? values : {}) as Record<string, unknown>;
+  if (fromVersion < 2) old = fromVersion1(old);
+  const ticket = old.lastTicket as { issueId?: unknown; scope?: unknown } | null | undefined;
+  return {
+    categories: old.categories,
+    boardView: old.boardView,
+    lastTicket: ticket && typeof ticket.issueId === "string" && typeof ticket.scope === "string" ? { source: LEGACY_SOURCE, issueId: ticket.issueId, scope: ticket.scope } : null,
+    sources: { [LEGACY_SOURCE]: { selection: old.selection, assignees: old.assignees, quickCreateAgentId: old.quickCreateAgentId } },
+  };
 }
 
 export const viewSettings = defineSettings({
   id: "view",
   scope: "device",
-  version: 2,
-  migrate: migrateViewSettings,
+  version: 3,
   schema: z.object({
-    selection: z.string().default(VIEW_DEFAULTS.selection),
-    assignees: z.array(z.string()).nullable().default(VIEW_DEFAULTS.assignees),
     categories: z.array(z.string()).default(VIEW_DEFAULTS.categories),
-    lastTicket: z.object({ issueId: z.string(), scope: z.string() }).nullable().default(null),
-    quickCreateAgentId: z.string().nullable().default(null),
     boardView: z.enum(BOARD_VIEWS).catch(VIEW_DEFAULTS.boardView).default(VIEW_DEFAULTS.boardView),
+    // Which hosts the navigation shows (client/host-selection.ts), and the one the board shows when
+    // several are.
+    hostSelection: z.object({ all: z.boolean(), hosts: z.array(z.string()) }).default({ all: true, hosts: [] }),
+    boardHost: z.string().nullable().default(null),
+    lastTicket: lastTicket.nullable().catch(null).default(null),
+    sources: z.record(z.string(), sourcePrefs).default({}),
   }),
+  migrate: migrateViewSettings,
 });
 
-export type ViewPrefs = z.infer<typeof viewSettings.schema>;
+export type ViewSettings = z.infer<typeof viewSettings.schema>;
+
+// What one source's screens read: the device-wide values and that source's own.
+export type ViewPrefs = SourcePrefs & Pick<ViewSettings, "categories" | "boardView"> & { lastTicket: { issueId: string; scope: string } | null };
+
+// Device settings for the navigation itself, on the plugin's settings page.
+export const navSettings = defineSettings({
+  id: "navigation",
+  scope: "device",
+  version: 1,
+  schema: z.object({ showHostButtons: z.boolean().default(true) }),
+});
 
 // Phone push for new inbox items, chosen per host (the daemon sends the pushes): a master switch
 // and the kinds of inbox item to push. A kind is the Multica notification type, with comments split
