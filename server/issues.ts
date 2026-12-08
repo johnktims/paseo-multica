@@ -46,7 +46,7 @@ export async function listIssues(run: RunMultica, projectId: string | null, fiel
 }
 
 // `activity` is the ticket's entry from issueActivity, if it has an active run.
-export function toCard(issue: RawIssue, people: Map<string, string>, activity: IssueCard["activity"] | null = null, projects?: Map<string, ProjectInfo>): IssueCard {
+export function toCard(issue: RawIssue, people: Map<string, string>, activity: IssueCard["activity"] | null = null, projects?: Map<string, ProjectInfo>, emojis: Map<string, string> = new Map()): IssueCard {
   const assigneeName = issue.assignee_id
     ? (people.get(issue.assignee_id) ?? issue.assignee_type ?? "Unknown")
     : null;
@@ -59,6 +59,7 @@ export function toCard(issue: RawIssue, people: Map<string, string>, activity: I
     statusKey: issue.status,
     priority: issue.priority,
     assigneeName,
+    ...(issue.assignee_type === "agent" && issue.assignee_id && emojis.has(issue.assignee_id) ? { assigneeEmoji: emojis.get(issue.assignee_id) } : {}),
     assigneeId: issue.assignee_id,
     assigneeType: issue.assignee_type,
     creatorId: issue.creator_id ?? null,

@@ -8,7 +8,7 @@ import { type BoardViewName, type IssueCard, setStatusRpc as setIssueStatusRpc, 
 import { AgentsView } from "./agents-view";
 import { AssigneeFilterButton, useAssigneeFilter, useMe } from "./assignee-chips";
 import { ViewSwitcher, WorkingChip } from "./board-controls";
-import { applyView, busiestAgent, workingCount } from "./views";
+import { agentEmojiFor, applyView, busiestAgent, workingCount } from "./views";
 import { BoardView } from "./board-view";
 import { CreateTicketDialog } from "./create-ticket";
 import { formatTime } from "./format";
@@ -107,6 +107,7 @@ export function MulticaScreen({ theme, layout, params, openScreen }: PluginScree
   const setView = (next: BoardViewName) => updateViewPrefs({ boardView: next });
   const boardIssues = visibleIssues && me ? applyView(visibleIssues, view, me) : undefined;
   const working = visibleIssues ? workingCount(visibleIssues) : 0;
+  const workingAgent = visibleIssues ? busiestAgent(visibleIssues) : undefined;
   const active = tab === "board" ? issues : agents;
   const error = tree.error ?? active.error;
   const refreshing = active.isRefetching || tree.isRefetching;
@@ -230,7 +231,7 @@ export function MulticaScreen({ theme, layout, params, openScreen }: PluginScree
     <WorkingChip
       theme={theme}
       count={working}
-      agentName={visibleIssues ? busiestAgent(visibleIssues) : undefined}
+      agentName={workingAgent && (agentEmojiFor(visibleIssues ?? [], workingAgent) ?? workingAgent)}
       selected={view === "working"}
       onPress={() => setView(view === "working" ? "all" : "working")}
     />

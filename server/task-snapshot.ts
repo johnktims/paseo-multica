@@ -31,7 +31,10 @@ export async function loadRuns(apiGet: ApiGet, run: RunMultica, agents: () => Pr
   }
   const list = (await agents()) ?? [];
   const runs = await Promise.all(
-    list.map(async (agent) => ((await run(["agent", "tasks", agent.id, "--limit", RECENT_RUNS_PER_AGENT])) ?? []) as RawRun[]),
+    list.map(async (agent) => {
+      const tasks = ((await run(["agent", "tasks", agent.id, "--limit", RECENT_RUNS_PER_AGENT])) ?? []) as RawRun[];
+      return tasks.map((task) => ({ ...task, agent_id: task.agent_id ?? agent.id }));
+    }),
   );
   return { runs: runs.flat(), source: "agents" };
 }

@@ -8,8 +8,8 @@ export const VIEW_LABELS: Record<BoardViewName, string> = {
   working: "Working",
 };
 
-// A view narrows the cards the assignee filter (the filter button's chips) lets through:
-// All issues keeps them all, My work keeps tickets assigned to me or my agents,
+// The filter button refines whichever view is active (it defaults to Everyone). A view narrows
+// the board before that: All issues keeps every ticket, My work keeps tickets assigned to me or my agents,
 // Working keeps tickets an agent is running on now.
 export function inView(issue: IssueCard, view: BoardViewName, me: Me): boolean {
   if (view === "mine") return matchesAssignees(issue, ["me", "my-agents"], me);
@@ -23,6 +23,11 @@ export function applyView(issues: IssueCard[], view: BoardViewName, me: Me): Iss
 
 export function workingCount(issues: IssueCard[]): number {
   return issues.filter((issue) => isWorking(issue)).length;
+}
+
+// The emoji avatar of the agent running a ticket, if it has one.
+export function agentEmojiFor(issues: IssueCard[], agentName: string | undefined): string | undefined {
+  return agentName ? issues.find((issue) => issue.activity?.agentName === agentName && issue.activity.agentEmoji)?.activity?.agentEmoji : undefined;
 }
 
 // The agent to show on the "N working" chip: the one running the most tickets.

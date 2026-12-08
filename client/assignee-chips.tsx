@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { whoamiRpc, type IssueCard } from "../shared/contracts";
-import { assigneeOptions, DEFAULT_ASSIGNEE_FILTER, matchesAssignees, type Me } from "./assignee-filter";
+import { assigneeOptions, DEFAULT_ASSIGNEE_FILTER, matchesAssignees, selectedKeys, type Me } from "./assignee-filter";
 import { updateViewPrefs, useViewPrefs } from "./view-prefs";
 
 export function useMe(): Me | undefined {
@@ -22,8 +22,10 @@ export function useAssigneeFilter(issues: IssueCard[] | undefined, me: Me | unde
 export function AssigneeChips({ theme, issues, me, onToggle, wrap = false }: { theme: PluginTheme; issues: IssueCard[]; me: Me; onToggle?(): void; wrap?: boolean }) {
   const { colors } = theme;
   const { assignees } = useViewPrefs().prefs;
-  const chips = assigneeOptions(issues, me).map((option) => {
-    const selected = assignees.includes(option.key);
+  const options = assigneeOptions(issues, me);
+  const current = selectedKeys(assignees, options);
+  const chips = options.map((option) => {
+    const selected = current.includes(option.key);
     return (
       <Pressable
         key={option.key}
@@ -31,7 +33,7 @@ export function AssigneeChips({ theme, issues, me, onToggle, wrap = false }: { t
         accessibilityLabel={`Assignee ${option.label}`}
         accessibilityState={{ checked: selected }}
         onPress={() => {
-          updateViewPrefs({ assignees: selected ? assignees.filter((key) => key !== option.key) : [...assignees, option.key] });
+          updateViewPrefs({ assignees: selected ? current.filter((key) => key !== option.key) : [...current, option.key] });
           onToggle?.();
         }}
         style={{
@@ -62,7 +64,8 @@ export function AssigneeFilterButton({ theme, issues, me }: { theme: PluginTheme
   const [open, setOpen] = useState(false);
   const { assignees } = useViewPrefs().prefs;
   const options = assigneeOptions(issues, me);
-  const narrowed = options.some((option) => !assignees.includes(option.key));
+  const current = selectedKeys(assignees, options);
+  const narrowed = options.some((option) => !current.includes(option.key));
   const action = (label: string, onPress: () => void) => (
     <Pressable
       accessibilityRole="button"
@@ -96,7 +99,7 @@ export function AssigneeFilterButton({ theme, issues, me }: { theme: PluginTheme
         <Modal.Content style={{ backgroundColor: colors.surface0 }}>
           <AssigneeChips theme={theme} issues={issues} me={me} wrap />
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 4 }}>
-            {action("Everyone", () => updateViewPrefs({ assignees: options.map((option) => option.key) }))}
+            {action("Everyone", () => updateViewPrefs({ assignees: null }))}
             {action("Reset", () => updateViewPrefs({ assignees: DEFAULT_ASSIGNEE_FILTER }))}
           </View>
         </Modal.Content>

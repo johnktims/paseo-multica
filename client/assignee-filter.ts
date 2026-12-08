@@ -7,7 +7,9 @@ export interface Me {
 
 export const DEFAULT_ASSIGNEE_FILTER = VIEW_DEFAULTS.assignees;
 
-export function matchesAssignees(issue: IssueCard, selected: string[], me: Me): boolean {
+// null means Everyone.
+export function matchesAssignees(issue: IssueCard, selected: string[] | null, me: Me): boolean {
+  if (selected === null) return true;
   if (!issue.assigneeId) {
     const createdByMe = issue.creatorId === me.userId || me.agentIds.includes(issue.creatorId ?? "");
     return selected.includes(createdByMe ? "unassigned-mine" : "unassigned-others");
@@ -15,6 +17,11 @@ export function matchesAssignees(issue: IssueCard, selected: string[], me: Me): 
   if (issue.assigneeId === me.userId) return selected.includes("me");
   if (me.agentIds.includes(issue.assigneeId)) return selected.includes("my-agents");
   return selected.includes(`id:${issue.assigneeId}`);
+}
+
+// The chips that read as selected: every option while the filter is Everyone.
+export function selectedKeys(selected: string[] | null, options: { key: string }[]): string[] {
+  return selected ?? options.map((option) => option.key);
 }
 
 export function assigneeOptions(issues: IssueCard[], me: Me): { key: string; label: string }[] {

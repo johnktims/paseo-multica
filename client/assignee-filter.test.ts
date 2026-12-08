@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { IssueCard } from "../shared/contracts.ts";
-import { assigneeOptions, DEFAULT_ASSIGNEE_FILTER, matchesAssignees } from "./assignee-filter.ts";
+import { migrateViewSettings } from "../shared/contracts.ts";
+import { assigneeOptions, DEFAULT_ASSIGNEE_FILTER, matchesAssignees, selectedKeys } from "./assignee-filter.ts";
 
 const card = (id: string, assigneeType: string | null, assigneeId: string | null, assigneeName: string | null, creatorId = "u-me"): IssueCard => ({
   id,
@@ -31,9 +32,26 @@ const issues = [
   card("their-agent", "agent", "a-other", "TeammateBot"),
 ];
 
-test("defaults to me, my agents, and unassigned tickets I or my agents created", () => {
-  const shown = issues.filter((issue) => matchesAssignees(issue, DEFAULT_ASSIGNEE_FILTER, me)).map((issue) => issue.id);
+test("defaults to everyone", () => {
+  assert.equal(DEFAULT_ASSIGNEE_FILTER, null);
+  assert.equal(issues.filter((issue) => matchesAssignees(issue, DEFAULT_ASSIGNEE_FILTER, me)).length, issues.length);
+});
+
+test("everyone reads as every chip selected; a list reads as itself", () => {
+  const options = assigneeOptions(issues, me);
+  assert.deepEqual(selectedKeys(null, options), options.map((option) => option.key));
+  assert.deepEqual(selectedKeys(["me"], options), ["me"]);
+});
+
+test("a filter that picks me, my agents and unassigned tickets I created hides the rest", () => {
+  const shown = issues.filter((issue) => matchesAssignees(issue, ["me", "my-agents", "unassigned-mine"], me)).map((issue) => issue.id);
   assert.deepEqual(shown, ["mine", "free", "free-from-my-agent", "my-agent"]);
+});
+
+test("the saved filter migrates: the old default becomes everyone, a chosen list stays", () => {
+  assert.deepEqual(migrateViewSettings({ selection: "all", assignees: ["my-agents", "me", "unassigned-mine"] }, 1), { selection: "all", assignees: null });
+  assert.deepEqual(migrateViewSettings({ assignees: ["me"] }, 1), { assignees: ["me"] });
+  assert.deepEqual(migrateViewSettings({ assignees: ["me", "my-agents", "unassigned-mine"] }, 2), { assignees: ["me", "my-agents", "unassigned-mine"] });
 });
 
 test("unassigned tickets created by anyone else sit behind their own chip", () => {

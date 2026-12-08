@@ -237,14 +237,13 @@ try {
     await shoot(page, `${label}-board-filter`);
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Everyone" }).waitFor({ state: "hidden", timeout: 5000 });
-    if (!compact) {
-      await page.getByRole("button", { name: "New ticket in In Review" }).click();
-      await page.getByLabel("Title").waitFor({ timeout: 5000 });
-      await settle(page, 500);
-      await shoot(page, `${label}-new-in-column`);
-      await page.keyboard.press("Escape");
-      await settle(page, 300);
-    }
+    // Wide layouts have a + on every column; a phone has one on the column it shows (In Progress).
+    await page.getByRole("button", { name: compact ? "New ticket in In Progress" : "New ticket in In Review" }).click();
+    await page.getByLabel("Title", { exact: true }).waitFor({ timeout: 5000 });
+    await settle(page, 500);
+    await shoot(page, `${label}-new-in-column`);
+    await page.keyboard.press("Escape");
+    await settle(page, 300);
 
     await page.getByRole("button", { name: "Choose project or folder" }).click();
     await settle(page, 500);
