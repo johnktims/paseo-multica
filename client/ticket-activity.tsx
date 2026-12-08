@@ -4,7 +4,7 @@ import { ConfirmButtons } from "./pr-ui";
 import { Icon, Loading, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
 import { cancelRunRpc, runTranscriptRpc, type Comment, type RunEntry, type Thread } from "../shared/contracts";
 import { Composer } from "./ticket-composer";
@@ -39,17 +39,35 @@ interface ActivityProps {
   now: number;
   highlightCommentId?: string;
   onHighlightLayout?(target: View): void;
+  // The newest activity (client/ticket-scroll.ts): its item is wrapped in `latestRef`, and
+  // `onLatestLayout` runs when it is laid out, so the page can tell where it is.
+  latestId?: string | null;
+  latestRef?: RefObject<View | null>;
+  onLatestLayout?(): void;
 }
 
 // The Activity section: event lines (grouped, older groups collapsed), comment cards with their own
 // reply box, and a live row for each run in flight.
-export function TicketActivity({ theme, compact, issueId, items, agents, now, highlightCommentId, onHighlightLayout }: ActivityProps) {
+export function TicketActivity({ theme, compact, issueId, items, agents, now, highlightCommentId, onHighlightLayout, latestId, latestRef, onLatestLayout }: ActivityProps) {
   const { colors } = theme;
   return (
     <View style={{ gap: 14 }}>
       <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "600" }}>Activity</Text>
       {items.length === 0 && <Text style={{ color: colors.foregroundMuted }}>No activity yet.</Text>}
       {items.map((item) => {
+        const node = activityItem(item);
+        return item.id === latestId && latestRef ? (
+          <View key={item.id} ref={latestRef} collapsable={false} onLayout={onLatestLayout}>
+            {node}
+          </View>
+        ) : (
+          node
+        );
+      })}
+    </View>
+  );
+
+  function activityItem(item: TimelineItem) {
         if (item.kind === "lines") return <LinesGroup key={item.id} theme={theme} issueId={issueId} lines={item.lines} startCollapsed={item.collapsed} now={now} />;
         if (item.kind === "live") return <LiveRunRow key={item.id} theme={theme} compact={compact} issueId={issueId} run={item.run} now={now} />;
         return (
@@ -64,9 +82,7 @@ export function TicketActivity({ theme, compact, issueId, items, agents, now, hi
             onHighlightLayout={onHighlightLayout}
           />
         );
-      })}
-    </View>
-  );
+  }
 }
 
 function LinesGroup({ theme, issueId, lines, startCollapsed, now }: { theme: PluginTheme; issueId: string; lines: TimelineLine[]; startCollapsed: boolean; now: number }) {

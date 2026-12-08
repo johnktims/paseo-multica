@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { contextBarShown, initialScroll, latestItem, latestOffscreen, latestOffset, unseenAfter, type ScrollGeometry } from "./ticket-scroll.ts";
+import type { TimelineItem } from "./ticket-timeline.ts";
+
+const comment = (id: string, createdAt: string) => ({ id, createdAt }) as never;
+const thread = (id: string, at: string, replies: string[] = []): TimelineItem => ({
+  kind: "thread",
+  id,
+  at,
+  thread: { root: comment(id, at), replies: replies.map((reply, index) => comment(`${id}-r${index}`, reply)) } as never,
+});
+const lines = (id: string): TimelineItem => ({ kind: "lines", id, collapsed: false, lines: [{ kind: "event", id: `${id}-e`, at: "2026-01-01T00:00:00Z", event: {} as never }] });
+
+test("the newest activity: a live run, else the thread with the newest comment, else the last item", () => {
+  assert.equal(latestItem([]), null);
+  assert.deepEqual(latestItem([lines("a")]), { id: "a", key: "lines:a-e" });
+  const threads = [thread("t1", "2026-01-01T00:00:00Z", ["2026-01-03T00:00:00Z"]), thread("t2", "2026-01-02T00:00:00Z"), lines("b")];
+  // A reply in the older thread is newer than the second thread.
+  assert.deepEqual(latestItem(threads), { id: "t1", key: "comment:t1-r0" });
+  const live: TimelineItem = { kind: "live", id: "run1", at: "2026-01-01T00:00:00Z", run: {} as never };
+  assert.deepEqual(latestItem([...threads, live]), { id: "run1", key: "live:run1" });
+});
+
+test("a ticket opens at a highlighted comment first, then the newest activity when the setting is on", () => {
+  assert.equal(initialScroll({ highlightCommentId: "c1", openAtLatest: true, hasLatest: true }), "highlight");
+  assert.equal(initialScroll({ highlightCommentId: "c1", openAtLatest: false, hasLatest: true }), "highlight");
+  assert.equal(initialScroll({ openAtLatest: true, hasLatest: true }), "latest");
+  assert.equal(initialScroll({ openAtLatest: true, hasLatest: false }), "top");
+  assert.equal(initialScroll({ openAtLatest: false, hasLatest: true }), "top");
+});
+
+const page = (change: Partial<ScrollGeometry>): ScrollGeometry => ({ y: 0, viewport: 600, content: 3000, titleBottom: 120, latestTop: 2500, ...change });
+
+test("the context bar shows once the title has scrolled out of view", () => {
+  assert.equal(contextBarShown(page({ y: 0 })), false);
+  assert.equal(contextBarShown(page({ y: 100 })), false);
+  assert.equal(contextBarShown(page({ y: 121 })), true);
+  assert.equal(contextBarShown(page({ y: 500, titleBottom: null })), false);
+});
+
+test("Jump to latest shows while the newest activity is below the view", () => {
+  assert.equal(latestOffscreen(page({ y: 0 })), true);
+  assert.equal(latestOffscreen(page({ y: 1950 })), false);
+  assert.equal(latestOffscreen(page({ latestTop: null })), false);
+  assert.equal(latestOffscreen(page({ viewport: 0 })), false);
+});
+
+test("jumping puts the newest activity at the top, as far as the page goes", () => {
+  assert.equal(latestOffset(page({})), 2400);
+  assert.equal(latestOffset(page({ latestTop: 2900 })), 2400);
+  assert.equal(latestOffset(page({ latestTop: 4 })), 0);
+});
+
+test("the dot: something newer arrived while scrolled up, cleared once the newest is in view", () => {
+  assert.equal(unseenAfter({ key: "a", unseen: false }, { key: "a", offscreen: true }), false);
+  assert.equal(unseenAfter({ key: "a", unseen: false }, { key: "b", offscreen: true }), true);
+  assert.equal(unseenAfter({ key: "b", unseen: true }, { key: "b", offscreen: true }), true);
+  assert.equal(unseenAfter({ key: "b", unseen: true }, { key: "b", offscreen: false }), false);
+  // Newer activity arriving while it is in view is seen.
+  assert.equal(unseenAfter({ key: "a", unseen: false }, { key: "b", offscreen: false }), false);
+  // The first load isn't news.
+  assert.equal(unseenAfter({ key: null, unseen: false }, { key: "a", offscreen: true }), false);
+});

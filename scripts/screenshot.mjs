@@ -20,6 +20,8 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // --only ticket|pr|pr-actions|pr-list|rapid|push: just the ticket page, pull request or rapid review shots (faster while
 // working on them). --only hosts: the several-hosts shots (needs --second-home). --only connections: adding a
 // connection and switching to it (run against a fresh dev daemon: the connection is saved on the host).
+// --only latest: a ticket opened at its latest update, Jump to latest and the setting (every other set turns
+// that setting off, so tickets open at the top as their shots expect).
 // --only keys: keyboard shortcuts (needs a Paseo app after 0.19.2, so start the dev daemon with PASEO_DEV_BIN).
 const only = values.only ?? null;
 // --size desktop|phone: one size only. The inbox shots archive and snooze for real, so for a clean set run each size
@@ -43,16 +45,27 @@ async function settle(page, ms = 800) {
 
 // First run in a fresh browser: skip onboarding and allow the plugin, in whatever order they show.
 // The host is relabelled "Laptop" so the machine's own name stays out of the screenshots.
+// Every set but --only latest opens tickets at the top, as its shots were framed: "Open tickets at
+// the latest update" (on by default) is turned off on this browser's device settings.
 async function openApp(page, compact) {
   await page.goto(url);
   await passOnboarding(page, compact);
-  const relabelled = await page.evaluate(() => {
+  const relabelled = await page.evaluate((atLatest) => {
+    let changed = false;
     const registry = JSON.parse(localStorage.getItem("@paseo:daemon-registry") || "[]");
-    if (!registry[0] || registry[0].label === "Laptop") return false;
-    registry[0].label = "Laptop";
-    localStorage.setItem("@paseo:daemon-registry", JSON.stringify(registry));
-    return true;
-  });
+    if (registry[0] && registry[0].label !== "Laptop") {
+      registry[0].label = "Laptop";
+      localStorage.setItem("@paseo:daemon-registry", JSON.stringify(registry));
+      changed = true;
+    }
+    const key = "@paseo:plugin-device-settings:multica/navigation";
+    const saved = JSON.parse(localStorage.getItem(key) || '{"version":1,"values":{}}');
+    if ((saved.values.openAtLatest ?? true) !== atLatest) {
+      localStorage.setItem(key, JSON.stringify({ version: saved.version, values: { ...saved.values, openAtLatest: atLatest } }));
+      changed = true;
+    }
+    return changed;
+  }, only === "latest");
   if (relabelled) {
     await page.reload();
     await passOnboarding(page, compact);
@@ -122,6 +135,36 @@ async function openTicket(page, name, waitForText) {
   await page.getByRole("button", { name }).first().click();
   await page.getByText(waitForText, { exact: false }).first().waitFor({ timeout: 30_000 });
   await settle(page);
+}
+
+// Opening at the latest update (issue #57), on by default: LUM-1 opens at its live run with the
+// context bar in the header; scrolled up, Jump to latest floats over the page; and the setting.
+async function shootLatest(page, label, compact) {
+  await page.getByRole("button", { name: TICKET }).first().click();
+  await page.getByText("Understood, timeouts only", { exact: false }).first().waitFor({ timeout: 30_000 });
+  const bar = page.getByRole("button", { name: /Scroll to the top$/ }).filter({ visible: true }).first();
+  await bar.waitFor({ timeout: 15_000 });
+  await settle(page, 1500);
+  await shoot(page, `${label}-ticket-latest`);
+  await page.mouse.move(compact ? 195 : 850, compact ? 420 : 450);
+  await page.mouse.wheel(0, -500);
+  await page.getByRole("button", { name: /^Jump to latest/ }).waitFor({ timeout: 10_000 });
+  await settle(page, 800);
+  await shoot(page, `${label}-ticket-jump-latest`);
+  await page.getByRole("button", { name: /^Jump to latest/ }).click();
+  await page.getByRole("button", { name: /^Jump to latest/ }).waitFor({ state: "hidden", timeout: 10_000 });
+  await bar.click();
+  await page.getByRole("button", { name: /Scroll to the top$/ }).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 10_000 });
+  console.log(`${label}: opened at the latest update; Jump to latest and the context bar work`);
+  await page.goto(`${url}settings`);
+  await page.getByText("Plugins", { exact: true }).first().click();
+  await page.getByText("multica", { exact: true }).first().click();
+  await page.getByTestId("plugin-settings-tab-navigation").click();
+  const setting = page.getByTestId("multica-open-at-latest").first();
+  await setting.waitFor({ timeout: 30_000 });
+  await setting.scrollIntoViewIfNeeded();
+  await settle(page, 1000);
+  await shoot(page, `${label}-ticket-latest-setting`);
 }
 
 // The ticket page: LUM-1 has a running agent, LUM-3 older activities and a review thread.
@@ -928,6 +971,11 @@ try {
     const page = await context.newPage();
     await openApp(page, compact);
     await openBoard(page, compact);
+    if (only === "latest") {
+      await shootLatest(page, label, compact);
+      await context.close();
+      continue;
+    }
     if (only === "ticket") {
       await shootTicket(page, label, compact);
       await context.close();
