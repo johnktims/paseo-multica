@@ -7,6 +7,7 @@ import { Pressable, RefreshControl, Text, View } from "react-native";
 import { prOpRunRpc, prPageRpc, type PrOp, type PrPage } from "../shared/contracts";
 import { availability } from "../shared/pr-rules";
 import { CheckRow } from "./job-view";
+import { ManageSheet, MergeBox, RerunFailed, type ManageView } from "./pr-actions";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { DraftNotes, LineComposer, PendingBar } from "./pr-composer";
 import { PrConversation } from "./pr-conversation";
@@ -62,7 +63,7 @@ export function PrDetails({ theme, page }: { theme: PluginTheme; page: PrPage })
   return (
     <View style={{ gap: 6 }}>
       <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
-        <Text style={{ color: colors.foreground, fontWeight: "600" }}>{pr.author}</Text> wants to merge into <Text style={{ fontFamily: MONO, color: colors.foreground }}>{pr.baseRef}</Text> from{" "}
+        <Text style={{ color: colors.foreground, fontWeight: "600" }}>{pr.author}</Text> {pr.state === "MERGED" ? "merged into" : pr.state === "CLOSED" ? "wanted to merge into" : "wants to merge into"} <Text style={{ fontFamily: MONO, color: colors.foreground }}>{pr.baseRef}</Text> from{" "}
         <Text style={{ fontFamily: MONO, color: colors.foreground }}>{pr.headRef}</Text>
       </Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -94,6 +95,7 @@ export function PrScreen({ theme, layout, params }: PluginScreenProps) {
   const [tab, setTab] = useState<Tab>("files");
   const [review, dispatch] = useReducer(reviewReducer, INITIAL_REVIEW);
   const threadOp = usePrOp(repo, number);
+  const [manage, setManage] = useState<{ open: boolean; view: ManageView }>({ open: false, view: "menu" });
   const pad = compact ? 12 : 24;
 
   if (!page.data) {
@@ -172,6 +174,10 @@ export function PrScreen({ theme, layout, params }: PluginScreenProps) {
             icon={<Icon name="ClipboardCheck" size={14} color={pending > 0 ? colors.accentForeground : colors.foreground} />}
             onPress={() => dispatch({ type: "sheet", open: true })}
           />
+          {!compact && data.pr.state === "OPEN" ? (
+            <Button theme={theme} label="Merge" accessibilityLabel="Merge options" icon={<Icon name="GitMerge" size={14} color={colors.foreground} />} onPress={() => setManage({ open: true, view: "merge" })} />
+          ) : null}
+          <Button theme={theme} small={compact} label="" accessibilityLabel="More pull request actions" icon={<Icon name="Ellipsis" size={16} color={colors.foreground} />} onPress={() => setManage({ open: true, view: "menu" })} />
         </View>
       </View>
       {tab === "files" ? (
@@ -210,16 +216,22 @@ export function PrScreen({ theme, layout, params }: PluginScreenProps) {
           {tab === "conversation" ? (
             <>
               {compact && <PrDetails theme={theme} page={data} />}
-              <PrConversation theme={theme} page={data} issueId={issueId} />
+              <PrConversation theme={theme} page={data} issueId={issueId} mergeBox={<MergeBox theme={theme} page={data} issueId={issueId} />} />
             </>
           ) : data.checks.length ? (
-            data.checks.map((check, index) => <CheckRow key={`${check.name}-${index}`} theme={theme} repo={data.pr.repo} check={check} />)
+            <>
+              <RerunFailed theme={theme} page={data} />
+              {data.checks.map((check, index) => (
+                <CheckRow key={`${check.name}-${index}`} theme={theme} repo={data.pr.repo} check={check} />
+              ))}
+            </>
           ) : (
             <Text style={{ color: colors.foregroundMuted }}>No checks on the latest commit.</Text>
           )}
         </KeyboardAwareScrollView>
       )}
       <SubmitReviewSheet theme={theme} page={data} pendingCount={pending} open={review.sheet} onOpenChange={(open) => dispatch({ type: "sheet", open })} onSubmitted={() => undefined} />
+      <ManageSheet theme={theme} page={data} issueId={issueId} view={manage.view} onView={(view) => setManage({ open: true, view })} open={manage.open} onOpenChange={(open) => setManage((m) => ({ ...m, open }))} />
     </KeyboardAwareView>
   );
 }

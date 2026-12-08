@@ -218,6 +218,102 @@ async function shootPr(page, label, compact) {
   await shoot(page, `${label}-pr-checks`);
 }
 
+// Every action that changes the pull request, on checkout-web#101 against the fake gh, ending in
+// an admin merge and moving LUM-1 to Done. Each goes through the two-tap confirmation.
+async function shootPrActions(page, label, compact) {
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const visible = (text) => page.getByText(text, { exact: false }).filter({ visible: true }).first();
+  const confirm = async (action, expectCommand, shotName) => {
+    await button(`Review command for ${action}`).last().click();
+    await visible(expectCommand).waitFor({ timeout: 15_000 });
+    if (shotName) {
+      await settle(page, 400);
+      await shoot(page, `${label}-${shotName}`);
+    }
+    await button(`Confirm ${action}`).last().click();
+    await button(`Confirm ${action}`).waitFor({ state: "detached", timeout: 15_000 }).catch(() => {});
+    await settle(page, 600);
+    console.log(`${label}: ${action}`);
+  };
+  const more = async (item) => {
+    await button("More pull request actions").click();
+    if (item) await button(item).click();
+    await settle(page, 400);
+  };
+  const closeSheet = async () => {
+    await page.keyboard.press("Escape");
+    await settle(page, 400);
+  };
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  await page.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 101" }).click();
+  await visible("Retry card payments once on a gateway timeout").waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+
+  // Checks: re-run the failed jobs.
+  await page.getByRole("tab", { name: "Show Checks" }).click();
+  await confirm("Re-run failed jobs", "gh run rerun 9001 --failed");
+
+  // Conversation: dismiss riley-qa's approval.
+  await page.getByRole("tab", { name: "Show Conversation" }).click();
+  await button("Dismiss review by riley-qa").scrollIntoViewIfNeeded();
+  await button("Dismiss review by riley-qa").click();
+  await page.getByRole("textbox", { name: "Reason for dismissing" }).fill("The retry delay changed after this approval.");
+  await confirm("Dismiss review", "mutation DismissReview");
+
+  // People and labels in one gh pr edit.
+  await more("Assignees, reviewers and labels…");
+  await page.getByRole("checkbox", { name: "Assign casey-dev" }).last().click();
+  await page.getByRole("checkbox", { name: "Request review from lumen-reviewer" }).last().click();
+  await page.getByRole("checkbox", { name: "Re-request review from riley-qa" }).last().click();
+  await page.getByRole("checkbox", { name: "Label needs-tests" }).last().click();
+  await settle(page, 400);
+  await shoot(page, `${label}-pr-people`);
+  await confirm("Save people and labels", "gh pr edit 101");
+  await closeSheet();
+
+  // Title.
+  await more("Edit title and description…");
+  await page.getByRole("textbox", { name: "Pull request title" }).fill("Retry card payments once on a gateway timeout (250 ms)");
+  await confirm("Save title and description", "--title");
+  await closeSheet();
+
+  // Draft and back, close and reopen.
+  await more();
+  await confirm("Convert to draft", "gh pr ready 101");
+  await visible("Ready for review").waitFor({ timeout: 15_000 });
+  await confirm("Ready for review", "gh pr ready 101");
+  await button("Close…").click();
+  await page.getByRole("textbox", { name: "Closing comment" }).fill("Closing to check reopen.");
+  await confirm("Close pull request", "gh pr close 101");
+  await more();
+  await confirm("Reopen", "gh pr reopen 101");
+  await closeSheet();
+
+  // The merge sheet: behind the base, so update the branch first (by rebase).
+  if (compact) await more("Merge…");
+  else await button("Merge options").click();
+  await visible("Update the branch").waitFor({ timeout: 15_000 });
+  await settle(page, 400);
+  await shoot(page, `${label}-pr-merge`);
+  await page.getByRole("radio", { name: "Update with a rebase" }).last().click();
+  await confirm("Rebase branch", "gh pr update-branch 101", "pr-update-branch");
+  // Checks are pending after the update, so a plain merge is blocked: auto-merge on, then off.
+  await page.getByRole("radio", { name: "Merge automatically when the requirements pass" }).last().click();
+  await confirm("Enable auto-merge (squash)", "--auto");
+  await visible("Auto-merge is on").waitFor({ timeout: 15_000 });
+  await confirm("Turn off auto-merge", "--disable-auto");
+  await page.getByRole("radio", { name: "Merge as admin, bypassing the branch rules" }).last().click();
+  await page.getByRole("checkbox", { name: /^Delete lum-1-retry-timeouts after merging$/ }).last().click();
+  await confirm("Squash and merge as admin", "--admin", "pr-merge-confirm");
+  await visible("Merged into main").waitFor({ timeout: 15_000 });
+  await button("Move the ticket to Done").last().click();
+  await visible("LUM-1 is Done").waitFor({ timeout: 15_000 });
+  console.log(`${label}: moved LUM-1 to Done`);
+  await settle(page, 400);
+  await shoot(page, `${label}-pr-merged`);
+  await closeSheet();
+}
+
 async function shoot(page, name) {
   const path = join(out, `${name}.png`);
   await page.screenshot({ path });
@@ -309,8 +405,8 @@ try {
       await context.close();
       continue;
     }
-    if (only === "pr") {
-      await shootPr(page, label, compact);
+    if (only === "pr" || only === "pr-actions") {
+      await (only === "pr" ? shootPr : shootPrActions)(page, label, compact);
       await context.close();
       continue;
     }

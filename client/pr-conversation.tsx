@@ -3,11 +3,13 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Platform, Text, View } from "react-native";
 import { addCommentRpc, type PrPage } from "../shared/contracts";
 import { availability } from "../shared/pr-rules";
 import { TextInput } from "./keyboard";
+import { dismissableReviewIds } from "./pr-action-logic";
+import { DismissReview } from "./pr-actions";
 import { isSendShortcut } from "./pr-composer";
 import { Button, Pill, relative, usePrOp } from "./pr-ui";
 import { sendInBackground } from "./session";
@@ -38,7 +40,7 @@ export function useTellAgent(issueId: string | null, prUrl: string) {
   };
 }
 
-export function PrConversation({ theme, page, issueId }: { theme: PluginTheme; page: PrPage; issueId: string | null }) {
+export function PrConversation({ theme, page, issueId, mergeBox }: { theme: PluginTheme; page: PrPage; issueId: string | null; mergeBox?: ReactNode }) {
   const { colors } = theme;
   const [body, setBody] = useState("");
   const op = usePrOp(page.pr.repo, page.pr.number);
@@ -46,6 +48,7 @@ export function PrConversation({ theme, page, issueId }: { theme: PluginTheme; p
   const toast = useToast();
   const verdict = availability(page).comment;
   const items = timeline(page);
+  const dismissable = dismissableReviewIds(page);
   const pill = (state: string) =>
     state === "APPROVED" ? colors.statusSuccess : state === "CHANGES_REQUESTED" ? colors.statusDanger : colors.foregroundMuted;
   const post = () => {
@@ -68,8 +71,10 @@ export function PrConversation({ theme, page, issueId }: { theme: PluginTheme; p
             <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{relative(item.at)}</Text>
           </View>
           {item.body ? <Markdown>{item.body}</Markdown> : null}
+          {item.review && dismissable.has(item.id) && page.pr.state === "OPEN" ? <DismissReview theme={theme} page={page} reviewId={item.id} author={item.author} /> : null}
         </View>
       ))}
+      {mergeBox}
       <View style={{ gap: 8 }}>
         <TextInput
           accessibilityLabel="Comment on the pull request"
