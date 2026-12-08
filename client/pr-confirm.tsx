@@ -4,7 +4,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useKey, useRpc } from "./source";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { prOpPreviewRpc, prOpRunRpc, type PrOp } from "../shared/contracts";
 import { isStaleHead } from "../shared/pr-rules";
@@ -40,6 +40,11 @@ export function ConfirmOp({ theme, repo, number, op, label, tone = "primary", un
     staleTime: 0,
     gcTime: 0,
   });
+  // The preview checks the head too: a refused preview reloads the PR the same way a refused run does.
+  const staleCommand = isStaleHead(command.error);
+  useEffect(() => {
+    if (staleCommand) void queryClient.invalidateQueries({ queryKey: prPageKey(qk, repo, number) });
+  }, [staleCommand]);
   const execute = useMutation({
     mutationFn: () => run({ repo, number, op: op! }),
     onSuccess: (result) => {

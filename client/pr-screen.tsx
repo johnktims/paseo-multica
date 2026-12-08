@@ -187,7 +187,10 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   }
 
   const openThreads = data.threads.filter((t) => !t.isResolved).length;
+  // A new head whose diff is the same (a rebase or merge of the base, often the user's own update)
+  // needs no second look, so only a changed diff shows the notice.
   const change = seen ? headChange(seen, data) : null;
+  const unseen = change && change.files.length > 0 ? change : null;
   return (
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
       <View style={{ gap: 8, paddingHorizontal: pad, paddingTop: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}>
@@ -215,7 +218,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
           <Button theme={theme} small={compact} label="" accessibilityLabel="More pull request actions" icon={<Icon name="Ellipsis" size={16} color={colors.foreground} />} onPress={() => setManage({ open: true, view: "menu" })} />
         </View>
       </View>
-      {change ? <HeadChangedNotice theme={theme} change={change} pad={pad} onFiles={() => setTab("files")} onDismiss={() => setSeen(data)} /> : null}
+      {unseen ? <HeadChangedNotice theme={theme} change={unseen} pad={pad} compact={compact} onFiles={() => setTab("files")} onDismiss={() => setSeen(data)} /> : null}
       {issueId ? (
         <RapidBar theme={theme} rapid={rapid} compact={compact}>
           {!quick && <Button theme={theme} small label="Quick comment" accessibilityLabel="Quick comment to the PR and the agent" icon={<Icon name="MessageSquarePlus" size={13} color={colors.foreground} />} onPress={() => setQuick(true)} />}
@@ -299,21 +302,27 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
 
 // The branch got new commits while the PR was open. Merge, approve and line comments refuse the old
 // head (see STALE_HEAD), so this says what changed before the user tries again.
-function HeadChangedNotice({ theme, change, pad, onFiles, onDismiss }: { theme: PluginTheme; change: HeadChange; pad: number; onFiles(): void; onDismiss(): void }) {
+function HeadChangedNotice({ theme, change, pad, compact, onFiles, onDismiss }: { theme: PluginTheme; change: HeadChange; pad: number; compact: boolean; onFiles(): void; onDismiss(): void }) {
   const { colors } = theme;
   const shown = change.files.slice(0, 4);
   const more = change.files.length - shown.length;
   return (
-    <View accessibilityLabel="New commits on this pull request" style={{ gap: 6, paddingHorizontal: pad, paddingVertical: 8, backgroundColor: colors.surface1, borderBottomWidth: 1, borderBottomColor: colors.statusWarning }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <Icon name="GitCommitHorizontal" size={14} color={colors.statusWarning} />
-        <Text style={{ flex: 1, color: colors.foreground, fontSize: 13, fontWeight: "600" }}>
-          New commits since you loaded it: <Text style={{ fontFamily: MONO, fontWeight: "400" }}>{shortSha(change.from)} → {shortSha(change.to)}</Text>
+    <View
+      accessibilityLabel="New commits on this pull request"
+      style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: compact ? 6 : 12, paddingHorizontal: pad, paddingVertical: 8, backgroundColor: colors.surface1, borderBottomWidth: 1, borderBottomColor: colors.statusWarning }}
+    >
+      <View style={{ flex: compact ? undefined : 1, gap: 2 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Icon name="GitCommitHorizontal" size={14} color={colors.statusWarning} />
+          <Text style={{ flex: 1, color: colors.foreground, fontSize: 13, fontWeight: "600" }}>
+            New commits since you loaded it: <Text style={{ fontFamily: MONO, fontWeight: "400" }}>{shortSha(change.from)} → {shortSha(change.to)}</Text>
+          </Text>
+        </View>
+        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+          Changed: {shown.join(", ")}
+          {more > 0 ? ` and ${more} more` : ""}. Review them before you approve or merge.
         </Text>
       </View>
-      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
-        {change.files.length === 0 ? "The diff is the same; the commits changed." : `Changed: ${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""}. Review them before you approve or merge.`}
-      </Text>
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
         <Button theme={theme} small label="Show files" accessibilityLabel="Show the changed files" onPress={onFiles} />
         <Button theme={theme} small tone="primary" label="Got it" accessibilityLabel="Dismiss the new commits notice" onPress={onDismiss} />
