@@ -6,7 +6,6 @@
 // - Search: Mod+K opens Paseo's Command Center, so it is `/`.
 // - Toggle the properties panel: Mod+/ switches the model in Paseo (also outside its composer), so
 //   it is Mod+I.
-// - Switch host: Mod+1…9 (and Alt+1…9) jump between Paseo workspaces and tabs, so it is G 1…G 9.
 // - Show shortcuts: Paseo's own sheet is Shift+? too; ours takes it only on a Multica screen, and
 //   pressing it again while ours is open reaches Paseo's.
 // Pure (no React), so it is tested.
@@ -20,7 +19,7 @@
 // - composer: a focused comment box
 export type ShortcutScope = "nav" | "inbox" | "board" | "ticket" | "pr" | "composer";
 
-export const SHORTCUT_GROUPS = ["General", "Go to", "Inbox", "Board", "Issue", "Pull request", "Writing", "Hosts"] as const;
+export const SHORTCUT_GROUPS = ["General", "Go to", "Inbox", "Board", "Issue", "Pull request", "Writing"] as const;
 export type ShortcutGroup = (typeof SHORTCUT_GROUPS)[number];
 
 // What an action does when no mounted screen takes it (the Command Center, or a key on another
@@ -54,7 +53,6 @@ const go = (id: string, title: string, key: string, icon: string, run: ShortcutR
   ...(keywords ? { keywords } : {}),
 });
 
-export const HOST_SHORTCUT_COUNT = 9;
 
 export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: "issue.create", title: "New issue", group: "General", combo: "C", scope: "nav", icon: "Plus", run: { kind: "create" }, commandCenter: true, keywords: ["multica", "create", "ticket"] },
@@ -98,7 +96,6 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
 
   { id: "send", title: "Send", group: "Writing", combo: "Mod+Enter", scope: "composer" },
 
-  ...Array.from({ length: HOST_SHORTCUT_COUNT }, (_, index): ShortcutDef => ({ id: `host.${index + 1}`, title: `Turn host ${index + 1} on or off`, group: "Hosts", combo: `G ${index + 1}`, scope: "nav" })),
 ];
 
 export type ShortcutId = string;

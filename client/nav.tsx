@@ -70,8 +70,7 @@ function usePrefetch(hosts: ShownHosts) {
 const DOT_COLOR = (theme: PluginTheme, dot: string) =>
   dot === "ok" ? theme.colors.statusSuccess : dot === "connecting" ? theme.colors.statusWarning : dot === "unavailable" ? theme.colors.statusDanger : theme.colors.foregroundMuted;
 
-// One toggle per host: tap turns it on or off in the merged lists (one always stays on), long press
-// shows only that host, and again turns every host on. A host that can't be used keeps its state,
+// One toggle per host: tap turns it on or off in the merged lists (one always stays on). A host that can't be used keeps its state,
 // is dimmed, and says why when pressed.
 export function HostButtons({ theme, compact }: { theme: PluginTheme; compact: boolean }) {
   const { colors } = theme;
@@ -88,14 +87,12 @@ export function HostButtons({ theme, compact }: { theme: PluginTheme; compact: b
         key={button.id}
         accessibilityRole="button"
         accessibilityLabel={`Host ${button.label}`}
-        accessibilityHint={button.usable ? `Turned ${state}. Tap to turn it ${on ? "off" : "on"}; long press to show only this host, or all hosts again` : (button.reason ?? undefined)}
+        accessibilityHint={button.usable ? `Turned ${state}. Tap to turn it ${on ? "off" : "on"}` : (button.reason ?? undefined)}
         accessibilityState={{ selected: on, disabled: !button.usable }}
         onPress={() => {
           if (!button.usable) toast.error(button.reason ?? `${button.label} is unavailable.`);
           else if (!hosts.toggle(button.id)) toast.show("At least one host stays on.");
         }}
-        onLongPress={button.usable ? () => hosts.only(button.id) : undefined}
-        delayLongPress={400}
         style={{
           flexDirection: "row",
           alignItems: "center",

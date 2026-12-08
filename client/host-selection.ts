@@ -23,13 +23,6 @@ export function toggleHost(off: readonly string[], hostId: string, usable: reado
   return staysOn.length === 0 ? null : [...off, hostId];
 }
 
-// Long press: show only that host; when it already is the only one on, turn them all on again.
-export function onlyHost(off: readonly string[], hostId: string, known: readonly string[], usable: readonly string[]): string[] {
-  const on = usable.filter((id) => !off.includes(id));
-  if (on.length === 1 && on[0] === hostId) return [];
-  return known.filter((id) => id !== hostId);
-}
-
 // The hosts to show, in button order: usable and not turned off. An off host keeps its remembered
 // state while it is unusable. If nothing is left, the fallback (the Paseo-selected host).
 export function resolveHosts(off: readonly string[], usable: readonly string[], fallback: string): string[] {

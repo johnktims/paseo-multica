@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boardHost, hostButtons, hostsOff, sortHostButtons, mergeNewestFirst, onlyHost, resolveHosts, toggleHost } from "./host-selection.ts";
+import { boardHost, hostButtons, hostsOff, sortHostButtons, mergeNewestFirst, resolveHosts, toggleHost } from "./host-selection.ts";
 
 const usable = ["a", "b", "c"];
 
@@ -18,14 +18,6 @@ test("the last host that is on can't be turned off", () => {
 test("an unusable host being on doesn't count as the last one", () => {
   assert.equal(toggleHost(["b"], "a", ["a", "b"]), null);
   assert.deepEqual(toggleHost([], "a", ["a", "b"]), ["a"]);
-});
-
-test("a long press shows only that host, and again turns all on", () => {
-  const known = ["a", "b", "c", "x"];
-  assert.deepEqual(onlyHost([], "b", known, usable), ["a", "c", "x"]);
-  assert.deepEqual(resolveHosts(["a", "c", "x"], usable, "a"), ["b"]);
-  assert.deepEqual(onlyHost(["a", "c", "x"], "b", known, usable), []);
-  assert.deepEqual(onlyHost(["a"], "b", known, usable), ["a", "c", "x"]);
 });
 
 test("a host added later is on; an unusable one keeps its state and shows nothing", () => {

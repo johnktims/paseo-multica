@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { comboClashes, HOST_SHORTCUT_COUNT, SHORTCUT_GROUPS, SHORTCUTS, shortcutsByGroup, typesText, validCombo, type ShortcutDef } from "./shortcuts.ts";
+import { comboClashes, SHORTCUT_GROUPS, SHORTCUTS, shortcutsByGroup, typesText, validCombo, type ShortcutDef } from "./shortcuts.ts";
 
 // Paseo's bare ids: lowercase words joined by dots, kept across versions.
 const BARE_ID = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*$/;
@@ -74,5 +74,4 @@ test("the sheet's groups cover every action, in order", () => {
     SHORTCUT_GROUPS.filter((group) => SHORTCUTS.some((item) => item.group === group)),
   );
   assert.equal(groups.reduce((sum, entry) => sum + entry.items.length, 0), SHORTCUTS.length);
-  assert.equal(SHORTCUTS.filter((item) => item.group === "Hosts").length, HOST_SHORTCUT_COUNT);
 });

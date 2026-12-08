@@ -39,7 +39,7 @@ Plugins are trusted code: the server half runs unsandboxed on the daemon machine
 
 ### More than one host
 
-Install the plugin on every Paseo host you want to see; each host talks to its own Multica. A row of host buttons then appears at the top of the Multica navigation (with one host there is no row). Each button turns that host on or off in the merged inbox; at least one stays on, and a long press shows only that host, or all again. Each host has its own colour, which you can change under **Settings → Plugins → Multica → Navigation**.
+Install the plugin on every Paseo host you want to see; each host talks to its own Multica. A row of host buttons then appears at the top of the Multica navigation (with one host there is no row). Each button turns that host on or off in the merged inbox; at least one stays on. Each host has its own colour, which you can change under **Settings → Plugins → Multica → Navigation**.
 
 ### More than one Multica on a host
 

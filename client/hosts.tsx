@@ -8,7 +8,7 @@ import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, ty
 import { useConnectionEdits } from "./connection-edits";
 import { connectionsRpc, DEFAULT_CONNECTION_ID, navSettings } from "../shared/contracts";
 import { linkProtocol, linksVersion, subscribeLinks, transportFor } from "./host-links";
-import { boardHost, hostButtons, hostsOff, onlyHost, resolveHosts, sortHostButtons, toggleHost, type HostButton } from "./host-selection";
+import { boardHost, hostButtons, hostsOff, resolveHosts, sortHostButtons, toggleHost, type HostButton } from "./host-selection";
 import { pickConnection, type ConnectionChoice } from "./host-selection";
 import { hostColors, type HostColorKey } from "./host-color";
 import { callOn, keyFor, type Source } from "./source";
@@ -41,8 +41,6 @@ export interface ShownHosts {
   hostName(hostId: string): string;
   // Turns a host on or off; false (and nothing changes) when it is the last one on.
   toggle(hostId: string): boolean;
-  // Shows only that host, or every host again when it already is the only one.
-  only(hostId: string): void;
   setBoardHost(hostId: string): void;
 }
 
@@ -120,7 +118,6 @@ export function HostsProvider({ screenHost, pin, children }: { screenHost: strin
         saveOff((current) => toggleHost(current, hostId, usable) ?? current);
         return true;
       },
-      only: (hostId) => saveOff((current) => onlyHost(current, hostId, knownIds, usable)),
       setBoardHost: (hostId) => updateViewSettings((current) => ({ ...current, boardHost: hostId })),
     };
   }, [paseoHosts, links, screenHost, pin?.hostId, pin?.connection, settingOn, overrides, settings.hostSelection, settings.hostsOff, settings.boardHost, settings.connections, listsKey]);
