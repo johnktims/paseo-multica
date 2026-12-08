@@ -105,7 +105,9 @@ export function assignArgs(issueId: string, agentId: string | null): string[] {
 const SEARCH_LIMIT = "20";
 
 export function searchArgs(query: string): string[] {
-  return ["issue", "search", "--include-closed", "--limit", SEARCH_LIMIT, "--output", "json", "--", query];
+  // The query goes after "--" so one starting with "-" stays a query; runMultica puts its own flags
+  // (connection, --output) before it.
+  return ["issue", "search", "--include-closed", "--limit", SEARCH_LIMIT, "--", query];
 }
 
 export interface RawNotification {

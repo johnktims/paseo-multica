@@ -17,6 +17,7 @@ before(async () => {
   const config = join(dir, "config.json");
   process.env.FAKE_MULTICA_STATE = join(dir, "state.json");
   process.env.FAKE_MULTICA_LOG = join(dir, "calls.log");
+  process.env.FAKE_MULTICA_PARSED_LOG = join(dir, "parsed.log");
   process.env.PASEO_MULTICA_BIN = join(fake, "multica");
   process.env.PASEO_MULTICA_CONFIG = config;
   process.env.PASEO_GH_BIN = fakeGh;
@@ -606,4 +607,71 @@ test("live: every configured connection has a watcher, and the hooks (phone push
   // Earlier tests may have archived the default inbox; whatever is left is Lumen's.
   assert.match(seen.get("default")?.first ?? "LUM-", /^LUM-/);
   assert.match(seen.get("ops-1a2b")?.first ?? "", /^OPS-/);
+});
+
+test("connections: every command family gets --profile and --workspace-id as flags, never as arguments", async () => {
+  const { withConnection } = await import("./connection.ts");
+  const { pollSnapshot } = await import("./watch/snapshot.ts");
+  const { runMultica } = await import("./cli.ts");
+  const { getTicketPrs } = await import("./prs.ts");
+  const { writeFileSync } = await import("node:fs");
+  const opsId = (await handlers.listWorkspaces({ profile: null }))[1]!.id;
+  const ops = { id: "ops-both", label: "Operations", profile: "ops", workspaceId: opsId };
+  const parsed = join(dir, "parsed.log");
+  writeFileSync(parsed, "");
+  await withConnection(ops, async () => {
+    await handlers.getTree({});
+    const issues = await handlers.getIssues({ projectIds: null });
+    const ticket = issues.find((issue) => issue.identifier === "OPS-1")!;
+    await handlers.getIssues({ projectIds: [ticket.projectId!] });
+    await handlers.getIssue({ id: ticket.id });
+    await handlers.getAgents({});
+    await handlers.getComments({ issueId: ticket.id });
+    await handlers.addComment({ issueId: ticket.id, content: "From the flags test", parentId: null });
+    await handlers.whoami({});
+    await handlers.listStatuses({ projectId: ticket.projectId });
+    await handlers.listStatuses({ projectId: null });
+    await handlers.setStatus({ issueId: ticket.id, status: "in_progress" });
+    const agents = await handlers.getUsableAgents({});
+    await handlers.assignIssue({ issueId: ticket.id, agentId: agents[0]!.id });
+    await handlers.assignIssue({ issueId: ticket.id, agentId: null });
+    // Search in another connection finds that connection's tickets (the flags used to land after "--").
+    const found = await handlers.searchIssues({ query: ticket.title.split(" ")[0]! });
+    assert.ok(found.length > 0 && found.every((hit) => hit.identifier.startsWith("OPS-")), JSON.stringify(found.map((hit) => hit.identifier)));
+    const inbox = await handlers.getInboxList({ filter: "inbox" });
+    await handlers.getInboxList({ filter: "archived" });
+    await handlers.getInboxCount({});
+    if (inbox[0]) await handlers.runInboxAction({ issueId: inbox[0].issueId, notificationId: inbox[0].notificationId, action: "read", until: null });
+    await handlers.runInboxBulk({ action: "read_all" });
+    const created = await handlers.createIssue({ title: "Flags test", description: "With a description", projectId: null, status: null });
+    await handlers.createIssue({ title: "Flags test, no description", description: "", projectId: null, status: null });
+    await handlers.updateIssue({ issueId: created.id, change: { kind: "priority", value: "low" } });
+    const labels = await handlers.listLabels({});
+    await handlers.updateIssue({ issueId: created.id, change: { kind: "addLabel", labelId: labels[0]!.id } });
+    const activity = await handlers.getTicketActivity({ issueId: ticket.id });
+    const run = activity.runs[0];
+    if (run) await handlers.getRunTranscript({ issueId: ticket.id, runId: run.id });
+    await getTicketPrs({ issueId: ticket.id });
+    await pollSnapshot(runMultica, null);
+  });
+  const calls = readFileSync(parsed, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { command: string[]; profile: string | null; workspaceId: string | null; output: string | null });
+  const families = new Set(calls.map((call) => call.command.join(" ")));
+  for (const family of ["project list", "issue list", "issue get", "issue search", "issue comment", "issue status", "issue assign", "issue create", "issue update", "issue label", "issue runs", "issue timeline", "inbox list", "inbox read", "agent list", "label list", "user profile", "workspace member"]) {
+    assert.ok(families.has(family), `${family} was exercised`);
+  }
+  for (const call of calls) {
+    assert.equal(call.profile, "ops", call.command.join(" "));
+    assert.equal(call.workspaceId, opsId, call.command.join(" "));
+    assert.equal(call.output, "json", call.command.join(" "));
+  }
+});
+
+test("cli: a value that looks like a flag never reaches multica", async () => {
+  const { multicaArgs } = await import("./cli.ts");
+  const { withConnection } = await import("./connection.ts");
+  const ops = { id: "ops", label: "Operations", profile: "ops", workspaceId: null };
+  assert.deepEqual(withConnection(ops, () => multicaArgs(["issue", "search", "--limit", "20", "--", "--profile x"], true)), ["--profile", "ops", "issue", "search", "--limit", "20", "--output", "json", "--", "--profile x"]);
+  assert.throws(() => multicaArgs(["issue", "get", "--workspace-id=other"], true), /Refusing/);
+  assert.throws(() => multicaArgs(["issue", "get", "-x"], true), /Refusing/);
+  await assert.rejects(handlers.setStatus({ issueId: "--workspace-id=other", status: "done" }), /Refusing/);
 });

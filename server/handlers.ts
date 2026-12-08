@@ -2,7 +2,7 @@ import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { issueActivity, summarizeRuns, toRun, usableAgents, type InvocableAgent, type IssueActivity, type RawRun } from "./agents.ts";
 import { fetchFolders, listPins, multicaApi, setProjectPin } from "./api.ts";
-import { runMultica, runMulticaExact, runMulticaWithStdin } from "./cli.ts";
+import { runMultica, runMulticaWithStdin } from "./cli.ts";
 import { DEFAULT_CONNECTION, perConnection, withConnection } from "./connection.ts";
 import { emojiAvatar, previewText } from "../shared/inbox-text.ts";
 import { buildThreads } from "./comments.ts";
@@ -286,7 +286,7 @@ export async function setStatus({ issueId, status }: RpcInput<typeof setStatusRp
 }
 
 export async function searchIssues({ query }: RpcInput<typeof searchRpc>): Promise<RpcOutput<typeof searchRpc>> {
-  const result = (await runMulticaExact(searchArgs(query.trim()))) as { issues: (RawIssue & { match_source?: string })[] } | null;
+  const result = (await runMultica(searchArgs(query.trim()))) as { issues: (RawIssue & { match_source?: string })[] } | null;
   return (result?.issues ?? []).map((issue) => ({
     id: issue.id,
     identifier: issue.identifier,

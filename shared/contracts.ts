@@ -5,14 +5,23 @@ import { z } from "zod";
 // default connection is the CLI's own login and default workspace; it is always there and isn't
 // stored. Every RPC input carries the connection it is for (null or missing: the default).
 export const DEFAULT_CONNECTION_ID = "default";
+
+// What reaches the CLI as a positional argument or a file path is checked here. A Multica id (a
+// UUID, or a key like LUM-12) or a status key can't start with "-", so it is never read as a flag.
+export const recordId = z.string().max(100).regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "Not a Multica id");
+const statusKey = z.string().max(100).regex(/^[A-Za-z0-9][\w-]*$/, "Not a status key");
+// A CLI profile name becomes a directory under ~/.multica/profiles: no separators, no "." or "..".
+export const profileName = z.string().max(64).regex(/^\w[\w.-]*$/, "Not a profile name");
+const connectionId = z.string().min(1).max(100).regex(/^[\w-]+$/, "Not a connection id");
+
 export const connection = z.object({
-  id: z.string().min(1),
+  id: connectionId,
   label: z.string().min(1),
-  profile: z.string().nullable(),
-  workspaceId: z.string().nullable(),
+  profile: profileName.nullable(),
+  workspaceId: recordId.nullable(),
 });
 export type Connection = z.infer<typeof connection>;
-const connectionField = { connection: z.string().nullable().optional() };
+const connectionField = { connection: connectionId.nullable().optional() };
 
 function defineRpc<Shape extends z.ZodRawShape, O extends z.ZodType>(definition: { name: string; input: z.ZodObject<Shape>; output: O }) {
   return defineSdkRpc({ ...definition, input: definition.input.extend(connectionField) });
@@ -35,7 +44,7 @@ export const connectionsRpc = defineRpc({
 // The workspaces a profile (null: the default login) can open, to pick one in the settings.
 export const workspacesRpc = defineRpc({
   name: "multica.workspaces",
-  input: z.object({ profile: z.string().nullable() }),
+  input: z.object({ profile: profileName.nullable() }),
   output: z.array(z.object({ id: z.string(), name: z.string() })),
 });
 
@@ -124,13 +133,13 @@ export const treeRpc = defineRpc({
 
 export const issuesRpc = defineRpc({
   name: "multica.issues",
-  input: z.object({ projectIds: z.array(z.string()).nullable() }),
+  input: z.object({ projectIds: z.array(recordId).nullable() }),
   output: z.array(issueCard),
 });
 
 export const issueRpc = defineRpc({
   name: "multica.issue",
-  input: z.object({ id: z.string() }),
+  input: z.object({ id: recordId }),
   output: issueCard.extend({
     description: z.string(),
     runs: z.array(run),
@@ -174,7 +183,7 @@ export type Thread = z.infer<typeof thread>;
 
 export const commentsRpc = defineRpc({
   name: "multica.comments",
-  input: z.object({ issueId: z.string() }),
+  input: z.object({ issueId: recordId }),
   output: z.object({
     threads: z.array(thread),
     workingAgents: z.array(z.string()),
@@ -184,7 +193,7 @@ export const commentsRpc = defineRpc({
 
 export const addCommentRpc = defineRpc({
   name: "multica.comment.add",
-  input: z.object({ issueId: z.string(), content: z.string(), parentId: z.string().nullable() }),
+  input: z.object({ issueId: recordId, content: z.string(), parentId: recordId.nullable() }),
   output: z.object({ id: z.string() }),
 });
 
@@ -204,13 +213,13 @@ export const pinsRpc = defineRpc({
 
 export const setPinRpc = defineRpc({
   name: "multica.pin.set",
-  input: z.object({ projectId: z.string(), pinned: z.boolean() }),
+  input: z.object({ projectId: recordId, pinned: z.boolean() }),
   output: pins,
 });
 
 export const assignRpc = defineRpc({
   name: "multica.issue.assign",
-  input: z.object({ issueId: z.string(), agentId: z.string().nullable() }),
+  input: z.object({ issueId: recordId, agentId: recordId.nullable() }),
   output: z.object({ assigneeName: z.string().nullable() }),
 });
 
@@ -222,13 +231,13 @@ export const whoamiRpc = defineRpc({
 
 export const statusesRpc = defineRpc({
   name: "multica.statuses",
-  input: z.object({ projectId: z.string().nullable() }),
+  input: z.object({ projectId: recordId.nullable() }),
   output: z.array(z.object({ key: z.string(), name: z.string(), category: z.string(), position: z.number() })),
 });
 
 export const setStatusRpc = defineRpc({
   name: "multica.issue.status",
-  input: z.object({ issueId: z.string(), status: z.string() }),
+  input: z.object({ issueId: recordId, status: statusKey }),
   output: z.object({ ok: z.boolean() }),
 });
 
@@ -258,7 +267,7 @@ export type PrSummary = z.infer<typeof prSummary>;
 
 export const ticketPrsRpc = defineRpc({
   name: "multica.ticket.prs",
-  input: z.object({ issueId: z.string() }),
+  input: z.object({ issueId: recordId }),
   output: z.array(prSummary),
 });
 
@@ -702,8 +711,8 @@ export const inboxListRpc = defineRpc({
 export const inboxActionRpc = defineRpc({
   name: "multica.inbox.action",
   input: z.object({
-    issueId: z.string(),
-    notificationId: z.string(),
+    issueId: recordId,
+    notificationId: recordId,
     action: z.enum(["read", "unread", "done", "unarchive", "snooze", "unsnooze"]),
     until: z.enum(["1h", "3h", "1d", "3d", "1w"]).nullable(),
   }),
@@ -732,7 +741,7 @@ export const usableAgentsRpc = defineRpc({
 
 export const quickCreateRpc = defineRpc({
   name: "multica.issue.quick-create",
-  input: z.object({ agentId: z.string(), prompt: z.string().trim().min(1).max(4000), projectId: z.string().nullable() }),
+  input: z.object({ agentId: recordId, prompt: z.string().trim().min(1).max(4000), projectId: recordId.nullable() }),
   output: z.object({ ok: z.boolean() }),
 });
 
@@ -741,16 +750,15 @@ export const createIssueRpc = defineRpc({
   input: z.object({
     title: z.string().trim().min(1).max(500),
     description: z.string().max(20000),
-    projectId: z.string().nullable(),
+    projectId: recordId.nullable(),
     // A workflow status key; the board's per-column + presets it. Omitted means Multica's default.
-    status: z.string().regex(/^[A-Za-z0-9_-]+$/).nullable().optional(),
+    status: statusKey.nullable().optional(),
   }),
   output: z.object({ id: z.string(), identifier: z.string() }),
 });
 
 export const PRIORITIES = ["none", "urgent", "high", "medium", "low"] as const;
 
-const recordId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/);
 const calendarDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 const issueChange = z.discriminatedUnion("kind", [
@@ -815,7 +823,7 @@ export type TranscriptEntry = z.infer<typeof transcriptEntry>;
 
 export const ticketActivityRpc = defineRpc({
   name: "multica.ticket.activity",
-  input: z.object({ issueId: z.string() }),
+  input: z.object({ issueId: recordId }),
   output: z.object({
     events: z.array(activityEvent),
     runs: z.array(runEntry),
@@ -825,13 +833,13 @@ export const ticketActivityRpc = defineRpc({
 
 export const runTranscriptRpc = defineRpc({
   name: "multica.run.transcript",
-  input: z.object({ issueId: z.string(), runId: recordId }),
+  input: z.object({ issueId: recordId, runId: recordId }),
   output: z.array(transcriptEntry),
 });
 
 export const cancelRunRpc = defineRpc({
   name: "multica.run.cancel",
-  input: z.object({ issueId: z.string(), runId: recordId }),
+  input: z.object({ issueId: recordId, runId: recordId }),
   output: z.object({ ok: z.boolean() }),
 });
 

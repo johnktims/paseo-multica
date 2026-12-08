@@ -20,6 +20,8 @@ interface MulticaConfig {
 // PASEO_MULTICA_CONFIG lets the dev harness point the plugin at a throwaway config. A profile's
 // config sits beside it, the way the CLI keeps it: profiles/<name>/config.json.
 export function configPath(env: NodeJS.ProcessEnv = process.env, profile: string | null = null): string {
+  // The contracts already refuse such names; this keeps a profile from ever leaving profiles/.
+  if (profile !== null && !/^\w[\w.-]*$/.test(profile)) throw new Error(`"${profile}" isn't a profile name`);
   const base = env.PASEO_MULTICA_CONFIG || join(homedir(), ".multica", "config.json");
   return profile ? join(dirname(base), "profiles", profile, "config.json") : base;
 }
