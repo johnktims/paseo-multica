@@ -35,12 +35,12 @@ const STATUSES = [
 ];
 
 const PROJECTS = [
-  { n: 1, title: "Checkout revamp", folder: 2 },
-  { n: 2, title: "Search relevance", folder: 1 },
-  { n: 3, title: "Status page", folder: 3 },
-  { n: 4, title: "iOS app", folder: 4 },
-  { n: 5, title: "Android app", folder: 4 },
-  { n: 6, title: "Onboarding docs", folder: null },
+  { n: 1, title: "Checkout revamp", folder: 2, icon: "🛒" },
+  { n: 2, title: "Search relevance", folder: 1, icon: "🔎" },
+  { n: 3, title: "Status page", folder: 3, icon: "" },
+  { n: 4, title: "iOS app", folder: 4, icon: "📱" },
+  { n: 5, title: "Android app", folder: 4, icon: "🤖" },
+  { n: 6, title: "Onboarding docs", folder: null, icon: "📚" },
 ];
 
 const FOLDERS = [
@@ -59,7 +59,7 @@ const LABELS = [
 
 // [number, project, status, priority, assignee, title, description, minutesAgo, extras]
 const ISSUES = [
-  [1, 1, "in_progress", "high", "builder", "Retry failed card payments once before showing an error", "Card declines caused by network blips should get one silent retry.\n\nAcceptance:\n- one retry with the same idempotency key\n- the error copy only shows after the retry fails", 4, { labels: [1], due: 2 }],
+  [1, 1, "in_progress", "high", "builder", "Retry failed card payments once before showing an error", "Card declines caused by network blips should get one silent retry.\n\nAcceptance:\n- one retry with the same idempotency key\n- the error copy only shows after the retry fails", 4, { labels: [1, 2, 3, 4], due: 2 }],
   [2, 1, "todo", "medium", "me", "Show the order summary above the fold on small screens", "On a 390px wide screen the total is below the fold. Move the summary card up.", 95, { labels: [4] }],
   [3, 1, "in_review", "high", "reviewer", "Split the checkout form into three steps", "Shipping, payment, review. Keep the cart editable from every step.", 30, { labels: [2], parent: 1 }],
   [4, 1, "blocked", "urgent", "builder", "Migrate saved cards to the new vault", "Waiting on the vault export from the payments provider.", 400, { blockedBy: [5] }],
@@ -70,7 +70,7 @@ const ISSUES = [
   [9, 3, "in_progress", "medium", "me", "Add a latency chart to the status page", "p50 and p95 for the API over the last 24 hours.", 60, { start: -1 }],
   [10, 3, "done", "low", "reviewer", "Move status page hosting to the static bucket", "", 20000, {}],
   [11, 3, "cancelled", "none", null, "Self-host the uptime checker", "Dropped in favour of the managed checker.", 30000, {}],
-  [12, 4, "todo", "high", "builder", "Fix crash when rotating the camera screen", "Crash log attached in the thread. Reproduces on the simulator too.", 240, { labels: [1] }],
+  [12, 4, "todo", "high", "builder", "Fix crash when rotating the camera screen", "Crash log attached in the thread. Reproduces on the simulator too.", 240, { labels: [1, 4] }],
   [13, 4, "in_review", "medium", "me", "Dark mode for the settings screen", "Use the theme tokens, not hard-coded colours.", 180, { labels: [4] }],
   [14, 5, "backlog", "medium", "samsHelper", "Adopt the new splash screen API", "", 7000, { labels: [3] }],
   [15, 5, "in_progress", "high", "reviewer", "Push notifications arrive twice after reinstall", "Probably two registrations for the same device id.", 45, { labels: [1] }],
@@ -252,10 +252,10 @@ export function seed(now = Date.now()) {
     })),
     labels: [...labelById.values()],
     properties: [],
-    projects: PROJECTS.map(({ n, title }) => {
+    projects: PROJECTS.map(({ n, title, icon }) => {
       const own = issues.filter((issue) => issue.project_id === projectId(n));
       const newest = own.map((issue) => issue.last_activity_at).sort().at(-1) ?? at(100000);
-      return { id: projectId(n), workspace_id: WORKSPACE_ID, title, description: "", icon: "", status: "in_progress", priority: "none", issue_count: own.length, done_count: own.filter((issue) => issue.status === "done").length, last_activity_at: newest, created_at: at(400000), updated_at: newest, archived_at: null };
+      return { id: projectId(n), workspace_id: WORKSPACE_ID, title, description: "", icon, status: "in_progress", priority: "none", issue_count: own.length, done_count: own.filter((issue) => issue.status === "done").length, last_activity_at: newest, created_at: at(400000), updated_at: newest, archived_at: null };
     }),
     folders: FOLDERS.map(({ n, name, parent }) => ({ id: uuid("d2", n), name, parent_id: parent ? uuid("d2", parent) : null })),
     filed: PROJECTS.filter((project) => project.folder !== null).map((project) => ({ project_id: projectId(project.n), folder_id: uuid("d2", project.folder) })),

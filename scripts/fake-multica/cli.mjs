@@ -207,7 +207,11 @@ function run(argv) {
       break;
     case "issue create": {
       const description = flags["description-stdin"] ? readStdin() : String(flags.description ?? "");
-      return mutate((draft) => createIssue(draft, { title: String(flags.title ?? "Untitled"), description, projectId: flags.project || null, creatorId: draft.me }));
+      return mutate((draft) => {
+        const issue = createIssue(draft, { title: String(flags.title ?? "Untitled"), description, projectId: flags.project || null, creatorId: draft.me });
+        if (flags.status) setStatus(draft, issue, flags.status);
+        return issue;
+      });
     }
     case "issue status":
       return mutate((draft) => {

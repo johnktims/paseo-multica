@@ -5,7 +5,7 @@ import { fetchFolders, listPinnedProjectIds, multicaApi, setProjectPin } from ".
 import { runMultica, runMulticaExact, runMulticaWithStdin } from "./cli.ts";
 import { buildThreads } from "./comments.ts";
 import { buildDetails, type RawDetailsIssue } from "./details.ts";
-import { updateArgs, assignArgs, groupInbox, withSeverity, inboxActionArgs, inboxListArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
+import { projectInfo, updateArgs, assignArgs, groupInbox, withSeverity, inboxActionArgs, inboxListArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
 import { loadRuns } from "./task-snapshot.ts";
 import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
 import { issueTopic, TOPICS } from "./watch/diff.ts";
@@ -94,14 +94,16 @@ async function loadActivity(agentList: Promise<RawAgent[]>): Promise<Map<string,
 
 export async function getIssues({ projectIds }: RpcInput<typeof issuesRpc>): Promise<RpcOutput<typeof issuesRpc>> {
   const agentList = listAgents();
-  const [people, active, pages] = await Promise.all([
+  const [people, active, projects, pages] = await Promise.all([
     loadPeople(agentList),
     loadActivity(agentList),
+    // One call for every card's project name and icon; a failure only costs the project chips.
+    (runMultica(["project", "list"]) as Promise<RawProject[]>).then(projectInfo, () => new Map()),
     projectIds === null
       ? listIssues(runMultica, null).then((issues) => [issues])
       : Promise.all(projectIds.map((id) => listIssues(runMultica, id))),
   ]);
-  return pages.flat().map((issue) => toCard(issue, people, active.get(issue.id)));
+  return pages.flat().map((issue) => toCard(issue, people, active.get(issue.id), projects));
 }
 
 export async function getIssue({ id }: RpcInput<typeof issueRpc>): Promise<RpcOutput<typeof issueRpc>> {
@@ -322,8 +324,8 @@ export async function quickCreate({ agentId, prompt, projectId }: RpcInput<typeo
   return { ok: true };
 }
 
-export async function createIssue({ title, description, projectId }: RpcInput<typeof createIssueRpc>): Promise<RpcOutput<typeof createIssueRpc>> {
-  const args = ["issue", "create", `--title=${title}`, ...(projectId ? [`--project=${projectId}`] : [])];
+export async function createIssue({ title, description, projectId, status }: RpcInput<typeof createIssueRpc>): Promise<RpcOutput<typeof createIssueRpc>> {
+  const args = ["issue", "create", `--title=${title}`, ...(projectId ? [`--project=${projectId}`] : []), ...(status ? [`--status=${status}`] : [])];
   const issue = (
     description.trim() ? await runMulticaWithStdin([...args, "--description-stdin"], description) : await runMultica(args)
   ) as { id: string; identifier: string };

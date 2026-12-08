@@ -17,6 +17,18 @@ export interface RawIssue {
   blocked_count: number;
   project_id: string | null;
   last_activity_at: string | null;
+  updated_at?: string | null;
+  labels?: { id: string; name: string; color: string }[] | null;
+}
+
+export interface ProjectInfo {
+  title: string;
+  icon: string | null;
+}
+
+// Project names and icons for the cards, from one `project list` call.
+export function projectInfo(projects: { id: string; title: string; icon?: string | null }[]): Map<string, ProjectInfo> {
+  return new Map(projects.map((project) => [project.id, { title: project.title, icon: project.icon?.trim() || null }]));
 }
 
 const PAGE_SIZE = 100;
@@ -33,7 +45,7 @@ export async function listIssues(run: RunMultica, projectId: string | null): Pro
 }
 
 // `activity` is the ticket's entry from issueActivity, if it has an active run.
-export function toCard(issue: RawIssue, people: Map<string, string>, activity: IssueCard["activity"] | null = null): IssueCard {
+export function toCard(issue: RawIssue, people: Map<string, string>, activity: IssueCard["activity"] | null = null, projects?: Map<string, ProjectInfo>): IssueCard {
   const assigneeName = issue.assignee_id
     ? (people.get(issue.assignee_id) ?? issue.assignee_type ?? "Unknown")
     : null;
@@ -54,6 +66,9 @@ export function toCard(issue: RawIssue, people: Map<string, string>, activity: I
     lastActivityAt: issue.last_activity_at ?? null,
     active: Boolean(activity),
     ...(activity ? { activity } : {}),
+    ...(projects && { projectName: issue.project_id ? (projects.get(issue.project_id)?.title ?? null) : null, projectIcon: issue.project_id ? (projects.get(issue.project_id)?.icon ?? null) : null }),
+    labels: (issue.labels ?? []).map(({ id, name, color }) => ({ id, name, color })),
+    updatedAt: issue.updated_at ?? issue.last_activity_at ?? null,
   };
 }
 

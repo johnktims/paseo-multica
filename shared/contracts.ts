@@ -43,6 +43,11 @@ const issueCard = z.object({
   activity: z
     .object({ state: z.enum(["running", "queued"]), agentId: z.string().optional(), agentName: z.string().optional() })
     .optional(),
+  // Card anatomy (issue #8). Optional so older servers and hand-built cards still parse.
+  projectName: z.string().nullable().optional(),
+  projectIcon: z.string().nullable().optional(),
+  labels: z.array(z.object({ id: z.string(), name: z.string(), color: z.string() })).optional(),
+  updatedAt: z.string().nullable().optional(),
 });
 
 const run = z.object({
@@ -268,12 +273,16 @@ export const stepLogRpc = defineRpc({
   output: z.object({ lines: z.array(z.string()), start: z.number(), total: z.number() }),
 });
 
+export const BOARD_VIEWS = ["all", "mine", "working"] as const;
+export type BoardViewName = (typeof BOARD_VIEWS)[number];
+
 export const VIEW_DEFAULTS = {
   selection: "all",
   assignees: ["me", "my-agents", "unassigned-mine"],
   categories: ["in_progress", "todo"],
   lastTicket: null as { issueId: string; scope: string } | null,
   quickCreateAgentId: null as string | null,
+  boardView: "all" as BoardViewName,
 };
 
 export const viewSettings = defineSettings({
@@ -286,6 +295,7 @@ export const viewSettings = defineSettings({
     categories: z.array(z.string()).default(VIEW_DEFAULTS.categories),
     lastTicket: z.object({ issueId: z.string(), scope: z.string() }).nullable().default(null),
     quickCreateAgentId: z.string().nullable().default(null),
+    boardView: z.enum(BOARD_VIEWS).catch(VIEW_DEFAULTS.boardView).default(VIEW_DEFAULTS.boardView),
   }),
 });
 
@@ -386,7 +396,13 @@ export const quickCreateRpc = defineRpc({
 
 export const createIssueRpc = defineRpc({
   name: "multica.issue.create",
-  input: z.object({ title: z.string().trim().min(1).max(500), description: z.string().max(20000), projectId: z.string().nullable() }),
+  input: z.object({
+    title: z.string().trim().min(1).max(500),
+    description: z.string().max(20000),
+    projectId: z.string().nullable(),
+    // A workflow status key; the board's per-column + presets it. Omitted means Multica's default.
+    status: z.string().regex(/^[A-Za-z0-9_-]+$/).nullable().optional(),
+  }),
   output: z.object({ id: z.string(), identifier: z.string() }),
 });
 

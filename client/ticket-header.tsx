@@ -8,7 +8,8 @@ import { AssigneeOptions } from "./assignee-picker";
 import { StatusOptions } from "./status-picker";
 import { ValueDropdown } from "./value-dropdown";
 import { COLUMN_LABELS } from "./board";
-import { Pulse } from "./pulse";
+import { activityOf } from "./activity";
+import { ActivityBadge } from "./activity-badge";
 
 interface TicketHeaderProps {
   theme: PluginTheme;
@@ -30,15 +31,16 @@ export function TicketHeader({ theme, ticket }: TicketHeaderProps) {
     .join(" · ");
   return (
     <View style={{ gap: 10 }}>
-      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
-        {ticket.identifier}
-        {live.priority !== "none" ? ` · ${live.priority}` : ""}
-      </Text>
-      <Pulse active={live.active === true}>
-        <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 16, fontWeight: "600" }}>
-          {ticket.title}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>
+          {ticket.identifier}
+          {live.priority !== "none" ? ` · ${live.priority}` : ""}
         </Text>
-      </Pulse>
+        <ActivityBadge theme={theme} activity={activityOf(live)} showName />
+      </View>
+      <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 16, fontWeight: "600" }}>
+        {ticket.title}
+      </Text>
       <View style={{ flexDirection: "row", gap: 8 }}>
         <ValueDropdown
           theme={theme}

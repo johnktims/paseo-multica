@@ -1,9 +1,13 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRef, useState } from "react";
-import { Animated, PanResponder, Pressable, ScrollView, Text, View } from "react-native";
+import { Icon, ScrollView as HostScrollView } from "@getpaseo/plugin/client/ui";
+import { useRef, useState, type ReactNode } from "react";
+import { Animated, PanResponder, Pressable, Text, View } from "react-native";
 import type { IssueCard } from "../shared/contracts";
+import { activityOf } from "./activity";
+import { ActivityBadge, Avatar } from "./activity-badge";
 import { COLUMN_LABELS, groupByCategory } from "./board";
-import { Pulse } from "./pulse";
+import { PriorityIcon, StatusIcon } from "./card-icons";
+import { updatedAgo } from "./format";
 
 const DESKTOP_COLUMN_WIDTH = 280;
 const PREFERRED_PHONE_COLUMN = "in_progress";
@@ -15,7 +19,12 @@ interface BoardViewProps {
   showDone: boolean;
   onOpenIssue(id: string): void;
   onMoveToColumn?(issue: IssueCard, category: string): void;
+  onCreateInColumn?(category: string): void;
+  // Shown at the right of the phone's status switcher (the filter button and working chip).
+  switcherAccessory?: ReactNode;
 }
+
+type Column = { category: string; issues: IssueCard[] };
 
 const DRAG_START_PX = 6;
 
@@ -73,47 +82,162 @@ function DraggableCard({
   );
 }
 
-function Card({ theme, issue, onPress }: { theme: PluginTheme; issue: IssueCard; onPress(): void }) {
+function Chip({ theme, children, label, shrink = false }: { theme: PluginTheme; children: ReactNode; label?: string; shrink?: boolean }) {
+  const { colors } = theme;
+  return (
+    <View
+      accessibilityLabel={label}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+        maxWidth: 150,
+        flexShrink: shrink ? 1 : 0,
+        minWidth: shrink ? 40 : undefined,
+        paddingHorizontal: 6,
+        paddingVertical: 1,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: colors.border,
+        backgroundColor: colors.surface0,
+      }}
+    >
+      {children}
+    </View>
+  );
+}
+
+const MAX_LABELS = 2;
+
+export function Card({ theme, issue, onPress }: { theme: PluginTheme; issue: IssueCard; onPress(): void }) {
   const { colors } = theme;
   const customStatus = issue.statusName !== issue.statusCategory && issue.statusName !== COLUMN_LABELS[issue.statusCategory];
-  const details = [
-    issue.assigneeName ? `@${issue.assigneeName}` : "Unassigned",
-    issue.priority !== "none" ? issue.priority : null,
-    customStatus ? issue.statusName : null,
-    issue.blockedCount > 0 ? `blocked by ${issue.blockedCount}` : null,
-  ].filter(Boolean);
+  const labels = issue.labels ?? [];
+  const chipText = { color: colors.foregroundMuted, fontSize: 11, flexShrink: 1 } as const;
+  const hasChips = Boolean(issue.projectName) || labels.length > 0 || customStatus || issue.blockedCount > 0;
+  const updated = issue.updatedAt ?? issue.lastActivityAt;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${issue.identifier}: ${issue.title}`}
       onPress={onPress}
-      style={{
-        padding: 10,
-        marginBottom: 8,
+      style={({ pressed }) => ({
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+        marginBottom: 6,
         borderRadius: 8,
         borderWidth: 1,
         borderColor: colors.border,
-        backgroundColor: colors.surface1,
-        gap: 4,
-      }}
+        backgroundColor: pressed ? colors.surface2 : colors.surface1,
+        gap: 5,
+      })}
     >
-      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{issue.identifier}</Text>
-      <Pulse active={issue.active === true}>
-        <Text style={{ color: colors.foreground }}>{issue.title}</Text>
-      </Pulse>
-      <Text style={{ color: issue.blockedCount > 0 ? colors.statusWarning : colors.foregroundMuted, fontSize: 12 }}>
-        {details.join(" · ")}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 16 }}>
+        <PriorityIcon theme={theme} priority={issue.priority} />
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>
+          {issue.identifier}
+        </Text>
+        <ActivityBadge theme={theme} activity={activityOf(issue)} />
+      </View>
+      <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 14, fontWeight: "500", lineHeight: 19 }}>
+        {issue.title}
       </Text>
+      {hasChips && (
+        <View style={{ flexDirection: "row", gap: 4, overflow: "hidden" }}>
+          {issue.projectName && (
+            <Chip theme={theme} label={`Project ${issue.projectName}`} shrink>
+              {issue.projectIcon ? <Text style={{ fontSize: 10 }}>{issue.projectIcon}</Text> : <Icon name="Box" size={11} color={colors.foregroundMuted} />}
+              <Text numberOfLines={1} style={chipText}>
+                {issue.projectName}
+              </Text>
+            </Chip>
+          )}
+          {labels.slice(0, MAX_LABELS).map((label) => (
+            <Chip key={label.id} theme={theme}>
+              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: label.color }} />
+              <Text numberOfLines={1} style={chipText}>
+                {label.name}
+              </Text>
+            </Chip>
+          ))}
+          {labels.length > MAX_LABELS && (
+            <Chip theme={theme} label={`${labels.length - MAX_LABELS} more labels`}>
+              <Text style={chipText}>+{labels.length - MAX_LABELS}</Text>
+            </Chip>
+          )}
+          {customStatus && (
+            <Chip theme={theme}>
+              <Text numberOfLines={1} style={chipText}>
+                {issue.statusName}
+              </Text>
+            </Chip>
+          )}
+          {issue.blockedCount > 0 && (
+            <Chip theme={theme}>
+              <Text style={{ ...chipText, color: colors.statusWarning }}>Blocked by {issue.blockedCount}</Text>
+            </Chip>
+          )}
+        </View>
+      )}
+      {(issue.assigneeName || updated) && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          {issue.assigneeName && (
+            <>
+              <Avatar theme={theme} name={issue.assigneeName} size={16} />
+              <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foregroundMuted, fontSize: 12 }}>
+                {issue.assigneeName}
+              </Text>
+            </>
+          )}
+          <View style={{ flex: 1 }} />
+          {updated && <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>Updated {updatedAgo(updated)}</Text>}
+        </View>
+      )}
     </Pressable>
   );
 }
 
-export function BoardView({ theme, compact, issues, showDone, onOpenIssue, onMoveToColumn }: BoardViewProps) {
+function ColumnPill({ theme, column, selected, onPress }: { theme: PluginTheme; column: Column; selected: boolean; onPress(): void }) {
   const { colors } = theme;
-  const columns = groupByCategory(issues, showDone);
+  const label = COLUMN_LABELS[column.category] ?? column.category;
+  return (
+    <Pressable
+      accessibilityRole="tab"
+      accessibilityLabel={`${label}, ${column.issues.length}`}
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
+        height: 30,
+        paddingHorizontal: 9,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: selected ? colors.border : "transparent",
+        backgroundColor: selected ? colors.surface1 : colors.surface2,
+      }}
+    >
+      <StatusIcon theme={theme} category={column.category} size={13} />
+      {selected && <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: "600" }}>{label}</Text>}
+      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{column.issues.length}</Text>
+    </Pressable>
+  );
+}
+
+function EmptyColumn({ theme }: { theme: PluginTheme }) {
+  const { colors } = theme;
+  return (
+    <View style={{ paddingVertical: 18, alignItems: "center", borderRadius: 8, borderWidth: 1, borderStyle: "dashed", borderColor: colors.border }}>
+      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>No issues</Text>
+    </View>
+  );
+}
+
+export function BoardView({ theme, compact, issues, showDone, onOpenIssue, onMoveToColumn, onCreateInColumn, switcherAccessory }: BoardViewProps) {
+  // A phone shows one column at a time, so Done is just another tab there.
+  const columns = groupByCategory(issues, showDone || compact);
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
-  const cards = (column: (typeof columns)[number]) =>
-    column.issues.map((issue) => <Card key={issue.id} theme={theme} issue={issue} onPress={() => onOpenIssue(issue.id)} />);
 
   if (compact) {
     const active =
@@ -122,40 +246,31 @@ export function BoardView({ theme, compact, issues, showDone, onOpenIssue, onMov
       columns.find((column) => column.issues.length > 0) ??
       columns[0];
     return (
-      <View style={{ gap: 12 }}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-          {columns.map((column) => {
-            const selected = column.category === active.category;
-            return (
-              <Pressable
+      <View style={{ gap: 10 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <HostScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 4 }}>
+            {columns.map((column) => (
+              <ColumnPill
                 key={column.category}
-                accessibilityRole="tab"
-                accessibilityState={{ selected }}
+                theme={theme}
+                column={column}
+                selected={column.category === active.category}
                 onPress={() => setActiveCategory(column.category)}
-                style={{
-                  paddingHorizontal: 10,
-                  paddingVertical: 6,
-                  borderRadius: 999,
-                  backgroundColor: selected ? colors.accent : colors.surface2,
-                }}
-              >
-                <Text style={{ color: selected ? colors.accentForeground : colors.foreground }}>
-                  {COLUMN_LABELS[column.category]} {column.issues.length}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+              />
+            ))}
+          </HostScrollView>
+          {switcherAccessory}
+        </View>
         {active.issues.length === 0 ? (
-          <Text style={{ color: colors.foregroundMuted }}>No issues.</Text>
+          <EmptyColumn theme={theme} />
         ) : (
-          cards(active)
+          active.issues.map((issue) => <Card key={issue.id} theme={theme} issue={issue} onPress={() => onOpenIssue(issue.id)} />)
         )}
       </View>
     );
   }
 
-  return <DesktopBoard theme={theme} columns={columns} onOpenIssue={onOpenIssue} onMoveToColumn={onMoveToColumn} />;
+  return <DesktopBoard theme={theme} columns={columns} onOpenIssue={onOpenIssue} onMoveToColumn={onMoveToColumn} onCreateInColumn={onCreateInColumn} />;
 }
 
 function DesktopBoard({
@@ -163,11 +278,13 @@ function DesktopBoard({
   columns,
   onOpenIssue,
   onMoveToColumn,
+  onCreateInColumn,
 }: {
   theme: PluginTheme;
-  columns: { category: string; issues: IssueCard[] }[];
+  columns: Column[];
   onOpenIssue(id: string): void;
   onMoveToColumn?(issue: IssueCard, category: string): void;
+  onCreateInColumn?(category: string): void;
 }) {
   const { colors } = theme;
   const columnRefs = useRef(new Map<string, View>());
@@ -182,7 +299,7 @@ function DesktopBoard({
   }
 
   return (
-    <ScrollView horizontal contentContainerStyle={{ gap: 12, alignItems: "flex-start" }}>
+    <HostScrollView horizontal contentContainerStyle={{ gap: 12, alignItems: "flex-start" }}>
       {columns.map((column) => (
         <View
           key={column.category}
@@ -198,9 +315,24 @@ function DesktopBoard({
             backgroundColor: hover === column.category ? colors.surface2 : "transparent",
           }}
         >
-          <Text style={{ color: colors.foregroundMuted, fontWeight: "600", marginBottom: 8 }}>
-            {COLUMN_LABELS[column.category]} ({column.issues.length})
-          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 28, marginBottom: 6, paddingHorizontal: 2 }}>
+            <StatusIcon theme={theme} category={column.category} />
+            <Text style={{ color: colors.foreground, fontWeight: "600", fontSize: 13 }}>{COLUMN_LABELS[column.category]}</Text>
+            <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>{column.issues.length}</Text>
+            <View style={{ flex: 1 }} />
+            {onCreateInColumn && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`New ticket in ${COLUMN_LABELS[column.category]}`}
+                onPress={() => onCreateInColumn(column.category)}
+                hitSlop={6}
+                style={({ pressed }) => ({ padding: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+              >
+                <Icon name="Plus" size={15} color={colors.foregroundMuted} />
+              </Pressable>
+            )}
+          </View>
+          {column.issues.length === 0 && <EmptyColumn theme={theme} />}
           {column.issues.map((issue) =>
             onMoveToColumn ? (
               <DraggableCard
@@ -221,6 +353,6 @@ function DesktopBoard({
           )}
         </View>
       ))}
-    </ScrollView>
+    </HostScrollView>
   );
 }

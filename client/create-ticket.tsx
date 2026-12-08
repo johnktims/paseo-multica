@@ -4,8 +4,11 @@ import { Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
-import { createIssueRpc, quickCreateRpc, usableAgentsRpc } from "../shared/contracts";
+import { createIssueRpc, quickCreateRpc, statusesRpc, usableAgentsRpc } from "../shared/contracts";
 import { useMe } from "./assignee-chips";
+import { COLUMN_LABELS } from "./board";
+import { StatusIcon } from "./card-icons";
+import { statusForColumn } from "./statuses";
 import { ProjectOptions, useProjects } from "./field-editors";
 import { ValueDropdown } from "./value-dropdown";
 import { updateViewPrefs, useViewPrefs } from "./view-prefs";
@@ -16,28 +19,31 @@ interface CreateTicketDialogProps {
   theme: PluginTheme;
   open: boolean;
   project: { id: string; label: string } | null;
+  // Set when a board column's + opened the form: the ticket starts in that column's first status.
+  statusCategory?: string | null;
   onClose(): void;
   onCreated(issueId: string): void;
 }
 
-export function CreateTicketDialog({ theme, open, project, onClose, onCreated }: CreateTicketDialogProps) {
+export function CreateTicketDialog({ theme, open, project, statusCategory = null, onClose, onCreated }: CreateTicketDialogProps) {
   return (
     <Modal title="New ticket" open={open} onOpenChange={(next) => !next && onClose()}>
       <Modal.Content style={{ backgroundColor: theme.colors.surface0 }}>
-        {open && <CreateTicketForm theme={theme} project={project} onClose={onClose} onCreated={onCreated} />}
+        {open && <CreateTicketForm theme={theme} project={project} statusCategory={statusCategory} onClose={onClose} onCreated={onCreated} />}
       </Modal.Content>
     </Modal>
   );
 }
 
-function CreateTicketForm({ theme, project, onClose, onCreated }: Omit<CreateTicketDialogProps, "open">) {
+function CreateTicketForm({ theme, project, statusCategory, onClose, onCreated }: Omit<CreateTicketDialogProps, "open">) {
   const { colors } = theme;
   const toast = useToast();
   const queryClient = useQueryClient();
   const savedAgentId = useViewPrefs().prefs.quickCreateAgentId;
   const listAgents = useRpc(usableAgentsRpc);
   const agents = useQuery({ queryKey: ["multica", "usable-agents"], queryFn: () => listAgents({}), staleTime: 5 * 60_000 }).data ?? [];
-  const [mode, setMode] = useState<Mode>("agent");
+  // Quick Create can't take a status, so a column's + starts on "Write it myself".
+  const [mode, setMode] = useState<Mode>(statusCategory ? "manual" : "agent");
   const [pickedAgentId, setPickedAgentId] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
   const [title, setTitle] = useState("");
@@ -53,9 +59,22 @@ function CreateTicketForm({ theme, project, onClose, onCreated }: Omit<CreateTic
 
   const quickCreate = useRpc(quickCreateRpc);
   const createIssue = useRpc(createIssueRpc);
+  const listStatuses = useRpc(statusesRpc);
   const send = useMutation({
     mutationFn: async () => {
-      if (mode === "manual") return createIssue({ title, description, projectId });
+      if (mode === "manual") {
+        const status = statusCategory
+          ? statusForColumn(
+              await queryClient.fetchQuery({
+                queryKey: ["multica", "statuses", projectId],
+                queryFn: () => listStatuses({ projectId }),
+                staleTime: 5 * 60_000,
+              }),
+              statusCategory,
+            )
+          : null;
+        return createIssue({ title, description, projectId, status });
+      }
       await quickCreate({ agentId: agent!.id, prompt, projectId });
       updateViewPrefs({ quickCreateAgentId: agent!.id });
       return null;
@@ -130,6 +149,13 @@ function CreateTicketForm({ theme, project, onClose, onCreated }: Omit<CreateTic
             setChoosingProject(false);
           }}
         />
+      )}
+      {mode === "manual" && statusCategory && (
+        <View accessibilityLabel={`Status ${COLUMN_LABELS[statusCategory] ?? statusCategory}`} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Text style={{ color: colors.foregroundMuted }}>Status</Text>
+          <StatusIcon theme={theme} category={statusCategory} />
+          <Text style={{ color: colors.foreground }}>{COLUMN_LABELS[statusCategory] ?? statusCategory}</Text>
+        </View>
       )}
       {mode === "agent" ? (
         <>

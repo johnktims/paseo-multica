@@ -76,31 +76,55 @@ async function shoot(page, name) {
   console.log(path);
 }
 
-// Two board frames half a pulse apart: the first at the top of the pulse, the second near the bottom.
-// Running titles differ between the frames, other titles do not. Logs the opacities it saw.
-async function shootPulse(page, label) {
-  const title = (name) => page.getByRole("button", { name }).first().getByText(/^(Retry failed|Rank exact|Add a latency)/).first();
-  const opacityOf = (locator) => locator.evaluate((el) => Number(getComputedStyle(el.parentElement).opacity));
-  const running = title(/^LUM-1: /);
-  const idle = title(/^LUM-9: /);
-  await running.evaluate(
+// Running cards carry an avatar + "Working" badge whose dot pulses; titles are never faded.
+// Takes two board frames half a dot cycle apart and checks the dot's opacity moved while
+// every title stayed at full opacity (the product of its own and its ancestors' opacity).
+async function shootActivity(page, label) {
+  const card = (name) => page.getByRole("button", { name }).first();
+  const running = card(/^LUM-1: /);
+  await running.getByText("Working", { exact: true }).waitFor({ timeout: 10_000 });
+  const badges = await page.getByText("Working", { exact: true }).count();
+  if (badges < 1) throw new Error(`${label}: no Working badge on the board`);
+  const dot = running.getByTestId("activity-dot");
+  const opacity = (locator) =>
+    locator.evaluate((el) => {
+      let value = 1;
+      for (let node = el; node; node = node.parentElement) value *= Number(getComputedStyle(node).opacity);
+      return value;
+    });
+  const titles = page.getByRole("button", { name: /^LUM-\d+: / });
+  const titleOpacities = async () => {
+    const values = [];
+    for (let i = 0; i < (await titles.count()); i++) {
+      const name = await titles.nth(i).getAttribute("aria-label");
+      const title = name.slice(name.indexOf(": ") + 2);
+      values.push(await opacity(titles.nth(i).getByText(title, { exact: true }).first()));
+    }
+    return values;
+  };
+  await dot.evaluate(
     (el) =>
       new Promise((done) => {
-        const check = () => (Number(getComputedStyle(el.parentElement).opacity) >= 0.97 ? done() : requestAnimationFrame(check));
+        const check = () => (Number(getComputedStyle(el).opacity) >= 0.97 ? done() : requestAnimationFrame(check));
         check();
       }),
   );
-  const first = [await opacityOf(running), await opacityOf(idle)];
-  await shoot(page, `${label}-board-pulse-1`);
+  const first = await opacity(dot);
+  const firstTitles = await titleOpacities();
+  await shoot(page, `${label}-board-running-1`);
   await page.waitForTimeout(1000);
-  const second = [await opacityOf(running), await opacityOf(idle)];
-  await shoot(page, `${label}-board-pulse-2`);
-  console.log(`${label}: running LUM-1 opacity ${first[0]} -> ${second[0]}, idle LUM-9 opacity ${first[1]} -> ${second[1]}`);
+  const second = await opacity(dot);
+  const secondTitles = await titleOpacities();
+  await shoot(page, `${label}-board-running-2`);
+  console.log(`${label}: ${badges} Working badges; LUM-1 dot opacity ${first.toFixed(2)} -> ${second.toFixed(2)}; ${firstTitles.length} titles, min opacity ${Math.min(...firstTitles, ...secondTitles)}`);
+  if (!(first >= 0.97 && second < 0.6)) throw new Error(`${label}: the Working dot does not pulse`);
+  if ([...firstTitles, ...secondTitles].some((value) => value !== 1)) throw new Error(`${label}: a card title is faded`);
 }
 
-// The same measurement on the inbox list: the running ticket's row title pulses, an idle one's does not.
+// The inbox list still fades a running row's title: the running ticket's row title pulses, an idle one's does not.
+// `.last()`: on wide screens the board's cards (same names, never faded) sit behind the inbox dialog.
 async function measureInboxPulse(page, label) {
-  const title = (name) => page.getByRole("button", { name }).first().getByText(/^(Retry failed|Move status page)/).first();
+  const title = (name) => page.getByRole("button", { name }).last().getByText(/^(Retry failed|Move status page)/).first();
   const opacityOf = (locator) => locator.evaluate((el) => Number(getComputedStyle(el.parentElement).opacity));
   const running = title(/^LUM-1: /);
   const idle = title(/^LUM-10: /);
@@ -127,7 +151,31 @@ try {
     await openApp(page, compact);
     await openBoard(page, compact);
     await shoot(page, `${label}-board`);
-    await shootPulse(page, label);
+    await shootActivity(page, label);
+
+    // The view menu, the Working view (via the "N working" chip), and the assignee filter sheet.
+    await page.getByRole("button", { name: /^View: / }).click();
+    await settle(page, 300);
+    await shoot(page, `${label}-board-views`);
+    await page.getByRole("menuitem", { name: "Show All issues" }).click();
+    await page.getByRole("button", { name: /working, show them$/ }).click();
+    await settle(page, 500);
+    await shoot(page, `${label}-board-working`);
+    await page.getByRole("button", { name: /working, show all issues$/ }).click();
+    await page.getByRole("button", { name: /^Filter by assignee/ }).click();
+    await page.getByRole("button", { name: "Everyone" }).waitFor({ timeout: 5000 });
+    await settle(page, 500);
+    await shoot(page, `${label}-board-filter`);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Everyone" }).waitFor({ state: "hidden", timeout: 5000 });
+    if (!compact) {
+      await page.getByRole("button", { name: "New ticket in In Review" }).click();
+      await page.getByLabel("Title").waitFor({ timeout: 5000 });
+      await settle(page, 500);
+      await shoot(page, `${label}-new-in-column`);
+      await page.keyboard.press("Escape");
+      await settle(page, 300);
+    }
 
     await page.getByRole("button", { name: "Choose project or folder" }).click();
     await settle(page, 500);
@@ -165,7 +213,8 @@ try {
     if (compact) await page.goBack();
     await closeTicket(page, compact);
 
-    await page.getByText("Agents", { exact: true }).first().click();
+    if (compact) await page.getByRole("button", { name: "Show agents" }).click();
+    else await page.getByText("Agents", { exact: true }).first().click();
     await settle(page, 1500);
     await shoot(page, `${label}-agents`);
     await context.close();
