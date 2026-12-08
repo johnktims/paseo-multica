@@ -3,7 +3,8 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
+import { KeyboardAwareScrollView, KeyboardInHostSheet, TextInput } from "./keyboard";
 import { createIssueRpc, quickCreateRpc, statusesRpc, usableAgentsRpc } from "../shared/contracts";
 import { useMe } from "./assignee-chips";
 import { COLUMN_LABELS } from "./board";
@@ -17,6 +18,9 @@ type Mode = "agent" | "manual";
 
 interface CreateTicketDialogProps {
   theme: PluginTheme;
+  // Phone apps: the form scrolls on its own above a docked Create button, so the keyboard covers
+  // neither. Phone browsers keep the host's scrolling body; the browser keeps inputs in view.
+  compact: boolean;
   open: boolean;
   project: { id: string; label: string } | null;
   // Set when a board column's + opened the form: the ticket starts in that column's first status.
@@ -25,17 +29,26 @@ interface CreateTicketDialogProps {
   onCreated(issueId: string): void;
 }
 
-export function CreateTicketDialog({ theme, open, project, statusCategory = null, onClose, onCreated }: CreateTicketDialogProps) {
+export function CreateTicketDialog({ theme, compact: compactLayout, open, project, statusCategory = null, onClose, onCreated }: CreateTicketDialogProps) {
+  const compact = compactLayout && Platform.OS !== "web";
   return (
     <Modal title="New ticket" open={open} onOpenChange={(next) => !next && onClose()}>
-      <Modal.Content style={{ backgroundColor: theme.colors.surface0 }}>
-        {open && <CreateTicketForm theme={theme} project={project} statusCategory={statusCategory} onClose={onClose} onCreated={onCreated} />}
+      <Modal.Content
+        scrollable={!compact}
+        contentContainerStyle={compact ? { padding: 0, gap: 0 } : undefined}
+        style={{ backgroundColor: theme.colors.surface0 }}
+      >
+        {open && (
+          <KeyboardInHostSheet>
+            <CreateTicketForm theme={theme} compact={compact} project={project} statusCategory={statusCategory} onClose={onClose} onCreated={onCreated} />
+          </KeyboardInHostSheet>
+        )}
       </Modal.Content>
     </Modal>
   );
 }
 
-function CreateTicketForm({ theme, project, statusCategory, onClose, onCreated }: Omit<CreateTicketDialogProps, "open">) {
+function CreateTicketForm({ theme, compact, project, statusCategory, onClose, onCreated }: Omit<CreateTicketDialogProps, "open">) {
   const { colors } = theme;
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -124,8 +137,8 @@ function CreateTicketForm({ theme, project, statusCategory, onClose, onCreated }
     );
   }
 
-  return (
-    <View style={{ gap: 12 }}>
+  const fields = (
+    <>
       <View style={{ flexDirection: "row", gap: 6 }}>
         <Chip label="Agent writes it" selected={mode === "agent"} onPress={() => setMode("agent")} />
         <Chip label="Write it myself" selected={mode === "manual"} onPress={() => setMode("manual")} />
@@ -197,17 +210,34 @@ function CreateTicketForm({ theme, project, statusCategory, onClose, onCreated }
           />
         </>
       )}
-      <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ disabled: !canSubmit }}
-          disabled={!canSubmit}
-          onPress={() => send.mutate()}
-          style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6, backgroundColor: canSubmit ? colors.accent : colors.surface2 }}
-        >
-          <Text style={{ color: canSubmit ? colors.accentForeground : colors.foregroundMuted }}>{send.isPending ? "Creating..." : "Create"}</Text>
-        </Pressable>
-      </View>
+    </>
+  );
+
+  const submit = (
+    <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ disabled: !canSubmit }}
+        disabled={!canSubmit}
+        onPress={() => send.mutate()}
+        style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6, backgroundColor: canSubmit ? colors.accent : colors.surface2 }}
+      >
+        <Text style={{ color: canSubmit ? colors.accentForeground : colors.foregroundMuted }}>{send.isPending ? "Creating..." : "Create"}</Text>
+      </Pressable>
+    </View>
+  );
+
+  return compact ? (
+    <View style={{ flex: 1, minHeight: 0 }}>
+      <KeyboardAwareScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: 16, gap: 12 }}>
+        {fields}
+      </KeyboardAwareScrollView>
+      <View style={{ paddingHorizontal: 16, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.border }}>{submit}</View>
+    </View>
+  ) : (
+    <View style={{ gap: 12 }}>
+      {fields}
+      {submit}
     </View>
   );
 }

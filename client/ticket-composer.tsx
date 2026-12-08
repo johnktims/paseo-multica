@@ -3,7 +3,8 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
+import { TextInput } from "./keyboard";
 import { addCommentRpc } from "../shared/contracts";
 import { applyMention, mentionQuery, mentionSuggestions } from "./mention";
 
@@ -27,7 +28,7 @@ export function Composer({ theme, issueId, parentId, agents, placeholder, access
   const toast = useToast();
   const [draft, setDraft] = useState("");
   const [focused, setFocused] = useState(false);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<NativeTextInput>(null);
   const reply = parentId !== null;
 
   const send = useMutation({

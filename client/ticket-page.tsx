@@ -3,8 +3,9 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Loading, Markdown } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, RefreshControl, type ScrollView, Text, View } from "react-native";
 import { commentsRpc, issueRpc, ticketActivityRpc } from "../shared/contracts";
+import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { useLiveUpdates } from "./live";
 import { scrollToView } from "./scroll";
 import { TicketActivity } from "./ticket-activity";
@@ -265,30 +266,29 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   );
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, backgroundColor: colors.surface0 }}>
+    <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
       {bar}
       <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <ScrollView
+          <KeyboardAwareScrollView
             ref={scrollRef}
-            keyboardShouldPersistTaps="handled"
             style={{ flex: 1 }}
             contentContainerStyle={{ paddingHorizontal: compact ? 12 : 24, paddingTop: compact ? 14 : 28, paddingBottom: 24 }}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.foregroundMuted} />}
           >
             <View style={{ width: "100%", maxWidth: compact ? undefined : COLUMN_MAX_WIDTH, alignSelf: "center" }}>{column}</View>
-          </ScrollView>
+          </KeyboardAwareScrollView>
           <View style={{ borderTopWidth: compact ? 1 : 0, borderTopColor: colors.border }}>{composer}</View>
         </View>
         {!compact && panelOpen && (
           <View style={{ width: PANEL_WIDTH, borderLeftWidth: 1, borderLeftColor: colors.border, backgroundColor: colors.surface0 }}>
-            <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 12 }} keyboardShouldPersistTaps="handled">
+            <KeyboardAwareScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 12 }}>
               <Text style={{ color: colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>PROPERTIES</Text>
               {properties}
-            </ScrollView>
+            </KeyboardAwareScrollView>
           </View>
         )}
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardAwareView>
   );
 }

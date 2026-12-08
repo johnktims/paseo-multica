@@ -7,6 +7,7 @@ import type { IssueCard } from "../shared/contracts";
 import { COLUMN_LABELS } from "./board";
 import type { QueuedReply } from "./issue-chat";
 import { IssueDetail } from "./issue-detail";
+import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { scrollToView } from "./scroll";
 import { TicketHeader } from "./ticket-header";
 import { buildQueue, categoriesIncluding, QUEUE_ORDER, queuePages, wrapIndex } from "./queue";
@@ -129,7 +130,7 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
+    <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
       <View
         style={{
           gap: 8,
@@ -150,11 +151,9 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
         </View>
         {current && <TicketHeader theme={theme} ticket={current} />}
       </View>
-      <ScrollView
+      <KeyboardAwareScrollView
         ref={scrollRef}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshCurrent} tintColor={colors.foregroundMuted} />}
-        keyboardShouldPersistTaps="handled"
-        automaticallyAdjustKeyboardInsets
         style={{ flex: 1 }}
         contentContainerStyle={{ padding: compact ? 12 : 24 }}
       >
@@ -207,6 +206,7 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
               <ScrollView
                 key={pagerKey}
                 horizontal
+                keyboardShouldPersistTaps="handled"
                 pagingEnabled
                 directionalLockEnabled
                 nestedScrollEnabled
@@ -249,7 +249,7 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
             )}
           </View>
         </View>
-      </ScrollView>
-    </View>
+      </KeyboardAwareScrollView>
+    </KeyboardAwareView>
   );
 }

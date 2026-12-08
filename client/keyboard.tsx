@@ -1,0 +1,310 @@
+// Keeps focused text inputs clear of the on-screen keyboard on phones.
+//
+// Paseo hosts a plugin screen in a plain View: neither the host nor the OS moves it for the keyboard
+// (the Android app runs edge-to-edge under react-native-keyboard-controller, so the window does not
+// resize either). Host sheets (`Modal`) do handle the keyboard themselves, for inputs imported from
+// `@getpaseo/plugin/client/ui`. So:
+//
+// - `KeyboardAwareView` is the root of a screen with inputs. It pads its bottom by however much of it
+//   the keyboard covers, so a composer docked at the bottom rides on top of the keyboard and a
+//   scroll view above it shrinks to the visible part.
+// - `KeyboardAwareScrollView` scrolls the focused input (one of ours, below) into that visible part,
+//   when it gains focus, when the keyboard opens and as a multiline input grows.
+// - `TextInput` is the host's sheet-aware input that reports focus and growth to the nearest
+//   `KeyboardAwareScrollView`.
+// - `KeyboardInHostSheet` wraps the body of a `Modal.Content`: the sheet already lifts itself, so
+//   `KeyboardAwareView`s inside it stay put while scroll views inside still reveal their inputs.
+//
+// Everything is a no-op on web, where no keyboard events arrive and the browser scrolls inputs itself.
+
+import { TextInput as HostTextInput, ScrollView as HostScrollView } from "@getpaseo/plugin/client/ui";
+import {
+  createContext,
+  forwardRef,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type Ref,
+} from "react";
+import {
+  Dimensions,
+  Keyboard,
+  LayoutAnimation,
+  Platform,
+  StyleSheet,
+  View,
+  type KeyboardEvent,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type ScrollView,
+  type ScrollViewProps,
+  type TextInput as NativeTextInput,
+  type TextInputProps,
+  type ViewProps,
+} from "react-native";
+import { keyboardOverlap, keyboardTop, revealDelta } from "./keyboard-geometry";
+
+const ENABLED = Platform.OS === "ios" || Platform.OS === "android";
+
+// One element, two refs: ours and the caller's.
+function useMergedRef<T>(own: { current: T | null }, forwarded: Ref<T> | undefined) {
+  return useCallback(
+    (node: T | null) => {
+      own.current = node;
+      if (typeof forwarded === "function") forwarded(node);
+      else if (forwarded) (forwarded as { current: T | null }).current = node;
+    },
+    [own, forwarded],
+  );
+}
+
+// --- Keyboard state, shared by every subscriber -----------------------------------------------------
+
+export interface KeyboardState {
+  // The keyboard's top edge in window coordinates, or null when it is hidden.
+  top: number | null;
+}
+
+const HIDDEN: KeyboardState = { top: null };
+let state: KeyboardState = HIDDEN;
+const listeners = new Set<() => void>();
+let unsubscribe: (() => void) | null = null;
+
+function setState(next: KeyboardState, event?: KeyboardEvent) {
+  if (next.top === state.top) return;
+  // Animate the padding with the keyboard on iOS, as React Native's KeyboardAvoidingView does.
+  if (Platform.OS === "ios" && event?.duration) {
+    LayoutAnimation.configureNext({ duration: event.duration, update: { duration: event.duration, type: event.easing || "keyboard" } });
+  }
+  state = next;
+  for (const listener of listeners) listener();
+}
+
+function onFrame(event: KeyboardEvent) {
+  setState({ top: keyboardTop(event.endCoordinates, Dimensions.get("screen").height) }, event);
+}
+
+function onHide(event: KeyboardEvent) {
+  setState(HIDDEN, event);
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  if (!unsubscribe && ENABLED) {
+    const subscriptions =
+      Platform.OS === "ios"
+        ? [Keyboard.addListener("keyboardWillChangeFrame", onFrame), Keyboard.addListener("keyboardWillHide", onHide)]
+        : [Keyboard.addListener("keyboardDidShow", onFrame), Keyboard.addListener("keyboardDidHide", onHide)];
+    unsubscribe = () => subscriptions.forEach((subscription) => subscription.remove());
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0 && unsubscribe) {
+      unsubscribe();
+      unsubscribe = null;
+      state = HIDDEN;
+    }
+  };
+}
+
+const getState = () => state;
+
+// The keyboard's top edge in window coordinates, or null when it is hidden. Always hidden on web.
+export function useKeyboard(): KeyboardState {
+  return useSyncExternalStore(subscribe, getState, getState);
+}
+
+// --- Host sheets ---------------------------------------------------------------------------------
+
+// True below a host sheet or a KeyboardAwareView: something above already keeps this clear of the
+// keyboard, so a nested KeyboardAwareView must not add its own offset.
+const LiftedContext = createContext(false);
+
+// Wrap the body of a `Modal.Content` that holds inputs. Also cuts the body off from any
+// `KeyboardAwareScrollView` the modal is declared inside.
+export function KeyboardInHostSheet({ children }: { children: ReactNode }) {
+  return (
+    <LiftedContext.Provider value={true}>
+      <RevealContext.Provider value={null}>{children}</RevealContext.Provider>
+    </LiftedContext.Provider>
+  );
+}
+
+// --- KeyboardAwareView ---------------------------------------------------------------------------
+
+function measureBottom(view: View | null): Promise<number | null> {
+  return new Promise((resolve) => {
+    if (!view) return resolve(null);
+    view.measureInWindow((_x, y, _width, height) => resolve(height > 0 ? y + height : null));
+  });
+}
+
+// A screen root (a flex column) that pads its bottom by the part of it the keyboard covers. Inert
+// inside a host sheet or another KeyboardAwareView.
+export function KeyboardAwareView({ style, onLayout, children, ...rest }: ViewProps) {
+  const lifted = useContext(LiftedContext);
+  const active = ENABLED && !lifted;
+  const { top } = useKeyboard();
+  const ref = useRef<View>(null);
+  const [bottom, setBottom] = useState<number | null>(null);
+
+  const measure = useCallback(() => {
+    if (!active) return;
+    void measureBottom(ref.current).then(setBottom);
+  }, [active]);
+
+  useEffect(() => {
+    if (top !== null) measure();
+  }, [top, measure]);
+
+  const inset = active ? keyboardOverlap(bottom, top) : 0;
+  const flat = StyleSheet.flatten(style) ?? {};
+  const basePadding = typeof flat.paddingBottom === "number" ? flat.paddingBottom : typeof flat.padding === "number" ? flat.padding : 0;
+
+  return (
+    <View
+      ref={ref}
+      {...rest}
+      style={[style, inset > 0 ? { paddingBottom: basePadding + inset } : null]}
+      onLayout={(event: LayoutChangeEvent) => {
+        measure();
+        onLayout?.(event);
+      }}
+    >
+      <LiftedContext.Provider value={true}>{children}</LiftedContext.Provider>
+    </View>
+  );
+}
+
+// --- KeyboardAwareScrollView ---------------------------------------------------------------------
+
+interface Reveal {
+  focus(input: NativeTextInput): void;
+  blur(input: NativeTextInput): void;
+  grow(input: NativeTextInput): void;
+}
+
+const RevealContext = createContext<Reveal | null>(null);
+
+type Rect = { top: number; bottom: number };
+type Measurable = { measureInWindow?(callback: (x: number, y: number, width: number, height: number) => void): void };
+
+function measureRect(node: Measurable | null): Promise<Rect | null> {
+  return new Promise((resolve) => {
+    if (!node?.measureInWindow) return resolve(null);
+    node.measureInWindow((_x, y, _width, height) => resolve(height > 0 ? { top: y, bottom: y + height } : null));
+  });
+}
+
+// A vertical ScrollView (the host's, so it also works inside a sheet) that keeps the focused input
+// above the keyboard. Taps on buttons inside it act while the keyboard is open.
+export const KeyboardAwareScrollView = forwardRef<ScrollView, ScrollViewProps>(function KeyboardAwareScrollView(
+  { onScroll, onLayout, scrollEventThrottle, keyboardShouldPersistTaps = "handled", children, ...rest },
+  forwardedRef,
+) {
+  const scrollRef = useRef<ScrollView>(null);
+  const setRef = useMergedRef(scrollRef, forwardedRef);
+  const offset = useRef(0);
+  const focused = useRef<NativeTextInput | null>(null);
+  const { top } = useKeyboard();
+  const topRef = useRef(top);
+  topRef.current = top;
+
+  const reveal = useCallback(() => {
+    const input = focused.current;
+    const scroll = scrollRef.current;
+    if (!ENABLED || !input || !scroll || topRef.current === null) return;
+    void Promise.all([measureRect(input), measureRect(scroll as unknown as Measurable)]).then(([target, viewport]) => {
+      if (!target || !viewport || focused.current !== input) return;
+      const delta = revealDelta({
+        targetTop: target.top,
+        targetBottom: target.bottom,
+        viewportTop: viewport.top,
+        viewportBottom: viewport.bottom,
+        keyboardTop: topRef.current,
+      });
+      if (delta !== 0) scroll.scrollTo({ y: Math.max(0, offset.current + delta), animated: true });
+    });
+  }, []);
+
+  // After the keyboard moves, and again once the layout has settled under it.
+  useEffect(() => {
+    if (top === null) return;
+    reveal();
+    const timer = setTimeout(reveal, 300);
+    return () => clearTimeout(timer);
+  }, [top, reveal]);
+
+  const context = useMemo<Reveal>(
+    () => ({
+      focus(input) {
+        focused.current = input;
+        // Already open: the keyboard may not move, so reveal now.
+        setTimeout(reveal, 50);
+      },
+      blur(input) {
+        if (focused.current === input) focused.current = null;
+      },
+      grow(input) {
+        if (focused.current === input) reveal();
+      },
+    }),
+    [reveal],
+  );
+
+  return (
+    <RevealContext.Provider value={context}>
+      <HostScrollView
+        ref={setRef}
+        {...rest}
+        keyboardShouldPersistTaps={keyboardShouldPersistTaps}
+        scrollEventThrottle={scrollEventThrottle ?? 16}
+        onScroll={(event: NativeSyntheticEvent<NativeScrollEvent>) => {
+          offset.current = event.nativeEvent.contentOffset.y;
+          onScroll?.(event);
+        }}
+        onLayout={(event: LayoutChangeEvent) => {
+          // The scroll view shrank under the keyboard: the focused input may now be below its edge.
+          reveal();
+          onLayout?.(event);
+        }}
+      >
+        {children}
+      </HostScrollView>
+    </RevealContext.Provider>
+  );
+});
+
+// --- TextInput -----------------------------------------------------------------------------------
+
+// The host's TextInput (it registers focus with a host sheet so the sheet can lift it), reporting
+// focus and growth to the nearest KeyboardAwareScrollView.
+export const TextInput = forwardRef<NativeTextInput, TextInputProps>(function TextInput({ onFocus, onBlur, onContentSizeChange, ...rest }, forwardedRef) {
+  const reveal = useContext(RevealContext);
+  const ref = useRef<NativeTextInput>(null);
+  const setRef = useMergedRef(ref, forwardedRef);
+  return (
+    <HostTextInput
+      ref={setRef}
+      {...rest}
+      onFocus={(event) => {
+        if (ref.current) reveal?.focus(ref.current);
+        onFocus?.(event);
+      }}
+      onBlur={(event) => {
+        if (ref.current) reveal?.blur(ref.current);
+        onBlur?.(event);
+      }}
+      onContentSizeChange={(event) => {
+        if (ref.current) reveal?.grow(ref.current);
+        onContentSizeChange?.(event);
+      }}
+    />
+  );
+});

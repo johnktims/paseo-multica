@@ -9,6 +9,7 @@ import { formatTime } from "./format";
 import { CheckRow } from "./job-view";
 import { ActionPanel } from "./pr-actions";
 import { DiffFiles } from "./pr-diff";
+import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { availablePanels, TITLES, type PanelKind } from "./pr-panels";
 import { ChecksBadge, prStateLabel } from "./ticket-prs";
 
@@ -52,7 +53,7 @@ export function PrScreen({ theme, layout, params }: PluginScreenProps) {
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
+    <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
       <View style={{ gap: 8, paddingHorizontal: pad, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
@@ -74,7 +75,7 @@ export function PrScreen({ theme, layout, params }: PluginScreenProps) {
           <ChecksBadge theme={theme} checks={summary.checks} />
           {summary.autoMergeOn && <Text style={{ color: colors.accent, fontSize: 12 }}>auto-merge on</Text>}
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+        <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
           {availablePanels(summary, issueId !== null).map((kind) => (
             <Pressable
               key={kind}
@@ -110,10 +111,8 @@ export function PrScreen({ theme, layout, params }: PluginScreenProps) {
           <TabButton value="conversation" label={`Conversation ${conversation.length}`} />
         </View>
       </View>
-      <ScrollView
+      <KeyboardAwareScrollView
         refreshControl={<RefreshControl refreshing={detail.isRefetching} onRefresh={() => void detail.refetch()} tintColor={colors.foregroundMuted} />}
-        keyboardShouldPersistTaps="handled"
-        automaticallyAdjustKeyboardInsets
         style={{ flex: 1 }}
         contentContainerStyle={{ padding: pad, gap: 12 }}
       >
@@ -162,7 +161,7 @@ export function PrScreen({ theme, layout, params }: PluginScreenProps) {
             ))}
           </>
         )}
-      </ScrollView>
-    </View>
+      </KeyboardAwareScrollView>
+    </KeyboardAwareView>
   );
 }
