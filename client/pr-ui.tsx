@@ -70,7 +70,7 @@ export function Button({ theme, label, onPress, accessibilityLabel, tone = "plai
       ]}
     >
       {icon}
-      <Text style={{ color: text, fontSize: small ? 12 : 14, fontWeight: tone === "primary" ? "600" : "400" }}>{label}</Text>
+      {label ? <Text style={{ color: text, fontSize: small ? 12 : 14, fontWeight: tone === "primary" ? "600" : "400" }}>{label}</Text> : null}
     </Pressable>
   );
 }

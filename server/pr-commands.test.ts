@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { facts } from "../shared/pr-rules.test.ts";
+import { facts } from "../shared/pr-test-facts.ts";
 import { doneMessage, opCommands } from "./pr-commands.ts";
 import { displayCommand } from "./pr-refs.ts";
 
