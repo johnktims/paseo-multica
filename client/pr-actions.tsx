@@ -138,7 +138,7 @@ export function MergeBox({ theme, page, issueId }: { theme: PluginTheme; page: P
       </View>
       {pr.isDraft ? <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={{ kind: "ready" }} label="Ready for review" unavailable={verdicts.ready.reason} /> : null}
 
-      {pr.mergeStateStatus === "BEHIND" ? (
+      {pr.mergeStateStatus === "BEHIND" || verdicts.update_branch.ok ? (
         <Section theme={theme} title="Update the branch">
           {verdicts.update_branch.ok ? (
             <>

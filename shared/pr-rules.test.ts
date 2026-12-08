@@ -34,6 +34,9 @@ test("merge blockers explain themselves; admin merge gets past rules but not con
   const behind = availability(facts({ pr: { mergeStateStatus: "BEHIND" }, viewer: { canUpdateBranch: true, canAdminMerge: true } }));
   assert.equal(behind.update_branch.ok, true);
   assert.equal(behind.admin_merge.ok, true);
+  // Behind but not required to be up to date (CLEAN): offered when GitHub says the viewer can update it.
+  assert.equal(availability(facts({ viewer: { canUpdateBranch: true } })).update_branch.ok, true);
+  assert.match(availability(facts({ pr: { mergeStateStatus: "BEHIND" } })).update_branch.reason!, /can't push/);
   const conflict = availability(facts({ pr: { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" }, viewer: { canAdminMerge: true, canUpdateBranch: true } }));
   assert.match(conflict.merge.reason!, /conflicts/);
   assert.match(conflict.admin_merge.reason!, /conflicts/);

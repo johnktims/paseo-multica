@@ -198,7 +198,8 @@ export function toPage(raw: RawPage, patch: string): PrPage {
       id: t.id,
       path: t.path,
       line: t.line,
-      startLine: t.startLine,
+      // GitHub reports a single-line thread's own line as its start; keep start for real ranges.
+      startLine: t.startLine !== null && t.startLine !== t.line ? t.startLine : null,
       originalLine: t.originalLine,
       originalStartLine: t.originalStartLine,
       side: t.diffSide,

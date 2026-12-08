@@ -334,6 +334,8 @@ test("PR page: metadata, threads (resolved, outdated, left side), checks, merge 
   assert.equal(page.threads.length, 5);
   assert.equal(page.threads.filter((t) => t.isResolved).length, 1);
   assert.equal(page.threads.filter((t) => t.isOutdated).length, 1);
+  // GitHub gives single-line threads their own line as the start; the page reports no range.
+  assert.ok(page.threads.every((t) => t.startLine === null || t.startLine < t.line!));
   const retry = page.files.find((f) => f.path === "src/payments/retry.ts")!;
   const placed = diff.placeThreads(retry, page.threads);
   assert.equal(placed.detached.length, 1, "the outdated thread sits above the file");
