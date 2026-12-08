@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ReviewThread } from "../shared/contracts.ts";
+import { parsePatch } from "../shared/pr-diff.ts";
+import { INITIAL_REVIEW, composerLabel, pendingCount, reviewReducer, type ReviewState } from "./pr-review-state.ts";
+import { buildRows, fileIndex, longestLine, setViewed, viewedKey } from "./pr-rows.ts";
+
+const [file, other] = parsePatch(
+  [
+    "diff --git a/src/a.ts b/src/a.ts",
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -1,3 +1,4 @@",
+    " one",
+    "-two",
+    "+TWO",
+    "+2.5",
+    " three",
+    "@@ -10,2 +11,2 @@",
+    " ten",
+    " eleven",
+    "diff --git a/b.md b/b.md",
+    "--- a/b.md",
+    "+++ b/b.md",
+    "@@ -1 +1 @@",
+    "-x",
+    "+y",
+    "",
+  ].join("\n"),
+);
+
+const thread = (id: string, over: Partial<ReviewThread> = {}): ReviewThread => ({
+  id, path: "src/a.ts", line: 2, startLine: null, originalLine: 2, originalStartLine: null, side: "RIGHT", isResolved: false, isOutdated: false,
+  canReply: true, canResolve: true, canUnresolve: false, comments: [], ...over,
+});
+
+test("rows: file headers, hunks with their hidden gap, lines, threads under their line, outdated above", () => {
+  const rows = buildRows([file, other], [thread("a"), thread("b", { side: "LEFT", line: 2 }), thread("old", { isOutdated: true, line: null })], { collapsed: new Set(), viewed: new Set(["b.md"]), split: false });
+  assert.deepEqual(rows.map((r) => r.type), ["file", "detached", "hunk", "line", "line", "threads", "line", "threads", "line", "line", "hunk", "line", "line", "file", "hunk", "line", "line"]);
+  const threads = rows.filter((r) => r.type === "threads");
+  assert.deepEqual(threads.map((r) => (r.type === "threads" ? r.threads.map((t) => t.id) : [])), [["b"], ["a"]]);
+  const hunks = rows.filter((r) => r.type === "hunk");
+  assert.deepEqual(hunks.map((r) => (r.type === "hunk" ? r.gap : null)), [null, { start: 5, end: 10 }, null]);
+  const header = rows.find((r) => r.type === "file" && r.path === "b.md");
+  assert.equal(header?.type === "file" && header.viewed, true);
+  assert.equal(new Set(rows.map((r) => r.key)).size, rows.length, "keys are unique");
+  assert.equal(fileIndex(rows).get("b.md"), 13);
+});
+
+test("rows: collapsed files show only their header; split view pairs lines and keeps threads", () => {
+  const collapsed = buildRows([file, other], [], { collapsed: new Set(["src/a.ts"]), viewed: new Set(), split: false });
+  assert.deepEqual(collapsed.map((r) => r.type), ["file", "file", "hunk", "line", "line"]);
+  const split = buildRows([file], [thread("a", { line: 3 })], { collapsed: new Set(), viewed: new Set(), split: true });
+  assert.deepEqual(split.map((r) => r.type), ["file", "hunk", "split", "split", "split", "threads", "split", "hunk", "split", "split"]);
+  assert.equal(longestLine([file, other]), 6);
+});
+
+test("viewed files are kept per head commit, newest PRs only", () => {
+  const key = viewedKey("o/r", 1, "abc");
+  let all = setViewed({}, key, "a.ts", true);
+  all = setViewed(all, key, "b.ts", true);
+  all = setViewed(all, key, "a.ts", false);
+  assert.deepEqual(all, { "o/r#1@abc": ["b.ts"] });
+  for (let i = 0; i < 5; i++) all = setViewed(all, `k${i}`, "x", true, 3);
+  assert.deepEqual(Object.keys(all), ["k2", "k3", "k4"]);
+});
+
+const run = (...actions: Parameters<typeof reviewReducer>[1][]): ReviewState => actions.reduce(reviewReducer, INITIAL_REVIEW);
+
+test("review session: tap a line, long-press then tap for a range, shift-click, cancel", () => {
+  let state = run({ type: "tap", file, side: "RIGHT", line: 2, shift: false });
+  assert.deepEqual(state.composer, { kind: "line", selection: { path: "src/a.ts", side: "RIGHT", start: 2, end: 2 } });
+  state = run({ type: "longPress", file, side: "RIGHT", line: 1 }, { type: "tap", file, side: "RIGHT", line: 3, shift: false });
+  assert.deepEqual(state.selection, { path: "src/a.ts", side: "RIGHT", start: 1, end: 3 });
+  assert.equal(state.extending, false);
+  state = run({ type: "tap", file, side: "RIGHT", line: 4, shift: false }, { type: "tap", file, side: "RIGHT", line: 2, shift: true });
+  assert.deepEqual(state.selection, { path: "src/a.ts", side: "RIGHT", start: 2, end: 4 });
+  assert.equal(composerLabel(state.composer!), "a.ts:2–4");
+  assert.deepEqual(run({ type: "tap", file, side: "LEFT", line: 2, shift: false }, { type: "tap", file, side: "LEFT", line: 2, shift: false }).composer, null);
+  assert.deepEqual(reviewReducer(state, { type: "cancel" }), { ...INITIAL_REVIEW });
+});
+
+test("review session: write, insert a suggestion, queue it, see it saving, then gone once GitHub has it", () => {
+  let state = run({ type: "tap", file, side: "RIGHT", line: 2, shift: false }, { type: "edit", body: "Rename" }, { type: "suggest", lines: ["TWO_RENAMED"] });
+  assert.equal(state.body, "Rename\n\n```suggestion\nTWO_RENAMED\n```");
+  state = reviewReducer(state, { type: "send", pending: true });
+  assert.equal(state.composer, null);
+  assert.equal(state.drafts.length, 1);
+  assert.equal(pendingCount(2, state.drafts), 3);
+  state = reviewReducer(state, { type: "sent", id: 1 });
+  assert.deepEqual(state.drafts, []);
+  // An empty body sends nothing.
+  assert.deepEqual(reviewReducer(run({ type: "tap", file, side: "RIGHT", line: 2, shift: false }), { type: "send", pending: false }).drafts, []);
+});
+
+test("review session: a failed send goes back into the composer; replies aim at a thread", () => {
+  let state = run({ type: "reply", threadId: "T1", label: "riley-qa" }, { type: "edit", body: "Agreed" }, { type: "send", pending: true });
+  assert.equal(state.drafts[0].pending, false, "a reply is never queued");
+  state = reviewReducer(state, { type: "failed", id: 1, error: "boom" });
+  assert.deepEqual(state.composer, { kind: "reply", threadId: "T1", label: "riley-qa" });
+  assert.equal(state.body, "Agreed");
+  assert.equal(composerLabel(state.composer!), "Reply to riley-qa");
+  // While something else is being written, the failure stays listed instead.
+  let busy = run({ type: "tap", file, side: "RIGHT", line: 2, shift: false }, { type: "edit", body: "x" }, { type: "send", pending: false }, { type: "tap", file, side: "RIGHT", line: 3, shift: false }, { type: "edit", body: "y" });
+  busy = reviewReducer(busy, { type: "failed", id: 1, error: "boom" });
+  assert.equal(busy.drafts[0].status, "failed");
+  assert.equal(busy.body, "y");
+  busy = reviewReducer(busy, { type: "dismissDraft", id: 1 });
+  assert.deepEqual(busy.drafts, []);
+});

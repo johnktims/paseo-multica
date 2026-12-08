@@ -1,0 +1,92 @@
+// The two-tap confirmation for anything that changes GitHub: the first tap shows the exact gh
+// command(s) the daemon will run as your GitHub user, the second runs them.
+import type { PluginTheme } from "@getpaseo/plugin";
+import { useRpc } from "@getpaseo/plugin/client";
+import { useToast } from "@getpaseo/plugin/client/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { Text, View } from "react-native";
+import { prOpPreviewRpc, prOpRunRpc, type PrOp } from "../shared/contracts";
+import { Button, MONO, prPageKey } from "./pr-ui";
+
+interface ConfirmOpProps {
+  theme: PluginTheme;
+  repo: string;
+  number: number;
+  op: PrOp | null;
+  label: string;
+  tone?: "primary" | "danger" | "warning";
+  // Shown instead of the button when the action isn't available.
+  unavailable?: string | null;
+  onDone?(message: string): void;
+}
+
+export function ConfirmOp({ theme, repo, number, op, label, tone = "primary", unavailable, onDone }: ConfirmOpProps) {
+  const { colors } = theme;
+  const preview = useRpc(prOpPreviewRpc);
+  const run = useRpc(prOpRunRpc);
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [armed, setArmed] = useState<string | null>(null);
+  const key = op ? JSON.stringify(op) : null;
+  const shown = armed !== null && armed === key;
+  const command = useQuery({
+    queryKey: ["multica", "pr-op-preview", repo, number, key],
+    queryFn: () => preview({ repo, number, op: op! }),
+    enabled: shown && op !== null,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const execute = useMutation({
+    mutationFn: () => run({ repo, number, op: op! }),
+    onSuccess: (result) => {
+      toast.show(result.message);
+      setArmed(null);
+      void queryClient.invalidateQueries({ queryKey: prPageKey(repo, number) });
+      void queryClient.invalidateQueries({ queryKey: ["multica", "pr-list"] });
+      void queryClient.invalidateQueries({ queryKey: ["multica", "ticket-prs"] });
+      onDone?.(result.message);
+    },
+    onError: (failure: Error) => toast.error(failure.message),
+  });
+
+  if (unavailable) return <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{unavailable}</Text>;
+  if (!shown) {
+    return (
+      <Button
+        theme={theme}
+        tone={tone === "danger" ? "danger" : "primary"}
+        label={`Review command: ${label}`}
+        accessibilityLabel={`Review command for ${label}`}
+        disabled={op === null}
+        onPress={() => setArmed(key)}
+        style={{ alignSelf: "flex-end" }}
+      />
+    );
+  }
+  const ready = Boolean(command.data) && !execute.isPending;
+  return (
+    <View style={{ gap: 8 }}>
+      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>This runs on the daemon machine as your GitHub user:</Text>
+      <Text
+        selectable
+        accessibilityLabel="Command to run"
+        style={{ color: command.error ? colors.statusDanger : colors.foreground, fontSize: 12, fontFamily: MONO, backgroundColor: colors.surface0, borderWidth: 1, borderColor: colors.border, padding: 8, borderRadius: 6 }}
+      >
+        {command.isPending ? "Building the command…" : command.error ? command.error.message : command.data!.commands.join("\n")}
+      </Text>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+        <Button theme={theme} label="Back" accessibilityLabel={`Back from ${label}`} onPress={() => setArmed(null)} />
+        <Button
+          theme={theme}
+          tone={tone === "danger" ? "danger" : "primary"}
+          label={execute.isPending ? "Running…" : `Confirm: ${label}`}
+          accessibilityLabel={`Confirm ${label}`}
+          disabled={!ready}
+          onPress={() => execute.mutate()}
+        />
+      </View>
+    </View>
+  );
+}

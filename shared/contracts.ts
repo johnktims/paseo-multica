@@ -208,55 +208,12 @@ const prSummary = z.object({
   error: z.string().nullable(),
 });
 
-const diffFile = z.object({
-  path: z.string(),
-  additions: z.number(),
-  deletions: z.number(),
-  truncated: z.boolean(),
-  lines: z.array(z.object({ kind: z.enum(["add", "del", "ctx"]), no: z.number().nullable(), text: z.string() })),
-});
-
-const prActionInput = z.object({
-  repo: z.string(),
-  number: z.number(),
-  action: z.enum(["approve", "changes", "admin_merge", "auto_on", "auto_off", "ready", "to_draft", "comment"]),
-  body: z.string(),
-  inline: z.object({ path: z.string(), line: z.number() }).nullable(),
-});
-
 export type PrSummary = z.infer<typeof prSummary>;
-export type DiffFileView = z.infer<typeof diffFile>;
-export type PrActionInput = z.infer<typeof prActionInput>;
 
 export const ticketPrsRpc = defineRpc({
   name: "multica.ticket.prs",
   input: z.object({ issueId: z.string() }),
   output: z.array(prSummary),
-});
-
-export const prDetailRpc = defineRpc({
-  name: "multica.pr.detail",
-  input: z.object({ repo: z.string(), number: z.number() }),
-  output: z.object({
-    summary: prSummary,
-    body: z.string(),
-    checks: z.array(z.object({ name: z.string(), result: z.enum(["passed", "skipped", "failed", "pending"]), url: z.string().nullable(), jobId: z.number().nullable() })),
-    files: z.array(diffFile),
-    truncated: z.boolean(),
-    conversation: z.array(z.object({ author: z.string(), body: z.string(), at: z.string(), kind: z.string() })),
-  }),
-});
-
-export const prPreviewRpc = defineRpc({
-  name: "multica.pr.preview",
-  input: prActionInput,
-  output: z.object({ command: z.string() }),
-});
-
-export const prActRpc = defineRpc({
-  name: "multica.pr.act",
-  input: prActionInput,
-  output: z.object({ message: z.string() }),
 });
 
 // ---- Pull request review (issue #20) ----
@@ -462,6 +419,21 @@ export const prListRpc = defineRpc({
   input: z.object({ refresh: z.boolean().optional() }),
   output: z.object({ rows: z.array(prListRow), errors: z.array(z.string()), fetchedAt: z.string() }),
 });
+
+// Per device: files marked viewed (per PR and head commit), and how diffs are shown.
+export const prSettings = defineSettings({
+  id: "pr-review",
+  scope: "device",
+  version: 1,
+  schema: z.object({
+    viewed: z.record(z.string(), z.array(z.string())).default({}),
+    split: z.boolean().default(false),
+    // null: wrap on phones, scroll sideways on wide screens.
+    wrap: z.boolean().nullable().default(null),
+  }),
+});
+export type PrPrefs = z.infer<typeof prSettings.schema>;
+export const PR_PREFS_DEFAULTS: PrPrefs = { viewed: {}, split: false, wrap: null };
 
 export const jobStepsRpc = defineRpc({
   name: "multica.job.steps",

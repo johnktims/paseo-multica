@@ -1,0 +1,372 @@
+// The Files tab: one virtualised list of file headers, hunks, lines and threads, so a 3,000-line
+// diff scrolls on a phone. Tap a line to comment (shift-click or long-press then tap for a range).
+import type { PluginTheme } from "@getpaseo/plugin";
+import { useRpc } from "@getpaseo/plugin/client";
+import { FlatList, Icon, Modal, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { memo, useCallback, useMemo, useRef, useState, type Dispatch } from "react";
+import { Pressable, ScrollView, Text, View, type FlatList as NativeFlatList, type GestureResponderEvent } from "react-native";
+import { prFileLinesRpc, type PrPage, type ReviewThread } from "../shared/contracts";
+import { expandAbove, isSelected, sideOf, type LineSelection, type PatchFile, type PatchLine, type Side } from "../shared/pr-diff";
+import { updatePrPrefs, usePrPrefs } from "./pr-prefs";
+import type { ReviewAction } from "./pr-review-state";
+import { buildRows, fileIndex, longestLine, setViewed, viewedKey, type Row } from "./pr-rows";
+import { ThreadCard } from "./pr-thread";
+import { Button, MONO, Pill, Tint } from "./pr-ui";
+
+const CHAR_WIDTH = 7.3;
+const GUTTER = 84;
+const EXPAND_STEP = 20;
+
+interface PrFilesProps {
+  theme: PluginTheme;
+  compact: boolean;
+  page: PrPage;
+  selection: LineSelection | null;
+  dispatch: Dispatch<ReviewAction>;
+  busyThreads: boolean;
+  onResolve(thread: ReviewThread, resolved: boolean): void;
+  onDeletePending(commentId: string): void;
+  footer?: React.ReactNode;
+}
+
+function shiftHeld(event: GestureResponderEvent): boolean {
+  return Boolean((event.nativeEvent as unknown as { shiftKey?: boolean }).shiftKey);
+}
+
+const STATUS_LABEL: Record<PatchFile["status"], string | null> = { added: "added", deleted: "deleted", renamed: "renamed", modified: null };
+
+export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads, onResolve, onDeletePending }: PrFilesProps) {
+  const { colors } = theme;
+  const prefs = usePrPrefs();
+  const getLines = useRpc(prFileLinesRpc);
+  const toast = useToast();
+  const listRef = useRef<NativeFlatList<Row>>(null);
+  const [collapsedPaths, setCollapsed] = useState<Set<string>>(() => new Set());
+  // Files grown by "show hidden lines", for this head commit only.
+  const [expanded, setExpanded] = useState<{ sha: string; files: Record<string, PatchFile> }>({ sha: page.pr.headSha, files: {} });
+  const [fileListOpen, setFileListOpen] = useState(false);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const vKey = viewedKey(page.pr.repo, page.pr.number, page.pr.headSha);
+  const viewed = useMemo(() => new Set(prefs.viewed[vKey] ?? []), [prefs.viewed, vKey]);
+  const split = !compact && prefs.split;
+  // Split view always wraps, like GitHub's: two sideways-scrolling halves would be unreadable.
+  const wrap = split || (prefs.wrap ?? compact);
+  const overrides = expanded.sha === page.pr.headSha ? expanded.files : {};
+  const files = useMemo(() => page.files.map((f) => overrides[f.path] ?? f), [page.files, overrides]);
+  const byPath = useMemo(() => new Map(files.map((f) => [f.path, f])), [files]);
+  // A viewed file starts folded, like GitHub.
+  const collapsed = useMemo(() => new Set([...collapsedPaths].filter((p) => !viewed.has(p)).concat([...viewed].filter((p) => !collapsedPaths.has(p)))), [collapsedPaths, viewed]);
+  const rows = useMemo(() => buildRows(files, page.threads, { collapsed, viewed, split }), [files, page.threads, collapsed, viewed, split]);
+  const index = useMemo(() => fileIndex(rows), [rows]);
+  const contentWidth = wrap ? size.width : Math.max(size.width, GUTTER + longestLine(files) * CHAR_WIDTH + 24);
+
+  const toggle = useCallback((path: string) => {
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }, []);
+
+  const markViewed = useCallback(
+    (path: string, value: boolean) => {
+      updatePrPrefs((current) => ({ viewed: setViewed(current.viewed, vKey, path, value) }));
+      setCollapsed((current) => {
+        const next = new Set(current);
+        next.delete(path);
+        return next;
+      });
+    },
+    [vKey],
+  );
+
+  const expand = useCallback(
+    async (path: string, hunkIndex: number, gap: { start: number; end: number }) => {
+      const start = Math.max(gap.start, gap.end - EXPAND_STEP + 1);
+      try {
+        const result = await getLines({ repo: page.pr.repo, sha: page.pr.headSha, path, start, end: gap.end });
+        setExpanded((current) => {
+          const base = current.sha === page.pr.headSha ? current.files : {};
+          const file = base[path] ?? page.files.find((f) => f.path === path)!;
+          return { sha: page.pr.headSha, files: { ...base, [path]: expandAbove(file, hunkIndex, result.start, result.lines) } };
+        });
+      } catch (error) {
+        toast.error(`Couldn't load more lines: ${(error as Error).message}`);
+      }
+    },
+    [getLines, page.pr.repo, page.pr.headSha, page.files, toast],
+  );
+
+  const jump = useCallback(
+    (path: string) => {
+      setFileListOpen(false);
+      setCollapsed((current) => {
+        const next = new Set(current);
+        next.delete(path);
+        return next;
+      });
+      const at = index.get(path);
+      if (at !== undefined) requestAnimationFrame(() => listRef.current?.scrollToIndex({ index: at, animated: true, viewPosition: 0 }));
+    },
+    [index],
+  );
+
+  const renderItem = useCallback(
+    ({ item }: { item: Row }) => {
+      const width = wrap ? undefined : size.width;
+      switch (item.type) {
+        case "file":
+          return <FileHeader theme={theme} row={item} width={width} onToggle={toggle} onViewed={markViewed} />;
+        case "detached":
+          return (
+            <View style={{ width, paddingVertical: 4, backgroundColor: colors.surface0 }}>
+              <Text style={{ paddingHorizontal: 12, paddingTop: 6, color: colors.foregroundMuted, fontSize: 12 }}>Outdated, or outside the lines shown</Text>
+              {item.threads.map((thread) => (
+                <ThreadCard key={thread.id} theme={theme} thread={thread} file={null} busy={busyThreads} onReply={(t) => dispatch({ type: "reply", threadId: t.id, label: t.comments[0]?.author ?? "thread" })} onResolve={onResolve} onDeletePending={onDeletePending} />
+              ))}
+            </View>
+          );
+        case "hunk":
+          return <HunkRow theme={theme} row={item} width={width} onExpand={expand} />;
+        case "line":
+          return <LineRow theme={theme} file={byPath.get(item.path)!} line={item.line} selected={isSelected(selection, item.path, sideOf(item.line).side, sideOf(item.line).line)} wrap={wrap} dispatch={dispatch} />;
+        case "split":
+          return <SplitRow theme={theme} file={byPath.get(item.path)!} left={item.left} right={item.right} selection={selection} wrap={wrap} dispatch={dispatch} />;
+        case "threads":
+          return (
+            <View style={{ width, backgroundColor: colors.surface0 }}>
+              {item.threads.map((thread) => (
+                <ThreadCard key={thread.id} theme={theme} thread={thread} file={byPath.get(item.path) ?? null} busy={busyThreads} onReply={(t) => dispatch({ type: "reply", threadId: t.id, label: t.comments[0]?.author ?? "thread" })} onResolve={onResolve} onDeletePending={onDeletePending} />
+              ))}
+            </View>
+          );
+        case "note":
+          return <Text style={{ width, padding: 10, color: colors.foregroundMuted, fontSize: 12 }}>{item.text}</Text>;
+      }
+    },
+    [theme, colors, wrap, size.width, toggle, markViewed, expand, byPath, selection, dispatch, busyThreads, onResolve, onDeletePending],
+  );
+
+  const viewedCount = page.files.filter((f) => viewed.has(f.path)).length;
+  const fileList = (
+    <View style={{ gap: 2 }}>
+      {files.map((file) => (
+        <View key={file.path} style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4 }}>
+          <ViewedBox theme={theme} path={file.path} viewed={viewed.has(file.path)} onChange={markViewed} />
+          <Pressable accessibilityRole="button" accessibilityLabel={`Jump to ${file.path}`} onPress={() => jump(file.path)} style={{ flex: 1 }}>
+            <Text numberOfLines={1} style={{ color: viewed.has(file.path) ? colors.foregroundMuted : colors.foreground, fontFamily: MONO, fontSize: 12 }}>
+              {file.path.split("/").pop()}
+            </Text>
+            <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 11 }}>
+              {file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : " "}
+            </Text>
+          </Pressable>
+          {page.threads.some((t) => t.path === file.path && !t.isResolved) && <Icon name="MessageSquare" size={12} color={colors.foregroundMuted} />}
+          <Text style={{ color: colors.statusSuccess, fontSize: 11 }}>+{file.additions}</Text>
+          <Text style={{ color: colors.statusDanger, fontSize: 11 }}>−{file.deletions}</Text>
+        </View>
+      ))}
+    </View>
+  );
+
+  const list = (
+    <FlatList
+      ref={listRef}
+      data={rows}
+      keyExtractor={(row) => row.key}
+      renderItem={renderItem}
+      extraData={selection}
+      initialNumToRender={60}
+      maxToRenderPerBatch={80}
+      windowSize={11}
+      removeClippedSubviews={!wrap ? false : undefined}
+      keyboardShouldPersistTaps="handled"
+      onScrollToIndexFailed={(info) => {
+        listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
+        setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, animated: false }), 100);
+      }}
+      style={wrap ? { flex: 1 } : { width: contentWidth, height: size.height }}
+      ListEmptyComponent={<Text style={{ padding: 16, color: colors.foregroundMuted }}>No file changes.</Text>}
+      ListFooterComponent={page.truncated ? <Text style={{ padding: 12, color: colors.foregroundMuted, fontSize: 12 }}>This diff is very long. Some files are only on GitHub.</Text> : <View style={{ height: 24 }} />}
+    />
+  );
+
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: compact ? 8 : 16, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+        {compact && (
+          <Button theme={theme} small label={`Files ${files.length}`} accessibilityLabel="Show the file list" icon={<Icon name="ListTree" size={14} color={colors.foreground} />} onPress={() => setFileListOpen(true)} />
+        )}
+        <Text accessibilityLabel={`${viewedCount} of ${files.length} files viewed`} style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+          {viewedCount}/{files.length} viewed
+        </Text>
+        <View style={{ flex: 1 }} />
+        {!compact && (
+          <Button theme={theme} small label={split ? "Split" : "Unified"} accessibilityLabel={split ? "Show unified diff" : "Show split diff"} onPress={() => updatePrPrefs((p) => ({ split: !p.split }))} />
+        )}
+        {!split && <Button theme={theme} small label={wrap ? "Wrap" : "No wrap"} accessibilityLabel={wrap ? "Scroll long lines sideways" : "Wrap long lines"} onPress={() => updatePrPrefs(() => ({ wrap: !wrap }))} />}
+      </View>
+      <View style={{ flex: 1, flexDirection: "row" }}>
+        {!compact && (
+          <HostScrollView style={{ width: 260, flexGrow: 0, borderRightWidth: 1, borderRightColor: colors.border }} contentContainerStyle={{ padding: 10 }}>
+            {fileList}
+          </HostScrollView>
+        )}
+        <View style={{ flex: 1 }} onLayout={(e) => setSize({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}>
+          {wrap ? (
+            list
+          ) : size.width > 0 ? (
+            <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={{ width: contentWidth }}>
+              {list}
+            </ScrollView>
+          ) : null}
+        </View>
+      </View>
+      {compact && (
+        <Modal title="Files" icon={<Icon name="ListTree" size={18} color={colors.foreground} />} open={fileListOpen} onOpenChange={setFileListOpen}>
+          <Modal.Content style={{ backgroundColor: colors.surface0 }}>{fileList}</Modal.Content>
+        </Modal>
+      )}
+    </View>
+  );
+}
+
+function ViewedBox({ theme, path, viewed, onChange }: { theme: PluginTheme; path: string; viewed: boolean; onChange(path: string, viewed: boolean): void }) {
+  const { colors } = theme;
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: viewed }}
+      accessibilityLabel={`Viewed ${path}`}
+      onPress={() => onChange(path, !viewed)}
+      hitSlop={6}
+      style={{ width: 16, height: 16, borderRadius: 4, borderWidth: 1, borderColor: viewed ? colors.accent : colors.border, backgroundColor: viewed ? colors.accent : "transparent", alignItems: "center", justifyContent: "center" }}
+    >
+      {viewed && <Icon name="Check" size={12} color={colors.accentForeground} />}
+    </Pressable>
+  );
+}
+
+const FileHeader = memo(function FileHeader({ theme, row, width, onToggle, onViewed }: { theme: PluginTheme; row: Extract<Row, { type: "file" }>; width?: number; onToggle(path: string): void; onViewed(path: string, viewed: boolean): void }) {
+  const { colors } = theme;
+  const status = STATUS_LABEL[row.file.status];
+  return (
+    <View style={{ width, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 8, marginTop: 8, backgroundColor: colors.surface1, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`${row.collapsed ? "Expand" : "Collapse"} ${row.path}`} onPress={() => onToggle(row.path)} style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <Icon name={row.collapsed ? "ChevronRight" : "ChevronDown"} size={14} color={colors.foregroundMuted} />
+        <Text numberOfLines={2} style={{ flexShrink: 1, color: colors.foreground, fontFamily: MONO, fontSize: 12 }}>
+          {row.file.oldPath ? `${row.file.oldPath} → ` : ""}
+          {row.path}
+        </Text>
+        {status && <Pill theme={theme} label={status} color={colors.foregroundMuted} />}
+      </Pressable>
+      {row.threads > 0 && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+          <Icon name="MessageSquare" size={12} color={colors.foregroundMuted} />
+          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{row.threads}</Text>
+        </View>
+      )}
+      <Text style={{ color: colors.statusSuccess, fontSize: 12 }}>+{row.file.additions}</Text>
+      <Text style={{ color: colors.statusDanger, fontSize: 12 }}>−{row.file.deletions}</Text>
+      <ViewedBox theme={theme} path={row.path} viewed={row.viewed} onChange={onViewed} />
+    </View>
+  );
+});
+
+const HunkRow = memo(function HunkRow({ theme, row, width, onExpand }: { theme: PluginTheme; row: Extract<Row, { type: "hunk" }>; width?: number; onExpand(path: string, hunk: number, gap: { start: number; end: number }): void }) {
+  const { colors } = theme;
+  const hidden = row.gap ? row.gap.end - row.gap.start + 1 : 0;
+  return (
+    <View style={{ width, flexDirection: "row", alignItems: "center", backgroundColor: colors.surface1 }}>
+      {row.gap ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Show ${Math.min(hidden, EXPAND_STEP)} hidden lines above in ${row.path}`}
+          onPress={() => onExpand(row.path, row.hunkIndex, row.gap!)}
+          hitSlop={4}
+          style={{ width: GUTTER, paddingVertical: 4, alignItems: "center" }}
+        >
+          <Icon name="ChevronsUp" size={14} color={colors.accent} />
+        </Pressable>
+      ) : (
+        <View style={{ width: GUTTER }} />
+      )}
+      <Text numberOfLines={1} style={{ flex: 1, paddingVertical: 4, color: colors.foregroundMuted, fontFamily: MONO, fontSize: 11 }}>
+        {row.header}
+        {row.gap ? `   (${hidden} hidden line${hidden === 1 ? "" : "s"})` : ""}
+      </Text>
+    </View>
+  );
+});
+
+// Tabs become 4 columns. Without wrapping, spaces become no-break spaces: a single-line Text
+// collapses runs of spaces (and so indentation) on the web.
+export function codeText(text: string, wrap: boolean): string {
+  const expanded = text.replace(/\t/g, "    ");
+  return wrap ? expanded || " " : expanded.replace(/ /g, "\u00a0") || "\u00a0";
+}
+
+function Code({ theme, text, wrap }: { theme: PluginTheme; text: string; wrap: boolean }) {
+  return (
+    <Text numberOfLines={wrap ? undefined : 1} style={{ flex: 1, color: theme.colors.foreground, fontFamily: MONO, fontSize: 12, lineHeight: 18, paddingRight: 8 }}>
+      {codeText(text, wrap)}
+    </Text>
+  );
+}
+
+function Num({ theme, value, width = 38 }: { theme: PluginTheme; value: number | null; width?: number }) {
+  return <Text style={{ width, textAlign: "right", paddingRight: 6, color: theme.colors.foregroundMuted, fontFamily: MONO, fontSize: 11, lineHeight: 18 }}>{value ?? ""}</Text>;
+}
+
+const LineRow = memo(function LineRow({ theme, file, line, selected, wrap, dispatch }: { theme: PluginTheme; file: PatchFile; line: PatchLine; selected: boolean; wrap: boolean; dispatch: Dispatch<ReviewAction> }) {
+  const { colors } = theme;
+  const at = sideOf(line);
+  const sign = line.kind === "add" ? "+" : line.kind === "del" ? "−" : " ";
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${line.kind === "add" ? "Added" : line.kind === "del" ? "Removed" : "Line"} ${at.line} of ${file.path}`}
+      onPress={(event) => dispatch({ type: "tap", file, side: at.side, line: at.line, shift: shiftHeld(event) })}
+      onLongPress={() => dispatch({ type: "longPress", file, side: at.side, line: at.line })}
+      delayLongPress={350}
+      style={{ flexDirection: "row", backgroundColor: selected ? colors.surface2 : colors.surface0, borderLeftWidth: 3, borderLeftColor: selected ? colors.accent : "transparent" }}
+    >
+      {line.kind !== "ctx" && <Tint color={line.kind === "add" ? colors.statusSuccess : colors.statusDanger} />}
+      <Num theme={theme} value={line.old} />
+      <Num theme={theme} value={line.new} />
+      <Text style={{ width: 14, color: colors.foregroundMuted, fontFamily: MONO, fontSize: 12, lineHeight: 18 }}>{sign}</Text>
+      <Code theme={theme} text={line.text} wrap={wrap} />
+    </Pressable>
+  );
+});
+
+function SplitHalf({ theme, file, line, side, selection, wrap, dispatch }: { theme: PluginTheme; file: PatchFile; line: PatchLine | null; side: Side; selection: LineSelection | null; wrap: boolean; dispatch: Dispatch<ReviewAction> }) {
+  const { colors } = theme;
+  if (!line) return <View style={{ flex: 1, flexBasis: 0, minWidth: 0, backgroundColor: colors.surface1 }} />;
+  const no = side === "LEFT" ? line.old! : line.new!;
+  const selected = isSelected(selection, file.path, side, no);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${side === "LEFT" ? "Old" : "New"} line ${no} of ${file.path}`}
+      onPress={(event) => dispatch({ type: "tap", file, side, line: no, shift: shiftHeld(event) })}
+      onLongPress={() => dispatch({ type: "longPress", file, side, line: no })}
+      style={{ flex: 1, flexBasis: 0, minWidth: 0, overflow: "hidden", flexDirection: "row", backgroundColor: selected ? colors.surface2 : colors.surface0, borderLeftWidth: 3, borderLeftColor: selected ? colors.accent : "transparent" }}
+    >
+      {line.kind !== "ctx" && <Tint color={line.kind === "add" ? colors.statusSuccess : colors.statusDanger} />}
+      <Num theme={theme} value={no} />
+      <Code theme={theme} text={line.text} wrap={wrap} />
+    </Pressable>
+  );
+}
+
+const SplitRow = memo(function SplitRow({ theme, file, left, right, selection, wrap, dispatch }: { theme: PluginTheme; file: PatchFile; left: PatchLine | null; right: PatchLine | null; selection: LineSelection | null; wrap: boolean; dispatch: Dispatch<ReviewAction> }) {
+  return (
+    <View style={{ flexDirection: "row" }}>
+      <SplitHalf theme={theme} file={file} line={left} side="LEFT" selection={selection} wrap={wrap} dispatch={dispatch} />
+      <View style={{ width: 1, backgroundColor: theme.colors.border }} />
+      <SplitHalf theme={theme} file={file} line={right} side="RIGHT" selection={selection} wrap={wrap} dispatch={dispatch} />
+    </View>
+  );
+});
