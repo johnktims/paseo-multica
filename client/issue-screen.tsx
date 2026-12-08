@@ -4,6 +4,7 @@ import type { TicketRef } from "./inbox-data";
 import { InboxTicket } from "./inbox-ticket";
 import { InboxView } from "./inbox-view";
 import { ScreenRoot } from "./screen-root";
+import { recordSource } from "./source";
 import { INBOX_LIST_SCOPE, INBOX_TICKET_SCOPE, TicketQueue } from "./ticket-queue";
 
 // "inbox" is what older builds stored as the last ticket for the unread queue.
@@ -13,20 +14,26 @@ export function isInboxScope(scope: string | undefined): boolean {
   return scope === INBOX_TICKET_SCOPE || LIST_SCOPES.has(scope ?? "");
 }
 
-// `host` names the Paseo host the ticket lives on; without it (older links, pushes from the host
-// itself) it is the screen's host.
+// `host` and `connection` name where the ticket lives; without them (older links, pushes from the
+// host itself) it is the screen's host and the connection the push names, else the default one.
 export function IssueScreen({ theme, layout, params, host, openScreen }: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void }) {
-  const ticketHost = params.host || host.id;
-  let body;
-  if (params.scope === INBOX_TICKET_SCOPE && params.issueId) {
-    body = <InboxTicketScreen theme={theme} compact={layout.compact} first={{ hostId: ticketHost, connection: params.host ? params.connection || null : null, issueId: params.issueId }} openScreen={openScreen} />;
-  } else if (LIST_SCOPES.has(params.scope ?? "")) {
-    body = <InboxView theme={theme} compact={layout.compact} openScreen={openScreen} />;
-  } else {
-    body = <TicketQueue theme={theme} compact={layout.compact} scope={params.scope} issueId={params.issueId} hostKey={params.identifier} openScreen={openScreen} backToBoard={!layout.compact} />;
+  const source = recordSource(params, host.id);
+  if (LIST_SCOPES.has(params.scope ?? "")) {
+    // A connection's burst push opens that connection's inbox; older pushes the usual merged one.
+    return (
+      <ScreenRoot screenHost={host.id} pin={params.connection ? source : undefined}>
+        <InboxView theme={theme} compact={layout.compact} openScreen={openScreen} />
+      </ScreenRoot>
+    );
   }
+  const body =
+    params.scope === INBOX_TICKET_SCOPE && params.issueId ? (
+      <InboxTicketScreen theme={theme} compact={layout.compact} first={{ ...source, issueId: params.issueId }} openScreen={openScreen} />
+    ) : (
+      <TicketQueue theme={theme} compact={layout.compact} scope={params.scope} issueId={params.issueId} hostKey={params.identifier} openScreen={openScreen} backToBoard={!layout.compact} />
+    );
   return (
-    <ScreenRoot screenHost={host.id} sourceHost={params.host} sourceConnection={params.connection}>
+    <ScreenRoot screenHost={host.id} source={source}>
       {body}
     </ScreenRoot>
   );

@@ -27,3 +27,11 @@ export function parseSourceKey(key: string): Source {
 export function sourceOf(item: Source): Source {
   return { hostId: item.hostId, connection: item.connection && item.connection !== DEFAULT_CONNECTION_ID ? item.connection : null };
 }
+
+// The source of a screen that shows one record (a ticket, a PR), from its params. `host` and
+// `connection` name it; a missing host is the screen's own host (pushes and older links), and a
+// missing connection is that host's default one. Never the connection the device last picked: a
+// push or link names one record on one instance, and replies must go back through that instance.
+export function recordSource(params: { host?: string; connection?: string }, screenHost: string): Source {
+  return sourceOf({ hostId: params.host || screenHost, connection: params.connection || null });
+}

@@ -2,41 +2,53 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { Connection } from "../../shared/contracts.ts";
 import { liveSubscription } from "../../shared/contracts.ts";
 import { runMultica } from "../cli.ts";
-import { connectionKey, DEFAULT_CONNECTION, withConnection } from "../connection.ts";
+import { connectionKey, withConnection } from "../connection.ts";
 import type { Connections } from "../connections.ts";
 import { diffTopics } from "./diff.ts";
 import { listen, onSubscriberCount, send, subscriberCount } from "./hub.ts";
 import { pollSnapshot, type WatchSnapshot } from "./snapshot.ts";
 import { Watcher } from "./watcher.ts";
 
-export type SnapshotHook = (previous: WatchSnapshot | null, next: WatchSnapshot) => void | Promise<void>;
+// What a hook knows about the poll's connection: which one, and how many the host has (a push
+// names the connection only when there is more than one).
+export interface HookSource {
+  connection: Connection;
+  connectionCount: number;
+}
 
-// Starts the watchers and serves `multica.live`. The default connection's watcher always runs
-// (slowly while nobody watches) and feeds the hooks (phone push). Another connection gets a watcher
-// while at least one client subscribes to it. Returns the cleanup for the plugin entry.
+export type SnapshotHook = (previous: WatchSnapshot | null, next: WatchSnapshot, source: HookSource) => void | Promise<void>;
+
+// Starts the watchers and serves `multica.live`. Every connection set up on the host has a watcher
+// that always runs (every 60 s while nobody watches it, every 10 s while someone does) and feeds the
+// hooks (phone push). Watchers follow the connections setting: a new connection starts one, and a
+// removed or edited one stops its old one. Returns the cleanup for the plugin entry.
 export function startLive(server: PluginServerContext, all: Connections, hooks: SnapshotHook[] = []): () => void {
   const watchers = new Map<string, Watcher<WatchSnapshot>>();
+  // The connections from the setting, by key; their watchers stay up with no subscriber.
+  let configured = new Map<string, Connection>();
+  let stopped = false;
 
   function watcherFor(connection: Connection): Watcher<WatchSnapshot> {
     const key = connectionKey(connection);
     let watcher = watchers.get(key);
     if (watcher) return watcher;
-    const runHooks = key === connectionKey(DEFAULT_CONNECTION) ? hooks : [];
+    const which = configured.size > 1 ? ` (${connection.label})` : "";
     watcher = new Watcher<WatchSnapshot>({
       poll: (previous) => withConnection(connection, () => pollSnapshot(runMultica, previous)),
       async onSnapshot(previous, next) {
         const topics = diffTopics(previous, next);
         if (topics.length > 0) send(key, { topics });
-        for (const hook of runHooks) {
+        // A connection that was removed meanwhile pushes nothing more.
+        if (!configured.has(key)) return;
+        for (const hook of hooks) {
           try {
-            await withConnection(connection, () => hook(previous, next));
+            await withConnection(connection, () => hook(previous, next, { connection, connectionCount: configured.size }));
           } catch (error) {
-            console.error("[multica] watcher hook failed", error);
+            console.error(`[multica] watcher hook failed${which}`, error);
           }
         }
       },
       onError(message) {
-        const which = connection.id === DEFAULT_CONNECTION.id ? "" : ` (${connection.label})`;
         if (message) console.error(`[multica] watcher poll failed${which}: ${message}`);
         else console.log(`[multica] watcher recovered${which}`);
         send(key, { topics: [], error: message });
@@ -46,6 +58,23 @@ export function startLive(server: PluginServerContext, all: Connections, hooks: 
     watcher.setFast(subscriberCount(key) > 0);
     watcher.start();
     return watcher;
+  }
+
+  // Starts a watcher per configured connection and stops the ones nobody needs any more.
+  async function follow() {
+    const list = await all.list().catch((error: unknown) => {
+      console.error(`[multica] couldn't read the connections: ${(error as Error).message}`);
+      return null;
+    });
+    if (!list || stopped) return;
+    configured = new Map(list.map((connection) => [connectionKey(connection), connection]));
+    for (const connection of list) watcherFor(connection);
+    for (const [key, watcher] of watchers) {
+      if (!configured.has(key) && subscriberCount(key) === 0) {
+        watcher.stop();
+        watchers.delete(key);
+      }
+    }
   }
 
   server.handle(liveSubscription, async (input, { push, signal }) => {
@@ -69,14 +98,17 @@ export function startLive(server: PluginServerContext, all: Connections, hooks: 
     const watcher = watchers.get(key);
     if (!watcher) return;
     watcher.setFast(size > 0);
-    // Only the default connection keeps watching with nobody subscribed (for phone push).
-    if (size === 0 && key !== connectionKey(DEFAULT_CONNECTION)) {
+    // Configured connections keep watching with nobody subscribed (for phone push).
+    if (size === 0 && !configured.has(key)) {
       watcher.stop();
       watchers.delete(key);
     }
   });
-  watcherFor(DEFAULT_CONNECTION);
+  const stopFollowing = all.subscribe(() => void follow());
+  void follow();
   return () => {
+    stopped = true;
+    stopFollowing();
     stopCounting();
     for (const watcher of watchers.values()) watcher.stop();
     watchers.clear();

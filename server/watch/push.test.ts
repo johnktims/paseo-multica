@@ -128,7 +128,7 @@ test("a burst becomes one summary push", () => {
   assert.equal(message.title, "4 new items in your Multica inbox");
   assert.equal(message.body, "LUM-0, LUM-1, LUM-2, LUM-3");
   assert.equal(message.key, "inbox-summary:n3");
-  assert.deepEqual(message.open, { type: "screen", screenId: "issue", params: { issueId: "", scope: "inbox-list" } });
+  assert.deepEqual(message.open, { type: "screen", screenId: "issue", params: { issueId: "", scope: "inbox-list", connection: "default" } });
 });
 
 test("the message names the ticket and who acted, and opens the ticket screen", () => {
@@ -137,7 +137,7 @@ test("the message names the ticket and who acted, and opens the ticket screen", 
     title: "LUM-3 · Reviewer replied",
     body: "Split the checkout form\nPushed a fix for the coupon.",
     key: "n3",
-    open: { type: "screen", screenId: "issue", params: { issueId: "3", scope: "all" } },
+    open: { type: "screen", screenId: "issue", params: { issueId: "3", scope: "all", connection: "default" } },
   });
 });
 
