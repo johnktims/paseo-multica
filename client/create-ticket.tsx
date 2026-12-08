@@ -9,7 +9,7 @@ import { KeyboardAwareScrollView, KeyboardInHostSheet, TextInput } from "./keybo
 import { createIssueRpc, quickCreateRpc, statusesRpc, usableAgentsRpc } from "../shared/contracts";
 import { useMe } from "./assignee-chips";
 import { COLUMN_LABELS } from "./board";
-import { StatusIcon } from "./card-icons";
+import { StatusIcon } from "./status-icon";
 import { statusForColumn } from "./statuses";
 import { ProjectOptions, useProjects } from "./field-editors";
 import { ValueDropdown } from "./value-dropdown";

@@ -6,7 +6,7 @@ import { activityOf } from "./activity";
 import { HostTag } from "./host-tag";
 import { useShownHosts } from "./hosts";
 import type { TicketRef } from "./inbox-data";
-import { relativeTime } from "./inbox-list";
+import { timeAgo } from "./format";
 import { StatusIcon } from "./status-icon";
 import { useWorking } from "./working";
 
@@ -60,7 +60,7 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
               ) : null}
               <View style={{ flex: 1 }} />
               {hosts.multi ? <HostTag theme={theme} label={hosts.label(hostId)} /> : null}
-              {updated ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{relativeTime(updated)}</Text> : null}
+              {updated ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{timeAgo(updated)}</Text> : null}
             </View>
           </Pressable>
         );

@@ -6,7 +6,8 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { ReviewThread } from "../shared/contracts";
 import { selectedText, splitSuggestions, type PatchFile } from "../shared/pr-diff";
-import { Button, MONO, Pill, relative, Tint } from "./pr-ui";
+import { Button, MONO, Pill, Tint } from "./pr-ui";
+import { timeAgo } from "./format";
 
 interface ThreadCardProps {
   theme: PluginTheme;
@@ -98,7 +99,7 @@ export function ThreadCard({ theme, thread, file, busy, onReply, onResolve, onDe
         <View key={comment.id} style={{ paddingHorizontal: 10, paddingVertical: 8, gap: 4, borderTopWidth: index ? 1 : 0, borderTopColor: colors.border }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Text style={{ color: colors.foreground, fontWeight: "600", fontSize: 13 }}>{comment.author}</Text>
-            <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{relative(comment.at)}</Text>
+            <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{timeAgo(comment.at)}</Text>
             {comment.pending && <Pill theme={theme} label="Pending" color={colors.statusWarning} />}
             <View style={{ flex: 1 }} />
             {comment.pending && (

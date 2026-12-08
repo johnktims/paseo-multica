@@ -69,17 +69,6 @@ export function formatElapsed(ms: number): string {
   return `${hours}h ${minutes % 60}m`;
 }
 
-export function timeAgo(at: string, now = Date.now()): string {
-  const seconds = Math.max(0, Math.round((now - Date.parse(at)) / 1000));
-  if (seconds < 45) return "just now";
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.round(hours / 24);
-  return days < 30 ? `${days}d ago` : new Date(at).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
-}
-
 export function formatTokens(tokens: number): string {
   if (tokens < 1000) return `${tokens} tokens`;
   if (tokens < 1_000_000) return `${(tokens / 1000).toFixed(tokens < 10_000 ? 1 : 0)}k tokens`;

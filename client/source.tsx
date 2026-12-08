@@ -10,10 +10,6 @@ import { transportFor } from "./host-links";
 export { parseSourceKey, recordSource, sourceKey, sourceOf, sourceParams, type Source } from "./source-key";
 import { sourceKey, type Source } from "./source-key";
 
-export function sameSource(a: Source, b: Source): boolean {
-  return sourceKey(a) === sourceKey(b);
-}
-
 export type QueryKey = readonly unknown[];
 
 export function keyFor(source: Source, ...parts: unknown[]): QueryKey {

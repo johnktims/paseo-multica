@@ -8,18 +8,13 @@ import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native"
 import { prListRpc, type PrListRow } from "../shared/contracts";
 import { groupPrs, needsReviewCount, reviewState, type ReviewTone } from "../shared/pr-rules";
 import { ChecksBadge } from "./ticket-prs";
-import { relative } from "./pr-ui";
+import { timeAgo } from "./format";
 
 // One list per source: ["multica", <source>, "pr-list"].
 export function usePrList(enabled = true) {
   const qk = useKey();
   const list = useRpc(prListRpc);
   return useQuery({ queryKey: qk("pr-list"), queryFn: () => list({}), enabled, staleTime: 60_000, refetchInterval: 120_000 });
-}
-
-export function usePrNeedsReview(): number {
-  const rows = usePrList().data?.rows;
-  return rows ? needsReviewCount(rows) : 0;
 }
 
 // PRs that need your review, summed over several sources (the navigation's count).
@@ -101,7 +96,7 @@ function PrRow({ theme, compact, row, onOpenPr, onOpenTicket }: { theme: PluginT
           <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontWeight: "600" }}>
             {row.title}
           </Text>
-          {!compact && <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{relative(row.updatedAt)}</Text>}
+          {!compact && <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{timeAgo(row.updatedAt)}</Text>}
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 12 }}>
@@ -138,7 +133,7 @@ export function PrListView({ theme, compact, onOpenPr, onOpenTicket }: { theme: 
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 24 }} refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => void refresh()} tintColor={colors.foregroundMuted} />}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: compact ? 12 : 16, paddingVertical: 6 }}>
         <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>
-          {query.data.rows.length} open, linked to Multica tickets · updated {relative(query.data.fetchedAt)}
+          {query.data.rows.length} open, linked to Multica tickets · updated {timeAgo(query.data.fetchedAt, { ago: true })}
         </Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Refresh pull requests" onPress={() => void refresh()} hitSlop={6} style={{ padding: 4 }}>
           <Icon name="RefreshCw" size={14} color={colors.foregroundMuted} />

@@ -88,11 +88,3 @@ export function usePrOp(repo: string, number: number) {
   });
 }
 
-export function relative(at: string, now = Date.now()): string {
-  const minutes = Math.round((now - Date.parse(at)) / 60_000);
-  if (!Number.isFinite(minutes)) return "";
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m`;
-  if (minutes < 60 * 24) return `${Math.round(minutes / 60)}h`;
-  return `${Math.round(minutes / 60 / 24)}d`;
-}

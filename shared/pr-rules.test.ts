@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { PrListRow, PrPage } from "./contracts.ts";
+import type { PrListRow } from "./contracts.ts";
 import { availability, defaultMergeMethod, groupPrs, mergeBlocker, needsConfirmation, needsReviewCount, opAction, reviewState } from "./pr-rules.ts";
 import { facts } from "./pr-test-facts.ts";
 

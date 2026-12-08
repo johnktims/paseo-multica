@@ -151,11 +151,6 @@ export interface InboxEntry {
   read: boolean;
 }
 
-// Multica's severity for an inbox item; only "action_required" counts. A missing severity does not.
-export function needsAction(notification: RawNotification): boolean {
-  return notification.severity === "action_required";
-}
-
 export function actorName(notification: RawNotification): string {
   const name = notification.actor?.split(":").slice(1).join(":").trim();
   return name || (notification.actor_type === "agent" ? "Agent" : "Someone");

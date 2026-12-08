@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { keysForTopics, resyncKeys } from "./live-topics.ts";
+import { readyState, keysForTopics, resyncKeys } from "./live-topics.ts";
 
 test("inbox refreshes the list and the badge of that source only", () => {
   assert.deepEqual(keysForTopics(["inbox"], "srv_a"), [
@@ -34,4 +34,10 @@ test("a resync covers every ticket of the source", () => {
   const keys = resyncKeys("srv_a");
   assert.ok(keys.every((key) => key[0] === "multica" && key[1] === "srv_a"));
   assert.ok(keys.some((key) => key.length === 3 && key[2] === "issue"));
+});
+
+test("a reconnected stream drops the old error unless the new one reported its own", () => {
+  const stuck = { live: false, error: "multica inbox list failed: timeout" };
+  assert.deepEqual(readyState(stuck, false), { live: true, error: null });
+  assert.deepEqual(readyState(stuck, true), { live: true, error: "multica inbox list failed: timeout" });
 });

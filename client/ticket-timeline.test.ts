@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ActivityEvent, RunEntry, Thread } from "../shared/contracts.ts";
-import { buildTimeline, formatElapsed, formatTokens, runDuration, runRowModel, timeAgo, workingLabel } from "./ticket-timeline.ts";
+import { buildTimeline, formatElapsed, formatTokens, runDuration, runRowModel, workingLabel } from "./ticket-timeline.ts";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 12, minute)).toISOString();
 
@@ -70,8 +70,4 @@ test("durations, tokens and relative times", () => {
   assert.equal(formatTokens(950), "950 tokens");
   assert.equal(formatTokens(51_300), "51k tokens");
   assert.equal(formatTokens(1_500), "1.5k tokens");
-  const now = Date.parse(at(0));
-  assert.equal(timeAgo(at(0), now + 10_000), "just now");
-  assert.equal(timeAgo(at(0), now + 5 * 60_000), "5m ago");
-  assert.equal(timeAgo(at(0), now + 3 * 3_600_000), "3h ago");
 });

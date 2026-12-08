@@ -5,7 +5,7 @@ import { RapidBanner, RapidBar, useRapid } from "./rapid-view";
 import { ScreenRoot } from "./screen-root";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { Pressable, RefreshControl, Text, View } from "react-native";
 import { prOpRunRpc, prPageRpc, type PrOp, type PrPage } from "../shared/contracts";
 import { availability, isStaleHead } from "../shared/pr-rules";
@@ -16,7 +16,7 @@ import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { DraftNotes, LineComposer, PendingBar } from "./pr-composer";
 import { PrConversation, QuickSend } from "./pr-conversation";
 import { PrFiles } from "./pr-files";
-import { INITIAL_REVIEW, pendingCount, reviewReducer } from "./pr-review-state";
+import { INITIAL_REVIEW, pendingCount, reviewReducer, savingReview } from "./pr-review-state";
 import { SubmitReviewSheet } from "./pr-submit";
 import { Button, MONO, Pill, prPageKey, usePrOp } from "./pr-ui";
 import { ChecksBadge } from "./ticket-prs";
@@ -85,6 +85,23 @@ export function PrDetails({ theme, page }: { theme: PluginTheme; page: PrPage })
   );
 }
 
+// At module scope, so typing in a review doesn't remount the tabs on every keystroke.
+function TabButton({ theme, tab, onTab, value, label }: { theme: PluginTheme; tab: Tab; onTab(tab: Tab): void; value: Tab; label: string }) {
+  const { colors } = theme;
+  const selected = tab === value;
+  return (
+    <Pressable
+      accessibilityRole="tab"
+      accessibilityState={{ selected }}
+      accessibilityLabel={`Show ${label}`}
+      onPress={() => onTab(value)}
+      style={{ paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: selected ? colors.accent : "transparent" }}
+    >
+      <Text style={{ color: selected ? colors.foreground : colors.foregroundMuted, fontWeight: selected ? "600" : "400" }}>{label}</Text>
+    </Pressable>
+  );
+}
+
 // `host` is the Paseo host of the ticket the pull request belongs to; gh runs there.
 type PrScreenProps = PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void };
 
@@ -123,6 +140,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   // The page the user has looked at. When a reload brings a new head commit (a push, or an op
   // refused because the branch moved), a notice says what changed until they acknowledge it.
   const [seen, setSeen] = useState<PrPage | null>(null);
+  const startingReview = useRef(false);
   useEffect(() => {
     const now = page.data;
     if (now && (!seen || seen.pr.repo !== now.pr.repo || seen.pr.number !== now.pr.number)) setSeen(now);
@@ -140,11 +158,16 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   const data = page.data;
   const verdicts = availability(data);
   const pending = pendingCount(data.pendingReview?.comments ?? 0, review.drafts);
+  const saving = savingReview(review.drafts);
   const selectedFile = review.composer?.kind === "line" ? (data.files.find((f) => f.path === (review.composer as { selection: { path: string } }).selection.path) ?? null) : null;
 
   async function send(pendingReview: boolean) {
     const target = review.composer;
     if (!target || !review.body.trim()) return;
+    // One queued comment at a time: a second "Start a review" before the first is saved would start
+    // a second review (two taps in one frame both see the same state, hence the ref).
+    if (pendingReview && (saving || startingReview.current)) return;
+    if (pendingReview) startingReview.current = true;
     const op: PrOp =
       target.kind === "line"
         ? {
@@ -168,22 +191,9 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
       dispatch({ type: "failed", id, error: (error as Error).message });
       // The branch moved: reload, so the notice shows the new commits and a resend targets them.
       if (isStaleHead(error)) void queryClient.invalidateQueries({ queryKey: key });
+    } finally {
+      if (pendingReview) startingReview.current = false;
     }
-  }
-
-  function TabButton({ value, label }: { value: Tab; label: string }) {
-    const selected = tab === value;
-    return (
-      <Pressable
-        accessibilityRole="tab"
-        accessibilityState={{ selected }}
-        accessibilityLabel={`Show ${label}`}
-        onPress={() => setTab(value)}
-        style={{ paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: selected ? colors.accent : "transparent" }}
-      >
-        <Text style={{ color: selected ? colors.foreground : colors.foregroundMuted, fontWeight: selected ? "600" : "400" }}>{label}</Text>
-      </Pressable>
-    );
   }
 
   const openThreads = data.threads.filter((t) => !t.isResolved).length;
@@ -198,17 +208,17 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
         {!compact && <PrDetails theme={theme} page={data} />}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <View accessibilityRole="tablist" style={{ flexDirection: "row", flex: 1 }}>
-            <TabButton value="conversation" label={compact ? "Conversation" : `Conversation ${data.comments.length + data.reviews.filter((r) => r.body || r.state !== "COMMENTED").length}`} />
-            <TabButton value="files" label={`Files ${data.files.length}${openThreads && !compact ? ` · ${openThreads} open` : ""}`} />
-            <TabButton value="checks" label={compact ? "Checks" : `Checks ${data.checks.length}`} />
+            <TabButton theme={theme} tab={tab} onTab={setTab} value="conversation" label={compact ? "Conversation" : `Conversation ${data.comments.length + data.reviews.filter((r) => r.body || r.state !== "COMMENTED").length}`} />
+            <TabButton theme={theme} tab={tab} onTab={setTab} value="files" label={`Files ${data.files.length}${openThreads && !compact ? ` · ${openThreads} open` : ""}`} />
+            <TabButton theme={theme} tab={tab} onTab={setTab} value="checks" label={compact ? "Checks" : `Checks ${data.checks.length}`} />
           </View>
           <Button
             theme={theme}
             small={compact}
             tone={pending > 0 ? "primary" : "plain"}
-            label={pending > 0 ? `${compact ? "Finish" : "Finish review"} (${pending})` : "Review"}
+            label={saving ? "Saving…" : pending > 0 ? `${compact ? "Finish" : "Finish review"} (${pending})` : "Review"}
             accessibilityLabel={pending > 0 ? "Finish your review" : "Review changes"}
-            disabled={!verdicts.review_comment.ok && !data.pendingReview}
+            disabled={saving || (!verdicts.review_comment.ok && !data.pendingReview)}
             icon={<Icon name="ClipboardCheck" size={14} color={pending > 0 ? colors.accentForeground : colors.foreground} />}
             onPress={() => dispatch({ type: "sheet", open: true })}
           />
@@ -259,10 +269,11 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
               file={selectedFile}
               hasPending={pending > 0}
               canComment={review.composer.kind === "line" && !verdicts.line_comment.ok ? verdicts.line_comment.reason : null}
+              saving={saving}
               onSend={(p) => void send(p)}
             />
           ) : (
-            <PendingBar theme={theme} count={pending} onFinish={() => dispatch({ type: "sheet", open: true })} />
+            <PendingBar theme={theme} count={pending} saving={saving} onFinish={() => dispatch({ type: "sheet", open: true })} />
           )}
         </View>
       ) : (

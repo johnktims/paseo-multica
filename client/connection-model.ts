@@ -8,10 +8,13 @@ function slug(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "connection";
 }
 
+const randomSuffix = () => Math.random().toString(36).slice(2, 6).padEnd(4, "0");
+
 // A connection from the form, or null when it can't be added: no name, nothing that sets it apart
-// from the default connection, or the same profile and workspace as one already there. Its id comes
-// from the name, made unique.
-export function newConnection(label: string, profile: string, workspace: string, existing: readonly Connection[]): Connection | null {
+// from the default connection, or the same profile and workspace as one already there. Its id is
+// the name plus a random suffix: removing "Ops" and adding a new "Ops" must not reuse the old id,
+// or per-device prefs, the last ticket and cached data would point the old ones at the new instance.
+export function newConnection(label: string, profile: string, workspace: string, existing: readonly Connection[], suffix: () => string = randomSuffix): Connection | null {
   const name = label.trim();
   const profileName = profile.trim() || null;
   const workspaceId = workspace.trim() || null;
@@ -19,8 +22,8 @@ export function newConnection(label: string, profile: string, workspace: string,
   if (existing.some((item) => item.profile === profileName && item.workspaceId === workspaceId)) return null;
   const taken = new Set([DEFAULT_CONNECTION_ID, ...existing.map((item) => item.id)]);
   const base = slug(name);
-  let id = base;
-  for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+  let id = `${base}-${suffix()}`;
+  while (taken.has(id)) id = `${base}-${suffix()}`;
   return { id, label: name, profile: profileName, workspaceId };
 }
 

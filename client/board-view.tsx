@@ -5,10 +5,12 @@ import { useRef, useState, type ReactNode } from "react";
 import { Animated, PanResponder, Pressable, Text, View } from "react-native";
 import type { IssueCard } from "../shared/contracts";
 import { activityOf } from "./activity";
-import { ActivityBadge, Avatar } from "./activity-badge";
+import { ActivityBadge } from "./activity-badge";
+import { Avatar } from "./avatar";
 import { COLUMN_LABELS, groupByCategory } from "./board";
-import { PriorityIcon, StatusIcon } from "./card-icons";
-import { updatedAgo } from "./format";
+import { PriorityIcon } from "./card-icons";
+import { StatusIcon } from "./status-icon";
+import { timeAgo } from "./format";
 
 const DESKTOP_COLUMN_WIDTH = 280;
 const PREFERRED_PHONE_COLUMN = "in_progress";
@@ -57,7 +59,7 @@ function DraggableCard({
         setDragging(true);
         void measureColumns().then((rects) => (columns.current = rects));
       },
-      onPanResponderMove: (event, gesture) => {
+      onPanResponderMove: (_, gesture) => {
         offset.setValue({ x: gesture.dx, y: gesture.dy });
         onHover(columnAt(gesture.moveX));
       },
@@ -185,7 +187,7 @@ export function Card({ theme, issue, onPress }: { theme: PluginTheme; issue: Iss
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {issue.assigneeName && (
             <>
-              <Avatar theme={theme} name={issue.assigneeEmoji ?? issue.assigneeName} size={16} />
+              <Avatar theme={theme} name={issue.assigneeName} emoji={issue.assigneeEmoji} size={16} />
               <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foregroundMuted, fontSize: 12 }}>
                 {issue.assigneeName}
               </Text>
@@ -193,7 +195,7 @@ export function Card({ theme, issue, onPress }: { theme: PluginTheme; issue: Iss
           )}
           <View style={{ flex: 1 }} />
           <PrChips theme={theme} issueId={issue.id} />
-          {updated && <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>Updated {updatedAgo(updated)}</Text>}
+          {updated && <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>Updated {timeAgo(updated, { ago: true })}</Text>}
         </View>
       )}
     </Pressable>

@@ -64,6 +64,7 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
       return { ...state, selection: null, extending: false, composer: null, body: "" };
     case "send": {
       if (!state.composer || !state.body.trim()) return state;
+      if (action.pending && savingReview(state.drafts)) return state;
       const draft: Draft = { id: state.nextId, target: state.composer, body: state.body, pending: action.pending && state.composer.kind === "line", status: "saving", error: null };
       return { ...state, selection: null, extending: false, composer: null, body: "", drafts: [...state.drafts, draft], nextId: state.nextId + 1 };
     }
@@ -100,6 +101,12 @@ export function composerLabel(target: ComposerTarget): string {
 }
 
 // How many comments the pending review will carry: what GitHub has plus what is still saving.
+// A queued comment is still on its way to the pending review. Finishing now would submit (or start)
+// a review without it, and starting a second review would race the first: both wait for it.
+export function savingReview(drafts: readonly Draft[]): boolean {
+  return drafts.some((d) => d.pending && d.status === "saving");
+}
+
 export function pendingCount(serverCount: number, drafts: Draft[]): number {
   return serverCount + drafts.filter((d) => d.pending && d.status === "saving").length;
 }

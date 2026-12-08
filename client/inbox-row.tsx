@@ -7,22 +7,7 @@ import { ActivityBadge } from "./activity-badge";
 import { isHorizontalDrag, rowPressHandlers, settleSwipe, SWIPE_REVEAL, swipeOffset, type InboxRow } from "./inbox-list";
 import { HostTag } from "./host-tag";
 import { StatusIcon } from "./status-icon";
-
-export function Avatar({ theme, row }: { theme: PluginTheme; row: InboxRow }) {
-  const { colors } = theme;
-  return (
-    <View
-      accessibilityElementsHidden
-      style={{ width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border }}
-    >
-      {row.emoji ? (
-        <Text style={{ fontSize: 18 }}>{row.emoji}</Text>
-      ) : (
-        <Text style={{ fontSize: 13, fontWeight: "600", color: colors.foregroundMuted }}>{row.actorInitials}</Text>
-      )}
-    </View>
-  );
-}
+import { Avatar } from "./avatar";
 
 interface InboxRowViewProps {
   theme: PluginTheme;
@@ -105,7 +90,7 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
           {...rowPressHandlers({ swiped: () => swiped.current, swipeOpen, onOpen, onMenu, onSwipeOpen })}
           style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10 }}
         >
-          <Avatar theme={theme} row={row} />
+          <Avatar theme={theme} name={row.actorName} emoji={row.emoji} size={36} />
           <View style={{ flex: 1, gap: 3 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               {row.unread && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.accent }} />}

@@ -1,7 +1,8 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, Text, View } from "react-native";
-import { initials, type Activity } from "./activity";
+import type { Activity } from "./activity";
+import { Avatar } from "./avatar";
 
 // Multica's mobile app pulses a dot beside "Working": opacity 0.3 to 1.0 and back over 2 s.
 export const DOT_LOW = 0.3;
@@ -21,30 +22,6 @@ export function useReducedMotion(): boolean {
     };
   }, []);
   return reduced;
-}
-
-// A person or agent as a small circle with an emoji or initials.
-export function Avatar({ theme, name, size = 16, dim = false }: { theme: PluginTheme; name: string | null | undefined; size?: number; dim?: boolean }) {
-  const { colors } = theme;
-  return (
-    <View
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: colors.surface2,
-        borderWidth: 1,
-        borderColor: colors.border,
-        opacity: dim ? 0.5 : 1,
-      }}
-    >
-      <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: Math.round(size * 0.5), fontWeight: "600", lineHeight: size - 2 }}>
-        {initials(name)}
-      </Text>
-    </View>
-  );
 }
 
 function PulsingDot({ theme }: { theme: PluginTheme }) {
@@ -89,7 +66,7 @@ export function ActivityBadge({ theme, activity, showName = false }: { theme: Pl
       accessibilityLabel={running ? `${who}working` : `${who}queued`}
       style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}
     >
-      {activity.agentName && <Avatar theme={theme} name={activity.agentEmoji ?? activity.agentName} size={16} dim={!running} />}
+      {activity.agentName && <Avatar theme={theme} name={activity.agentName} emoji={activity.agentEmoji} size={16} dim={!running} />}
       {showName && activity.agentName && (
         <Text numberOfLines={1} style={{ color: running ? colors.foreground : colors.foregroundMuted, fontSize: 12, maxWidth: 120 }}>
           {activity.agentName}

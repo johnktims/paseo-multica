@@ -83,7 +83,7 @@ function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, 
 
   const list = issues.data;
   const error = tree.error ?? issues.error;
-  const initialIssueId = params.issueId || list?.[0]?.id || "";
+  const initialIssueId = list?.[0]?.id ?? "";
 
   if (list && prefs.ready && initialIssueId) {
     return (
@@ -103,8 +103,7 @@ function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, 
   return (
     <View style={{ flex: 1, padding: layout.compact ? 12 : 24, gap: 12, backgroundColor: theme.colors.surface0 }}>
       {error && <Text style={{ color: theme.colors.statusDanger }}>{error.message}</Text>}
-      {!params.issueId && <Text style={{ color: theme.colors.statusDanger }}>No ticket selected.</Text>}
-      {params.issueId && !error && <Loading />}
+      {list && list.length === 0 ? <Text style={{ color: theme.colors.foregroundMuted }}>No tickets here.</Text> : !error && <Loading />}
     </View>
   );
 }
