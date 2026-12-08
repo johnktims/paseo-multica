@@ -122,19 +122,23 @@ const RUNS = [
 ];
 
 // [issue, actor, minutesAgo, summary, read, type, extras]
-// extras: severity ("action_required" | "attention" | "info"; Multica schema), served by the fake API only, not the CLI, archived, snoozedMinutes (snoozed until then from now)
+// Types are Multica's: new_comment (an agent's reply too), mentioned, issue_assigned, task_failed,
+// status_changed. extras: severity ("action_required" | "attention" | "info"; Multica schema; replies
+// and mentions are info, a failed run is action_required), served by the fake API only, not the
+// CLI, archived, snoozedMinutes (snoozed until then from now)
 const NOTIFICATIONS = [
-  [1, "builder", 4, "Understood, timeouts only. Updating the tests now.", false, "comment"],
-  [1, "builder", 20, "First pass is done. One question: should a retry also happen on a 502?", false, "comment"],
-  [3, "reviewer", 30, "Yes, pushing a fix for the coupon. Leaving the accessibility note for you.", false, "comment", { severity: "action_required" }],
-  [6, "docsBot", 12, "Exact identifier matches now rank first.", false, "comment"],
-  [15, "priya", 47, "That matches what support is seeing. Thanks!", false, "comment"],
-  [12, "sam", 250, "Crash log: NullPointer in CameraPreview.onConfigurationChanged after rotation.", true, "comment"],
+  [1, "builder", 4, "Understood, timeouts only. Updating the tests now.", false, "new_comment"],
+  [1, "builder", 20, "First pass is done. One question: should a retry also happen on a 502?", false, "new_comment"],
+  [3, "reviewer", 30, "Yes, pushing a fix for the coupon. Leaving the accessibility note for you.", false, "new_comment"],
+  [3, "reviewer", 85, "The run stopped: the test command timed out.", false, "task_failed", { severity: "action_required" }],
+  [6, "docsBot", 12, "Exact identifier matches now rank first.", false, "new_comment"],
+  [15, "priya", 47, "That matches what support is seeing. Thanks!", false, "new_comment"],
+  [12, "sam", 250, "Crash log: NullPointer in CameraPreview.onConfigurationChanged after rotation.", true, "new_comment"],
   [13, "reviewer", 600, "Status changed to In Review", true, "status_changed"],
-  [8, "builder", 1500, "Assigned to you", true, "assigned"],
-  [10, "sam", 2900, "Can you take a look before the release?", false, "mentioned", { severity: "action_required" }],
-  [16, "docsBot", 4000, "Draft is ready for review.", true, "comment", { archived: true }],
-  [5, "priya", 900, "Pushing this to next sprint, ok?", false, "comment", { snoozedMinutes: 180 }],
+  [8, "sam", 1500, "Assigned to you", true, "issue_assigned"],
+  [10, "sam", 2900, "Can you take a look before the release?", false, "mentioned"],
+  [16, "docsBot", 4000, "Draft is ready for review.", true, "new_comment", { archived: true }],
+  [5, "priya", 900, "Pushing this to next sprint, ok?", false, "new_comment", { snoozedMinutes: 180 }],
 ];
 
 export function seed(now = Date.now()) {

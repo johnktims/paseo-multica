@@ -142,6 +142,16 @@ async function measureInboxPulse(page, label) {
   if (!(first[0] >= 0.97 && second[0] < 0.9 && first[1] === 1 && second[1] === 1)) throw new Error(`${label}: inbox row pulse not as expected`);
 }
 
+// Settings → Plugins → multica: the phone push switches.
+async function shootPushSettings(page, label) {
+  await page.goto(`${url}settings`);
+  await page.getByText("Plugins", { exact: true }).first().click();
+  await page.getByText("multica", { exact: true }).first().click();
+  await page.getByTestId("multica-push-enabled").waitFor({ timeout: 30_000 });
+  await settle(page, 1000);
+  await shoot(page, `${label}-push-settings`);
+}
+
 const browser = await chromium.launch();
 try {
   for (const [label, viewport] of Object.entries(SIZES)) {
@@ -217,6 +227,7 @@ try {
     else await page.getByText("Agents", { exact: true }).first().click();
     await settle(page, 1500);
     await shoot(page, `${label}-agents`);
+    await shootPushSettings(page, label);
     await context.close();
   }
 } finally {

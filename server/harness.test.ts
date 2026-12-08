@@ -191,3 +191,15 @@ test("watcher snapshot sees run, inbox and field changes; mutations publish topi
   assert.deepEqual(fallback.active, second.active);
   assert.deepEqual(fallback.running, second.running);
 });
+
+test("fixture inbox items map to push kinds, and the defaults pick the ones that matter", async () => {
+  const { runMultica } = await import("./cli.ts");
+  const { pushKind, planPushes } = await import("./watch/push.ts");
+  const { DEFAULT_PUSH_KINDS } = await import("../shared/contracts.ts");
+  const items = (await runMultica(["inbox", "list"])) as import("./issues.ts").RawNotification[];
+  const kinds = new Set(items.map(pushKind));
+  for (const kind of ["agent_comment", "member_comment", "mentioned", "task_failed"]) assert.ok(kinds.has(kind as never), kind);
+  const unread = items.filter((item) => item.read === false);
+  const plan = planPushes(unread, { enabled: true, kinds: DEFAULT_PUSH_KINDS });
+  assert.ok(plan.kind !== "none" && plan.notifications.every((item) => DEFAULT_PUSH_KINDS.includes(pushKind(item))));
+});
