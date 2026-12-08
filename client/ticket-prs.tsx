@@ -1,14 +1,15 @@
+import { MERGED } from "./fixed-colors";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc, useKey } from "./source";
 import { useQuery } from "@tanstack/react-query";
 import { Pressable, Text, View } from "react-native";
 import { ticketPrsRpc, type PrSummary } from "../shared/contracts";
 
-export function prStateLabel(pr: PrSummary): { label: string; tone: "open" | "merged" | "closed" | "unknown" } {
+export function prStateLabel(pr: PrSummary): { label: string; tone: "open" | "draft" | "merged" | "closed" | "unknown" } {
   if (pr.error) return { label: "unavailable", tone: "unknown" };
   if (pr.state === "MERGED") return { label: "merged", tone: "merged" };
   if (pr.state === "CLOSED") return { label: "closed", tone: "closed" };
-  return { label: pr.isDraft ? "draft" : "open", tone: "open" };
+  return pr.isDraft ? { label: "draft", tone: "draft" } : { label: "open", tone: "open" };
 }
 
 export function ChecksBadge({ theme, checks }: { theme: PluginTheme; checks: PrSummary["checks"] }) {
@@ -30,7 +31,7 @@ export function TicketPrs({ theme, issueId, onOpenPr }: { theme: PluginTheme; is
   const getPrs = useRpc(ticketPrsRpc);
   const prs = useQuery({ queryKey: qk("ticket-prs", issueId), queryFn: () => getPrs({ issueId }), staleTime: 60_000 });
   if (!prs.data?.length) return null;
-  const toneColor = { open: colors.statusSuccess, merged: colors.accent, closed: colors.statusDanger, unknown: colors.foregroundMuted };
+  const toneColor = { open: colors.statusSuccess, draft: colors.foregroundMuted, merged: MERGED, closed: colors.statusDanger, unknown: colors.foregroundMuted };
   return (
     <View style={{ gap: 6 }}>
       <Text style={{ color: colors.foreground, fontWeight: "600" }}>Pull requests ({prs.data.length})</Text>

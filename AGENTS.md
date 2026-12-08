@@ -25,7 +25,7 @@ A Paseo plugin (id `multica`) that shows a Multica workspace inside Paseo. The s
 The client runs on phones as well as in browsers.
 
 - React Native primitives only (`View`, `Text`, `Pressable`, `TextInput`, `ScrollView`, ...). No DOM elements, `document` or `window`.
-- Colours come from `theme.colors`; never hard-code them.
+- Colours come from `theme.colors`; never hard-code them. The only exceptions live in `client/fixed-colors.ts` (for example the purple of a merged pull request), each with the reason a theme token would be wrong.
 - Branch on `layout.compact` for phone versus wide layouts, not on screen width.
 - Give tappable things an `accessibilityLabel`; the screenshot script and tests find them by it.
 
