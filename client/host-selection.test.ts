@@ -50,7 +50,7 @@ test("host buttons say why a host can't be used", () => {
       { serverId: "c", label: "Old box", status: "offline" },
       { serverId: "d", label: "Starting", status: "connecting" },
     ],
-    (id) => id === "b",
+    (id) => (id === "b" ? 2 : null),
     "a",
   );
   assert.deepEqual(
@@ -62,10 +62,27 @@ test("host buttons say why a host can't be used", () => {
       ["d", false, "connecting"],
     ],
   );
-  const missing = hostButtons([{ serverId: "e", label: "Bare", status: "online" }], () => false, "a")[0];
+  const missing = hostButtons([{ serverId: "e", label: "Bare", status: "online" }], () => null, "a")[0];
   assert.equal(missing.usable, false);
   assert.equal(missing.dot, "unavailable");
   assert.match(missing.reason ?? "", /Multica isn't available on Bare/);
+});
+
+test("a host on an older link protocol is disabled with the reason, not used", () => {
+  const [old, current, newer] = hostButtons(
+    [
+      { serverId: "o", label: "Old box", status: "online" },
+      { serverId: "c", label: "Current", status: "online" },
+      { serverId: "n", label: "Newer", status: "online" },
+    ],
+    (id) => ({ o: 1, c: 2, n: 3 })[id] ?? null,
+    "x",
+  );
+  assert.equal(old!.usable, false);
+  assert.equal(old!.dot, "unavailable");
+  assert.match(old!.reason ?? "", /older multica plugin/);
+  assert.equal(current!.usable, true);
+  assert.equal(newer!.usable, true);
 });
 
 test("merged lists are newest first, tagged with their host", () => {

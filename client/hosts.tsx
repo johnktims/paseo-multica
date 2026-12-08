@@ -5,7 +5,7 @@ import { useHosts as usePaseoHosts, useSettings } from "@getpaseo/plugin/client"
 import { useQueries } from "@tanstack/react-query";
 import { createContext, useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { connectionsRpc, DEFAULT_CONNECTION_ID, navSettings } from "../shared/contracts";
-import { getLink, linksVersion, subscribeLinks } from "./host-links";
+import { linkProtocol, linksVersion, subscribeLinks, transportFor } from "./host-links";
 import { boardHost, hostButtons, onlyHost, resolveHosts, toggleHost, ALL_HOSTS, type HostButton, type HostSelection } from "./host-selection";
 import { pickConnection, type ConnectionChoice } from "./host-selection";
 import { callOn, keyFor, type Source } from "./source";
@@ -50,8 +50,8 @@ export function HostsProvider({ screenHost, pin, children }: { screenHost: strin
   const { settings } = useViewSettings();
   const showButtons = nav.status === "ready" ? nav.values.showHostButtons : true;
   // Every usable host's connections, from its own copy of the plugin (cheap: a settings read).
-  const linkedIds = paseoHosts.map((host) => host.serverId).filter((id) => getLink(id) !== undefined);
-  if (!linkedIds.includes(screenHost) && getLink(screenHost)) linkedIds.unshift(screenHost);
+  const linkedIds = paseoHosts.map((host) => host.serverId).filter((id) => transportFor(id) !== null);
+  if (!linkedIds.includes(screenHost) && transportFor(screenHost)) linkedIds.unshift(screenHost);
   const lists = useQueries({
     queries: linkedIds.map((hostId) => {
       const base: Source = { hostId, connection: null };
@@ -64,7 +64,7 @@ export function HostsProvider({ screenHost, pin, children }: { screenHost: strin
     const sourceFor = (hostId: string): Source =>
       pin && pin.hostId === hostId ? pin : { hostId, connection: pickConnection(settings.connections[hostId], listOf.get(hostId) ?? null) };
     const known = paseoHosts.some((host) => host.serverId === screenHost) ? paseoHosts : [{ serverId: screenHost, label: "This host", status: "online" as const }, ...paseoHosts];
-    const buttons = hostButtons(known, (id) => getLink(id) !== undefined, screenHost);
+    const buttons = hostButtons(known, linkProtocol, screenHost);
     const usable = buttons.filter((button) => button.usable).map((button) => button.id);
     const selection = settings.hostSelection;
     const ids = pin ? [pin.hostId] : showButtons ? resolveHosts(selection, usable, screenHost) : [screenHost];

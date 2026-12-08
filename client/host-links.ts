@@ -15,8 +15,10 @@
 // removed) it unregisters.
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { useSyncExternalStore } from "react";
+import { MIN_LINK_PROTOCOL } from "./host-selection";
 
-export const LINK_PROTOCOL = 1;
+// 1: the first registry. 2: RPC inputs carry `connection` (a host's several Multica instances).
+export const LINK_PROTOCOL = 2;
 
 type Transport = Pick<PluginClientContext, "rpc" | "subscribe">;
 
@@ -100,9 +102,15 @@ export function noteOwnHost(serverId: string) {
   register(serverId);
 }
 
-// The calls for a host, or null while the plugin isn't reachable there.
+// The protocol a host registered with, or null when it hasn't registered.
+export function linkProtocol(serverId: string): number | null {
+  return getLink(serverId)?.protocol ?? null;
+}
+
+// The calls for a host, or null while the plugin isn't reachable there or is too old to use.
 export function transportFor(serverId: string): Transport | null {
-  return getLink(serverId) ?? null;
+  const link = getLink(serverId);
+  return link && link.protocol >= MIN_LINK_PROTOCOL ? link : null;
 }
 
 // This installation's host id, once known; re-renders when it becomes known.
