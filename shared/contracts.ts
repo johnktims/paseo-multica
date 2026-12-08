@@ -608,6 +608,8 @@ export const navSettings = defineSettings({
     // Host colour chosen on this device, by host id: a theme colour token (client/host-color.ts).
     // A host not listed, or listed with anything else, gets its automatic colour.
     hostColors: z.record(z.string(), z.string()).catch({}).default({}),
+    // Tickets open scrolled to their newest activity (issue #57). Unset (older saves) is on.
+    openAtLatest: z.boolean().catch(true).default(true),
   }),
 });
 

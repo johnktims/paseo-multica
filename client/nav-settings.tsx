@@ -53,6 +53,18 @@ export function NavSettings({ theme }: Pick<PluginSurfaceProps, "theme">) {
           />
         </SettingsCard>
       </SettingsSection>
+      <SettingsSection title="Tickets">
+        <SettingsCard>
+          <SettingsSwitch
+            testID="multica-open-at-latest"
+            label="Open tickets at the latest update"
+            hint="A ticket opens scrolled to its newest comment or the run in progress, instead of the top. A comment you open from the inbox or a notification still comes first. Applies to this device."
+            value={ready?.values.openAtLatest ?? true}
+            disabled={!ready || settings.saving}
+            onValueChange={(value) => ready && void ready.save({ ...ready.values, openAtLatest: value }, ready.revision)}
+          />
+        </SettingsCard>
+      </SettingsSection>
       {hosts.length > 1 ? (
         <SettingsSection title="Host colours">
           <SettingsCard>

@@ -4,9 +4,11 @@ import { HostTag } from "./host-tag";
 import { useOptionalShownHosts } from "./hosts";
 import { Icon, Loading, Markdown } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useSettings } from "@getpaseo/plugin/client";
 import { ActivityIndicator, Pressable, RefreshControl, type ScrollView, Text, View } from "react-native";
-import { commentsRpc, issueRpc, ticketActivityRpc } from "../shared/contracts";
+import { commentsRpc, issueRpc, navSettings, ticketActivityRpc } from "../shared/contracts";
+import { contextBarShown, initialScroll, latestItem, latestOffscreen, latestOffset, unseenAfter, type ScrollGeometry } from "./ticket-scroll";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { useLiveUpdates } from "./live";
 import { scrollToView } from "./scroll";
@@ -30,6 +32,8 @@ const LIVE_STEP_REFRESH_MS = 5_000;
 const COLUMN_MAX_WIDTH = 760;
 const PANEL_WIDTH = 300;
 const PANEL_MIN_COLUMN = 420;
+// How long the first scroll to the newest activity keeps up with the page laying out.
+const SETTLE_MS = 1500;
 
 export interface TicketPageProps {
   theme: PluginTheme;
@@ -75,6 +79,38 @@ function HeaderButton({ theme, compact, icon, label, onPress, active = false }: 
   );
 }
 
+// Floats at the bottom right of the page while its newest activity is below the view; the dot says
+// something arrived while you were scrolled up.
+function JumpToLatest({ theme, compact, unseen, onPress }: { theme: PluginTheme; compact: boolean; unseen: boolean; onPress(): void }) {
+  const { colors } = theme;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={unseen ? "Jump to latest, new activity" : "Jump to latest"}
+      onPress={onPress}
+      hitSlop={6}
+      style={({ pressed }) => ({
+        position: "absolute",
+        right: compact ? 12 : 20,
+        bottom: compact ? 10 : 14,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingHorizontal: compact ? 10 : 12,
+        paddingVertical: compact ? 7 : 6,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: colors.border,
+        backgroundColor: pressed ? colors.surface2 : colors.surface1,
+      })}
+    >
+      <Icon name="ArrowDown" size={14} color={colors.foreground} />
+      <Text style={{ color: colors.foreground, fontSize: 13 }}>Latest</Text>
+      {unseen ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.accent }} /> : null}
+    </Pressable>
+  );
+}
+
 // The ticket as one page, like Multica's own: title and description first, then the Activity timeline
 // with a live row for each run in flight, a composer docked at the bottom, and the properties in a side
 // panel (wide) or a collapsible section (phone). Hosts: the ticket screen and the inbox's detail pane.
@@ -104,6 +140,21 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const scrollRef = useRef<ScrollView>(null);
   const contentRef = useRef<View>(null);
   const highlighted = useRef(false);
+  // Scrolling (client/ticket-scroll.ts): where the page is, where the title ends and the newest
+  // activity starts; what floats over it (the context bar, Jump to latest and its dot).
+  const nav = useSettings(navSettings);
+  const openAtLatest = nav.status === "ready" ? nav.values.openAtLatest : true;
+  const padTop = compact ? 14 : 28;
+  const geometry = useRef<ScrollGeometry>({ y: 0, viewport: 0, content: 0, titleBottom: null, latestTop: null });
+  const latestRef = useRef<View>(null);
+  const [floating, setFloating] = useState({ bar: false, offscreen: false, unseen: false });
+  const seenLatest = useRef<string | null>(null);
+  // The first scroll (to the newest activity, when that is where the ticket opens) happens once:
+  // never again after the user scrolls, nor when new activity arrives later.
+  // While the page is still laying out (comments, the run row, Markdown) the first scroll follows the
+  // newest activity for a moment ("settling"), unless the user scrolls.
+  const firstScroll = useRef<"pending" | "settling" | "done">("pending");
+  const programmatic = useRef(false);
 
   const issue = useQuery({ queryKey: qk("issue", issueId), queryFn: () => getIssue({ id: issueId }) });
   const activity = useQuery({
@@ -142,6 +193,53 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   useShortcut("ticket.previous", () => (navigation ? navigation.onPrevious() : false), { scope });
   useShortcut("ticket.properties", () => (compact ? setPropertiesOpen(!propertiesOpen) : setPanelOpen(!panelOpen)), { scope });
   const items = comments.data && activity.data ? buildTimeline(comments.data.threads, activity.data.events, runs) : [];
+  const latest = comments.data && activity.data ? latestItem(items) : null;
+  const latestKey = latest?.key ?? null;
+  // Wait for the settings: opening at the top and then jumping would be the jarring part.
+  const start = nav.status === "loading" ? null : initialScroll({ highlightCommentId, openAtLatest, hasLatest: latest !== null });
+
+  function update() {
+    const g = geometry.current;
+    const offscreen = latestOffscreen(g);
+    setFloating((current) => {
+      const next = { bar: contextBarShown(g), offscreen, unseen: unseenAfter({ key: seenLatest.current, unseen: current.unseen }, { key: latestKey, offscreen }) };
+      return next.bar === current.bar && next.offscreen === current.offscreen && next.unseen === current.unseen ? current : next;
+    });
+    seenLatest.current = latestKey;
+  }
+
+  function scrollTo(y: number, animated: boolean) {
+    programmatic.current = true;
+    scrollRef.current?.scrollTo({ y, animated });
+    setTimeout(() => (programmatic.current = false), animated ? 600 : 150);
+  }
+
+  const jumpToLatest = (animated: boolean) => {
+    const g = geometry.current;
+    scrollTo(latestOffset({ ...g, content: g.content || Number.POSITIVE_INFINITY }), animated);
+  };
+
+  function measureLatest() {
+    const target = latestRef.current;
+    if (!target || !contentRef.current) return;
+    target.measureLayout(contentRef.current, (_x, y) => {
+      geometry.current.latestTop = y + padTop;
+      if (firstScroll.current !== "done" && start === "latest") {
+        if (firstScroll.current === "pending") {
+          firstScroll.current = "settling";
+          setTimeout(() => (firstScroll.current = "done"), SETTLE_MS);
+        }
+        jumpToLatest(false);
+      }
+      update();
+    });
+  }
+
+  // Data that arrives later (a comment, a run) only moves the dot, never the page.
+  useEffect(() => {
+    if (start !== null && start !== "latest" && latest) firstScroll.current = "done";
+    measureLatest();
+  }, [latestKey, start]);
   const chip = workingLabel(runs);
   const agents = comments.data?.agents ?? data?.agents ?? [];
 
@@ -159,12 +257,17 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   }
 
   const hostShowsKey = compact && Boolean(hostKey) && data?.identifier === hostKey;
-  // On a phone whose host title already names the ticket, a bar with nothing to hold is dropped.
-  const barEmpty = hostShowsKey && !onBack && !chip && !navigation && !actions;
+  // Whose ticket: whenever Paseo knows more than one host, or this screen's host (Paseo's header) is
+  // another. With a connection other than the host's default, the tag names it too.
+  const hostTagShown = Boolean(hosts && (hosts.buttons.length > 1 || hosts.multi || source.hostId !== hosts.screenHost));
+  // On a phone whose host title already names the ticket, a bar with nothing to hold is dropped
+  // until the title scrolls away; then it floats over the page, so nothing below moves.
+  const barEmpty = hostShowsKey && !onBack && !chip && !navigation && !actions && !hostTagShown;
+  const barFloats = barEmpty && floating.bar;
   // The title sits in large type right under the bar; where the bar is short of room (a phone, or a
   // bar that also holds the inbox's buttons) it names just the key.
   const keyOnly = compact || Boolean(actions);
-  const bar = barEmpty ? null : (
+  const bar = barEmpty && !barFloats ? null : (
     <View
       style={{
         flexDirection: "row",
@@ -179,9 +282,23 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       }}
     >
       {onBack && <HeaderButton theme={theme} compact={compact} icon="ArrowLeft" label={backLabel} onPress={onBack} />}
-      {/* Whose ticket: with several hosts on, or when this screen's host (Paseo's header) is another. */}
-      {hosts && (hosts.multi || source.hostId !== hosts.screenHost) ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null}
-      {hostShowsKey ? (
+      {hosts && hostTagShown ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null}
+      {data && floating.bar ? (
+        // The large title has scrolled away: the bar names the ticket (status, key, title); a tap
+        // goes back to the top.
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${data.identifier}: ${data.title}, ${data.statusName}. Scroll to the top`}
+          onPress={() => scrollTo(0, true)}
+          style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}
+        >
+          <StatusIcon theme={theme} category={data.statusCategory} label={data.statusName} size={13} />
+          <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontSize: 13 }}>
+            {hostShowsKey ? null : <Text style={{ fontWeight: "600" }}>{`${data.identifier}  `}</Text>}
+            {data.title}
+          </Text>
+        </Pressable>
+      ) : hostShowsKey ? (
         <View style={{ flex: 1 }} />
       ) : (
         <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13 }}>
@@ -213,7 +330,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   );
   const header = (
     <>
-      {bar}
+      {barFloats ? null : bar}
       {actionsPanel}
     </>
   );
@@ -236,7 +353,15 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const column: ReactNode = (
     <View ref={contentRef} style={{ gap: 20 }}>
       <View style={{ gap: 10 }}>
-        <Text selectable style={{ color: colors.foreground, fontSize: compact ? 21 : 26, fontWeight: "700", lineHeight: compact ? 28 : 34 }}>
+        <Text
+          selectable
+          onLayout={(event) => {
+            const { y, height } = event.nativeEvent.layout;
+            geometry.current.titleBottom = padTop + y + height;
+            update();
+          }}
+          style={{ color: colors.foreground, fontSize: compact ? 21 : 26, fontWeight: "700", lineHeight: compact ? 28 : 34 }}
+        >
           {data.title}
         </Text>
         {data.description ? <Markdown>{data.description}</Markdown> : <Text style={{ color: colors.foregroundMuted }}>No description.</Text>}
@@ -311,6 +436,9 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           now={now}
           highlightCommentId={highlightCommentId}
           onHighlightLayout={scrollToHighlight}
+          latestId={latest?.id ?? null}
+          latestRef={latestRef}
+          onLatestLayout={measureLatest}
         />
       )}
     </View>
@@ -328,14 +456,34 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       {rapid}
       <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }} onLayout={(event) => setPageWidth(Math.round(event.nativeEvent.layout.width))}>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <KeyboardAwareScrollView
-            ref={scrollRef}
-            style={{ flex: 1 }}
-            contentContainerStyle={{ paddingHorizontal: compact ? 12 : 24, paddingTop: compact ? 14 : 28, paddingBottom: 24 }}
-            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.foregroundMuted} />}
-          >
-            <View style={{ width: "100%", maxWidth: compact ? undefined : COLUMN_MAX_WIDTH, alignSelf: "center" }}>{column}</View>
-          </KeyboardAwareScrollView>
+          <View style={{ flex: 1, minHeight: 0 }}>
+            <KeyboardAwareScrollView
+              ref={scrollRef}
+              style={{ flex: 1 }}
+              contentContainerStyle={{ paddingHorizontal: compact ? 12 : 24, paddingTop: padTop, paddingBottom: 24 }}
+              refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.foregroundMuted} />}
+              scrollEventThrottle={32}
+              onScroll={(event) => {
+                geometry.current.y = event.nativeEvent.contentOffset.y;
+                // The user scrolled before the first scroll: leave the page where they put it.
+                if (!programmatic.current && geometry.current.y > 4) firstScroll.current = "done";
+                update();
+              }}
+              onScrollBeginDrag={() => (firstScroll.current = "done")}
+              onLayout={(event) => {
+                geometry.current.viewport = event.nativeEvent.layout.height;
+                update();
+              }}
+              onContentSizeChange={(_width, height) => {
+                geometry.current.content = height;
+                measureLatest();
+              }}
+            >
+              <View style={{ width: "100%", maxWidth: compact ? undefined : COLUMN_MAX_WIDTH, alignSelf: "center" }}>{column}</View>
+            </KeyboardAwareScrollView>
+            {barFloats ? <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}>{bar}</View> : null}
+            {floating.offscreen ? <JumpToLatest theme={theme} compact={compact} unseen={floating.unseen} onPress={() => jumpToLatest(true)} /> : null}
+          </View>
           <View style={{ borderTopWidth: compact ? 1 : 0, borderTopColor: colors.border }}>{composer}</View>
         </View>
         {!compact && panelOpen && (

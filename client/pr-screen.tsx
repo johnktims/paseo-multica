@@ -10,9 +10,11 @@ import { ScreenRoot } from "./screen-root";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { Pressable, RefreshControl, Text, View } from "react-native";
-import { prOpRunRpc, prPageRpc, type PrOp, type PrPage } from "../shared/contracts";
+import { issueRpc, prOpRunRpc, prPageRpc, type PrOp, type PrPage } from "../shared/contracts";
+import { HostTag } from "./host-tag";
+import { useOptionalShownHosts } from "./hosts";
 import { availability, isStaleHead } from "../shared/pr-rules";
 import { headChange, shortSha, type HeadChange } from "./pr-head";
 import { CheckRow } from "./job-view";
@@ -38,7 +40,9 @@ export function stateLook(pr: PrPage["pr"], colors: PluginTheme["colors"]): { la
 
 const DECISION: Record<string, string> = { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested", REVIEW_REQUIRED: "Review required" };
 
-export function PrTitle({ theme, page, compact }: { theme: PluginTheme; page: PrPage; compact: boolean }) {
+// The PR's header stays put while the tabs scroll, so it is also the context row (issue #57): the
+// state, repository and number, the ticket it belongs to, and the host it lives on.
+export function PrTitle({ theme, page, compact, ticketKey, hostTag }: { theme: PluginTheme; page: PrPage; compact: boolean; ticketKey?: string | null; hostTag?: ReactNode }) {
   const { colors } = theme;
   const { pr } = page;
   const look = stateLook(pr, colors);
@@ -49,7 +53,9 @@ export function PrTitle({ theme, page, compact }: { theme: PluginTheme; page: Pr
         {/* A phone's header bar already names the repository and number. */}
         <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>
           {compact ? "" : `${pr.repo}#${pr.number}`}
+          {ticketKey ? <Text accessibilityLabel={`For ticket ${ticketKey}`} style={{ color: colors.foreground, fontWeight: "600" }}>{`${compact ? "" : "  ·  "}${ticketKey}`}</Text> : null}
         </Text>
+        {hostTag}
         <Pressable accessibilityRole="link" accessibilityLabel="Open on GitHub" onPress={() => void openExternalUrl(pr.url)} hitSlop={6} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <Text style={{ color: colors.accent, fontSize: 12 }}>GitHub</Text>
           <Icon name="ExternalLink" size={12} color={colors.accent} />
@@ -136,6 +142,12 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   const queryClient = useQueryClient();
   const key = prPageKey(qk, repo, number);
   const page = useQuery({ queryKey: key, queryFn: () => getPage({ repo, number }), enabled: Boolean(repo && number) });
+  // The ticket's key for the header (usually cached: the PR was opened from the ticket).
+  const getIssue = useRpc(issueRpc);
+  const ticket = useQuery({ queryKey: qk("issue", issueId ?? ""), queryFn: () => getIssue({ id: issueId ?? "" }), enabled: Boolean(issueId) });
+  const source = useSource();
+  const hosts = useOptionalShownHosts();
+  const hostTagShown = Boolean(hosts && (hosts.buttons.length > 1 || hosts.multi || source.hostId !== hosts.screenHost));
   const [tab, setTab] = useState<Tab>("files");
   // An unsent line comment or reply survives leaving the pull request (drafts.ts).
   const draftKey = prDraftKey(sourceKey(useSource()), repo, number);
@@ -224,7 +236,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   return (
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
       <View style={{ gap: 8, paddingHorizontal: pad, paddingTop: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}>
-        <PrTitle theme={theme} page={data} compact={compact} />
+        <PrTitle theme={theme} page={data} compact={compact} ticketKey={ticket.data?.identifier ?? null} hostTag={hostTagShown && hosts ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null} />
         {!compact && <PrDetails theme={theme} page={data} />}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <View accessibilityRole="tablist" style={{ flexDirection: "row", flex: 1 }}>
