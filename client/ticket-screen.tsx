@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { IssueCard } from "../shared/contracts";
 import { useAssigneeFilter, useMe } from "./assignee-chips";
 import { buildNavigationQueue, wrapIndex } from "./queue";
+import { RapidBanner, RapidBar, useRapid } from "./rapid-view";
 import { TicketPage } from "./ticket-page";
 import { useSource, sourceParams } from "./source";
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
@@ -40,6 +41,8 @@ export function TicketScreen({ theme, compact, scope, issueId, hostKey, issues, 
     updateViewPrefs({ lastTicket: { issueId: id, scope } });
   }
 
+  const rapid = useRapid({ currentId: current, jump: open, openBoard: () => (onBack ? onBack() : openScreen({ screenId: "board", params: { section: "board" } })) });
+
   function move(delta: number) {
     const next = queue[wrapIndex(index + delta, queue.length)];
     if (next) open(next.id);
@@ -56,6 +59,13 @@ export function TicketScreen({ theme, compact, scope, issueId, hostKey, issues, 
       navigation={index >= 0 && queue.length > 1 ? { onPrevious: () => move(-1), onNext: () => move(1) } : undefined}
       onOpenPr={(repo, number) => openScreen({ screenId: "pr", params: { repo, number: String(number), issueId: current, ...sourceParams(source) } })}
       onOpenIssue={open}
+      rapid={
+        <>
+          <RapidBar theme={theme} rapid={rapid} compact={compact} />
+          <RapidBanner theme={theme} rapid={rapid} compact={compact} />
+        </>
+      }
+      onCommentSent={() => rapid.handedBack("Sent to the agent.")}
     />
   );
 }

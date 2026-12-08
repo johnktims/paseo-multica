@@ -17,11 +17,13 @@ interface ComposerProps {
   placeholder: string;
   accessibilityLabel: string;
   onFocus?(): void;
+  // After the comment is posted.
+  onSent?(): void;
 }
 
 // A comment box: @ suggests the agents you can invoke, Send posts it. The main composer docks at the
 // bottom of the ticket page; each thread card ends with a compact one for replies.
-export function Composer({ theme, issueId, parentId, agents, placeholder, accessibilityLabel, onFocus }: ComposerProps) {
+export function Composer({ theme, issueId, parentId, agents, placeholder, accessibilityLabel, onFocus, onSent }: ComposerProps) {
   const qk = useKey();
   const { colors } = theme;
   const postComment = useRpc(addCommentRpc);
@@ -36,6 +38,7 @@ export function Composer({ theme, issueId, parentId, agents, placeholder, access
     mutationFn: (content: string) => postComment({ issueId, content, parentId }),
     onSuccess: () => {
       setDraft("");
+      onSent?.();
       void queryClient.invalidateQueries({ queryKey: qk("comments", issueId) });
       void queryClient.invalidateQueries({ queryKey: qk("activity", issueId) });
     },

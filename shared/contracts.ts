@@ -585,6 +585,16 @@ export const navSettings = defineSettings({
   schema: z.object({ showHostButtons: z.boolean().default(true) }),
 });
 
+// Rapid review (issue #21), per device: after an action that hands a ticket back (a comment to the
+// agent, a submitted review, a merge, archiving or snoozing from the inbox), open the next ticket that
+// needs the owner. Off: stay on the ticket.
+export const rapidSettings = defineSettings({
+  id: "rapid-review",
+  scope: "device",
+  version: 1,
+  schema: z.object({ jumpToNext: z.boolean().default(false) }),
+});
+
 // Phone push for new inbox items, chosen per host (the daemon sends the pushes): a master switch
 // and the kinds of inbox item to push. A kind is the Multica notification type, with comments split
 // by who wrote them. server/watch/push.ts maps a notification to its kind.

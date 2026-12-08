@@ -45,6 +45,10 @@ export interface TicketPageProps {
   onOpenPr(repo: string, number: number): void;
   // Sub-issue taps; without it sub-issues are not tappable.
   onOpenIssue?(issueId: string): void;
+  // Rapid review (client/rapid-view.tsx): its bar and banner under the header, and a call when the
+  // main composer has sent a comment to the agent.
+  rapid?: ReactNode;
+  onCommentSent?(): void;
 }
 
 function HeaderButton({ theme, icon, label, onPress, active = false }: { theme: PluginTheme; icon: string; label: string; onPress(): void; active?: boolean }) {
@@ -66,7 +70,7 @@ function HeaderButton({ theme, icon, label, onPress, active = false }: { theme: 
 // The ticket as one page, like Multica's own: title and description first, then the Activity timeline
 // with a live row for each run in flight, a composer docked at the bottom, and the properties in a side
 // panel (wide) or a collapsible section (phone). Hosts: the ticket screen and the inbox's detail pane.
-export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, onBack, backLabel = "Back to board", navigation, onOpenPr, onOpenIssue }: TicketPageProps) {
+export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, onBack, backLabel = "Back to board", navigation, onOpenPr, onOpenIssue, rapid, onCommentSent }: TicketPageProps) {
   const qk = useKey();
   const source = useSource();
   const hosts = useOptionalShownHosts();
@@ -177,6 +181,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     return (
       <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
         {bar}
+        {rapid}
         <View style={{ padding: 24, gap: 12 }}>
           {issue.error ? <Text style={{ color: colors.statusDanger }}>{issue.error.message}</Text> : <Loading />}
         </View>
@@ -272,13 +277,14 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
 
   const composer = (
     <View style={{ width: "100%", maxWidth: compact ? undefined : COLUMN_MAX_WIDTH, alignSelf: "center", paddingHorizontal: compact ? 8 : 24, paddingTop: 8, paddingBottom: compact ? 8 : 16 }}>
-      <Composer theme={theme} issueId={data.id} parentId={null} agents={agents} placeholder="Leave a comment…" accessibilityLabel="Comment" />
+      <Composer theme={theme} issueId={data.id} parentId={null} agents={agents} placeholder="Leave a comment…" accessibilityLabel="Comment" onSent={onCommentSent} />
     </View>
   );
 
   return (
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
       {bar}
+      {rapid}
       <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }} onLayout={(event) => setPageWidth(Math.round(event.nativeEvent.layout.width))}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <KeyboardAwareScrollView

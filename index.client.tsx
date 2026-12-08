@@ -7,6 +7,7 @@ import { ConnectionSettings } from "./client/connection-settings";
 import { NavSettings } from "./client/nav-settings";
 import { PrScreen } from "./client/pr-screen";
 import { PushSettings } from "./client/push-settings";
+import { RapidSettings } from "./client/rapid-view";
 import { MulticaScreen } from "./client/screen";
 import { MulticaSidebarView } from "./client/sidebar-view";
 import { lastTicketSource } from "./client/view-prefs-model";
@@ -37,7 +38,7 @@ export default function contribute(client: PluginClientContext) {
     title: (params) => (isInboxScope(params.scope) && !params.issueId ? "Inbox" : (params.identifier ?? "Ticket")),
     Component: (props) => <IssueScreen {...props} openScreen={client.openScreen} />,
   });
-  client.addScreen({ id: "pr", title: "Pull request", Component: PrScreen });
+  client.addScreen({ id: "pr", title: "Pull request", Component: (props) => <PrScreen {...props} openScreen={client.openScreen} /> });
   client.addSidebarHeaderItem({ id: "board", title: "Multica", Component: MulticaItem });
   // Older apps have no sidebar views; the screen's rail covers them.
   if (typeof client.addSidebarView === "function") {
@@ -46,6 +47,7 @@ export default function contribute(client: PluginClientContext) {
   client.addSettingsScreen({ id: "notifications", title: "Notifications", icon: "Bell", Component: PushSettings });
   client.addSettingsScreen({ id: "navigation", title: "Navigation", icon: "PanelLeft", Component: NavSettings });
   client.addSettingsScreen({ id: "connections", title: "Connections", icon: "Database", Component: ConnectionSettings });
+  client.addSettingsScreen({ id: "rapid-review", title: "Rapid review", icon: "FastForward", Component: RapidSettings });
   const stopLive = connectLive();
   return () => {
     stopLive();

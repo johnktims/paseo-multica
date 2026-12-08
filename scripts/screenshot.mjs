@@ -17,9 +17,9 @@ import { chromium } from "playwright";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: "string" }, only: { type: "string" }, size: { type: "string" }, "second-home": { type: "string" } } });
-// --only ticket|pr|pr-actions|pr-list: just the ticket page or pull request shots (faster while working on them).
-// --only hosts: the several-hosts shots (needs --second-home). --only connections: adding a connection and
-// switching to it (run against a fresh dev daemon: the connection is saved on the host).
+// --only ticket|pr|pr-actions|pr-list|rapid: just the ticket page, pull request or rapid review shots (faster while
+// working on them). --only hosts: the several-hosts shots (needs --second-home). --only connections: adding a
+// connection and switching to it (run against a fresh dev daemon: the connection is saved on the host).
 const only = values.only ?? null;
 // --size desktop|phone: one size only. The inbox shots archive and snooze for real, so for a clean set run each size
 // against a freshly started dev daemon.
@@ -443,6 +443,102 @@ async function swipeLeft(page, locator, distance = 110) {
 }
 
 // Settings → Plugins → multica: the phone push switches.
+// Rapid review (#21) against the fakes: the switch, the banner with Stay, next / previous, the PR
+// screen's quick comment jumping to the next ticket, archive from the inbox with Undo, and the setting.
+async function shootRapid(page, label, compact) {
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const visible = (text) => page.getByText(text, { exact: false }).filter({ visible: true }).first();
+  const banner = () => page.getByLabel(/ Next: | You're all caught up\.$/).filter({ visible: true }).first();
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  await page.getByRole("switch", { name: "Jump to next" }).first().waitFor({ timeout: 15_000 });
+  await shoot(page, `${label}-rapid-ticket`);
+  await page.getByRole("switch", { name: "Jump to next" }).first().click();
+  await settle(page, 600);
+  // A comment to the agent: the banner names it and the next ticket; Stay keeps this one.
+  await page.getByRole("textbox", { name: "Comment", exact: true }).fill("Looks good, please add the changelog entry.");
+  await button("Send comment").click();
+  await banner().waitFor({ timeout: 15_000 });
+  await settle(page, 300);
+  await shoot(page, `${label}-rapid-banner`);
+  await button("Stay on this ticket").first().click();
+  await page.waitForTimeout(3500);
+  await visible("Understood, timeouts only").waitFor({ timeout: 5_000 });
+  console.log(`${label}: sent to the agent, stayed`);
+  // Explicit next, then previous.
+  const next = page.getByRole("button", { name: /^Next ticket needing you, / }).first();
+  const nextName = (await next.getAttribute("aria-label")).replace("Next ticket needing you, ", "");
+  await next.click();
+  await settle(page, 800);
+  await button("Previous ticket needing you").first().click();
+  await visible("Understood, timeouts only").waitFor({ timeout: 15_000 });
+  console.log(`${label}: next went to ${nextName}, previous came back`);
+  // The PR screen: quick comment posts on the PR, tells the agent, and jumps after the countdown.
+  await page.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 101" }).click();
+  await visible("Retry card payments once on a gateway timeout").waitFor({ timeout: 30_000 });
+  // Submitting a review and merging hand the ticket back too: banner, then Stay.
+  await button("Review changes").first().click();
+  await page.getByRole("radio", { name: "Approve" }).last().click();
+  await button("Review command for Approve").last().click();
+  await button("Confirm Approve").last().click();
+  await page.getByLabel(/^Approved\. Next: /).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  await button("Stay on this ticket").first().click();
+  console.log(`${label}: approved, banner, stayed`);
+  if (compact) {
+    await button("More pull request actions").click();
+    await button("Merge…").click();
+  } else await button("Merge options").click();
+  await page.getByRole("radio", { name: "Merge as admin, bypassing the branch rules" }).last().click();
+  await button("Review command for Squash and merge as admin").last().click();
+  await button("Confirm Squash and merge as admin").last().click();
+  await page.getByLabel(/^Merged\. Next: /).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  await page.keyboard.press("Escape");
+  await settle(page, 300);
+  await button("Stay on this ticket").first().click();
+  console.log(`${label}: merged, banner, stayed`);
+  await button("Quick comment to the PR and the agent").first().click();
+  await page.getByRole("textbox", { name: "Quick comment" }).fill("Please cover the decline path in a test.");
+  await settle(page, 400);
+  await shoot(page, `${label}-rapid-pr`);
+  await page.getByRole("textbox", { name: "Quick comment" }).press("Control+Enter");
+  await banner().waitFor({ timeout: 15_000 });
+  const target = await banner().getAttribute("aria-label");
+  await settle(page, 200);
+  await shoot(page, `${label}-rapid-pr-banner`);
+  await banner().waitFor({ state: "hidden", timeout: 10_000 });
+  await settle(page, 1200);
+  await shoot(page, `${label}-rapid-jumped`);
+  console.log(`${label}: quick comment, then ${target}`);
+  // Archive from the inbox: the banner offers Undo, which brings the row back.
+  if (!compact) await openBoard(page, compact);
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  const title = compact ? "Add a latency chart to the status page" : "Rank exact title matches";
+  const row = () => page.getByRole("button", { name: new RegExp(`^${title}.*, (un)?read$`) }).first();
+  await row().click();
+  await visible(title).waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  await button("Archive this ticket").click();
+  await banner().waitFor({ timeout: 15_000 });
+  await settle(page, 200);
+  await shoot(page, `${label}-rapid-inbox-undo`);
+  await button("Undo").first().click();
+  await banner().waitFor({ state: "hidden", timeout: 5_000 });
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await row().waitFor({ timeout: 15_000 });
+  console.log(`${label}: archived from the inbox, Undo brought it back`);
+}
+
+// Settings → Plugins → multica → Rapid review.
+async function shootRapidSettings(page, label) {
+  await page.goto(`${url}settings`);
+  await page.getByText("Plugins", { exact: true }).first().click();
+  await page.getByText("multica", { exact: true }).first().click();
+  await page.getByText("Rapid review", { exact: true }).first().click();
+  await page.getByTestId("multica-jump-to-next").first().waitFor({ timeout: 30_000 });
+  await page.getByTestId("multica-jump-to-next").first().scrollIntoViewIfNeeded();
+  await settle(page, 800);
+  await shoot(page, `${label}-rapid-settings`);
+}
+
 async function shootPushSettings(page, label) {
   await page.goto(`${url}settings`);
   await page.getByText("Plugins", { exact: true }).first().click();
@@ -647,6 +743,12 @@ try {
     await openBoard(page, compact);
     if (only === "ticket") {
       await shootTicket(page, label, compact);
+      await context.close();
+      continue;
+    }
+    if (only === "rapid") {
+      await shootRapid(page, label, compact);
+      await shootRapidSettings(page, label);
       await context.close();
       continue;
     }
