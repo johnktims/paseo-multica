@@ -25,7 +25,7 @@ export function PushSettings() {
         <SettingsSwitch
           testID="multica-push-enabled"
           label="Notify me about new inbox items"
-          hint="Sent while you're away from Paseo. If you're using Paseo on another device, it shows there instead."
+          hint="Sent while you're away from Paseo. If you're using Paseo on another device, it shows there instead. Covers every Multica connection on this host; with more than one, each title starts with the connection's name."
           value={values.enabled}
           disabled={busy}
           error={settings.saveError ?? (settings.status === "invalid" ? settings.error : undefined)}

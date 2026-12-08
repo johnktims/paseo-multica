@@ -17,7 +17,7 @@ import { chromium } from "playwright";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: "string" }, only: { type: "string" }, size: { type: "string" }, "second-home": { type: "string" } } });
-// --only ticket|pr|pr-actions|pr-list|rapid: just the ticket page, pull request or rapid review shots (faster while
+// --only ticket|pr|pr-actions|pr-list|rapid|push: just the ticket page, pull request or rapid review shots (faster while
 // working on them). --only hosts: the several-hosts shots (needs --second-home). --only connections: adding a
 // connection and switching to it (run against a fresh dev daemon: the connection is saved on the host).
 const only = values.only ?? null;
@@ -768,6 +768,11 @@ try {
     await openBoard(page, compact);
     if (only === "ticket") {
       await shootTicket(page, label, compact);
+      await context.close();
+      continue;
+    }
+    if (only === "push") {
+      await shootPushSettings(page, label);
       await context.close();
       continue;
     }

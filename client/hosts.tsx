@@ -43,7 +43,7 @@ function useLinksVersion() {
   return useSyncExternalStore(subscribeLinks, linksVersion);
 }
 
-export function HostsProvider({ screenHost, children }: { screenHost: string; children: ReactNode }) {
+export function HostsProvider({ screenHost, pin, children }: { screenHost: string; pin?: Source; children: ReactNode }) {
   const paseoHosts = usePaseoHosts();
   const links = useLinksVersion();
   const nav = useSettings(navSettings);
@@ -61,12 +61,13 @@ export function HostsProvider({ screenHost, children }: { screenHost: string; ch
   const listsKey = lists.map((list) => list.dataUpdatedAt).join(",");
   const value = useMemo<ShownHosts>(() => {
     const listOf = new Map(linkedIds.map((hostId, index) => [hostId, lists[index]?.data ?? null]));
-    const sourceFor = (hostId: string): Source => ({ hostId, connection: pickConnection(settings.connections[hostId], listOf.get(hostId) ?? null) });
+    const sourceFor = (hostId: string): Source =>
+      pin && pin.hostId === hostId ? pin : { hostId, connection: pickConnection(settings.connections[hostId], listOf.get(hostId) ?? null) };
     const known = paseoHosts.some((host) => host.serverId === screenHost) ? paseoHosts : [{ serverId: screenHost, label: "This host", status: "online" as const }, ...paseoHosts];
     const buttons = hostButtons(known, (id) => getLink(id) !== undefined, screenHost);
     const usable = buttons.filter((button) => button.usable).map((button) => button.id);
     const selection = settings.hostSelection;
-    const ids = showButtons ? resolveHosts(selection, usable, screenHost) : [screenHost];
+    const ids = pin ? [pin.hostId] : showButtons ? resolveHosts(selection, usable, screenHost) : [screenHost];
     const labels = new Map(known.map((host) => [host.serverId, host.label]));
     const connectionLabel = (hostId: string) => {
       const chosen = sourceFor(hostId).connection;
@@ -96,7 +97,7 @@ export function HostsProvider({ screenHost, children }: { screenHost: string; ch
       tapAll: () => save(ALL_HOSTS),
       setBoardHost: (hostId) => updateViewSettings((current) => ({ ...current, boardHost: hostId })),
     };
-  }, [paseoHosts, links, screenHost, showButtons, settings.hostSelection, settings.boardHost, settings.connections, listsKey]);
+  }, [paseoHosts, links, screenHost, pin?.hostId, pin?.connection, showButtons, settings.hostSelection, settings.boardHost, settings.connections, listsKey]);
   return <HostsContext.Provider value={value}>{children}</HostsContext.Provider>;
 }
 

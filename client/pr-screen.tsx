@@ -1,6 +1,6 @@
 import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl } from "@getpaseo/plugin/client";
-import { sourceParams, useKey, useRpc, useSource } from "./source";
+import { recordSource, sourceParams, useKey, useRpc, useSource } from "./source";
 import { RapidBanner, RapidBar, useRapid } from "./rapid-view";
 import { ScreenRoot } from "./screen-root";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
@@ -90,7 +90,7 @@ type PrScreenProps = PluginScreenProps & { openScreen(input: PluginOpenScreenInp
 
 export function PrScreen(props: PrScreenProps) {
   return (
-    <ScreenRoot screenHost={props.host.id} sourceHost={props.params.host} sourceConnection={props.params.connection}>
+    <ScreenRoot screenHost={props.host.id} source={recordSource(props.params, props.host.id)}>
       <PrBody {...props} />
     </ScreenRoot>
   );

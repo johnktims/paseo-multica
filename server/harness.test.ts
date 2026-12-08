@@ -579,3 +579,31 @@ test("connections: a profile or a workspace id reaches another workspace, throug
   await assert.rejects(withConnection({ ...byProfile, id: "x", profile: "missing" }, () => handlers.getIssues({ projectIds: null })), /not configured/);
 });
 
+
+test("live: every configured connection has a watcher, and the hooks (phone push) run for each", async () => {
+  const { startLive } = await import("./watch/live.ts");
+  const { DEFAULT_CONNECTION } = await import("./connection.ts");
+  const ops = { id: "ops-1a2b", label: "Operations", profile: "ops", workspaceId: null };
+  const list = [DEFAULT_CONNECTION, ops];
+  const seen = new Map<string, { count: number; first: string | undefined }>();
+  let done!: () => void;
+  const both = new Promise<void>((resolve) => (done = resolve));
+  const server = { handle() {} } as unknown as Parameters<typeof startLive>[0];
+  const all = { list: async () => list, resolve: async () => DEFAULT_CONNECTION, subscribe: () => () => {} };
+  const stop = startLive(server, all, [
+    (_previous, next, source) => {
+      seen.set(source.connection.id, { count: source.connectionCount, first: next.notifications[0]?.issue_identifier as string | undefined });
+      if (seen.size === 2) done();
+    },
+  ]);
+  try {
+    await Promise.race([both, new Promise((_, fail) => setTimeout(() => fail(new Error("no poll from both connections")), 20_000))]);
+  } finally {
+    stop();
+  }
+  assert.equal(seen.get("default")?.count, 2);
+  assert.equal(seen.get("ops-1a2b")?.count, 2);
+  // Earlier tests may have archived the default inbox; whatever is left is Lumen's.
+  assert.match(seen.get("default")?.first ?? "LUM-", /^LUM-/);
+  assert.match(seen.get("ops-1a2b")?.first ?? "", /^OPS-/);
+});

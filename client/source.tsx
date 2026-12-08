@@ -7,7 +7,7 @@ import { createContext, useCallback, useContext, type ReactNode } from "react";
 import type { input as ZodInput, output as ZodOutput, ZodType } from "zod";
 import { transportFor } from "./host-links";
 
-export { parseSourceKey, sourceKey, sourceOf, sourceParams, type Source } from "./source-key";
+export { parseSourceKey, recordSource, sourceKey, sourceOf, sourceParams, type Source } from "./source-key";
 import { sourceKey, type Source } from "./source-key";
 
 export function sameSource(a: Source, b: Source): boolean {

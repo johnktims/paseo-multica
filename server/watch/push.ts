@@ -92,6 +92,18 @@ function clip(text: string, limit: number): string {
   return flat.length <= limit ? flat : `${flat.slice(0, limit - 1).trimEnd()}…`;
 }
 
+// Which connection a push comes from. `connection` goes into the screen params, so tapping the push
+// reads and writes through that connection, never the one the device last picked. `label` prefixes
+// the title when the host has more than one connection (null otherwise).
+export interface PushFrom {
+  connection: string;
+  label: string | null;
+}
+
+export const FROM_DEFAULT: PushFrom = { connection: "default", label: null };
+
+const titled = (from: PushFrom, title: string) => (from.label ? `${from.label} · ${title}` : title);
+
 export interface TicketInfo {
   identifier: string;
   title: string;
@@ -99,26 +111,26 @@ export interface TicketInfo {
 
 // "LUM-12 · Reviewer replied", with the ticket title and what was said as the body. Tapping it
 // opens the ticket screen the way the board does.
-export function pushMessage(notification: RawNotification & { issue_identifier?: string | null }, ticket: TicketInfo | null): PushMessage {
+export function pushMessage(notification: RawNotification & { issue_identifier?: string | null }, ticket: TicketInfo | null, from: PushFrom = FROM_DEFAULT): PushMessage {
   const identifier = notification.issue_identifier || ticket?.identifier || "Multica";
   const summary = (notification.summary ?? "").trim();
   const body = [ticket?.title, summary].filter(Boolean).join("\n") || "New inbox item";
   return {
-    title: clip(`${identifier} · ${actionText(actorName(notification), notification.type ?? "")}`, TITLE_LIMIT),
+    title: clip(titled(from, `${identifier} · ${actionText(actorName(notification), notification.type ?? "")}`), TITLE_LIMIT),
     body: clip(body, BODY_LIMIT),
     key: notification.id,
-    open: { type: "screen", screenId: "issue", params: { issueId: notification.issue_id!, scope: "all" } },
+    open: { type: "screen", screenId: "issue", params: { issueId: notification.issue_id!, scope: "all", connection: from.connection } },
   };
 }
 
 // One push for a burst, opening the inbox list.
-export function summaryMessage(notifications: (RawNotification & { issue_identifier?: string | null })[]): PushMessage {
+export function summaryMessage(notifications: (RawNotification & { issue_identifier?: string | null })[], from: PushFrom = FROM_DEFAULT): PushMessage {
   const identifiers = notifications.map((notification) => notification.issue_identifier).filter(Boolean) as string[];
   const newest = notifications[notifications.length - 1]!;
   return {
-    title: `${notifications.length} new items in your Multica inbox`,
+    title: titled(from, `${notifications.length} new items in your Multica inbox`),
     body: clip(identifiers.length ? identifiers.join(", ") : "New inbox items", BODY_LIMIT),
     key: `inbox-summary:${newest.id}`,
-    open: { type: "screen", screenId: "issue", params: { issueId: "", scope: "inbox-list" } },
+    open: { type: "screen", screenId: "issue", params: { issueId: "", scope: "inbox-list", connection: from.connection } },
   };
 }

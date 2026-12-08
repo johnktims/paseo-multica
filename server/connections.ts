@@ -7,6 +7,8 @@ export interface Connections {
   list(): Promise<Connection[]>;
   // The connection an RPC names; null, missing or "default" is the default one.
   resolve(id: string | null | undefined): Promise<Connection>;
+  // Called whenever the saved connections change.
+  subscribe(listener: () => void): () => void;
 }
 
 // The default connection first, then the saved ones in their order. A saved one that reuses the
@@ -33,6 +35,9 @@ export function connections(server: Pick<PluginServerContext, "registerSettings"
     async resolve(id) {
       if (!id || id === DEFAULT_CONNECTION_ID) return DEFAULT_CONNECTION;
       return findConnection(await list(), id);
+    },
+    subscribe(listener) {
+      return settings.subscribe(() => listener());
     },
   };
 }
