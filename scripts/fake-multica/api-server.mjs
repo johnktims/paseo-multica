@@ -3,7 +3,7 @@
 // Listens on 127.0.0.1, then writes a throwaway multica config ({ server_url, token,
 // workspace_id }) to --config so the plugin (via PASEO_MULTICA_CONFIG) talks to this server.
 import { randomBytes } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { parseArgs } from "node:util";
 import { createIssue, load, mutate, notify } from "./store.mjs";
@@ -37,6 +37,17 @@ async function route(request) {
     // The real route returns active inbox items with a severity of action_required, attention or info.
     const now = new Date().toISOString();
     return [200, load().notifications.filter((item) => !item.archived && !(item.snoozed_until && item.snoozed_until > now))];
+  }
+  if (method === "GET" && url.pathname === "/api/agent-task-snapshot") {
+    // Like the real route: every queued, dispatched, running or waiting task in the workspace, plus
+    // each agent's latest finished task. FAKE_MULTICA_NO_TASK_SNAPSHOT=1 makes it fail, to try the
+    // plugin's per-agent fallback.
+    if (process.env.FAKE_MULTICA_NO_TASK_SNAPSHOT === "1") return [404, { error: "not found" }];
+    const active = new Set(["queued", "dispatched", "running", "waiting_local_directory"]);
+    const newestFirst = [...load().runs].sort((x, y) => y.created_at.localeCompare(x.created_at));
+    const latestFinished = new Map();
+    for (const task of newestFirst) if (!active.has(task.status) && !latestFinished.has(task.agent_id)) latestFinished.set(task.agent_id, task);
+    return [200, newestFirst.filter((task) => active.has(task.status) || latestFinished.get(task.agent_id) === task)];
   }
   if (method === "GET" && url.pathname === "/api/pins") return [200, load().pins];
   if (method === "POST" && url.pathname === "/api/pins") {
@@ -76,6 +87,7 @@ async function route(request) {
 }
 
 const server = createServer(async (request, response) => {
+  if (process.env.FAKE_MULTICA_LOG) appendFileSync(process.env.FAKE_MULTICA_LOG, `${new Date().toISOString()} api ${request.method} ${request.url}\n`);
   if (request.headers.authorization !== `Bearer ${token}`) return send(response, 401, { error: "bad token" });
   try {
     const [status, body] = await route(request);

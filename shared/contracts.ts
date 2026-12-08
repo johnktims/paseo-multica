@@ -38,6 +38,11 @@ const issueCard = z.object({
   lastActivityAt: z.string().nullable(),
   // True while an agent run on this ticket is queued, dispatched or running.
   active: z.boolean().optional(),
+  // Which: `running` when a run has status running, `queued` when the only active runs are queued,
+  // dispatched or waiting for a local directory. Absent when nothing is active.
+  activity: z
+    .object({ state: z.enum(["running", "queued"]), agentId: z.string().optional(), agentName: z.string().optional() })
+    .optional(),
 });
 
 const run = z.object({
