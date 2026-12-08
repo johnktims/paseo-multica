@@ -1,5 +1,6 @@
 // Every active agent run in the workspace, for the board pulse, the inbox and the watcher.
 import type { RawRun } from "./agents.ts";
+import { logOnce } from "./connection.ts";
 
 export type ApiGet = (path: string) => Promise<unknown>;
 export type RunMultica = (args: string[]) => Promise<unknown>;
@@ -7,7 +8,7 @@ export type RunMultica = (args: string[]) => Promise<unknown>;
 export const TASK_SNAPSHOT_PATH = "/api/agent-task-snapshot";
 const RECENT_RUNS_PER_AGENT = "20";
 
-let reportedFallback: string | null = null;
+const fallback = logOnce("task snapshot unavailable, asking each agent instead");
 
 export interface LoadedRuns {
   runs: RawRun[];
@@ -22,12 +23,10 @@ export async function loadRuns(apiGet: ApiGet, run: RunMultica, agents: () => Pr
   try {
     const body = await apiGet(TASK_SNAPSHOT_PATH);
     if (!Array.isArray(body)) throw new Error(`GET ${TASK_SNAPSHOT_PATH}: unexpected response shape`);
-    reportedFallback = null;
+    fallback.ok();
     return { runs: body as RawRun[], source: "snapshot" };
   } catch (error) {
-    const message = (error as Error).message;
-    if (reportedFallback !== message) console.error(`[multica] task snapshot unavailable, asking each agent instead: ${message}`);
-    reportedFallback = message;
+    fallback.fail((error as Error).message);
   }
   const list = (await agents()) ?? [];
   const runs = await Promise.all(

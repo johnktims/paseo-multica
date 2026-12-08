@@ -8,17 +8,34 @@ export interface PrRef {
 
 
 const PR_URL = /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/g;
+// GitHub's Int is 32-bit: a bigger number would fail the whole batched query it is in.
+const MAX_PR_NUMBER = 2 ** 31 - 1;
 
 export function extractPrRefs(texts: (string | null | undefined)[]): PrRef[] {
   const seen = new Map<string, PrRef>();
   for (const text of texts) {
     for (const match of (text ?? "").matchAll(PR_URL)) {
       const ref = { owner: match[1], name: match[2], number: Number(match[3]) };
+      if (!Number.isSafeInteger(ref.number) || ref.number < 1 || ref.number > MAX_PR_NUMBER) continue;
+      if (!isRepoPart(ref.owner) || !isRepoPart(ref.name)) continue;
       const key = `${ref.owner}/${ref.name}#${ref.number}`.toLowerCase();
       if (!seen.has(key)) seen.set(key, ref);
     }
   }
   return [...seen.values()];
+}
+
+// One owner or repo name: letters, digits, ".", "-" and "_", but not "." or ".." (they would walk
+// up a REST path such as repos/<owner>/<name>/...).
+function isRepoPart(part: string): boolean {
+  return /^[\w.-]+$/.test(part) && part !== "." && part !== "..";
+}
+
+// "owner/name", checked, for REST paths and GraphQL variables. The one check every gh call uses.
+export function validRepo(repo: string): { owner: string; name: string } {
+  const match = /^([\w.-]+)\/([\w.-]+)$/.exec(repo);
+  if (!match || !isRepoPart(match[1]!) || !isRepoPart(match[2]!)) throw new Error(`Not a repo: ${repo}`);
+  return { owner: match[1]!, name: match[2]! };
 }
 
 export function displayCommand(args: string[]): string {

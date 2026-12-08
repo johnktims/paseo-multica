@@ -5,7 +5,7 @@ import { parsePatch, trimPatch } from "../shared/pr-diff.ts";
 import { gh, graphql } from "./gh.ts";
 import { doneMessage, opCommands } from "./pr-commands.ts";
 import { forgetPrList } from "./pr-list.ts";
-import { displayCommand, summarizeChecks, type RawCheck } from "./pr-refs.ts";
+import { displayCommand, summarizeChecks, validRepo, type RawCheck } from "./pr-refs.ts";
 
 // Enough for a 3,000-line diff on a phone; the client virtualises the rows.
 const FILE_LINES = 5000;
@@ -120,11 +120,6 @@ interface RawPage {
   } | null;
 }
 
-export function validRepo(repo: string): { owner: string; name: string } {
-  const match = /^([\w.-]+)\/([\w.-]+)$/.exec(repo);
-  if (!match) throw new Error(`Not a repo: ${repo}`);
-  return { owner: match[1], name: match[2] };
-}
 
 const who = (login: Login) => login?.login ?? "ghost";
 

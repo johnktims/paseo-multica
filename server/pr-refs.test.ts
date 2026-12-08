@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { displayCommand, extractPrRefs, summarizeChecks } from "./pr-refs.ts";
+import { displayCommand, extractPrRefs, summarizeChecks, validRepo } from "./pr-refs.ts";
 
 test("finds every PR URL across texts, deduplicated in first-seen order", () => {
   const refs = extractPrRefs([
@@ -32,3 +32,17 @@ test("summarizes check runs and status contexts into passed, skipped, failed, an
   assert.deepEqual(summary.checks.find((c) => c.name === "lint"), { name: "lint", result: "failed", url: null, jobId: null });
 });
 
+
+test("refs GitHub can't answer are dropped, so one bad link can't fail a batch", () => {
+  const refs = extractPrRefs([
+    "https://github.com/o/r/pull/99999999999 and https://github.com/o/r/pull/1234567890123456789012",
+    "https://github.com/o/r/pull/0 https://github.com/../r/pull/5 https://github.com/o/../pull/6",
+    "https://github.com/o/r/pull/2147483647 https://github.com/o/r/pull/12",
+  ]);
+  assert.deepEqual(refs.map((ref) => ref.number), [2147483647, 12]);
+});
+
+test("validRepo refuses dot segments", () => {
+  assert.deepEqual(validRepo("lumen-demo/checkout-web"), { owner: "lumen-demo", name: "checkout-web" });
+  for (const repo of ["x/..", "../x", "x/.", "./x", "x", "a/b/c", "a b/c"]) assert.throws(() => validRepo(repo), /Not a repo/, repo);
+});

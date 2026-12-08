@@ -37,3 +37,22 @@ export function perConnection<T>(): { get(): T | undefined; set(value: T): void;
     clear: () => void values.delete(connectionKey()),
   };
 }
+
+// A failure logged once per connection until its message changes or it recovers. With one shared
+// flag, a failing connection and a healthy one would flip it on every poll and log every time.
+export function logOnce(what: string, log: (line: string) => void = (line) => console.error(line)): { fail(message: string): void; ok(): void } {
+  const last = new Map<string, string>();
+  return {
+    fail(message) {
+      const connection = currentConnection();
+      const key = connectionKey(connection);
+      if (last.get(key) === message) return;
+      last.set(key, message);
+      const which = connection.id === DEFAULT_CONNECTION.id ? "" : ` (${connection.label})`;
+      log(`[multica] ${what}${which}: ${message}`);
+    },
+    ok() {
+      last.delete(connectionKey());
+    },
+  };
+}
