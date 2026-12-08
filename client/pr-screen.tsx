@@ -1,3 +1,4 @@
+import { MERGED } from "./fixed-colors";
 import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import { recordSource, sourceKey, sourceParams, useKey, useRpc, useSource } from "./source";
@@ -32,7 +33,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 type Tab = "conversation" | "files" | "checks";
 
 export function stateLook(pr: PrPage["pr"], colors: PluginTheme["colors"]): { label: string; color: string } {
-  if (pr.state === "MERGED") return { label: "Merged", color: colors.accent };
+  if (pr.state === "MERGED") return { label: "Merged", color: MERGED };
   if (pr.state === "CLOSED") return { label: "Closed", color: colors.statusDanger };
   if (pr.isDraft) return { label: "Draft", color: colors.foregroundMuted };
   return { label: "Open", color: colors.statusSuccess };

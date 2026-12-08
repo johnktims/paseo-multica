@@ -2,6 +2,7 @@
 // auto), auto-merge off, update branch, draft and ready, close and reopen, title and description,
 // assignees / reviewers / labels, dismissing a review and re-running failed jobs. Each goes through
 // ConfirmOp, which shows the exact gh command before it runs.
+import { MERGED } from "./fixed-colors";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useKey, useRpc } from "./source";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
@@ -111,7 +112,7 @@ export function MergeBox({ theme, page, issueId, onMerged }: { theme: PluginThem
     return (
       <View accessibilityLabel="Merge status" style={box}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Icon name="GitMerge" size={16} color={colors.accent} />
+          <Icon name="GitMerge" size={16} color={MERGED} />
           <Text style={{ color: colors.foreground, fontWeight: "600" }}>Merged into {pr.baseRef}</Text>
         </View>
         {issueId ? <MoveTicketToDone theme={theme} issueId={issueId} /> : null}
