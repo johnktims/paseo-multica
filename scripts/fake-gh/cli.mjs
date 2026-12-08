@@ -122,6 +122,7 @@ function summary(state, pr) {
     repository: { nameWithOwner: pr.repo, viewerDefaultMergeMethod: state.repos[pr.repo].defaultMethod },
     commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: checkNodes(pr) } } } }] },
     updatedAt: pr.updatedAt,
+    headRefName: pr.headRef,
     author: login(pr.author),
     viewerLatestReview: mine.length ? { state: mine.at(-1).state } : null,
     viewerLatestReviewRequest: pr.reviewRequests.includes(state.viewer) ? { id: `RR_${pr.id}` } : null,

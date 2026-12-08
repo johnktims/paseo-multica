@@ -17,14 +17,15 @@
 // - ticket: an open ticket
 // - pr: a pull request
 // - composer: a focused comment box
-export type ShortcutScope = "nav" | "inbox" | "board" | "ticket" | "pr" | "composer";
+// - search: the Search screen, while its input doesn't have focus
+export type ShortcutScope = "nav" | "inbox" | "board" | "ticket" | "pr" | "composer" | "search";
 
-export const SHORTCUT_GROUPS = ["General", "Go to", "Inbox", "Board", "Issue", "Pull request", "Writing"] as const;
+export const SHORTCUT_GROUPS = ["General", "Go to", "Search", "Inbox", "Board", "Issue", "Pull request", "Writing"] as const;
 export type ShortcutGroup = (typeof SHORTCUT_GROUPS)[number];
 
 // What an action does when no mounted screen takes it (the Command Center, or a key on another
 // Multica screen): open a Multica section, a new issue, or toggle Jump to next.
-export type ShortcutRun = { kind: "section"; section: "inbox" | "working" | "prs" | "agents" | "board"; view?: "all" | "mine"; projects?: boolean } | { kind: "create" } | { kind: "rapid" };
+export type ShortcutRun = { kind: "section"; section: "search" | "inbox" | "working" | "prs" | "agents" | "board"; view?: "all" | "mine"; projects?: boolean } | { kind: "create" } | { kind: "rapid" };
 
 export interface ShortcutDef {
   // Stable across versions: Settings → Shortcuts keeps the user's keys under it.
@@ -56,7 +57,7 @@ const go = (id: string, title: string, key: string, icon: string, run: ShortcutR
 
 export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: "issue.create", title: "New issue", group: "General", combo: "C", scope: "nav", icon: "Plus", run: { kind: "create" }, commandCenter: true, keywords: ["multica", "create", "ticket"] },
-  { id: "search", title: "Search issues", group: "General", combo: "/", scope: "nav", icon: "Search" },
+  { id: "search", title: "Search", group: "General", combo: "/", scope: "nav", icon: "Search", run: { kind: "section", section: "search" }, commandCenter: true, keywords: ["multica", "find", "tickets", "issues"] },
   { id: "shortcuts.help", title: "Show Multica shortcuts", group: "General", combo: "Shift+?", scope: "nav", icon: "Keyboard" },
   { id: "rapid.toggle", title: "Toggle Jump to next", group: "General", combo: "Shift+N", scope: "nav", icon: "FastForward", run: { kind: "rapid" }, commandCenter: true, keywords: ["multica", "rapid review"] },
 
@@ -67,6 +68,12 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   go("pull-requests", "Open Pull requests", "R", "GitPullRequest", { kind: "section", section: "prs" }, true, ["multica", "review"]),
   go("agents", "Open Agents", "A", "Bot", { kind: "section", section: "agents" }, true, ["multica"]),
   go("working", "Open Working", "W", "Activity", { kind: "section", section: "working" }, false),
+
+  // Outside the input. Inside it the arrow keys move and Enter opens (the input's own keys, see
+  // client/search-view.tsx), since Paseo doesn't hold Enter or arrows back while you type.
+  { id: "search.next", title: "Next result", group: "Search", combo: "J", scope: "search" },
+  { id: "search.previous", title: "Previous result", group: "Search", combo: "K", scope: "search" },
+  { id: "search.open", title: "Open result", group: "Search", combo: "O", scope: "search" },
 
   { id: "inbox.next", title: "Next notification", group: "Inbox", combo: "J", scope: "inbox" },
   { id: "inbox.previous", title: "Previous notification", group: "Inbox", combo: "K", scope: "inbox" },

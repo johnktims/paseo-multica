@@ -1,0 +1,546 @@
+// Search (issue #61): one input that searches every host that is on (each with the connection it
+// shows) through `multica issue search`, plus projects, agents and open pull requests from what each
+// host has already loaded. A screen of its own on a phone, the Multica screen's main area on wide
+// layouts. Each host's answer shows as it arrives; a host that fails or is slow gets its own row and
+// never holds up the others. Ordering and the stale-answer guard live in search-model.ts.
+import type { PluginTheme } from "@getpaseo/plugin";
+import { Icon, Loading } from "@getpaseo/plugin/client/ui";
+import { keepPreviousData, useQueries } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Platform, Pressable, ScrollView, Switch, Text, View, type NativeSyntheticEvent, type TextInput as NativeTextInput, type TextInputKeyPressEventData } from "react-native";
+import { agentsRpc, prListRpc, searchRpc, treeRpc, type AgentSummary, type PrListRow, type RecentTicket, type SearchHit } from "../shared/contracts";
+import { Avatar } from "./avatar";
+import { HostTag } from "./host-tag";
+import { useShownHosts } from "./hosts";
+import { KeyboardAwareView, TextInput } from "./keyboard";
+import { ListError } from "./list-state";
+import { timeAgo } from "./format";
+import { DEBOUNCE_MS, FIRST_PAGE, isFresh, matchAgents, matchLabel, matchProjects, matchPrs, MAX_PAGE, mergeHits, MORE_PAGE, moveHighlight, searchTerm, type HostAnswer, type MergedHit } from "./search-model";
+import { clearSearchRecents, rememberQuery, searchMemory, setIncludeClosed, useSearchSettings } from "./search-prefs";
+import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
+import { callOn, keyFor, parseSourceKey, sourceKey, type Source } from "./source";
+import { StatusIcon } from "./status-icon";
+
+// A host that doesn't answer in this time gets an error row (a stopped daemon may never answer).
+const HOST_TIMEOUT_MS = 15_000;
+// Wide layouts: the input and the list in one readable column.
+const WIDE_WIDTH = 920;
+
+export interface SearchOpen {
+  ticket(source: Source, ticket: { issueId: string; identifier: string }): void;
+  pr(source: Source, row: PrListRow): void;
+  project(source: Source, projectId: string): void;
+  agent(source: Source, agent: AgentSummary): void;
+}
+
+interface SearchViewProps {
+  theme: PluginTheme;
+  compact: boolean;
+  open: SearchOpen;
+  // Each new value focuses the input (the `/` shortcut while Search is already shown).
+  focusRequest?: number;
+  // Esc on an empty input (wide layouts): leave Search.
+  onClose?(): void;
+}
+
+function withTimeout<T>(promise: Promise<T>, what: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${what} didn't answer in ${HOST_TIMEOUT_MS / 1000} seconds`)), HOST_TIMEOUT_MS);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+// The host's words, without the transport's request details.
+function reason(error: Error): string {
+  return error.message.replace(/\s+requestType=.*$/s, "").replace(/^Request failed:\s*/, "");
+}
+
+function useDebounced<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
+
+// A row the keyboard can highlight and Enter opens.
+interface Row {
+  key: string;
+  open(): void;
+}
+
+export function SearchView({ theme, compact, open, focusRequest, onClose }: SearchViewProps) {
+  const { colors } = theme;
+  const hosts = useShownHosts();
+  const memory = searchMemory();
+  const { settings } = useSearchSettings();
+  const includeClosed = settings.includeClosed;
+  const [text, setTextState] = useState(memory.text);
+  const typed = searchTerm(text);
+  // The term searched: what is typed, once typing pauses. Clearing the input clears it at once.
+  const debounced = useDebounced(typed, DEBOUNCE_MS);
+  const term = typed === null ? null : debounced;
+  const [limits, setLimitsState] = useState<Record<string, number>>(memory.limits ?? {});
+  const setLimits = (change: (current: Record<string, number>) => Record<string, number>) =>
+    setLimitsState((current) => (memory.limits = change(current)));
+  const viewport = useRef(0);
+  const [highlight, setHighlight] = useState<string | null>(null);
+  const [inputFocused, setInputFocused] = useState(false);
+  const input = useRef<NativeTextInput>(null);
+  const scroll = useRef<ScrollView>(null);
+  const restored = useRef(memory.scrollY === 0);
+
+  function setText(next: string) {
+    memory.text = next;
+    setTextState(next);
+  }
+
+  // A new query starts at the top (but not on mount: back from a result keeps the place).
+  const firstTerm = useRef(true);
+  useEffect(() => {
+    setHighlight(null);
+    if (firstTerm.current) firstTerm.current = false;
+    else {
+      setLimits(() => ({}));
+      memory.scrollY = 0;
+      scroll.current?.scrollTo({ y: 0, animated: false });
+    }
+  }, [term, includeClosed]);
+
+  useEffect(() => {
+    if (focusRequest) input.current?.focus();
+  }, [focusRequest]);
+
+  const sources = hosts.shown;
+  const keys = sources.map(sourceKey);
+  const answers = useQueries({
+    queries: sources.map((source, index) => {
+      const key = keys[index];
+      const limit = limits[key] ?? FIRST_PAGE;
+      return {
+        queryKey: keyFor(source, "search-hits", term, includeClosed, limit),
+        queryFn: async (): Promise<HostAnswer & { limit: number }> => {
+          const hits = await withTimeout(callOn(source, searchRpc, { query: term!, includeClosed, limit }), hosts.label(source.hostId));
+          return { source: key, term: term!, hits, limit };
+        },
+        enabled: term !== null,
+        staleTime: 30_000,
+        retry: false,
+        // While a new query runs, the last answer stays in the cache's hands; isFresh keeps it out of
+        // the list unless it answered this query (Show more keeps the rows already shown).
+        placeholderData: keepPreviousData,
+      };
+    }),
+  });
+  // What each host has loaded already (the navigation's queries): no call per keystroke.
+  const trees = useQueries({ queries: sources.map((source) => ({ queryKey: keyFor(source, "tree"), queryFn: () => callOn(source, treeRpc, {}), staleTime: 60_000 })) });
+  const agentLists = useQueries({ queries: sources.map((source) => ({ queryKey: keyFor(source, "agents"), queryFn: () => callOn(source, agentsRpc, {}), staleTime: 60_000 })) });
+  const prLists = useQueries({ queries: sources.map((source) => ({ queryKey: keyFor(source, "pr-list"), queryFn: () => callOn(source, prListRpc, {}), staleTime: 60_000, refetchInterval: 120_000 })) });
+
+  const answerKey = answers.map((answer) => `${answer.dataUpdatedAt}:${answer.data?.term ?? ""}`).join(",");
+  const merged = useMemo(() => mergeHits(answers.flatMap((answer) => (answer.data ? [answer.data] : [])), term), [answerKey, term]);
+  const local = useMemo(() => {
+    if (term === null) return { projects: [], prs: [], agents: [] };
+    return {
+      projects: matchProjects(sources.map((source, index) => ({ source: keys[index], tree: trees[index]?.data })), term),
+      prs: matchPrs(sources.map((source, index) => ({ source: keys[index], rows: prLists[index]?.data?.rows })), term),
+      agents: matchAgents(sources.map((source, index) => ({ source: keys[index], agents: agentLists[index]?.data })), term),
+    };
+  }, [term, keys.join(","), trees.map((q) => q.dataUpdatedAt).join(), prLists.map((q) => q.dataUpdatedAt).join(), agentLists.map((q) => q.dataUpdatedAt).join()]);
+
+  const exact = merged.filter((row) => row.exact);
+  const rest = merged.filter((row) => !row.exact);
+
+  function openTicket(row: { source: string; issueId: string; identifier: string }) {
+    rememberQuery(text);
+    open.ticket(parseSourceKey(row.source), { issueId: row.issueId, identifier: row.identifier });
+  }
+
+  const ticketRow = (row: MergedHit): Row => ({ key: `t:${row.source}:${row.hit.id}`, open: () => openTicket({ source: row.source, issueId: row.hit.id, identifier: row.hit.identifier }) });
+  const rows: Row[] =
+    term === null
+      ? settings.tickets.map((ticket) => ({ key: `r:${ticket.source}:${ticket.issueId}`, open: () => open.ticket(parseSourceKey(ticket.source), { issueId: ticket.issueId, identifier: ticket.identifier }) }))
+      : [
+          ...exact.map(ticketRow),
+          ...local.projects.map((project) => ({ key: `p:${project.source}:${project.id}`, open: () => (rememberQuery(text), open.project(parseSourceKey(project.source), project.id)) })),
+          ...local.prs.map((match) => ({ key: `pr:${match.source}:${match.row.repo}#${match.row.number}`, open: () => (rememberQuery(text), open.pr(parseSourceKey(match.source), match.row)) })),
+          ...local.agents.map((match) => ({ key: `a:${match.source}:${match.agent.id}`, open: () => (rememberQuery(text), open.agent(parseSourceKey(match.source), match.agent)) })),
+          ...rest.map(ticketRow),
+        ];
+  const rowKeys = rows.map((row) => row.key);
+  // The highlighted row: the one moved to, else the first (Enter opens the top hit).
+  const current = moveHighlight(rowKeys, highlight, 0);
+  const showHighlight = !compact;
+
+  function move(delta: number) {
+    const next = moveHighlight(rowKeys, current, delta);
+    setHighlight(next);
+  }
+
+  function openHighlighted() {
+    rows.find((row) => row.key === current)?.open();
+  }
+
+  // J / K / Enter while the input doesn't have focus (Paseo keeps letter keys from firing while you
+  // type, and Enter inside the input is the input's own, below).
+  const scope = useShortcutScope("search", !inputFocused);
+  useShortcut("search.next", () => move(1), { scope });
+  useShortcut("search.previous", () => move(-1), { scope });
+  useShortcut("search.open", () => openHighlighted(), { scope });
+
+  // In the input: arrows move, Esc clears and then leaves (wide layouts), on a hardware keyboard
+  // where the runtime reports the key (the web).
+  function onKeyPress(event: NativeSyntheticEvent<TextInputKeyPressEventData>) {
+    const key = event.nativeEvent.key;
+    if (key === "ArrowDown" || key === "ArrowUp") {
+      event.preventDefault();
+      move(key === "ArrowDown" ? 1 : -1);
+    } else if (key === "Escape") {
+      if (text) setText("");
+      else if (onClose) onClose();
+      else input.current?.blur();
+    }
+  }
+
+  const label = (source: string) => hosts.label(parseSourceKey(source).hostId);
+  const tag = (source: string) => (hosts.multi ? <HostTag theme={theme} label={label(source)} hostId={parseSourceKey(source).hostId} /> : null);
+  const pad = compact ? 12 : 16;
+
+  const rowStyle = (key: string, pressed: boolean) => ({
+    flexDirection: "row" as const,
+    alignItems: "center" as const,
+    gap: 10,
+    paddingVertical: 9,
+    paddingHorizontal: pad,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    backgroundColor: pressed || (showHighlight && key === current) ? colors.surface2 : colors.surface0,
+  });
+
+  const heading = (title: string, trailing?: ReactNode) => (
+    <View key={`h-${title}`} style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: pad, paddingTop: 14, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+      <Text accessibilityRole="header" style={{ flex: 1, color: colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.5 }}>
+        {title.toUpperCase()}
+      </Text>
+      {trailing}
+    </View>
+  );
+
+  const hitView = (row: MergedHit) => {
+    const { hit } = row;
+    const key = `t:${row.source}:${hit.id}`;
+    const where = matchLabel(hit.matchSource);
+    const meta = [hit.projectName, hit.assigneeName].filter(Boolean).join(" · ");
+    return (
+      <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${hit.identifier}: ${hit.title}${hosts.multi ? `, on ${label(row.source)}` : ""}`} accessibilityState={{ selected: showHighlight && key === current }} onPress={() => openTicket({ source: row.source, issueId: hit.id, identifier: hit.identifier })} style={({ pressed }) => rowStyle(key, pressed)}>
+        <StatusIcon theme={theme} category={hit.statusCategory} label={hit.statusName} size={16} />
+        <View style={{ flex: 1, gap: 3 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Text style={{ color: colors.foregroundMuted, fontSize: 12, fontWeight: row.exact ? "700" : "500" }}>{hit.identifier}</Text>
+            <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontSize: 14, fontWeight: row.exact ? "600" : "400" }}>
+              {hit.title}
+            </Text>
+            {!compact && tag(row.source)}
+            {hit.updatedAt ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{timeAgo(hit.updatedAt)}</Text> : null}
+          </View>
+          {(where || meta || (compact && hosts.multi)) && (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              {hit.assigneeName ? <Avatar theme={theme} name={hit.assigneeName} emoji={hit.assigneeEmoji} size={14} /> : null}
+              <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>
+                {meta}
+                {where ? (
+                  <Text style={{ fontStyle: "italic" }}>
+                    {meta ? " · " : ""}
+                    {where}
+                    {hit.snippet ? `: ${hit.snippet}` : ""}
+                  </Text>
+                ) : null}
+              </Text>
+              {compact && tag(row.source)}
+            </View>
+          )}
+        </View>
+      </Pressable>
+    );
+  };
+
+  // A project, pull request, agent or recent ticket: on a phone the detail gets a line of its own.
+  const simpleRow = (key: string, icon: ReactNode, title: string, detail: string | null, source: string | null, a11y: string, onPress: () => void, lead?: string) => (
+    <Pressable key={key} accessibilityRole="button" accessibilityLabel={a11y} accessibilityState={{ selected: showHighlight && key === current }} onPress={onPress} style={({ pressed }) => rowStyle(key, pressed)}>
+      {icon}
+      {compact ? (
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 14 }}>
+            {lead ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, fontWeight: "500" }}>{`${lead}  `}</Text> : null}
+            {title}
+          </Text>
+          {detail ? (
+            <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+              {detail}
+            </Text>
+          ) : null}
+        </View>
+      ) : (
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontSize: 14 }}>
+          {lead ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, fontWeight: "500" }}>{`${lead}  `}</Text> : null}
+          {title}
+          {detail ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{`  ${detail}`}</Text> : null}
+        </Text>
+      )}
+      {source ? tag(source) : null}
+    </Pressable>
+  );
+
+  // Per host: searching, failed, not searched (on but unusable), and Show more.
+  const hostRows = sources.flatMap((source, index) => {
+    const query = answers[index];
+    const name = hosts.label(source.hostId);
+    const key = keys[index];
+    if (term === null || !query) return [];
+    const fresh = isFresh(query.data, term);
+    if (query.error && !query.isFetching) {
+      return [<ListError key={`e-${key}`} theme={theme} where={hosts.multi ? name : null} message={`Couldn't search: ${reason(query.error)}`} onRetry={() => void query.refetch()} />];
+    }
+    if (query.isFetching && !fresh) {
+      return [
+        <View key={`l-${key}`} accessibilityLabel={`Searching ${name}`} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: pad, paddingVertical: 8 }}>
+          <Loading />
+          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{hosts.multi ? `Searching ${name}…` : "Searching…"}</Text>
+        </View>,
+      ];
+    }
+    const data = query.data;
+    if (fresh && data && data.hits.length >= data.limit && data.limit < MAX_PAGE) {
+      return [
+        <Pressable
+          key={`m-${key}`}
+          accessibilityRole="button"
+          accessibilityLabel={hosts.multi ? `Show more from ${name}` : "Show more"}
+          disabled={query.isFetching}
+          onPress={() => setLimits((current) => ({ ...current, [key]: Math.min(data.limit + MORE_PAGE, MAX_PAGE) }))}
+          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: pad, paddingVertical: 10, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+        >
+          <Icon name="ChevronDown" size={14} color={colors.accent} />
+          <Text style={{ color: colors.accent, fontSize: 13 }}>{query.isFetching ? "Loading more…" : hosts.multi ? `Show more from ${name}` : "Show more"}</Text>
+        </Pressable>,
+      ];
+    }
+    return [];
+  });
+  const unusable = hosts.showButtons
+    ? hosts.buttons
+        .filter((button) => !button.usable && hosts.isOn(button.id))
+        .map((button) => (
+          <View key={`u-${button.id}`} accessibilityLabel={`Not searched: ${button.label}`} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: pad, paddingVertical: 8 }}>
+            <Icon name="CloudOff" size={14} color={colors.foregroundMuted} />
+            <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>
+              {button.reason?.includes(button.label) ? `Not searched: ${button.reason}` : `Not searched: ${button.label}${button.reason ? ` (${button.reason})` : ""}`}
+            </Text>
+          </View>
+        ))
+    : [];
+
+  const anyFetching = answers.some((query) => query.isFetching);
+  const anyAnswered = answers.some((query) => isFresh(query.data, term));
+  const nothing = term !== null && rows.length === 0 && !anyFetching && anyAnswered;
+
+  let body: ReactNode;
+  if (term === null) {
+    const tooShort = text.trim().length > 0;
+    body = (
+      <>
+        {tooShort && <Text style={{ color: colors.foregroundMuted, fontSize: 13, paddingHorizontal: pad, paddingVertical: 12 }}>Type at least two characters, or a ticket key like LUM-12.</Text>}
+        {settings.queries.length > 0 &&
+          heading(
+            "Recent searches",
+            <Pressable accessibilityRole="button" accessibilityLabel="Clear recent searches and tickets" onPress={clearSearchRecents} hitSlop={8}>
+              <Text style={{ color: colors.accent, fontSize: 12 }}>Clear</Text>
+            </Pressable>,
+          )}
+        {settings.queries.length > 0 && (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: pad, paddingVertical: 10 }}>
+            {settings.queries.map((query) => (
+              <Pressable
+                key={query}
+                accessibilityRole="button"
+                accessibilityLabel={`Search again: ${query}`}
+                onPress={() => setText(query)}
+                style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: compact ? 7 : 4, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface1 })}
+              >
+                <Icon name="History" size={12} color={colors.foregroundMuted} />
+                <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 13, maxWidth: 220 }}>
+                  {query}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+        {settings.tickets.length > 0 &&
+          heading(
+            "Recently opened",
+            settings.queries.length === 0 ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="Clear recent searches and tickets" onPress={clearSearchRecents} hitSlop={8}>
+                <Text style={{ color: colors.accent, fontSize: 12 }}>Clear</Text>
+              </Pressable>
+            ) : undefined,
+          )}
+        {settings.tickets.map((ticket: RecentTicket) =>
+          simpleRow(
+            `r:${ticket.source}:${ticket.issueId}`,
+            <Icon name="Clock" size={15} color={colors.foregroundMuted} />,
+            ticket.title,
+            null,
+            hosts.multi ? ticket.source : null,
+            `Recently opened ${ticket.identifier}: ${ticket.title}`,
+            () => open.ticket(parseSourceKey(ticket.source), { issueId: ticket.issueId, identifier: ticket.identifier }),
+            ticket.identifier,
+          ),
+        )}
+        {!tooShort && settings.queries.length === 0 && settings.tickets.length === 0 && (
+          <View style={{ alignItems: "center", gap: 6, paddingVertical: 48, paddingHorizontal: 24 }}>
+            <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "600", textAlign: "center" }}>Search Multica</Text>
+            <Text style={{ color: colors.foregroundMuted, fontSize: 13, textAlign: "center" }}>
+              Tickets by key, title, description or comment{hosts.multi ? " on every host that is on" : ""}, plus projects, agents and open pull requests.
+            </Text>
+          </View>
+        )}
+      </>
+    );
+  } else {
+    body = (
+      <>
+        {exact.length > 0 && heading(exact.length === 1 ? "Ticket" : "Tickets with this key")}
+        {exact.map(hitView)}
+        {local.projects.length > 0 && heading("Projects")}
+        {local.projects.map((project) =>
+          simpleRow(`p:${project.source}:${project.id}`, <Icon name="Folder" size={15} color={colors.foregroundMuted} />, project.title, `${project.issueCount} ${project.issueCount === 1 ? "issue" : "issues"}`, project.source, `Project ${project.title}`, () => {
+            rememberQuery(text);
+            open.project(parseSourceKey(project.source), project.id);
+          }),
+        )}
+        {local.prs.length > 0 && heading("Pull requests")}
+        {local.prs.map((match) =>
+          simpleRow(
+            `pr:${match.source}:${match.row.repo}#${match.row.number}`,
+            <Icon name={match.row.isDraft ? "GitPullRequestDraft" : "GitPullRequest"} size={15} color={match.row.isDraft ? colors.foregroundMuted : colors.statusSuccess} />,
+            match.row.title,
+            `${match.row.repo.split("/").pop()}#${match.row.number}${match.row.branch ? ` · ${match.row.branch}` : ""} · ${match.row.identifier}`,
+            match.source,
+            `Pull request ${match.row.repo} number ${match.row.number}: ${match.row.title}`,
+            () => {
+              rememberQuery(text);
+              open.pr(parseSourceKey(match.source), match.row);
+            },
+          ),
+        )}
+        {local.agents.length > 0 && heading("Agents")}
+        {local.agents.map((match) =>
+          simpleRow(
+            `a:${match.source}:${match.agent.id}`,
+            <Avatar theme={theme} name={match.agent.name} agent size={18} />,
+            match.agent.name,
+            match.agent.working ? `working on ${match.agent.activeRuns[0]?.issueIdentifier ?? "a ticket"}` : match.agent.runtimeOnline ? "idle" : "offline",
+            match.source,
+            `Agent ${match.agent.name}`,
+            () => {
+              rememberQuery(text);
+              open.agent(parseSourceKey(match.source), match.agent);
+            },
+          ),
+        )}
+        {(rest.length > 0 || hostRows.length > 0 || unusable.length > 0) && heading(exact.length > 0 ? "Other tickets" : "Tickets")}
+        {rest.map(hitView)}
+        {hostRows}
+        {unusable}
+        {nothing && (
+          <View style={{ alignItems: "center", gap: 6, paddingVertical: 40, paddingHorizontal: 24 }}>
+            <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "600", textAlign: "center" }}>Nothing matches “{term}”</Text>
+            <Text style={{ color: colors.foregroundMuted, fontSize: 13, textAlign: "center" }}>{includeClosed ? "Closed tickets were searched too." : "Turn on Closed to search done and cancelled tickets too."}</Text>
+          </View>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
+      <View style={{ paddingHorizontal: pad, paddingTop: compact ? 10 : 16, paddingBottom: 8, gap: 8, borderBottomWidth: 1, borderBottomColor: colors.border, ...(compact ? {} : { maxWidth: WIDE_WIDTH, width: "100%", alignSelf: "center" as const }) }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}>
+            <Icon name="Search" size={16} color={colors.foregroundMuted} />
+            <TextInput
+              ref={input}
+              accessibilityLabel="Search Multica"
+              placeholder={compact ? "Tickets, projects, agents, PRs" : hosts.multi ? "Search tickets, projects, agents and PRs on every host" : "Search tickets, projects, agents and PRs"}
+              placeholderTextColor={colors.foregroundMuted}
+              value={text}
+              onChangeText={setText}
+              autoFocus
+              autoCorrect={false}
+              autoCapitalize="none"
+              returnKeyType="search"
+              blurOnSubmit={compact}
+              onSubmitEditing={() => {
+                if (compact) rememberQuery(text);
+                else openHighlighted();
+              }}
+              onKeyPress={onKeyPress}
+              onFocus={() => setInputFocused(true)}
+              onBlur={() => setInputFocused(false)}
+              style={{ flex: 1, paddingVertical: compact ? 11 : 9, color: colors.foreground, fontSize: compact ? 16 : 14 }}
+            />
+            {anyFetching && term !== null ? <Loading /> : null}
+            {text.length > 0 && (
+              <Pressable accessibilityRole="button" accessibilityLabel="Clear search" hitSlop={10} onPress={() => (setText(""), input.current?.focus())}>
+                <Icon name="X" size={16} color={colors.foregroundMuted} />
+              </Pressable>
+            )}
+          </View>
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Switch accessibilityLabel="Include closed tickets" value={includeClosed} onValueChange={setIncludeClosed} />
+          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Closed</Text>
+          <View style={{ flex: 1 }} />
+          {!compact && (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Open with Enter, move with ↑ ↓</Text>
+              <KeyHint action="search.next" />
+              <KeyHint action="search.previous" />
+            </View>
+          )}
+        </View>
+      </View>
+      <ScrollView
+        ref={scroll}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingBottom: 24, ...(compact ? {} : { maxWidth: WIDE_WIDTH, width: "100%", alignSelf: "center" as const }) }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+        scrollEventThrottle={100}
+        onScroll={(event) => {
+          if (restored.current) memory.scrollY = event.nativeEvent.contentOffset.y;
+        }}
+        onLayout={(event) => (viewport.current = event.nativeEvent.layout.height)}
+        onContentSizeChange={(_width, height) => {
+          // Back from a result: where the list was, once it is long enough again.
+          if (!restored.current && height >= memory.scrollY + viewport.current) {
+            restored.current = true;
+            scroll.current?.scrollTo({ y: memory.scrollY, animated: false });
+          }
+        }}
+      >
+        {body}
+      </ScrollView>
+    </KeyboardAwareView>
+  );
+}

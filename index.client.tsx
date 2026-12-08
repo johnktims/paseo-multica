@@ -47,7 +47,8 @@ export default function contribute(client: PluginClientContext) {
   const stopLink = registerInstallation(client);
   client.addScreen({
     id: "board",
-    title: "Multica",
+    // A phone shows the title in its header bar: Search names itself.
+    title: (params) => (params.section === "search" && !movedHere(params) ? "Search" : "Multica"),
     Component: (props) => <MulticaScreen {...props} openScreen={client.openScreen} />,
   });
   client.addScreen({

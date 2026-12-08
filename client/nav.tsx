@@ -1,4 +1,4 @@
-// The Multica navigation, like the left rail of Multica's desktop app: host buttons, then Inbox,
+// The Multica navigation, like the left rail of Multica's desktop app: host buttons, then Search, Inbox,
 // My issues, Working, the workspace (Issues, Projects, Agents), pins and New issue. One component,
 // shown as a rail beside the Multica screen on wide layouts, as the Multica home screen on phones,
 // and as an optional Paseo sidebar view.
@@ -27,7 +27,7 @@ export { SECTIONS, parseSection, type Section } from "./nav-sections";
 // Where a navigation entry leads. Board entries can also pick the board's host, its project or
 // folder, and its view.
 export type NavTarget =
-  | { section: "inbox" | "working" | "prs" | "agents" }
+  | { section: "search" | "inbox" | "working" | "prs" | "agents" }
   | { section: "board"; view?: BoardViewName; hostId?: string; selection?: string }
   | { section: "ticket"; ticket: TicketRef };
 
@@ -297,6 +297,7 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
       <HostButtons theme={theme} compact={compact} />
       <ConnectionSwitcher theme={theme} compact={compact} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 16, paddingTop: 2 }}>
+        {row("search", "Search", "Search", on("search"), () => onNavigate({ section: "search" }), <KeyHint action="search" />, 0, "Open Search")}
         {row("inbox", "Inbox", "Inbox", on("inbox"), () => onNavigate({ section: "inbox" }), count(unread.total, true), 0, `Inbox, ${unread.total} unread`)}
         {row("mine", "My issues", "CircleUser", on("board", "mine"), () => onNavigate({ section: "board", view: "mine" }))}
         {row("working", "Working", "Activity", on("working"), () => onNavigate({ section: "working" }), count(working.running), 0, `Working, ${working.running} running`)}

@@ -20,12 +20,13 @@ interface TicketScreenProps {
   hostKey?: string;
   issues: IssueCard[] | undefined;
   onBack?(): void;
+  backLabel?: string;
   openScreen(input: PluginOpenScreenInput): void;
 }
 
 // A ticket opened from the board or search: the ticket page, with previous / next through the same
 // selection (the saved status chips and assignee filter, ordered by status then newest activity).
-export function TicketScreen({ theme, compact, scope, issueId, hostKey, issues, onBack, openScreen }: TicketScreenProps) {
+export function TicketScreen({ theme, compact, scope, issueId, hostKey, issues, onBack, backLabel, openScreen }: TicketScreenProps) {
   const source = useSource();
   const opener = useOpener(openScreen);
   const updateViewPrefs = useUpdateViewPrefs();
@@ -63,6 +64,7 @@ export function TicketScreen({ theme, compact, scope, issueId, hostKey, issues, 
       issueId={current}
       hostKey={hostKey}
       onBack={onBack}
+      {...(backLabel ? { backLabel } : {})}
       navigation={index >= 0 && queue.length > 1 ? { onPrevious: () => move(-1), onNext: () => move(1) } : undefined}
       onOpenPr={(repo, number) => opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId: current, ...sourceParams(source) } })}
       onOpenIssue={open}

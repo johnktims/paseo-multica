@@ -29,6 +29,8 @@ import { applyChange } from "./view-prefs-model";
 import { updateViewSettings, useViewSettings } from "./view-prefs";
 import { WorkingView } from "./working-view";
 import { useShortcut } from "./shortcut-runtime";
+import { SearchView, type SearchOpen } from "./search-view";
+import { selectionKey } from "./picker";
 
 const RAIL_WIDTH = 240;
 
@@ -81,13 +83,17 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   const [ticket, setTicket] = useState<OpenTicket | null>(paramTicket);
   const [creating, setCreating] = useState<Source | null>(null);
   const [choosingHost, setChoosingHost] = useState(false);
-  // Bumped by the Search and Projects shortcuts: the board focuses its search or opens its picker.
+  // Bumped by the Search shortcut (focuses Search's input) and the Projects one (the board opens its
+  // picker).
   const [searchRequest, setSearchRequest] = useState(0);
   const [pickerRequest, setPickerRequest] = useState(0);
+  // Where Esc on an empty Search input goes back to (wide layouts).
+  const [beforeSearch, setBeforeSearch] = useState<Section>("board");
   const shownNav = layout.compact ? null : { section, view: settings.boardView };
   useSharedCurrent(shownNav, shownNav ? `${shownNav.section}/${shownNav.view}` : "");
 
   function setSection(next: Section) {
+    if (next === "search" && section !== "search") setBeforeSearch(section);
     rememberedSection = next;
     setSectionState(next);
     setTicket(null);
@@ -119,7 +125,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   useShortcut("go.working", () => navigate({ section: "working" }));
   useShortcut("issue.create", () => newIssue());
   useShortcut("search", () => {
-    navigate({ section: "board" });
+    navigate({ section: "search" });
     setSearchRequest(Date.now());
   });
 
@@ -150,6 +156,19 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
     if (layout.compact || host !== here) open(host, { screenId: "board", params: { section: next } });
     else setSection(next);
   }
+
+  // Search's results open where they live: a ticket or a PR on its own host, a project as its host's
+  // board, an agent at the ticket it works on (else the Agents list).
+  const searchOpen: SearchOpen = {
+    ticket: (source, ticket) => showTicket({ ...source, ...ticket, scope: "all" }),
+    pr: (source, row) => open(source.hostId, { screenId: "pr", params: { repo: row.repo, number: String(row.number), issueId: row.issueId, ...sourceParams(source) } }),
+    project: (source, projectId) => navigate({ section: "board", view: "all", hostId: source.hostId, selection: selectionKey({ kind: "project", id: projectId }) }),
+    agent: (source, agent) => {
+      const run = agent.activeRuns.find((item) => item.issueId) ?? agent.lastRun;
+      if (run?.issueId) showTicket({ ...source, issueId: run.issueId, scope: "all", ...(run.issueIdentifier ? { identifier: run.issueIdentifier } : {}) });
+      else navigate({ section: "agents" });
+    },
+  };
 
   function newIssue() {
     if (hosts.multi) setChoosingHost(true);
@@ -218,9 +237,11 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   if (ticket && !layout.compact) {
     content = (
       <SourceProvider source={sourceOf(ticket)}>
-        <TicketPane theme={theme} ticket={ticket} onBack={() => setTicket(null)} openScreen={openScreen} />
+        <TicketPane theme={theme} ticket={ticket} onBack={() => setTicket(null)} backLabel={section === "search" ? "Back to search" : undefined} openScreen={openScreen} />
       </SourceProvider>
     );
+  } else if (section === "search") {
+    content = <SearchView theme={theme} compact={layout.compact} open={searchOpen} focusRequest={searchRequest} onClose={layout.compact ? undefined : () => setSection(beforeSearch)} />;
   } else if (section === "inbox") {
     content = <InboxView theme={theme} compact={layout.compact} openScreen={openScreen} />;
   } else if (section === "working") {
@@ -241,7 +262,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
     const board = hosts.board;
     content = (
       <SourceProvider key={sourceKey(board)} source={board}>
-        <BoardSection theme={theme} layout={layout} searchRequest={searchRequest} pickerRequest={pickerRequest} onRequestsDone={() => { setSearchRequest(0); setPickerRequest(0); }} onShowTicket={(target: DialogTarget) => showTicket({ ...board, ...target })} />
+        <BoardSection theme={theme} layout={layout} pickerRequest={pickerRequest} onRequestsDone={() => setPickerRequest(0)} onShowTicket={(target: DialogTarget) => showTicket({ ...board, ...target })} />
       </SourceProvider>
     );
   }
@@ -276,11 +297,11 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
 
 // A ticket opened from the board, Working, Agents or a pin, as a full page. Previous / next move
 // through the board selection it came from, as far as that list is already loaded.
-function TicketPane({ theme, ticket, onBack, openScreen }: { theme: PluginTheme; ticket: OpenTicket; onBack(): void; openScreen: OpenScreen }) {
+function TicketPane({ theme, ticket, onBack, backLabel, openScreen }: { theme: PluginTheme; ticket: OpenTicket; onBack(): void; backLabel?: string; openScreen: OpenScreen }) {
   const queryClient = useQueryClient();
   const issues = queryClient.getQueryData<IssueCard[]>(keyFor(sourceOf(ticket), "issues", ticket.scope));
   useLiveUpdates();
-  return <TicketScreen key={ticket.issueId} theme={theme} compact={false} scope={ticket.scope} issueId={ticket.issueId} issues={issues} onBack={onBack} openScreen={openScreen} />;
+  return <TicketScreen key={ticket.issueId} theme={theme} compact={false} scope={ticket.scope} issueId={ticket.issueId} issues={issues} onBack={onBack} backLabel={backLabel} openScreen={openScreen} />;
 }
 
 // Pull requests linked to tickets, one list per shown host (each host runs its own gh).

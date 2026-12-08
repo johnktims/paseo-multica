@@ -23,6 +23,10 @@ test("assigns by agent id, or unassigns when no agent is given", () => {
 
 test("search passes the query after -- so it can never be read as a flag", () => {
   assert.deepEqual(searchArgs("-h renovate"), ["issue", "search", "--include-closed", "--limit", "20", "--", "-h renovate"]);
+  assert.deepEqual(searchArgs("LUM-12", { includeClosed: false, limit: 10 }), ["issue", "search", "--limit", "10", "--", "LUM-12"]);
+  // The limit stays within what the plugin asks for, whatever reaches the server.
+  assert.deepEqual(searchArgs("x", { limit: 500 }).slice(2, 5), ["--include-closed", "--limit", "50"]);
+  assert.deepEqual(searchArgs("x", { limit: 0 }).slice(3, 5), ["--limit", "1"]);
 });
 
 test("groups the inbox to one entry per ticket, newest notification first", () => {

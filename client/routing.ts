@@ -58,5 +58,5 @@ export function movedSection(screenId: string, params: ScreenParams): Section {
   if (screenId === "pr") return "prs";
   if (screenId === "issue") return params.scope?.startsWith("inbox") ? "inbox" : "board";
   const section = params.section;
-  return section === "inbox" || section === "working" || section === "prs" || section === "agents" ? section : "board";
+  return section === "search" || section === "inbox" || section === "working" || section === "prs" || section === "agents" ? section : "board";
 }

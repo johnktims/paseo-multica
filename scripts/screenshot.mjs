@@ -8,7 +8,7 @@
 // The inbox shots archive and snooze tickets and finally archive everything, so restart the dev daemon before each
 // run (and between sizes, with --size) to reseed the fixtures.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,7 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // connection and switching to it (run against a fresh dev daemon: the connection is saved on the host).
 // --only latest: a ticket opened at its latest update, Jump to latest and the setting (every other set turns
 // that setting off, so tickets open at the top as their shots expect).
+// --only search: Search across two hosts (needs --second-home, like hosts).
 // --only keys: keyboard shortcuts (needs a Paseo app after 0.19.2, so start the dev daemon with PASEO_DEV_BIN).
 const only = values.only ?? null;
 // --size desktop|phone: one size only. The inbox shots archive and snooze for real, so for a clean set run each size
@@ -861,6 +862,90 @@ async function shootHosts(context, label, compact) {
   await page.close();
 }
 
+// Search (issue #61) across two hosts: Laptop (LUM- tickets) and Build box (OPS-, same comments and
+// descriptions, other titles). Needs --second-home. Ends with Build box's search failing (a
+// "fail-search" file beside its fake state), which is removed again afterwards.
+async function searchFor(page, text) {
+  const input = page.getByRole("textbox", { name: "Search Multica", exact: true }).filter({ visible: true }).first();
+  await input.fill(text);
+  return input;
+}
+
+async function shootSearch(context, label, compact) {
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await addSecondHost(page, compact);
+  await openMultica(page, compact);
+  await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  // Search sits at the top of the navigation (the phone's home screen).
+  if (compact) await shoot(page, `${label}-search-nav`);
+  await navTo(page, compact, "Open Search");
+  const input = page.getByRole("textbox", { name: "Search Multica", exact: true }).filter({ visible: true }).first();
+  await input.waitFor({ timeout: 30_000 });
+  if (!(await input.evaluate((el) => el === document.activeElement))) throw new Error("Search opened without its input focused");
+  await settle(page, 600);
+
+  // A word on both hosts: each host's tickets, merged, tagged with their host.
+  await searchFor(page, "retry");
+  await page.getByRole("button", { name: /^LUM-1: Retry failed card payments/ }).first().waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: /^OPS-1: Page the on-call/ }).first().waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: /^Pull request lumen-demo\/checkout-web number 101/ }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  await shoot(page, `${label}-search-merged`);
+
+  // A ticket key: that ticket first, above everything else.
+  await searchFor(page, "lum-12");
+  const first = page.getByRole("button", { name: /^LUM-12: / }).first();
+  await first.waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  await shoot(page, `${label}-search-key`);
+
+  // A word only in a comment, on both hosts (the ops fixtures share the default set's comments).
+  await searchFor(page, "NullPointer");
+  await page.getByText(/in a comment: .*NullPointer/).first().waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: /^OPS-12: / }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 600);
+  if (!compact) await shoot(page, `${label}-search-comment`);
+
+  // A project name, from the navigation's project lists (no search call for it).
+  await searchFor(page, "status page");
+  await page.getByRole("button", { name: "Project Status page" }).first().waitFor({ timeout: 30_000 });
+
+  // Open a Build box ticket from Laptop's Search: it opens on Build box, and back keeps the query.
+  await searchFor(page, "on-call");
+  await page.getByRole("button", { name: /^OPS-1: Page the on-call/ }).first().click();
+  await page.getByRole("textbox", { name: "Comment", exact: true }).waitFor({ timeout: 30_000 });
+  await expectPicker(page, "Build box", "a Build box ticket opened from Search");
+  await page.goBack();
+  await expectPicker(page, "Laptop", "back to Search");
+  const kept = page.getByRole("textbox", { name: "Search Multica", exact: true }).filter({ visible: true }).first();
+  await kept.waitFor({ timeout: 30_000 });
+  if ((await kept.inputValue()) !== "on-call") throw new Error(`Search lost its query: "${await kept.inputValue()}"`);
+  await page.getByRole("button", { name: /^OPS-1: / }).first().waitFor({ timeout: 30_000 });
+  console.log(`${label}: a Build box result opened on Build box, and back kept the query`);
+
+  // Empty input: recent searches and recently opened tickets (with their host).
+  await page.getByRole("button", { name: "Clear search" }).first().click();
+  await page.getByRole("button", { name: /^Recently opened OPS-1/ }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  await shoot(page, `${label}-search-recents`);
+
+  // One host failing: its own error row, while the other host's results still show.
+  const failFlag = join(secondHome, "fake-multica", "fail-search");
+  writeFileSync(failFlag, "");
+  try {
+    await searchFor(page, "checkout");
+    await page.getByText(/Couldn't search: .*search is unavailable/).first().waitFor({ timeout: 30_000 });
+    await page.getByRole("button", { name: /^LUM-\d+: / }).first().waitFor({ timeout: 30_000 });
+    await settle(page, 800);
+    await shoot(page, `${label}-search-host-failed`);
+  } finally {
+    rmSync(failFlag, { force: true });
+  }
+  await page.close();
+}
+
 // Connections: add a second Multica instance (the fake's "ops" profile) in the settings, then switch
 // to it in the navigation.
 async function fillSetting(page, testId, text) {
@@ -955,6 +1040,18 @@ try {
       await context.close();
     }
   }
+  if (only === "search") {
+    if (!secondHome) throw new Error("--only search needs --second-home");
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      await shootSearch(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `search-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
+      await context.close();
+    }
+  }
   if (only === "hosts") {
     if (!secondHome) throw new Error("--only hosts needs --second-home");
     for (const label of sizes) {
@@ -964,7 +1061,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "hosts" || only === "connections" ? [] : sizes) {
+  for (const label of only === "hosts" || only === "connections" || only === "search" ? [] : sizes) {
     const viewport = SIZES[label];
     const compact = label === "phone";
     const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });

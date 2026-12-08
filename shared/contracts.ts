@@ -472,6 +472,8 @@ const prListRow = z.object({
   reviewRequested: z.boolean(),
   mergeStateStatus: z.string().nullable(),
   updatedAt: z.string(),
+  // The PR's branch, for Search. Optional: older hosts don't send it.
+  branch: z.string().optional(),
 });
 export type PrListRow = z.infer<typeof prListRow>;
 
@@ -613,6 +615,24 @@ export const navSettings = defineSettings({
   }),
 });
 
+// Search (issue #61), per device: the last searches, the last tickets opened (on any host, so each
+// names its source: the host and connection, see client/source-key.ts), and whether closed tickets
+// are searched.
+export const RECENT_LIMIT = 8;
+const recentTicket = z.object({ source: z.string(), issueId: z.string(), identifier: z.string(), title: z.string(), at: z.string() });
+export type RecentTicket = z.infer<typeof recentTicket>;
+export const searchSettings = defineSettings({
+  id: "search",
+  scope: "device",
+  version: 1,
+  schema: z.object({
+    queries: z.array(z.string()).catch([]).default([]),
+    tickets: z.array(recentTicket).catch([]).default([]),
+    includeClosed: z.boolean().catch(false).default(false),
+  }),
+});
+export type SearchSettings = z.infer<typeof searchSettings.schema>;
+
 // Rapid review (issue #21), per device: after an action that hands a ticket back (a comment to the
 // agent, a submitted review, a merge, archiving or snoozing from the inbox), open the next ticket that
 // needs the owner. Off: stay on the ticket.
@@ -675,19 +695,33 @@ export const pushSettings = defineSettings({
   migrate: migratePushSettings,
 });
 
+// `multica issue search`. Without `includeClosed` (older clients, the parent and blocker pickers)
+// closed tickets are included, as before. The fields after `matchSource` came with the Search screen
+// (issue #61): optional, so a newer client still reads an older host's answers.
+const searchHit = z.object({
+  id: z.string(),
+  identifier: z.string(),
+  title: z.string(),
+  statusCategory: z.string(),
+  statusName: z.string(),
+  // title, description or comment (the CLI's strongest matching field; "comment" for a number-only hit).
+  matchSource: z.string().nullable(),
+  number: z.number().optional(),
+  // The matching text around the hit, when it matched a description or a comment.
+  snippet: z.string().nullable().optional(),
+  priority: z.string().optional(),
+  projectId: z.string().nullable().optional(),
+  projectName: z.string().nullable().optional(),
+  assigneeName: z.string().nullable().optional(),
+  assigneeEmoji: z.string().nullable().optional(),
+  updatedAt: z.string().nullable().optional(),
+});
+export type SearchHit = z.infer<typeof searchHit>;
+
 export const searchRpc = defineRpc({
   name: "multica.search",
-  input: z.object({ query: z.string().min(1).max(200) }),
-  output: z.array(
-    z.object({
-      id: z.string(),
-      identifier: z.string(),
-      title: z.string(),
-      statusCategory: z.string(),
-      statusName: z.string(),
-      matchSource: z.string().nullable(),
-    }),
-  ),
+  input: z.object({ query: z.string().min(1).max(200), includeClosed: z.boolean().optional(), limit: z.number().int().min(1).max(50).optional() }),
+  output: z.array(searchHit),
 });
 
 export const INBOX_FILTERS = ["inbox", "snoozed", "archived"] as const;
