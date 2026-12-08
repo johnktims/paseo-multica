@@ -4,9 +4,10 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useKey, useRpc } from "./source";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { prOpPreviewRpc, prOpRunRpc, type PrOp } from "../shared/contracts";
+import { isStaleHead } from "../shared/pr-rules";
 import { Button, MONO, prPageKey } from "./pr-ui";
 
 interface ConfirmOpProps {
@@ -39,6 +40,11 @@ export function ConfirmOp({ theme, repo, number, op, label, tone = "primary", un
     staleTime: 0,
     gcTime: 0,
   });
+  // The preview checks the head too: a refused preview reloads the PR the same way a refused run does.
+  const staleCommand = isStaleHead(command.error);
+  useEffect(() => {
+    if (staleCommand) void queryClient.invalidateQueries({ queryKey: prPageKey(qk, repo, number) });
+  }, [staleCommand]);
   const execute = useMutation({
     mutationFn: () => run({ repo, number, op: op! }),
     onSuccess: (result) => {
@@ -49,7 +55,15 @@ export function ConfirmOp({ theme, repo, number, op, label, tone = "primary", un
       void queryClient.invalidateQueries({ queryKey: qk("ticket-prs") });
       onDone?.(result.message);
     },
-    onError: (failure: Error) => toast.error(failure.message),
+    onError: (failure: Error) => {
+      toast.error(failure.message);
+      // The branch moved since this was loaded: reload the PR, which shows what changed and
+      // replaces this op (it names the old head) with one for the new head.
+      if (isStaleHead(failure)) {
+        setArmed(null);
+        void queryClient.invalidateQueries({ queryKey: prPageKey(qk, repo, number) });
+      }
+    },
   });
 
   if (unavailable) return <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{unavailable}</Text>;

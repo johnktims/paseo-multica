@@ -5,10 +5,11 @@ import { RapidBanner, RapidBar, useRapid } from "./rapid-view";
 import { ScreenRoot } from "./screen-root";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useReducer, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { Pressable, RefreshControl, Text, View } from "react-native";
 import { prOpRunRpc, prPageRpc, type PrOp, type PrPage } from "../shared/contracts";
-import { availability } from "../shared/pr-rules";
+import { availability, isStaleHead } from "../shared/pr-rules";
+import { headChange, shortSha, type HeadChange } from "./pr-head";
 import { CheckRow } from "./job-view";
 import { ManageSheet, MergeBox, RerunFailed, type ManageView } from "./pr-actions";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
@@ -119,6 +120,13 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
     jump: (id) => openScreen({ screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source) } }),
     openBoard: () => openScreen({ screenId: "board", params: { section: "board" } }),
   });
+  // The page the user has looked at. When a reload brings a new head commit (a push, or an op
+  // refused because the branch moved), a notice says what changed until they acknowledge it.
+  const [seen, setSeen] = useState<PrPage | null>(null);
+  useEffect(() => {
+    const now = page.data;
+    if (now && (!seen || seen.pr.repo !== now.pr.repo || seen.pr.number !== now.pr.number)) setSeen(now);
+  }, [page.data, seen]);
   const pad = compact ? 12 : 24;
 
   if (!page.data) {
@@ -147,6 +155,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
             startLine: target.selection.start === target.selection.end ? null : target.selection.start,
             body: review.body,
             pending: pendingReview,
+            headSha: data.pr.headSha,
           }
         : { kind: "reply", threadId: target.threadId, body: review.body };
     const id = review.nextId;
@@ -157,6 +166,8 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
       dispatch({ type: "sent", id });
     } catch (error) {
       dispatch({ type: "failed", id, error: (error as Error).message });
+      // The branch moved: reload, so the notice shows the new commits and a resend targets them.
+      if (isStaleHead(error)) void queryClient.invalidateQueries({ queryKey: key });
     }
   }
 
@@ -176,6 +187,10 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   }
 
   const openThreads = data.threads.filter((t) => !t.isResolved).length;
+  // A new head whose diff is the same (a rebase or merge of the base, often the user's own update)
+  // needs no second look, so only a changed diff shows the notice.
+  const change = seen ? headChange(seen, data) : null;
+  const unseen = change && change.files.length > 0 ? change : null;
   return (
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
       <View style={{ gap: 8, paddingHorizontal: pad, paddingTop: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}>
@@ -203,6 +218,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
           <Button theme={theme} small={compact} label="" accessibilityLabel="More pull request actions" icon={<Icon name="Ellipsis" size={16} color={colors.foreground} />} onPress={() => setManage({ open: true, view: "menu" })} />
         </View>
       </View>
+      {unseen ? <HeadChangedNotice theme={theme} change={unseen} pad={pad} compact={compact} onFiles={() => setTab("files")} onDismiss={() => setSeen(data)} /> : null}
       {issueId ? (
         <RapidBar theme={theme} rapid={rapid} compact={compact}>
           {!quick && <Button theme={theme} small label="Quick comment" accessibilityLabel="Quick comment to the PR and the agent" icon={<Icon name="MessageSquarePlus" size={13} color={colors.foreground} />} onPress={() => setQuick(true)} />}
@@ -281,5 +297,36 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
       <SubmitReviewSheet theme={theme} page={data} pendingCount={pending} open={review.sheet} onOpenChange={(open) => dispatch({ type: "sheet", open })} onSubmitted={(event) => rapid.handedBack(event === "APPROVE" ? "Approved." : event === "REQUEST_CHANGES" ? "Requested changes." : "Review submitted.")} />
       <ManageSheet theme={theme} page={data} issueId={issueId} onMerged={() => rapid.handedBack("Merged.")} view={manage.view} onView={(view) => setManage({ open: true, view })} open={manage.open} onOpenChange={(open) => setManage((m) => ({ ...m, open }))} />
     </KeyboardAwareView>
+  );
+}
+
+// The branch got new commits while the PR was open. Merge, approve and line comments refuse the old
+// head (see STALE_HEAD), so this says what changed before the user tries again.
+function HeadChangedNotice({ theme, change, pad, compact, onFiles, onDismiss }: { theme: PluginTheme; change: HeadChange; pad: number; compact: boolean; onFiles(): void; onDismiss(): void }) {
+  const { colors } = theme;
+  const shown = change.files.slice(0, 4);
+  const more = change.files.length - shown.length;
+  return (
+    <View
+      accessibilityLabel="New commits on this pull request"
+      style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: compact ? 6 : 12, paddingHorizontal: pad, paddingVertical: 8, backgroundColor: colors.surface1, borderBottomWidth: 1, borderBottomColor: colors.statusWarning }}
+    >
+      <View style={{ flex: compact ? undefined : 1, gap: 2 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Icon name="GitCommitHorizontal" size={14} color={colors.statusWarning} />
+          <Text style={{ flex: 1, color: colors.foreground, fontSize: 13, fontWeight: "600" }}>
+            New commits since you loaded it: <Text style={{ fontFamily: MONO, fontWeight: "400" }}>{shortSha(change.from)} → {shortSha(change.to)}</Text>
+          </Text>
+        </View>
+        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+          Changed: {shown.join(", ")}
+          {more > 0 ? ` and ${more} more` : ""}. Review them before you approve or merge.
+        </Text>
+      </View>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+        <Button theme={theme} small label="Show files" accessibilityLabel="Show the changed files" onPress={onFiles} />
+        <Button theme={theme} small tone="primary" label="Got it" accessibilityLabel="Dismiss the new commits notice" onPress={onDismiss} />
+      </View>
+    </View>
   );
 }

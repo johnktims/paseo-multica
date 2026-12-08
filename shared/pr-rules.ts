@@ -2,6 +2,14 @@
 // show, disable and explain buttons; the server checks it again before running anything.
 import type { MergeMethod, PrListRow, PrOp, PrPage } from "./contracts.ts";
 
+// The error the server gives when an op names a head commit that is no longer the PR's head. The
+// client matches on it to reload the PR and show what changed.
+export const STALE_HEAD = "The branch changed since you loaded it — review the new commits";
+
+export function isStaleHead(error: unknown): boolean {
+  return error instanceof Error && error.message.includes(STALE_HEAD);
+}
+
 export type Verdict = { ok: true; reason: null } | { ok: false; reason: string };
 
 const yes: Verdict = { ok: true, reason: null };

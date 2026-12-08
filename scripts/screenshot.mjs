@@ -258,6 +258,31 @@ async function shootPr(page, label, compact) {
   await page.getByRole("tab", { name: "Show Checks" }).click();
   await settle(page, 600);
   await shoot(page, `${label}-pr-checks`);
+  // The agent pushes while the PR is open: the review names the old head, so it is refused, the
+  // PR reloads and a notice lists what changed.
+  await fakePush("lumen-demo/checkout-web", 101, "docs/payments.md", "Retries are logged at info level.");
+  await button("Review changes").click();
+  await page.getByRole("textbox", { name: "Review summary" }).fill("One more look.");
+  await page.getByRole("radio", { name: "Comment" }).click();
+  await button("Review command for Submit review").click();
+  await page.getByText("New commits since you loaded it", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  await page.keyboard.press("Escape");
+  await settle(page, 600);
+  await shoot(page, `${label}-pr-new-commits`);
+  console.log(`${label}: a push while reviewing was caught`);
+  await button("Dismiss the new commits notice").click();
+}
+
+// Stands in for an agent pushing a commit: edits a file's head in the fake gh's state.
+async function fakePush(repoName, number, path, line) {
+  process.env.FAKE_GH_STATE ??= join(home, "fake-gh", "state.json");
+  const store = await import("./fake-gh/store.mjs");
+  store.mutate((state) => {
+    const pr = state.prs.find((p) => p.repo === repoName && p.number === number);
+    const file = pr.files.find((f) => f.path === path);
+    file.head = `${file.head}${line}\n`;
+    pr.revision += 1;
+  });
 }
 
 // Every action that changes the pull request, on checkout-web#101 against the fake gh, ending in
