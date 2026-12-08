@@ -20,10 +20,12 @@ Then:
 2. Install the plugin on that host:
 
    ```sh
-   paseo plugin add git:johnktims/paseo-multica
+   paseo plugin add github:johnktims/paseo-multica
    ```
 
-   Or paste `git:johnktims/paseo-multica` into **Plugin source** on the same settings page and select **Install plugin**.
+   Or paste `github:johnktims/paseo-multica` into **Plugin source** on the same settings page and select **Install plugin**.
+
+   Type the source exactly: `github:` followed by `johnktims/paseo-multica`, with one colon and no slashes after it. `git://johnktims/...` is read as a server named "johnktims" and fails with "unable to look up johnktims (port 9418)". The full URL `https://github.com/johnktims/paseo-multica.git` also works.
 3. Check that it is running:
 
    ```sh
