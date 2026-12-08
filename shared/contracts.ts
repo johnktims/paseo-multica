@@ -577,10 +577,16 @@ export const viewSettings = defineSettings({
     boardView: z.enum(BOARD_VIEWS).catch(VIEW_DEFAULTS.boardView).default(VIEW_DEFAULTS.boardView),
     // Which hosts the navigation shows (client/host-selection.ts), and the one the board shows when
     // several are.
-    hostSelection: z.object({ all: z.boolean(), hosts: z.array(z.string()) }).default({ all: true, hosts: [] }),
+    // Legacy: older builds saved "All" or a list of hosts here. Read only until `hostsOff` is first saved.
+    hostSelection: z.object({ all: z.boolean(), hosts: z.array(z.string()) }).catch({ all: true, hosts: [] }).default({ all: true, hosts: [] }),
+    // The hosts turned off in the navigation (null: not saved yet, see hostsOff in client/host-selection.ts).
+    hostsOff: z.array(z.string()).nullable().catch(null).default(null),
     boardHost: z.string().nullable().default(null),
     // The connection shown per host (client/hosts.tsx); a host not listed shows its default one.
     connections: z.record(z.string(), z.string()).default({}),
+    // Whether the navigation's Projects entry is expanded. Absent (settings saved before this
+    // existed) means open, so no schema version bump is needed.
+    projectsOpen: z.boolean().catch(true).default(true),
     lastTicket: lastTicket.nullable().catch(null).default(null),
     sources: z.record(z.string(), sourcePrefs).default({}),
   }),
@@ -597,7 +603,12 @@ export const navSettings = defineSettings({
   id: "navigation",
   scope: "device",
   version: 1,
-  schema: z.object({ showHostButtons: z.boolean().default(true) }),
+  schema: z.object({
+    showHostButtons: z.boolean().default(true),
+    // Host colour chosen on this device, by host id: a theme colour token (client/host-color.ts).
+    // A host not listed, or listed with anything else, gets its automatic colour.
+    hostColors: z.record(z.string(), z.string()).catch({}).default({}),
+  }),
 });
 
 // Rapid review (issue #21), per device: after an action that hands a ticket back (a comment to the

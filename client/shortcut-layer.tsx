@@ -32,14 +32,14 @@ function ScreenKeys({ theme }: { theme: PluginTheme }) {
     rapid.set(!rapid.on);
     toast.show(rapid.on ? "Jump to next is off." : "Jump to next is on.");
   });
-  // G 1…9: show only that host, as tapping its button does. Off with the host buttons hidden.
+  // G 1…9: turn that host on or off, as tapping its button does. Off with the host buttons hidden.
   for (let index = 0; index < HOST_SHORTCUT_COUNT; index += 1) {
     // eslint-disable-next-line react-hooks/rules-of-hooks -- a fixed number of calls
     useShortcut(hostShortcutId(index)!, () => {
       const button = hosts.buttons[index];
       if (!hosts.showButtons || !button) return false;
-      if (button.usable) hosts.tap(button.id);
-      else toast.error(button.reason ?? `${button.label} is unavailable.`);
+      if (!button.usable) toast.error(button.reason ?? `${button.label} is unavailable.`);
+      else if (!hosts.toggle(button.id)) toast.show("At least one host stays on.");
     });
   }
   return <ShortcutsSheet theme={theme} open={open} onOpenChange={setOpen} />;
@@ -60,7 +60,7 @@ export function ShortcutsSheet({ theme, open, onOpenChange }: { theme: PluginThe
               const rows =
                 group === "Hosts"
                   ? hosts.showButtons
-                    ? hosts.buttons.slice(0, HOST_SHORTCUT_COUNT).map((button, index) => ({ id: hostShortcutId(index)!, title: `Show ${button.label}` }))
+                    ? hosts.buttons.slice(0, HOST_SHORTCUT_COUNT).map((button, index) => ({ id: hostShortcutId(index)!, title: `Turn ${button.label} on or off` }))
                     : []
                   : items.map((item) => ({ id: item.id, title: item.title }));
               if (rows.length === 0) return null;

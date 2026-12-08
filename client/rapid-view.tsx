@@ -15,6 +15,7 @@ import type { HostRow } from "./inbox-list";
 import { usePrList } from "./pr-list";
 import { buildNavigationQueue } from "./queue";
 import { useOptionalShownHosts } from "./hosts";
+import { HostPip } from "./host-tag";
 import { bannerReducer, bannerText, nextTicket, previousTicket, rapidKey, rapidOrder, reviewTickets, splitRapidKey, stableOrder, visit, type RapidItem } from "./rapid";
 import { parseSourceKey, sourceKey, sourceOf, useKey, useRpc, useSource, type Source } from "./source";
 import { useViewPrefs } from "./view-prefs";
@@ -124,6 +125,7 @@ export interface Rapid {
   previous: RapidTarget | null;
   // When the next ticket is on another host than this one: that host's name, for the button.
   nextHost: string | null;
+  nextHostId: string | null;
   goNext(): void;
   goPrevious(): void;
   openBoard(): void;
@@ -182,7 +184,8 @@ export function useRapid({ currentId, jump, openBoard }: { currentId: string | n
   const previousKey = previousTicket(history, currentKey);
   const previous = previousKey ? targetOf(previousKey, source) : null;
   const nextSource = next?.source ?? here;
-  const nextHost = next && nextSource !== here ? (hosts?.label(parseSourceKey(nextSource).hostId) ?? null) : null;
+  const nextHostId = next && nextSource !== here ? parseSourceKey(nextSource).hostId : null;
+  const nextHost = nextHostId ? (hosts?.label(nextHostId) ?? null) : null;
 
   return {
     on: setting.on,
@@ -190,6 +193,7 @@ export function useRapid({ currentId, jump, openBoard }: { currentId: string | n
     next,
     previous,
     nextHost,
+    nextHostId,
     goNext: () => {
       setBanner(null);
       if (next) arrive(next);
@@ -237,7 +241,7 @@ export function useRapid({ currentId, jump, openBoard }: { currentId: string | n
 }
 
 // On a phone (`compact`) at least 36pt tall, which with the 4pt slop makes a 44pt target.
-function SmallButton({ theme, compact, label, accessibilityLabel, icon, onPress, disabled, primary }: { theme: PluginTheme; compact: boolean; label?: string; accessibilityLabel: string; icon?: string; onPress(): void; disabled?: boolean; primary?: boolean }) {
+function SmallButton({ theme, compact, label, accessibilityLabel, icon, onPress, disabled, primary, tint }: { theme: PluginTheme; compact: boolean; label?: string; accessibilityLabel: string; icon?: string; onPress(): void; disabled?: boolean; primary?: boolean; tint?: string | null }) {
   const { colors } = theme;
   return (
     <Pressable
@@ -258,11 +262,12 @@ function SmallButton({ theme, compact, label, accessibilityLabel, icon, onPress,
         paddingVertical: 4,
         borderRadius: 6,
         borderWidth: 1,
-        borderColor: primary ? colors.accent : colors.border,
+        borderColor: primary ? colors.accent : (tint ?? colors.border),
         backgroundColor: primary ? colors.accent : pressed ? colors.surface2 : colors.surface1,
         opacity: disabled ? 0.5 : 1,
       })}
     >
+      {tint ? <HostPip color={tint} /> : null}
       {icon ? <Icon name={icon} size={14} color={primary ? colors.accentForeground : colors.foreground} /> : null}
       {label ? <Text style={{ color: primary ? colors.accentForeground : colors.foreground, fontSize: 12, fontWeight: primary ? "600" : "400" }}>{label}</Text> : null}
     </Pressable>
@@ -273,6 +278,7 @@ function SmallButton({ theme, compact, label, accessibilityLabel, icon, onPress,
 // on wide layouts; a phone gives them a row of their own, so the navigation never wraps.
 export function RapidBar({ theme, rapid, compact, children }: { theme: PluginTheme; rapid: Rapid; compact: boolean; children?: React.ReactNode }) {
   const { colors } = theme;
+  const hosts = useOptionalShownHosts();
   const navigation = (
     <>
       <SmallButton theme={theme} compact={compact} icon="ChevronLeft" accessibilityLabel="Previous ticket needing you" onPress={rapid.goPrevious} disabled={!rapid.previous} />
@@ -283,6 +289,7 @@ export function RapidBar({ theme, rapid, compact, children }: { theme: PluginThe
           label={`Next: ${rapid.next.identifier}${rapid.nextHost && !compact ? ` · ${rapid.nextHost}` : ""}`}
           icon="ChevronRight"
           accessibilityLabel={`Next ticket needing you, ${rapid.next.identifier}${rapid.nextHost ? ` on ${rapid.nextHost}` : ""}`}
+          tint={rapid.nextHostId && hosts ? hosts.tint(rapid.nextHostId, theme) : null}
           onPress={rapid.goNext}
         />
       ) : (

@@ -9,6 +9,7 @@ import { agentsRpc, type IssueCard, type PrListRow } from "../shared/contracts";
 import { AgentsView } from "./agents-view";
 import { BoardSection, type DialogTarget } from "./board-section";
 import { CreateTicketDialog } from "./create-ticket";
+import { HostPip } from "./host-tag";
 import { useShownHosts } from "./hosts";
 import type { TicketRef } from "./inbox-data";
 import { InboxView } from "./inbox-view";
@@ -141,7 +142,10 @@ function MulticaHome({ theme, layout, params, openScreen }: PluginScreenProps & 
               }}
               style={{ paddingVertical: 12, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: colors.border }}
             >
-              <Text style={{ color: colors.foreground, fontSize: 15 }}>{hosts.label(source.hostId)}</Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <HostPip color={hosts.tint(source.hostId, theme)} size={8} />
+                <Text style={{ color: colors.foreground, fontSize: 15 }}>{hosts.label(source.hostId)}</Text>
+              </View>
             </Pressable>
           ))}
         </Modal.Content>

@@ -98,7 +98,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
 
   { id: "send", title: "Send", group: "Writing", combo: "Mod+Enter", scope: "composer" },
 
-  ...Array.from({ length: HOST_SHORTCUT_COUNT }, (_, index): ShortcutDef => ({ id: `host.${index + 1}`, title: `Show host ${index + 1}`, group: "Hosts", combo: `G ${index + 1}`, scope: "nav" })),
+  ...Array.from({ length: HOST_SHORTCUT_COUNT }, (_, index): ShortcutDef => ({ id: `host.${index + 1}`, title: `Turn host ${index + 1} on or off`, group: "Hosts", combo: `G ${index + 1}`, scope: "nav" })),
 ];
 
 export type ShortcutId = string;

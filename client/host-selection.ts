@@ -1,37 +1,40 @@
 // Which Paseo hosts the Multica navigation shows. Pure, so it can be tested without React.
+//
+// Each host button is a toggle. The device remembers the hosts turned OFF, so a host that is added
+// later is on. At least one usable host always stays on.
 
-export interface HostSelection {
-  // Every usable host, including ones that connect later.
+// What older builds saved: "All", or the chosen hosts. Only read, to carry the choice over.
+export interface LegacyHostSelection {
   all: boolean;
-  // The chosen hosts when `all` is false, in the order they were added.
   hosts: string[];
 }
 
-export const ALL_HOSTS: HostSelection = { all: true, hosts: [] };
-
-// Tap: only that host.
-export function onlyHost(hostId: string): HostSelection {
-  return { all: false, hosts: [hostId] };
+// The hosts turned off, from what is saved: the new list when there is one, else the old selection
+// carried over ("All" turns nothing off; a list turns off every other known host).
+export function hostsOff(saved: readonly string[] | null, legacy: LegacyHostSelection, known: readonly string[]): string[] {
+  if (saved) return [...saved];
+  return legacy.all ? [] : known.filter((id) => !legacy.hosts.includes(id));
 }
 
-// Long press: add the host to the selection, or take it out. Taking a host out of "All" leaves every
-// other usable host. The last host can't be taken out.
-export function toggleHost(selection: HostSelection, hostId: string, usable: readonly string[]): HostSelection {
-  const current = selection.all ? [...usable] : [...selection.hosts];
-  const next = current.includes(hostId) ? current.filter((id) => id !== hostId) : [...current, hostId];
-  if (next.length === 0) return selection;
-  return { all: false, hosts: next };
+// Tap: turn a host on or off. Null when that would leave no usable host on (the caller says so).
+export function toggleHost(off: readonly string[], hostId: string, usable: readonly string[]): string[] | null {
+  if (off.includes(hostId)) return off.filter((id) => id !== hostId);
+  const staysOn = usable.filter((id) => id !== hostId && !off.includes(id));
+  return staysOn.length === 0 ? null : [...off, hostId];
 }
 
-// The hosts to show, in button order. A chosen host that is unusable right now (offline, plugin
-// missing) drops out until it is back; if nothing is left, the fallback (the Paseo-selected host).
-export function resolveHosts(selection: HostSelection, usable: readonly string[], fallback: string): string[] {
-  const picked = selection.all ? [...usable] : usable.filter((id) => selection.hosts.includes(id));
+// Long press: show only that host; when it already is the only one on, turn them all on again.
+export function onlyHost(off: readonly string[], hostId: string, known: readonly string[], usable: readonly string[]): string[] {
+  const on = usable.filter((id) => !off.includes(id));
+  if (on.length === 1 && on[0] === hostId) return [];
+  return known.filter((id) => id !== hostId);
+}
+
+// The hosts to show, in button order: usable and not turned off. An off host keeps its remembered
+// state while it is unusable. If nothing is left, the fallback (the Paseo-selected host).
+export function resolveHosts(off: readonly string[], usable: readonly string[], fallback: string): string[] {
+  const picked = usable.filter((id) => !off.includes(id));
   return picked.length > 0 ? picked : [fallback];
-}
-
-export function isSelected(selection: HostSelection, hostId: string): boolean {
-  return selection.all || selection.hosts.includes(hostId);
 }
 
 // The board, projects and agents show one host at a time: the remembered one while it is among the
