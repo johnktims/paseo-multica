@@ -9,6 +9,7 @@ A Paseo plugin (id `multica`) that shows a Multica workspace inside Paseo. The s
 - Never run a mutating `multica` command against a real Multica instance, and never read or print the real Multica or Paseo config files (`~/.multica/config.json`, `~/.paseo/config.json`). They hold tokens, and the instances hold real company data. Read-only real calls (`list`/`get` with `--output json`) are fine only to learn output shapes.
 - Fixtures are invented. Never copy real tickets, names, comments or URLs into fixtures, tests, screenshots or docs.
 - No secrets in the repo, logs, commit messages or PR text.
+- No AI co-author trailers. Do not add `Co-authored-by` lines for Claude, Codex or any other assistant to commits or squash-merge messages. `.githooks/commit-msg` strips them locally (`npm ci` enables the hooks); for `gh pr merge --squash`, check the message GitHub proposes and pass `--body` without them if needed.
 - Never copy code from the Multica source tree. Learn the CLI from `multica --help` and its JSON output.
 
 ## Workflow

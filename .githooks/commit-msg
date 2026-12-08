@@ -1,0 +1,8 @@
+#!/bin/sh
+# Strip AI co-author trailers (Claude, Codex) from every commit message.
+f="$1"
+tmp=$(mktemp)
+grep -v -i -E '^[[:space:]]*co-authored-by:.*(claude|codex|anthropic|openai|chatgpt)' "$f" > "$tmp" || true
+# Drop trailing blank lines left behind.
+awk '{ lines[NR] = $0 } END { n = NR; while (n > 0 && lines[n] ~ /^[[:space:]]*$/) n--; for (i = 1; i <= n; i++) print lines[i] }' "$tmp" > "$f"
+rm -f "$tmp"
