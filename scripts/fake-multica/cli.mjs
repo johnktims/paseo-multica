@@ -4,7 +4,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { createIssue, findIssue, load, mutate, nextId } from "./store.mjs";
 
 const BOOLEAN_FLAGS = new Set([
-  "active", "unread", "include-closed", "no-start", "unassign", "content-stdin", "description-stdin", "archived", "snoozed", "activity-only",
+  "active", "unread", "include-closed", "no-start", "unassign", "content-stdin", "description-stdin", "archived", "snoozed", "activity-only", "all", "read", "completed", "yes",
 ]);
 const ACTIVE = ["queued", "dispatched", "running", "waiting_local_directory"];
 
@@ -333,12 +333,35 @@ function run(argv) {
       return { unread: activeNotifications(state).filter((item) => !item.read).length, workspace_id: state.workspace_id, workspaces: [] };
     case "inbox read":
       return mutate((draft) => {
+        if (flags.all) {
+          if (!flags.yes) throw new Error("--all needs --yes");
+          const live = new Set(activeNotifications(draft).map((item) => item.id));
+          for (const item of draft.notifications) if (live.has(item.id)) item.read = true;
+          return { ok: true };
+        }
         const issue = findIssue(draft, flags.issue);
         for (const item of draft.notifications) if (item.issue_id === issue.id) item.read = true;
         return { ok: true };
       });
     case "inbox archive":
       return mutate((draft) => {
+        if (flags.all || flags.read || flags.completed) {
+          if (!flags.yes) throw new Error("bulk archive needs --yes");
+          const now = new Date().toISOString();
+          const snoozed = (item) => item.snoozed_until && item.snoozed_until > now;
+          const closed = (item) => ["done", "cancelled"].includes(draft.issues.find((issue) => issue.id === item.issue_id)?.status);
+          const latestRead = new Map();
+          for (const item of draft.notifications.filter((n) => !n.archived).sort((x, y) => x.created_at.localeCompare(y.created_at))) latestRead.set(item.issue_id, item.read);
+          for (const item of draft.notifications) {
+            if (item.archived) continue;
+            const hit = flags.completed ? closed(item) : !snoozed(item) && (flags.all || latestRead.get(item.issue_id));
+            if (hit) {
+              item.archived = true;
+              item.snoozed_until = null;
+            }
+          }
+          return { ok: true };
+        }
         const target = draft.notifications.find((item) => item.id === b);
         if (!target) throw new Error(`notification "${b}" not found`);
         for (const item of draft.notifications) if (item.issue_id === target.issue_id) item.archived = true;

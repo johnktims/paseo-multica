@@ -1,21 +1,38 @@
-import type { InboxListEntry } from "../shared/contracts.ts";
-import { actionText } from "../shared/inbox-text.ts";
-import { waitedFor } from "./format.ts";
+import { INBOX_BULK_ACTIONS, type InboxListEntry } from "../shared/contracts.ts";
+import { initials } from "./activity.ts";
 
 export const FILTER_LABELS = { inbox: "Inbox", snoozed: "Snoozed", archived: "Archived" } as const;
 
-export { actionText };
+export const EMPTY_TEXT = {
+  inbox: { title: "You're all caught up", hint: "Notifications and agent updates appear here." },
+  snoozed: { title: "Nothing snoozed", hint: "" },
+  archived: { title: "No archived notifications", hint: "" },
+} as const;
 
 export interface InboxRow {
   issueId: string;
   notificationId: string;
+  commentId: string | null;
   identifier: string;
   title: string;
   unread: boolean;
-  running: boolean;
-  actionRequired: boolean;
-  who: string;
+  activity: NonNullable<InboxListEntry["activity"]> | null;
+  preview: string;
+  actorName: string;
+  actorKind: "agent" | "member";
+  actorInitials: string;
+  emoji: string | null;
+  status: { name: string; category: string } | null;
   age: string;
+}
+
+// "just now", "5m", "3h", "2d".
+export function relativeTime(value: string, now = Date.now()): string {
+  const minutes = Math.floor((now - Date.parse(value)) / 60_000);
+  if (!(minutes >= 1)) return "just now";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
 export function sortInbox<T extends { at: string }>(entries: T[]): T[] {
@@ -25,30 +42,103 @@ export function sortInbox<T extends { at: string }>(entries: T[]): T[] {
 export function toRows(entries: InboxListEntry[], now = Date.now()): InboxRow[] {
   const seen = new Set<string>();
   return sortInbox(entries).flatMap((entry) => {
-    if (seen.has(entry.card.id)) return [];
-    seen.add(entry.card.id);
+    if (seen.has(entry.issueId)) return [];
+    seen.add(entry.issueId);
     return [
       {
-        issueId: entry.card.id,
+        issueId: entry.issueId,
         notificationId: entry.notificationId,
-        identifier: entry.card.identifier,
-        title: entry.card.title,
+        commentId: entry.commentId,
+        identifier: entry.identifier,
+        title: entry.title,
         unread: !entry.read,
-        running: entry.card.active === true,
-        actionRequired: entry.actionRequired,
-        who: actionText(entry.from, entry.kind),
-        age: waitedFor(entry.at, now),
+        activity: entry.activity,
+        preview: entry.preview,
+        actorName: entry.actor.name,
+        actorKind: entry.actor.kind,
+        actorInitials: initials(entry.actor.name),
+        emoji: entry.actor.emoji,
+        status: entry.status,
+        age: relativeTime(entry.at, now),
       },
     ];
   });
 }
 
-export function unreadCount(rows: InboxRow[]): number {
+export function unreadCount(rows: { unread: boolean }[]): number {
   return rows.filter((row) => row.unread).length;
 }
 
-// The same row after an action, so the list can update before the server answers.
+// The same list after an action, so it can update before the server answers.
 export function afterAction(entries: InboxListEntry[], issueId: string, action: "read" | "unread" | "remove"): InboxListEntry[] {
-  if (action === "remove") return entries.filter((entry) => entry.card.id !== issueId);
-  return entries.map((entry) => (entry.card.id === issueId ? { ...entry, read: action === "read", actionRequired: action === "read" ? false : entry.actionRequired } : entry));
+  if (action === "remove") return entries.filter((entry) => entry.issueId !== issueId);
+  return entries.map((entry) => (entry.issueId === issueId ? { ...entry, read: action === "read" } : entry));
+}
+
+export type BulkAction = (typeof INBOX_BULK_ACTIONS)[number]["action"];
+
+const CLOSED = new Set(["done", "cancelled"]);
+
+// What a bulk action leaves in the Inbox tab, mirroring the CLI's own rules.
+export function afterBulk(entries: InboxListEntry[], action: BulkAction): InboxListEntry[] {
+  switch (action) {
+    case "read_all":
+      return entries.map((entry) => ({ ...entry, read: true }));
+    case "archive_read":
+      return entries.filter((entry) => !entry.read);
+    case "archive_completed":
+      return entries.filter((entry) => !(entry.status && CLOSED.has(entry.status.category)));
+    case "archive_all":
+      return [];
+  }
+}
+
+// After archiving or snoozing an open ticket: the row now in its place, else the one before it.
+export function nextAfter(rows: { issueId: string }[], issueId: string): string | null {
+  const index = rows.findIndex((row) => row.issueId === issueId);
+  if (index === -1) return null;
+  return (rows[index + 1] ?? rows[index - 1])?.issueId ?? null;
+}
+
+export type RowAction = "read" | "unread" | "snooze" | "archive" | "unsnooze" | "unarchive";
+
+// What a row's menu offers on each tab.
+export function menuActions(filter: keyof typeof FILTER_LABELS, unread: boolean): RowAction[] {
+  if (filter === "snoozed") return ["unsnooze"];
+  if (filter === "archived") return ["unarchive"];
+  return [unread ? "read" : "unread", "snooze", "archive"];
+}
+
+export const ROW_ACTION_LABELS: Record<RowAction, string> = {
+  read: "Mark as read",
+  unread: "Mark as unread",
+  snooze: "Snooze",
+  archive: "Archive",
+  unsnooze: "Unsnooze",
+  unarchive: "Unarchive",
+};
+
+// Bulk actions that only make sense with something to act on, and the one that asks first.
+export function bulkNeedsConfirm(action: BulkAction): boolean {
+  return action === "archive_all";
+}
+
+// Swipe left to reveal Archive.
+export const SWIPE_REVEAL = 80;
+const SWIPE_OPEN_AT = 40;
+
+export function swipeOffset(startOffset: number, dx: number): number {
+  return Math.max(-SWIPE_REVEAL, Math.min(0, startOffset + dx));
+}
+
+// Where a released swipe comes to rest: fully open (-80) or closed (0). A flick decides on its own.
+export function settleSwipe(offset: number, velocityX: number): number {
+  if (velocityX <= -0.5) return -SWIPE_REVEAL;
+  if (velocityX >= 0.5) return 0;
+  return offset <= -SWIPE_OPEN_AT ? -SWIPE_REVEAL : 0;
+}
+
+// A drag counts as a swipe only when it is mostly sideways, so vertical scrolling still works.
+export function isHorizontalDrag(dx: number, dy: number): boolean {
+  return Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.5;
 }

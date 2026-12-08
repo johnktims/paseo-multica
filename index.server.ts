@@ -1,10 +1,10 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { getJobSteps, getStepLog } from "./server/jobs";
 import { getPrDetail, getTicketPrs, previewPrAction, runPrAction } from "./server/prs";
-import { cancelRun, getRunTranscript, getTicketActivity, listLabels, updateIssue, createIssue, getUsableAgents, quickCreate, getInboxCount, getInboxQueue, getInboxList, runInboxAction, searchIssues, addComment, assignIssue, listStatuses, setStatus, whoami, getAgents, getComments, getIssue, getIssues, getPins, getTree, setPin } from "./server/handlers";
+import { cancelRun, getRunTranscript, getTicketActivity, listLabels, updateIssue, createIssue, getUsableAgents, quickCreate, getInboxCount, getInboxList, runInboxAction, runInboxBulk, searchIssues, addComment, assignIssue, listStatuses, setStatus, whoami, getAgents, getComments, getIssue, getIssues, getPins, getTree, setPin } from "./server/handlers";
 import { startLive } from "./server/watch/live";
 import { pushHook } from "./server/watch/notify";
-import { cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxQueueRpc, inboxListRpc, searchRpc, jobStepsRpc, stepLogRpc, prActRpc, prDetailRpc, prPreviewRpc, ticketPrsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "./shared/contracts";
+import { cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, jobStepsRpc, stepLogRpc, prActRpc, prDetailRpc, prPreviewRpc, ticketPrsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "./shared/contracts";
 
 export default function contribute(server: PluginServerContext) {
   server.handle(treeRpc, getTree);
@@ -25,9 +25,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(prActRpc, runPrAction);
   server.handle(jobStepsRpc, getJobSteps);
   server.handle(searchRpc, searchIssues);
-  server.handle(inboxQueueRpc, getInboxQueue);
   server.handle(inboxListRpc, getInboxList);
   server.handle(inboxActionRpc, runInboxAction);
+  server.handle(inboxBulkRpc, runInboxBulk);
   server.handle(inboxCountRpc, getInboxCount);
   server.handle(stepLogRpc, getStepLog);
   server.handle(usableAgentsRpc, getUsableAgents);

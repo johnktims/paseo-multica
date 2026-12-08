@@ -5,7 +5,7 @@ import { connectLive } from "./client/live";
 import { PrScreen } from "./client/pr-screen";
 import { PushSettings } from "./client/push-settings";
 import { MulticaScreen } from "./client/screen";
-import { INBOX_LIST_SCOPE, INBOX_SCOPE } from "./client/ticket-queue";
+import { isInboxScope } from "./client/issue-screen";
 import { useViewPrefs } from "./client/view-prefs";
 
 function MulticaItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
@@ -25,7 +25,7 @@ export default function contribute(client: PluginClientContext) {
   });
   client.addScreen({
     id: "issue",
-    title: (params) => (params.scope === INBOX_SCOPE || params.scope === INBOX_LIST_SCOPE ? "Inbox" : "Ticket"),
+    title: (params) => (isInboxScope(params.scope) && !params.issueId ? "Inbox" : "Ticket"),
     Component: (props) => <IssueScreen {...props} openScreen={client.openScreen} />,
   });
   client.addScreen({ id: "pr", title: "Pull request", Component: PrScreen });

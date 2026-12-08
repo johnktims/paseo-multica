@@ -17,9 +17,8 @@ import { OmniSearch } from "./omni-search";
 import { StarIcon } from "./star";
 import { statusForColumn } from "./statuses";
 import { COLUMN_LABELS } from "./board";
-import { INBOX_LIST_SCOPE, INBOX_SCOPE } from "./ticket-queue";
+import { InboxView } from "./inbox-view";
 import { TicketScreen } from "./ticket-screen";
-import { TicketDialog, type DialogTarget } from "./ticket-dialog";
 import { parseSelection, Picker, projectIdsFor, selectionKey, selectionLabel, type Selection } from "./picker";
 import { updateViewPrefs, useViewPrefs } from "./view-prefs";
 
@@ -27,13 +26,26 @@ import { updateViewPrefs, useViewPrefs } from "./view-prefs";
 const REFRESH_INTERVAL_MS = 30_000;
 const SEARCH_BAR_ROOM = 64;
 
-type Tab = "board" | "agents";
+// A ticket to show: its id and the board selection (scope) it was opened from.
+interface DialogTarget {
+  scope: string;
+  issueId: string;
+}
 
-export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void }) {
+type Tab = "board" | "agents" | "inbox";
+
+// Kept while the app runs, so coming back from a pushed ticket lands on the same tab.
+let rememberedTab: Tab = "board";
+
+export function MulticaScreen({ theme, layout, params, openScreen }: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void }) {
   const { colors } = theme;
   const prefs = useViewPrefs();
   const selection = parseSelection(prefs.prefs.selection);
-  const [tab, setTab] = useState<Tab>("board");
+  const [tab, setTabState] = useState<Tab>(params.view === "inbox" ? "inbox" : rememberedTab === "inbox" ? "inbox" : "board");
+  const setTab = (next: Tab) => {
+    rememberedTab = next;
+    setTabState(next);
+  };
   const [showDone, setShowDone] = useState(false);
 
   const liveUpdates = useLiveUpdates();
@@ -55,7 +67,6 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   const contentHeight = useRef(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [viewportHeight, setViewportHeight] = useState(0);
-  const [dialog, setDialog] = useState<DialogTarget | null>(null);
   // null: closed. category: the board column whose + opened it (null for the header +).
   const [creating, setCreating] = useState<{ category: string | null } | null>(null);
   // Wide layouts show a ticket as a full page in place of the board, with a back button.
@@ -64,7 +75,6 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
   function showTicket(target: DialogTarget) {
     updateViewPrefs({ lastTicket: target });
     if (layout.compact) openScreen({ screenId: "issue", params: { ...target } });
-    else if (target.scope === INBOX_LIST_SCOPE || target.scope === INBOX_SCOPE) setDialog(target);
     else setPage(target);
   }
 
@@ -137,11 +147,6 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
     void queryClient.invalidateQueries({ queryKey: issuesKey });
   }
 
-  function openInbox() {
-    void queryClient.invalidateQueries({ queryKey: ["multica", "inbox-queue"] });
-    showTicket({ issueId: "", scope: INBOX_LIST_SCOPE });
-  }
-
   function openIssue(issueId: string) {
     showTicket({ issueId, scope: selectionKey(selection) });
   }
@@ -177,7 +182,7 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Open inbox, ${unread} unread`}
-      onPress={openInbox}
+      onPress={() => setTab("inbox")}
       hitSlop={4}
       style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 32, paddingHorizontal: layout.compact ? 6 : 12, borderRadius: 6 }}
     >
@@ -262,6 +267,36 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
         })}
       </HostScrollView>
     ) : null;
+
+  if (tab === "inbox") {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: layout.compact ? 8 : 20, paddingVertical: 8 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Show board"
+            onPress={() => setTab("board")}
+            hitSlop={4}
+            style={{ flexDirection: "row", alignItems: "center", gap: 2, height: 32, paddingRight: 10, paddingLeft: 4, borderRadius: 6 }}
+          >
+            <Icon name="ChevronLeft" size={18} color={colors.foregroundMuted} />
+            <Text style={{ color: colors.foregroundMuted }}>Board</Text>
+          </Pressable>
+          <Text style={{ color: colors.foreground, fontWeight: "600", fontSize: 16 }}>Inbox</Text>
+          <View style={{ flex: 1 }} />
+          {newButton}
+        </View>
+        <InboxView theme={theme} compact={layout.compact} openScreen={openScreen} />
+        <CreateTicketDialog
+          theme={theme}
+          open={creating !== null}
+          project={null}
+          onClose={() => setCreating(null)}
+          onCreated={(issueId) => showTicket({ issueId, scope: "all" })}
+        />
+      </View>
+    );
+  }
 
   if (page && !layout.compact) {
     return (
@@ -414,7 +449,6 @@ export function MulticaScreen({ theme, layout, openScreen }: PluginScreenProps &
       )}
       </View>
       )}
-      <TicketDialog theme={theme} target={dialog} onClose={() => setDialog(null)} openScreen={openScreen} />
       <CreateTicketDialog
         theme={theme}
         open={creating !== null}

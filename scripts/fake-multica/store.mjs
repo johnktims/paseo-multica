@@ -66,6 +66,7 @@ export function notify(state, issueId, actorType, actorName, summary, type = "ne
     issue_id: issueId,
     type,
     actor_type: actorType,
+    actor_id: state.agents.find((agent) => agent.name === actorName)?.id ?? null,
     actor: `${actorType}:${actorName}`,
     summary,
     read: false,

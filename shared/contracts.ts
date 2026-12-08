@@ -359,32 +359,46 @@ export const searchRpc = defineRpc({
   ),
 });
 
-export const inboxQueueRpc = defineRpc({
-  name: "multica.inbox.queue",
-  input: z.object({}),
-  output: z.array(
-    z.object({ card: issueCard, notificationId: z.string(), at: z.string(), from: z.string(), fromAgent: z.boolean(), summary: z.string() }),
-  ),
-});
-
 export const INBOX_FILTERS = ["inbox", "snoozed", "archived"] as const;
+
+export const INBOX_SNOOZES = [
+  { until: "1h", label: "1 hour" },
+  { until: "3h", label: "3 hours" },
+  { until: "1d", label: "1 day" },
+  { until: "3d", label: "3 days" },
+  { until: "1w", label: "1 week" },
+] as const;
+
+export const INBOX_BULK_ACTIONS = [
+  { action: "read_all", label: "Mark all as read" },
+  { action: "archive_read", label: "Archive all read" },
+  { action: "archive_completed", label: "Archive completed" },
+  { action: "archive_all", label: "Archive all" },
+] as const;
+
+// One row per ticket; the ticket's newest notification supplies the actor, text and time.
+const inboxEntry = z.object({
+  issueId: z.string(),
+  identifier: z.string(),
+  title: z.string(),
+  notificationId: z.string(),
+  // The comment the notification points at, for comments and mentions.
+  commentId: z.string().nullable(),
+  at: z.string(),
+  read: z.boolean(),
+  kind: z.string(),
+  // The comment body for comments, otherwise a phrase for the notification type.
+  preview: z.string(),
+  actor: z.object({ name: z.string(), kind: z.enum(["agent", "member"]), emoji: z.string().nullable() }),
+  status: z.object({ name: z.string(), category: z.string() }).nullable(),
+  // The agent run on the ticket, when one is queued or running.
+  activity: z.object({ state: z.enum(["running", "queued"]), agentId: z.string().optional(), agentName: z.string().optional() }).nullable(),
+});
 
 export const inboxListRpc = defineRpc({
   name: "multica.inbox.list",
   input: z.object({ filter: z.enum(INBOX_FILTERS) }),
-  output: z.array(
-    z.object({
-      card: issueCard,
-      notificationId: z.string(),
-      at: z.string(),
-      from: z.string(),
-      fromAgent: z.boolean(),
-      summary: z.string(),
-      kind: z.string(),
-      read: z.boolean(),
-      actionRequired: z.boolean(),
-    }),
-  ),
+  output: z.array(inboxEntry),
 });
 
 export const inboxActionRpc = defineRpc({
@@ -393,8 +407,14 @@ export const inboxActionRpc = defineRpc({
     issueId: z.string(),
     notificationId: z.string(),
     action: z.enum(["read", "unread", "done", "unarchive", "snooze", "unsnooze"]),
-    until: z.enum(["3h", "tomorrow", "1w"]).nullable(),
+    until: z.enum(["1h", "3h", "1d", "3d", "1w"]).nullable(),
   }),
+  output: z.object({ ok: z.boolean() }),
+});
+
+export const inboxBulkRpc = defineRpc({
+  name: "multica.inbox.bulk",
+  input: z.object({ action: z.enum(["read_all", "archive_read", "archive_completed", "archive_all"]) }),
   output: z.object({ ok: z.boolean() }),
 });
 
@@ -404,7 +424,6 @@ export const inboxCountRpc = defineRpc({
   output: z.object({ unread: z.number() }),
 });
 
-export type InboxQueueEntry = z.infer<typeof inboxQueueRpc.output>[number];
 export type InboxListEntry = z.infer<typeof inboxListRpc.output>[number];
 
 export const usableAgentsRpc = defineRpc({

@@ -192,8 +192,9 @@ const NOTIFICATIONS = [
   [6, "docsBot", 12, "Exact identifier matches now rank first.", false, "new_comment"],
   [15, "priya", 47, "That matches what support is seeing. Thanks!", false, "new_comment"],
   [12, "sam", 250, "Crash log: NullPointer in CameraPreview.onConfigurationChanged after rotation.", true, "new_comment"],
-  [13, "reviewer", 600, "Status changed to In Review", true, "status_changed"],
+  [13, "reviewer", 600, "Set status to In Review", true, "status_changed"],
   [8, "sam", 1500, "Assigned to you", true, "issue_assigned"],
+  [9, "reviewer", 330, "Run failed: the test runner timed out", false, "task_failed"],
   [10, "sam", 2900, "Can you take a look before the release?", false, "mentioned"],
   [16, "docsBot", 4000, "Draft is ready for review.", true, "new_comment", { archived: true }],
   [5, "priya", 900, "Pushing this to next sprint, ok?", false, "new_comment", { snoozedMinutes: 180 }],
@@ -297,6 +298,7 @@ export function seed(now = Date.now()) {
     issue_id: issueId(issue),
     type,
     actor_type: PEOPLE[actor][0],
+    actor_id: PEOPLE[actor][1],
     actor: `${PEOPLE[actor][0]}:${nameOf(actor)}`,
     summary,
     read,
@@ -362,6 +364,9 @@ function nameOf(person) {
   return { me: "Alex Rivera", sam: "Sam Okafor", priya: "Priya Nair", builder: "Builder", reviewer: "Reviewer", docsBot: "Docs Bot", samsHelper: "Sam's Helper" }[person];
 }
 
+// Agents keep an emoji avatar as "emoji:<char>"; the rest show initials.
+const AVATARS = { Builder: "emoji:🛠️", Reviewer: "emoji:🔍" };
+
 function agent(id, name, owner, permission, targets, runtime) {
-  return { id, workspace_id: WORKSPACE_ID, name, description: "", owner_id: owner, permission_mode: permission, invocation_targets: targets, runtime_id: runtime, status: "idle", archived_at: null, model: "", visibility: "workspace" };
+  return { id, workspace_id: WORKSPACE_ID, name, description: "", owner_id: owner, permission_mode: permission, invocation_targets: targets, runtime_id: runtime, status: "idle", archived_at: null, model: "", visibility: "workspace", avatar_url: AVATARS[name] ?? null };
 }
