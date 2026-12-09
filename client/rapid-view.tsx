@@ -16,6 +16,7 @@ import { usePrList } from "./pr-list";
 import { buildNavigationQueue } from "./queue";
 import { useOptionalShownHosts } from "./hosts";
 import { HostPip } from "./host-tag";
+import { OutboxAlert } from "./outbox-view";
 import { bannerReducer, bannerText, nextTicket, previousTicket, rapidKey, rapidOrder, reviewTickets, splitRapidKey, stableOrder, visit, type RapidItem } from "./rapid";
 import { parseSourceKey, sourceKey, sourceOf, useKey, useRpc, useSource, type Source } from "./source";
 import { useViewPrefs } from "./view-prefs";
@@ -129,6 +130,8 @@ export interface Rapid {
   goNext(): void;
   goPrevious(): void;
   openBoard(): void;
+  // Opens a ticket on its own host and connection (the outbox alert's "Open ticket").
+  open(target: RapidTarget): void;
   // Call after an action that hands the ticket back. Off: a toast. On: the banner, then the jump.
   handedBack(done: string, undo?: () => void): void;
   banner: Banner | null;
@@ -205,6 +208,10 @@ export function useRapid({ currentId, jump, openBoard }: { currentId: string | n
     openBoard: () => {
       setBanner(null);
       openBoard();
+    },
+    open: (target) => {
+      setBanner(null);
+      jump(target);
     },
     handedBack(done, undo) {
       if (currentKey) handled = new Set(handled).add(currentKey);
@@ -332,7 +339,25 @@ export function RapidBar({ theme, rapid, compact, children }: { theme: PluginThe
 
 // After an action with the switch on: what was done, where it goes, Undo / Stay / Go now; or
 // "You're all caught up" with the board.
+// A comment the outbox couldn't send on a ticket not on screen (after Jump to next, say) shows above
+// it, with a way back to that ticket.
 export function RapidBanner({ theme, rapid, compact }: { theme: PluginTheme; rapid: Rapid; compact: boolean }) {
+  const alert = (
+    <OutboxAlert
+      theme={theme}
+      compact={compact}
+      onOpen={(entry) => rapid.open({ issueId: entry.issueId, source: parseSourceKey(entry.source), ...(entry.identifier ? { identifier: entry.identifier } : {}) })}
+    />
+  );
+  return (
+    <>
+      {alert}
+      <HandedBackBanner theme={theme} rapid={rapid} compact={compact} />
+    </>
+  );
+}
+
+function HandedBackBanner({ theme, rapid, compact }: { theme: PluginTheme; rapid: Rapid; compact: boolean }) {
   const { colors } = theme;
   const banner = rapid.banner;
   if (!banner) return null;

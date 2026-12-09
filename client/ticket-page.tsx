@@ -1,5 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc, useKey, useSource } from "./source";
+import { sourceKey, useRpc, useKey, useSource } from "./source";
+import { entriesFor, laneOf } from "./outbox";
+import { forgetShown, useOutboxEntries, useShownTicket } from "./outbox-store";
 import { useRememberOpenedTicket } from "./search-prefs";
 import { HostTag } from "./host-tag";
 import { useOptionalShownHosts } from "./hosts";
@@ -200,8 +202,22 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   useShortcut("ticket.previous", () => (navigation ? navigation.onPrevious() : false), { scope });
   useShortcut("ticket.properties", () => (compact ? setPropertiesOpen(!propertiesOpen) : setPanelOpen(!panelOpen)), { scope });
   const items = comments.data && activity.data ? buildTimeline(comments.data.threads, activity.data.events, runs) : [];
+  // Your comments on this ticket still in the outbox (client/outbox.ts). One the comments already
+  // include is drawn as itself and dropped from the outbox, so it never shows twice.
+  const outbox = useOutboxEntries();
+  const lane = laneOf({ source: sourceKey(source), issueId });
+  useShownTicket(lane);
+  const knownIds = new Set((comments.data?.threads ?? []).flatMap((thread) => [thread.root.id, ...thread.replies.map((reply) => reply.id)]));
+  const pending = entriesFor(outbox, sourceKey(source), issueId).filter((entry) => !knownIds.has(entry.commentId ?? ""));
+  const shownSent = entriesFor(outbox, sourceKey(source), issueId).some((entry) => entry.status === "sent" && knownIds.has(entry.commentId ?? ""));
+  useEffect(() => {
+    if (shownSent) forgetShown(knownIds);
+  }, [shownSent, comments.dataUpdatedAt]);
   const latest = comments.data && activity.data ? latestItem(items) : null;
-  const latestKey = latest?.key ?? null;
+  const newestPending = pending.filter((entry) => !entry.parentId).at(-1) ?? null;
+  const latestKey = newestPending ? `pending:${newestPending.id}` : (latest?.key ?? null);
+  // After a send the page follows the new comment down, once it is laid out.
+  const followLatest = useRef(false);
   // Wait for the settings: opening at the top and then jumping would be the jarring part.
   const start = nav.status === "loading" ? null : initialScroll({ highlightCommentId, openAtLatest, hasLatest: latest !== null });
 
@@ -231,7 +247,10 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     if (!target || !contentRef.current) return;
     target.measureLayout(contentRef.current, (_x, y) => {
       geometry.current.latestTop = y + padTop;
-      if (firstScroll.current !== "done" && start === "latest") {
+      if (followLatest.current) {
+        followLatest.current = false;
+        jumpToLatest(true);
+      } else if (firstScroll.current !== "done" && start === "latest") {
         if (firstScroll.current === "pending") {
           firstScroll.current = "settling";
           setTimeout(() => (firstScroll.current = "done"), SETTLE_MS);
@@ -440,7 +459,11 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           theme={theme}
           compact={compact}
           issueId={data.id}
+          identifier={data.identifier}
           items={items}
+          runs={runs}
+          pending={pending}
+          outbox={outbox}
           agents={agents}
           now={now}
           highlightCommentId={highlightCommentId}
@@ -455,7 +478,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
 
   const composer = (
     <View style={{ width: "100%", maxWidth: compact ? undefined : COLUMN_MAX_WIDTH, alignSelf: "center", paddingHorizontal: compact ? 8 : 24, paddingTop: 8, paddingBottom: compact ? 8 : 16 }}>
-      <Composer theme={theme} issueId={data.id} parentId={null} agents={agents} placeholder="Leave a comment…" accessibilityLabel="Comment" onSent={onCommentSent} focusRequest={replyRequest} />
+      <Composer theme={theme} issueId={data.id} identifier={data.identifier} parentId={null} agents={agents} placeholder="Leave a comment…" accessibilityLabel="Comment" onQueued={() => (followLatest.current = true)} onSent={onCommentSent} focusRequest={replyRequest} />
     </View>
   );
 

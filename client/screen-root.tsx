@@ -2,6 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { adoptHandoff } from "./open-on";
+import { useOutboxRuntime } from "./outbox-store";
 import { noteOwnHost } from "./host-links";
 import { HostsProvider, useShownHosts } from "./hosts";
 import { ShortcutLayer } from "./shortcut-layer";
@@ -21,6 +22,8 @@ export function ScreenRoot({ screenHost, source, pin, keys, paseo, children }: {
   // What another host's copy had loaded when it opened this screen (open-on.ts), before anything reads.
   const cache = useQueryClient();
   useState(() => adoptHandoff(screenHost, cache));
+  // The comment outbox: loaded, saved and sending whatever screen is open (outbox-store.ts).
+  useOutboxRuntime(cache);
   const body = (
     <PaseoNavProvider input={paseo}>
       <ScreenSource screenHost={screenHost} source={source ?? pin}>

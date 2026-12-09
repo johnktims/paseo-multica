@@ -12,7 +12,7 @@ const multicaBinary = process.env.PASEO_MULTICA_BIN || (existsSync(HOMEBREW_MULT
 // flags are added in front afterwards, never by a command.
 const VALUE_FLAGS = new Set([
   "output", "limit", "offset", "fields", "project", "to-id", "issue", "until", "parent", "title", "status", "priority",
-  "due-date", "start-date", "blocked-by", "remove-blocked-by", "updated-since", "updated-until",
+  "due-date", "start-date", "blocked-by", "remove-blocked-by", "updated-since", "updated-until", "idempotency-key",
 ]);
 const SWITCHES = new Set([
   "active", "activity-only", "all", "completed", "content-stdin", "description-stdin", "include-closed", "no-start", "read",
@@ -60,7 +60,17 @@ async function execMultica(full: string[], args: string[]): Promise<unknown> {
   }
 }
 
-export function runMulticaWithStdin(args: string[], input: string): Promise<unknown> {
+// The result of a call that also reports on stderr (`issue comment add` says there whether an
+// earlier attempt had already posted the comment).
+export interface StdinResult {
+  output: unknown;
+  stderr: string;
+}
+
+// Every call runs in its own process, at once: there is no queue in which a write could wait behind
+// slow reads (a ticket's transcripts while an agent works). server/harness.test.ts checks that.
+export function runMulticaWithStdin(args: string[], input: string, options: { timeoutMs?: number } = {}): Promise<StdinResult> {
+  const timeoutMs = options.timeoutMs ?? 30_000;
   return new Promise((resolve, reject) => {
     let full: string[];
     try {
@@ -68,20 +78,33 @@ export function runMulticaWithStdin(args: string[], input: string): Promise<unkn
     } catch (error) {
       return reject(error);
     }
-    const child = spawnProcess(multicaBinary, full, { stdio: "pipe", timeout: 30_000 });
+    const child = spawnProcess(multicaBinary, full, { stdio: "pipe" });
     let stdout = "";
     let stderr = "";
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGTERM");
+    }, timeoutMs);
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
-    child.on("error", reject);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
     child.on("close", (code) => {
-      if (code !== 0) return reject(new Error(`multica ${args.slice(0, 3).join(" ")} failed: ${stderr.trim() || `exit ${code}`}`));
+      clearTimeout(timer);
+      const what = `multica ${args.slice(0, 3).join(" ")}`;
+      if (timedOut) return reject(new CliTimeoutError(`${what} got no answer within ${Math.round(timeoutMs / 1000)} seconds`));
+      if (code !== 0) return reject(new Error(`${what} failed: ${stderr.trim() || `exit ${code}`}`));
       try {
-        resolve(stdout.trim() ? JSON.parse(stdout) : null);
+        resolve({ output: stdout.trim() ? JSON.parse(stdout) : null, stderr });
       } catch {
-        reject(new Error(`multica ${args.slice(0, 3).join(" ")} returned invalid JSON`));
+        reject(new Error(`${what} returned invalid JSON`));
       }
     });
     child.stdin.end(input);
   });
 }
+
+export class CliTimeoutError extends Error {}

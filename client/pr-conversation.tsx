@@ -1,18 +1,21 @@
 // The Conversation tab: description, reviews and comments in time order, and a comment box.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useKey, useRpc } from "./source";
+import { sourceKey, useKey, useSource } from "./source";
 import { Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { Text, View } from "react-native";
-import { addCommentRpc, type PrPage } from "../shared/contracts";
+import type { PrPage } from "../shared/contracts";
+import { prDraftKey } from "./drafts";
+import { queueComment, useOutboxEntries } from "./outbox-store";
+import { OutboxStatus } from "./outbox-view";
+import { useDraft } from "./use-draft";
 import { availability } from "../shared/pr-rules";
 import { TextInput } from "./keyboard";
 import { dismissableReviewIds } from "./pr-action-logic";
 import { DismissReview } from "./pr-actions";
 import { Button, Pill, usePrOp } from "./pr-ui";
 import { timeAgo } from "./format";
-import { sendInBackground } from "./session";
 import { SendGuard } from "./send-guard";
 
 const REVIEW_LABEL: Record<string, string> = { APPROVED: "approved", CHANGES_REQUESTED: "requested changes", COMMENTED: "reviewed", DISMISSED: "review dismissed" };
@@ -24,81 +27,88 @@ export function timeline(page: PrPage) {
   ].sort((a, b) => a.at.localeCompare(b.at));
 }
 
-// Posts to the Multica ticket, so it reaches the agent working on it.
-export function useTellAgent(issueId: string | null, prUrl: string) {
-  const postComment = useRpc(addCommentRpc);
+// Comments that go to the ticket (so they reach its agent) go through the device's outbox
+// (client/outbox.ts): queued at once, sent in order, kept until Multica has them. "Comment and tell
+// the agent" is one entry with two steps, the PR comment first; if one fails, the entry says which
+// and Retry does only what is left.
+export function useTellAgent(issueId: string | null, page: PrPage) {
+  const source = sourceKey(useSource());
   const qk = useKey();
   const queryClient = useQueryClient();
-  const toast = useToast();
-  return (text: string) => {
-    if (!issueId) return;
-    const content = `About ${prUrl}:\n\n${text.trim()}`;
-    sendInBackground(
-      { issueId, content, parentId: null, parentAuthor: null },
-      () => postComment({ issueId, content, parentId: null }),
-      (message) => toast.error(`Couldn't send to the agent: ${message}`),
-      () => void queryClient.invalidateQueries({ queryKey: qk("comments", issueId) }),
+  const identifier = queryClient.getQueryData<{ identifier?: string }>(qk("issue", issueId ?? ""))?.identifier ?? null;
+  const base = prDraftKey(source, page.pr.repo, page.pr.number);
+  return (text: string, options: { onPr: boolean; box: "comment" | "quick"; onSent?(): void }) => {
+    if (!issueId || !text.trim()) return;
+    const body = text.trim();
+    queueComment(
+      {
+        source,
+        issueId,
+        identifier,
+        parentId: null,
+        content: `About ${page.pr.url}:\n\n${body}`,
+        draftKey: `${base}:${options.box}`,
+        pr: options.onPr ? { repo: page.pr.repo, number: page.pr.number, body } : null,
+      },
+      options.onSent,
     );
   };
 }
 
-// Posts a top-level PR comment and, on a ticket's PR, sends the same text to the ticket's agent: one
-// action, so the agent picks the feedback up and pushes.
-// `guard` is shared with any other send from the same box, so only one post is ever in flight.
-export function useCommentAndTell(page: PrPage, issueId: string | null, guard?: SendGuard) {
-  const op = usePrOp(page.pr.repo, page.pr.number);
-  const tellAgent = useTellAgent(issueId, page.pr.url);
-  const own = useRef(new SendGuard()).current;
-  const gate = guard ?? own;
-  return {
-    // Its own post is in flight.
-    posting: op.isPending,
-    // Any post from the box is in flight.
-    pending: op.isPending || gate.busy,
-    send(text: string, done: { onSuccess(): void; onError(): void }) {
-      const body = text.trim();
-      if (!body || !gate.start()) return;
-      op.mutate(
-        { kind: "comment", body },
-        {
-          onSuccess: () => {
-            if (issueId) tellAgent(body);
-            done.onSuccess();
-          },
-          onError: done.onError,
-          onSettled: () => gate.finish(),
-        },
-      );
-    },
-  };
+// This pull request's entries in the outbox that aren't through yet, under its comment boxes.
+export function PrOutbox({ theme, page, compact }: { theme: PluginTheme; page: PrPage; compact: boolean }) {
+  const { colors } = theme;
+  const all = useOutboxEntries();
+  const mine = all.filter((entry) => entry.pr?.repo === page.pr.repo && entry.pr.number === page.pr.number && entry.status !== "sent");
+  if (mine.length === 0) return null;
+  return (
+    <View style={{ gap: 8, marginHorizontal: compact ? 12 : 24, marginVertical: 6 }}>
+      {mine.map((entry) => (
+        <View key={entry.id} style={{ gap: 4, padding: 10, borderRadius: 8, borderWidth: 1, borderStyle: "dashed", borderColor: entry.status === "failed" ? colors.statusDanger : colors.border, backgroundColor: colors.surface1 }}>
+          <Text numberOfLines={3} style={{ color: colors.foreground, fontSize: 13 }}>
+            {entry.pr?.body}
+          </Text>
+          <OutboxStatus theme={theme} entry={entry} all={all} />
+        </View>
+      ))}
+    </View>
+  );
 }
 
-// Rapid review's quick comment, under the PR header on every tab.
-export function QuickSend({ theme, page, issueId, compact, onSent, onClose }: { theme: PluginTheme; page: PrPage; issueId: string | null; compact: boolean; onSent(): void; onClose(): void }) {
+// Rapid review's quick comment, under the PR header on every tab: posts on the PR and tells the
+// ticket's agent. The box closes as soon as the comment is queued; `onSent` runs once both are done.
+export function QuickSend({ theme, page, issueId, compact, onSent, onClose }: { theme: PluginTheme; page: PrPage; issueId: string; compact: boolean; onSent(): void; onClose(): void }) {
   const { colors } = theme;
-  const [body, setBody] = useState("");
-  const both = useCommentAndTell(page, issueId);
+  const source = sourceKey(useSource());
+  const draft = useDraft(`${prDraftKey(source, page.pr.repo, page.pr.number)}:quick`);
+  const tell = useTellAgent(issueId, page);
   const verdict = availability(page).comment;
-  const send = () => both.send(body, { onSuccess: () => { setBody(""); onSent(); }, onError: () => setBody(body) });
+  const send = () => {
+    const text = draft.latest();
+    if (!text.trim()) return;
+    draft.setText("");
+    tell(text, { onPr: true, box: "quick", onSent });
+    onClose();
+  };
   return (
     // A phone stacks the buttons under the field, so the field gets the full width.
     <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "flex-end", gap: 8, paddingHorizontal: compact ? 12 : 24, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface1 }}>
       <TextInput
         accessibilityLabel="Quick comment"
-        placeholder={verdict.ok ? (issueId ? "Comment on the PR and tell the agent" : "Comment on the PR") : (verdict.reason ?? "")}
+        placeholder={verdict.ok ? "Comment on the PR and tell the agent" : (verdict.reason ?? "")}
         placeholderTextColor={colors.foregroundMuted}
         editable={verdict.ok}
         autoFocus
-        value={body}
-        onChangeText={setBody}
+        value={draft.text}
+        onChangeText={draft.setText}
         onSend={send}
-        canSend={Boolean(body.trim()) && !both.pending && verdict.ok}
+        canSend={Boolean(draft.text.trim()) && verdict.ok}
         multiline
         style={{ flex: compact ? undefined : 1, minHeight: 40, maxHeight: 140, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: 6, padding: 8, backgroundColor: colors.surface0 }}
       />
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
         <Button theme={theme} small={!compact} label="Cancel" accessibilityLabel="Close quick comment" onPress={onClose} />
-        <Button theme={theme} small={!compact} tone="primary" label={both.posting ? "Sending…" : "Send"} accessibilityLabel={issueId ? "Send to the PR and the agent" : "Send to the PR"} disabled={!body.trim() || both.pending || !verdict.ok} shortcut="send" onPress={send} />
+        <Button theme={theme} small={!compact} tone="primary" label="Send" accessibilityLabel="Send to the PR and the agent" disabled={!draft.text.trim() || !verdict.ok} shortcut="send" onPress={send} />
       </View>
     </View>
   );
@@ -106,27 +116,39 @@ export function QuickSend({ theme, page, issueId, compact, onSent, onClose }: { 
 
 export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: { theme: PluginTheme; page: PrPage; issueId: string | null; mergeBox?: ReactNode; onQuickSent?(): void }) {
   const { colors } = theme;
-  const [body, setBody] = useState("");
+  const source = sourceKey(useSource());
+  const draft = useDraft(`${prDraftKey(source, page.pr.repo, page.pr.number)}:comment`);
+  const body = draft.text;
+  const setBody = draft.setText;
   const op = usePrOp(page.pr.repo, page.pr.number);
-  const tellAgent = useTellAgent(issueId, page.pr.url);
+  const tell = useTellAgent(issueId, page);
   const toast = useToast();
   const verdict = availability(page).comment;
   const items = timeline(page);
   const dismissable = dismissableReviewIds(page);
   const pill = (state: string) =>
     state === "APPROVED" ? colors.statusSuccess : state === "CHANGES_REQUESTED" ? colors.statusDanger : colors.foregroundMuted;
-  // "Comment", "Comment and tell the agent" and the shortcut share one guard: one post at a time.
+  // "Comment" posts on the PR only, while you wait (the text stays if it fails): one at a time.
   const guard = useRef(new SendGuard()).current;
-  const both = useCommentAndTell(page, issueId, guard);
-  const busy = op.isPending || both.pending;
+  const busy = op.isPending;
   const post = () => {
-    const text = body;
+    const text = draft.latest();
     if (!text.trim() || !guard.start()) return;
-    op.mutate({ kind: "comment", body: text }, { onSuccess: () => setBody(""), onError: () => setBody(text), onSettled: () => guard.finish() });
+    op.mutate({ kind: "comment", body: text }, { onSuccess: () => setBody(""), onSettled: () => guard.finish() });
   };
+  // Through the outbox: the box clears at once.
   const postBoth = () => {
-    const text = body;
-    both.send(text, { onSuccess: () => { setBody(""); onQuickSent?.(); }, onError: () => setBody(text) });
+    const text = draft.latest();
+    if (!text.trim()) return;
+    setBody("");
+    tell(text, { onPr: true, box: "comment", onSent: onQuickSent });
+  };
+  const tellOnly = () => {
+    const text = draft.latest();
+    if (!text.trim()) return;
+    setBody("");
+    tell(text, { onPr: false, box: "comment" });
+    toast.show("Queued for the ticket's agent.");
   };
   return (
     <View style={{ gap: 12 }}>
@@ -157,7 +179,7 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
           value={body}
           onChangeText={setBody}
           onSend={issueId ? postBoth : post}
-          canSend={Boolean(body.trim()) && !busy && verdict.ok}
+          canSend={Boolean(body.trim()) && (issueId ? true : !busy) && verdict.ok}
           multiline
           style={{ minHeight: 80, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: 6, padding: 8, backgroundColor: colors.surface0 }}
         />
@@ -167,12 +189,8 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
               theme={theme}
               label="Tell the agent"
               accessibilityLabel="Send this to the ticket's agent"
-              disabled={!body.trim() || busy}
-              onPress={() => {
-                tellAgent(body);
-                toast.show("Sent to the ticket's agent.");
-                setBody("");
-              }}
+              disabled={!body.trim()}
+              onPress={tellOnly}
             />
           )}
           <Button theme={theme} tone={issueId ? "plain" : "primary"} label={op.isPending ? "Posting…" : "Comment"} accessibilityLabel="Post comment" disabled={!body.trim() || busy || !verdict.ok} shortcut={issueId ? undefined : "send"} onPress={post} />
@@ -180,9 +198,9 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
             <Button
               theme={theme}
               tone="primary"
-              label={both.posting ? "Sending…" : "Comment and tell the agent"}
+              label="Comment and tell the agent"
               accessibilityLabel="Post comment and tell the agent"
-              disabled={!body.trim() || busy || !verdict.ok}
+              disabled={!body.trim() || !verdict.ok}
               shortcut="send"
               onPress={postBoth}
             />

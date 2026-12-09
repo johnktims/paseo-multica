@@ -1,24 +1,28 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { sourceKey, useRpc, useKey, useSource } from "./source";
-import { readDraft, ticketDraftPrefix, writeDraft } from "./drafts";
-import { Icon, useToast } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { sourceKey, useSource } from "./source";
+import { ticketDraftPrefix } from "./drafts";
+import { useDraft } from "./use-draft";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
+import { Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { TextInput } from "./keyboard";
-import { addCommentRpc } from "../shared/contracts";
 import { applyMention, mentionQuery, mentionSuggestions } from "./mention";
+import { queueComment } from "./outbox-store";
 
 interface ComposerProps {
   theme: PluginTheme;
   issueId: string;
+  // The ticket key, for messages about it on other screens.
+  identifier: string | null;
   // Set for the reply box at the end of a thread.
   parentId: string | null;
   agents: { id: string; name: string }[];
   placeholder: string;
   accessibilityLabel: string;
   onFocus?(): void;
-  // After the comment is posted.
+  // As soon as the comment is in the outbox.
+  onQueued?(): void;
+  // Once Multica has the comment.
   onSent?(): void;
   // Each new value focuses the box (the ticket's Comment shortcut).
   focusRequest?: number;
@@ -26,19 +30,16 @@ interface ComposerProps {
 
 // A comment box: @ suggests the agents you can invoke, Send posts it. The main composer docks at the
 // bottom of the ticket page; each thread card ends with a compact one for replies.
-export function Composer({ theme, issueId, parentId, agents, placeholder, accessibilityLabel, onFocus, onSent, focusRequest }: ComposerProps) {
-  const qk = useKey();
+//
+// Send hands the text to the device's outbox (client/outbox.ts) and clears the box at once: the
+// comment shows in the timeline as it goes out, the box stays free for the next one, and nothing
+// typed is lost if the send fails or the screen goes away.
+export function Composer({ theme, issueId, identifier, parentId, agents, placeholder, accessibilityLabel, onFocus, onQueued, onSent, focusRequest }: ComposerProps) {
   const { colors } = theme;
-  const postComment = useRpc(addCommentRpc);
-  const queryClient = useQueryClient();
-  const toast = useToast();
+  const source = sourceKey(useSource());
   // The text survives leaving the ticket (drafts.ts).
-  const draftKey = ticketDraftPrefix(sourceKey(useSource()), issueId) + (parentId ?? "");
-  const [draft, setDraftState] = useState(() => readDraft<string>(draftKey) ?? "");
-  const setDraft = (text: string) => {
-    writeDraft(draftKey, text);
-    setDraftState(text);
-  };
+  const draftKey = ticketDraftPrefix(source, issueId) + (parentId ?? "");
+  const { text: draft, setText: setDraft, latest } = useDraft(draftKey);
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<NativeTextInput>(null);
   const reply = parentId !== null;
@@ -46,20 +47,19 @@ export function Composer({ theme, issueId, parentId, agents, placeholder, access
     if (focusRequest) inputRef.current?.focus();
   }, [focusRequest]);
 
-  const send = useMutation({
-    mutationFn: (content: string) => postComment({ issueId, content, parentId }),
-    onSuccess: () => {
-      setDraft("");
-      onSent?.();
-      void queryClient.invalidateQueries({ queryKey: qk("comments", issueId) });
-      void queryClient.invalidateQueries({ queryKey: qk("activity", issueId) });
-    },
-    onError: (failure: Error) => toast.error(`Couldn't post the comment: ${failure.message}`),
-  });
+  const send = () => {
+    const content = latest();
+    if (!content.trim()) return;
+    setDraft("");
+    queueComment({ source, issueId, identifier, parentId, content, draftKey }, onSent);
+    onQueued?.();
+    // Ready for the next one.
+    inputRef.current?.focus();
+  };
 
   const query = mentionQuery(draft);
   const suggestions = query !== null ? mentionSuggestions(agents, query) : [];
-  const canSend = draft.trim().length > 0 && !send.isPending;
+  const canSend = draft.trim().length > 0;
   const expanded = !reply || focused || draft.length > 0;
 
   return (
@@ -105,8 +105,7 @@ export function Composer({ theme, issueId, parentId, agents, placeholder, access
             onFocus?.();
           }}
           onBlur={() => setFocused(false)}
-          editable={!send.isPending}
-          onSend={() => send.mutate(draft)}
+          onSend={send}
           canSend={canSend}
           multiline
           numberOfLines={expanded ? 2 : 1}
@@ -139,14 +138,10 @@ export function Composer({ theme, issueId, parentId, agents, placeholder, access
               accessibilityLabel={reply ? "Send reply" : "Send comment"}
               accessibilityState={{ disabled: !canSend }}
               disabled={!canSend}
-              onPress={() => send.mutate(draft)}
+              onPress={send}
               style={{ width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: canSend ? colors.accent : colors.surface2 }}
             >
-              {send.isPending ? (
-                <ActivityIndicator size="small" color={colors.foregroundMuted} />
-              ) : (
-                <Icon name="ArrowUp" size={16} color={canSend ? colors.accentForeground : colors.foregroundMuted} />
-              )}
+              <Icon name="ArrowUp" size={16} color={canSend ? colors.accentForeground : colors.foregroundMuted} />
             </Pressable>
           </View>
         )}

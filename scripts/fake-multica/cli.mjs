@@ -1,6 +1,6 @@
 // A stand-in for the `multica` CLI. It answers the commands the plugin runs, always as JSON,
 // from the state file in store.mjs. Unknown commands fail loudly so gaps are easy to spot.
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WORKSPACES } from "./fixtures.mjs";
@@ -28,6 +28,75 @@ function parse(argv) {
     } else positional.push(arg);
   }
   return { positional, flags };
+}
+
+// Latency and failures for `issue comment add`, from a "comment-control.json" file beside the
+// state file (read on every call, so a test can change it while the daemon runs):
+//   { "delayMs": 8000 }   wait that long before answering
+//   { "fail": "before" }  fail without posting
+//   { "fail": "after" }   post, then fail anyway (the caller can't tell it was posted)
+//   { "times": 2 }        apply to the next two calls only, then remove the file
+//   { "readDelayMs": 2000 } every other command waits that long (slow reads beside a write)
+function controlPath() {
+  return join(dirname(process.env.FAKE_MULTICA_STATE || join(tmpdir(), "fake-multica-state.json")), "comment-control.json");
+}
+
+function readControl() {
+  const path = controlPath();
+  if (!existsSync(path)) return {};
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function commentControl() {
+  const path = controlPath();
+  const control = readControl();
+  if (typeof control.times === "number") {
+    if (control.times <= 1) rmSync(path, { force: true });
+    else writeFileSync(path, JSON.stringify({ ...control, times: control.times - 1 }));
+  }
+  return control;
+}
+
+function sleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+// What Multica does with a member's comment (observed on a real server): it starts the agents the
+// comment is for, each as a new run queued behind whatever that agent is doing. The ticket's agent
+// assignee gets one for any comment; a mentioned agent gets one; so does an agent that already
+// took part in the thread a reply goes to. A comment during a run is not added to that run.
+function triggerAgents(state, issue, comment) {
+  const agents = new Set();
+  if (issue.assignee_type === "agent" && issue.assignee_id) agents.add(issue.assignee_id);
+  for (const match of comment.content.matchAll(/mention:\/\/agent\/([\w-]+)/g)) agents.add(match[1]);
+  if (comment.parent_id) {
+    for (const other of state.comments) {
+      if ((other.id === comment.parent_id || other.parent_id === comment.parent_id) && other.author_type === "agent") agents.add(other.author_id);
+    }
+  }
+  const now = new Date().toISOString();
+  for (const agentId of agents) {
+    if (!state.agents.some((agent) => agent.id === agentId)) continue;
+    state.runs.push({
+      id: nextId(state, "81"),
+      agent_id: agentId,
+      issue_id: issue.id,
+      status: "queued",
+      kind: "comment",
+      trigger_summary: null,
+      attribution: { source: "direct_human", precise: true, evidence: { kind: "comment", ref_id: comment.id }, initiator: { id: state.me, name: state.profile?.name ?? "Member" } },
+      usage: [],
+      created_at: now,
+      started_at: null,
+      completed_at: null,
+      runtime_id: null,
+      work_dir: null,
+    });
+  }
 }
 
 function readStdin() {
@@ -180,6 +249,10 @@ function run(argv) {
   }
   const [group, a, b, c] = positional;
   const command = [group, a].join(" ");
+  if (!(command === "issue comment" && b === "add")) {
+    const { readDelayMs } = readControl();
+    if (readDelayMs) sleep(readDelayMs);
+  }
   // Global flags, like the real CLI: --profile picks a profile (and its default workspace),
   // --workspace-id a workspace.
   selectWorkspace({ workspaceId: flags["workspace-id"], profile: flags.profile });
@@ -284,14 +357,30 @@ function run(argv) {
       if (b === "add") {
         const content = flags["content-stdin"] ? readStdin() : String(flags.content ?? "");
         if (!content.trim()) throw new Error("comment content is empty");
-        return mutate((draft) => {
+        const control = commentControl();
+        if (control.delayMs) sleep(control.delayMs);
+        if (control.fail === "before") throw new Error("could not reach the Multica server (fake multica: comment-control fail before)");
+        const key = flags["idempotency-key"] ?? null;
+        const result = mutate((draft) => {
           const issue = findIssue(draft, c);
+          draft.commentKeys ??= {};
+          // Like the real CLI: a retry with the same key returns the comment already posted.
+          const earlier = key ? draft.comments.find((comment) => comment.id === draft.commentKeys[`${issue.id}:${key}`]) : null;
+          if (earlier) {
+            process.stderr.write(`Comment was already posted to issue ${issue.identifier} by an earlier attempt; not posted again.\n`);
+            return earlier;
+          }
           const now = new Date().toISOString();
           const comment = { id: nextId(draft, "71"), issue_id: issue.id, parent_id: flags.parent ?? null, author_type: "member", author_id: draft.me, content, type: "comment", attachments: [], reactions: [], created_at: now, updated_at: now };
           draft.comments.push(comment);
+          if (key) draft.commentKeys[`${issue.id}:${key}`] = comment.id;
+          triggerAgents(draft, issue, comment);
           touch(issue);
           return comment;
         });
+        // Posted, but the caller never hears so: the outcome is unknown to it.
+        if (control.fail === "after") throw new Error("connection reset after the request was sent (fake multica: comment-control fail after)");
+        return result;
       }
       break;
     case "issue create": {

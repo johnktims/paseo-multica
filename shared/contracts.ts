@@ -191,10 +191,23 @@ export const commentsRpc = defineRpc({
   }),
 });
 
+// `clientId` is the send's id in the device's outbox (client/outbox.ts): Multica gets it as the
+// comment's idempotency key, so sending the same entry again never posts it twice. `retry` says an
+// earlier attempt may have reached Multica; `since` is when the entry was queued (for servers whose
+// CLI has no idempotency key, the handler then looks for the comment before posting it again).
+export const outboxId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/, "Not an outbox id");
 export const addCommentRpc = defineRpc({
   name: "multica.comment.add",
-  input: z.object({ issueId: recordId, content: z.string(), parentId: recordId.nullable() }),
-  output: z.object({ id: z.string() }),
+  input: z.object({
+    issueId: recordId,
+    content: z.string(),
+    parentId: recordId.nullable(),
+    clientId: outboxId.optional(),
+    retry: z.boolean().optional(),
+    since: z.string().max(40).optional(),
+  }),
+  // `replayed`: an earlier attempt had already posted it, and this is that comment.
+  output: z.object({ id: z.string(), replayed: z.boolean().optional() }),
 });
 
 // Multica pins: projects (favorites) and, from newer servers, issues.
@@ -744,6 +757,33 @@ export const rapidSettings = defineSettings({
   schema: z.object({ jumpToNext: z.boolean().default(false) }),
 });
 
+// The comment outbox (issue #68, client/outbox.ts), per device: comments waiting to be sent, being
+// sent, not sent, or sent and not yet shown by the ticket, so a reload or a closed app loses none.
+const outboxEntrySchema = z.object({
+  id: z.string(),
+  source: z.string(),
+  issueId: z.string(),
+  identifier: z.string().nullable(),
+  parentId: z.string().nullable(),
+  content: z.string(),
+  draftKey: z.string(),
+  createdAt: z.string(),
+  status: z.enum(["queued", "sending", "failed", "sent"]),
+  attempts: z.number(),
+  error: z.string().nullable(),
+  failedStep: z.enum(["pr", "ticket"]).nullable(),
+  commentId: z.string().nullable(),
+  sentAt: z.string().nullable(),
+  pr: z.object({ repo: z.string(), number: z.number(), body: z.string(), done: z.boolean() }).nullable(),
+  dismissed: z.boolean(),
+});
+export const outboxSettings = defineSettings({
+  id: "outbox",
+  scope: "device",
+  version: 1,
+  schema: z.object({ entries: z.array(outboxEntrySchema).catch([]).default([]) }),
+});
+
 // Keyboard (issue #49), per device: Enter sends a comment and Shift+Enter types a new line, in every
 // comment box, on a hardware keyboard. Off: Enter types a new line and Mod+Enter sends.
 export const keyboardSettings = defineSettings({
@@ -967,6 +1007,9 @@ const runEntry = z.object({
   completedAt: z.string().nullable(),
   tokens: z.number().nullable(),
   latestStep: z.string().nullable(),
+  // The comment that started the run (or, for runs Multica merged several replies into, the newest
+  // of them). Missing from older servers.
+  triggerCommentId: z.string().nullish(),
 });
 
 const transcriptEntry = z.object({

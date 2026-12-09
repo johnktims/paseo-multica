@@ -17,6 +17,27 @@ export function readDraft<T>(key: string): T | undefined {
 export function writeDraft(key: string, value: unknown) {
   if (value === null || value === undefined || value === "") drafts().delete(key);
   else drafts().set(key, value);
+  for (const listener of [...(watchers().get(key) ?? [])]) listener(value);
+}
+
+const WATCH_KEY = Symbol.for("paseo-plugin-multica.draft-watchers");
+
+function watchers(): Map<string, Set<(value: unknown) => void>> {
+  const scope = globalThis as unknown as Record<symbol, Map<string, Set<(value: unknown) => void>> | undefined>;
+  return (scope[WATCH_KEY] ??= new Map());
+}
+
+// Calls `listener` when the draft under `key` is written, by its box or from elsewhere (the
+// outbox's Edit puts a comment's text back). Returns the unsubscribe.
+export function watchDraft(key: string, listener: (value: unknown) => void): () => void {
+  const all = watchers();
+  const set = all.get(key) ?? new Set();
+  set.add(listener);
+  all.set(key, set);
+  return () => {
+    set.delete(listener);
+    if (set.size === 0) all.delete(key);
+  };
 }
 
 // Whether any draft is kept under a record's key prefix (a ticket's comment and its replies).

@@ -10,7 +10,7 @@ interface Person {
 
 export interface RawRunDetail extends RawRun {
   completed_at?: string | null;
-  attribution?: { source?: string; evidence?: { kind?: string } | null; initiator?: Person | null; originator?: Person | null } | null;
+  attribution?: { source?: string; evidence?: { kind?: string; ref_id?: string | null } | null; initiator?: Person | null; originator?: Person | null } | null;
   usage?: { input_tokens?: number; output_tokens?: number }[] | null;
 }
 
@@ -125,7 +125,14 @@ export function toRunEntries(runs: RawRunDetail[], people: Map<string, string>, 
     completedAt: run.completed_at ?? null,
     tokens: runTokens(run),
     latestStep: isActiveRun(run.status) ? (steps.get(run.id) ?? null) : null,
+    triggerCommentId: triggerCommentId(run),
   }));
+}
+
+// A run a comment started names it as its evidence ("comment", "comment_mention", replies).
+export function triggerCommentId(run: RawRunDetail): string | null {
+  const evidence = run.attribution?.evidence;
+  return evidence?.ref_id && /comment|mention|reply/.test(evidence.kind ?? "") ? evidence.ref_id : null;
 }
 
 // Run outcomes come from `issue runs` (they carry the run id the transcript needs), so the

@@ -117,3 +117,19 @@ export function runOutcome(run: RunEntry): string {
   if (run.status === "cancelled") return "· run stopped";
   return `· run ${run.status.replace(/_/g, " ")}`;
 }
+
+// What Multica did with a comment, from the run it started (`triggerCommentId`): Multica queues a
+// new run for each comment that is for an agent (the ticket's agent, one it mentions, or the agent
+// a reply answers), behind whatever that agent is doing; a comment is not added to a run already
+// going (issue #68). Null once the run is over, or when the comment started none.
+export function commentRunHint(commentId: string, runs: RunEntry[]): string | null {
+  const run = runs.find((candidate) => candidate.triggerCommentId === commentId && isActive(candidate));
+  if (!run) return null;
+  if (run.status !== "queued") return `${run.agentName} is working on this`;
+  // Multica's times are to the second; its ids (UUIDv7) break the tie in time order.
+  const earlier = (other: RunEntry) => other.createdAt < run.createdAt || (other.createdAt === run.createdAt && other.id < run.id);
+  const ahead = runs.filter((other) => other !== run && other.agentName === run.agentName && isActive(other) && earlier(other));
+  if (ahead.length === 0) return `Queued · waiting for ${run.agentName}`;
+  if (ahead.length === 1 && ahead[0]!.status !== "queued") return `Queued · ${run.agentName} picks this up after the current run`;
+  return `Queued · ${run.agentName} picks this up after ${ahead.length} runs ahead of it`;
+}

@@ -2,7 +2,7 @@
 // so the fake stays in step with every command and route the plugin uses.
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
@@ -792,4 +792,75 @@ test("PR list cache: a build in flight during a change isn't cached, every conne
   const opsAll = await withConnection(ops, () => handlers.getIssues({ projectIds: null }));
   const open = [...all, ...opsAll].filter((issue) => ["in_progress", "in_review", "blocked", "todo"].includes(issue.statusCategory)).length;
   assert.ok(list.rememberedRefs() <= open, `${list.rememberedRefs()} <= ${open}`);
+});
+
+// The comment outbox's sends (issue #68), against the fake's latency and failure switches
+// (scripts/fake-multica/cli.mjs, comment-control.json).
+function commentControl(value: Record<string, unknown> | null) {
+  const path = join(dir, "comment-control.json");
+  if (value) writeFileSync(path, JSON.stringify(value));
+  else rmSync(path, { force: true });
+}
+
+test("a comment sent again under the same outbox id is posted once", async () => {
+  const ticket = await handlers.getIssue({ id: "LUM-12" });
+  const count = async () => (await handlers.getComments({ issueId: ticket.id })).threads.length;
+  const before = await count();
+  const first = await handlers.addComment({ issueId: ticket.id, content: "Once only", parentId: null, clientId: "outbox-test-1" });
+  const again = await handlers.addComment({ issueId: ticket.id, content: "Once only", parentId: null, clientId: "outbox-test-1", retry: true });
+  assert.equal(again.id, first.id);
+  assert.equal(first.replayed, false);
+  assert.equal(again.replayed, true);
+  assert.equal(await count(), before + 1);
+  assert.match(readFileSync(process.env.FAKE_MULTICA_LOG!, "utf8"), /comment add \S+ --content-stdin --idempotency-key paseo-outbox-test-1/);
+});
+
+test("posted but reported failed: the retry returns that comment instead of a second one", async () => {
+  const ticket = await handlers.getIssue({ id: "LUM-12" });
+  const before = (await handlers.getComments({ issueId: ticket.id })).threads.length;
+  commentControl({ fail: "after", times: 1 });
+  await assert.rejects(handlers.addComment({ issueId: ticket.id, content: "Lost answer", parentId: null, clientId: "outbox-test-2" }), /connection reset/);
+  const retried = await handlers.addComment({ issueId: ticket.id, content: "Lost answer", parentId: null, clientId: "outbox-test-2", retry: true });
+  assert.equal(retried.replayed, true);
+  const threads = (await handlers.getComments({ issueId: ticket.id })).threads;
+  assert.equal(threads.length, before + 1);
+  assert.equal(threads.filter((thread) => thread.root.content === "Lost answer").length, 1);
+  // Failing before anything is posted: nothing is, and the error says why.
+  commentControl({ fail: "before", times: 1 });
+  await assert.rejects(handlers.addComment({ issueId: ticket.id, content: "Never", parentId: null, clientId: "outbox-test-3" }), /could not reach the Multica server/);
+  assert.equal((await handlers.getComments({ issueId: ticket.id })).threads.length, before + 1);
+});
+
+test("a slow comment still arrives, and a write never waits behind slow reads", async () => {
+  const ticket = await handlers.getIssue({ id: "LUM-12" });
+  commentControl({ delayMs: 1500 });
+  const started = Date.now();
+  await handlers.addComment({ issueId: ticket.id, content: "Slow but sure", parentId: null, clientId: "outbox-test-4" });
+  assert.ok(Date.now() - started >= 1500);
+  // Every read takes 2 s now; a ticket page's worth of them is in flight when the comment goes.
+  commentControl({ readDelayMs: 2000 });
+  try {
+    const reads = Promise.all([0, 1, 2].map(() => handlers.getTicketActivity({ issueId: ticket.id })));
+    await new Promise((done) => setTimeout(done, 100));
+    const write = Date.now();
+    await handlers.addComment({ issueId: ticket.id, content: "Not behind the reads", parentId: null, clientId: "outbox-test-5" });
+    assert.ok(Date.now() - write < 1500, `the comment took ${Date.now() - write} ms`);
+    await reads;
+  } finally {
+    commentControl(null);
+  }
+});
+
+test("a comment for the ticket's agent queues a run behind its current one, linked to the comment", async () => {
+  const ticket = await handlers.getIssue({ id: "LUM-12" });
+  const posted = await handlers.addComment({ issueId: ticket.id, content: "One more thing", parentId: null, clientId: "outbox-test-6" });
+  const runs = (await handlers.getTicketActivity({ issueId: ticket.id })).runs;
+  const queued = runs.find((run) => run.triggerCommentId === posted.id);
+  assert.equal(queued?.status, "queued");
+  assert.equal(queued?.agentName, "Builder");
+  assert.ok(runs.some((run) => run.status === "running" && run.agentName === "Builder"));
+  // Nobody is assigned and nobody is mentioned: Multica starts no one.
+  const created = await handlers.createIssue({ title: "Unassigned", description: "", projectId: null });
+  const plain = await handlers.addComment({ issueId: created.id, content: "Just a note", parentId: null });
+  assert.ok(!(await handlers.getTicketActivity({ issueId: created.id })).runs.some((run) => run.triggerCommentId === plain.id));
 });
