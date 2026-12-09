@@ -4,6 +4,7 @@ import { entriesFor, laneOf } from "./outbox";
 import { forgetShown, useOutboxEntries, useShownTicket } from "./outbox-store";
 import { useRememberOpenedTicket } from "./search-prefs";
 import { HostTag } from "./host-tag";
+import { Avatar } from "./avatar";
 import { useOptionalShownHosts } from "./hosts";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,7 +12,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSettings } from "@getpaseo/plugin/client";
 import { ActivityIndicator, Pressable, RefreshControl, type ScrollView, Text, View } from "react-native";
 import { commentsRpc, issueRpc, navSettings, ticketActivityRpc } from "../shared/contracts";
-import { contextBarShown, followOffset, initialScroll, latestItem, latestOffscreen, latestOffset, unseenAfter, type ScrollGeometry } from "./ticket-scroll";
+import { contextBarShown, followOffset, initialScroll, latestItem, latestOffscreen, latestOffset, spanVisible, unseenAfter, type ScrollGeometry } from "./ticket-scroll";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { useLiveUpdates } from "./live";
 import { scrollToView } from "./scroll";
@@ -175,6 +176,11 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const geometry = useRef<ScrollGeometry>({ y: 0, viewport: 0, content: 0, titleBottom: null, latestTop: null });
   const latestRef = useRef<View>(null);
   const [floating, setFloating] = useState({ bar: false, offscreen: false, unseen: false });
+  // Live run rows (their views and where they sit in the page): while one is on screen the header's
+  // working chip is left out, so the same run is not shown twice.
+  const liveViews = useRef(new Map<string, View>());
+  const liveSpans = useRef(new Map<string, { top: number; bottom: number }>());
+  const [liveShown, setLiveShown] = useState(false);
   const seenLatest = useRef<string | null>(null);
   // The first scroll (to the newest activity, when that is where the ticket opens) happens once:
   // never again after the user scrolls, nor when new activity arrives later.
@@ -248,8 +254,41 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   // Wait for the settings: opening at the top and then jumping would be the jarring part.
   const start = nav.status === "loading" ? null : initialScroll({ highlightCommentId, openAtLatest, hasLatest: latest !== null });
 
+  function updateLive() {
+    const g = geometry.current;
+    const shown = [...liveSpans.current.values()].some((span) => spanVisible(span, g));
+    setLiveShown((current) => (current === shown ? current : shown));
+  }
+
+  function measureLiveRow(id: string, view: View) {
+    const content = contentRef.current;
+    if (!content) return;
+    view.measureLayout(content, (_x, y, _width, height) => {
+      if (liveViews.current.get(id) !== view) return;
+      liveSpans.current.set(id, { top: y + padTop, bottom: y + padTop + height });
+      updateLive();
+    });
+  }
+
+  function measureLive() {
+    for (const [id, view] of liveViews.current) measureLiveRow(id, view);
+  }
+
+  // React calls a ref with null and then the view again on every render: the span is dropped with
+  // the view and measured again when it comes back, so a row that is gone stops counting.
+  function liveRowRef(id: string, view: View | null) {
+    if (view) {
+      liveViews.current.set(id, view);
+      measureLiveRow(id, view);
+    } else {
+      liveViews.current.delete(id);
+      liveSpans.current.delete(id);
+    }
+  }
+
   function update() {
     const g = geometry.current;
+    updateLive();
     const offscreen = latestOffscreen(g);
     setFloating((current) => {
       const next = { bar: contextBarShown(g), offscreen, unseen: unseenAfter({ key: seenLatest.current, unseen: current.unseen }, { key: latestKey, offscreen }) };
@@ -307,7 +346,8 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     if (start !== null && start !== "latest" && latest) firstScroll.current = "done";
     measureLatest();
   }, [latestKey, start]);
-  const chip = workingLabel(runs);
+  const chip = liveShown ? null : workingLabel(runs);
+  const chipRun = runs.find((run) => isActive(run) && run.status !== "queued") ?? runs.find(isActive);
   const agents = comments.data?.agents ?? data?.agents ?? [];
 
   function refresh() {
@@ -407,18 +447,30 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           accessibilityLabel={`${data.identifier}: ${data.title}, ${data.statusName}. Scroll to the top`}
           onPress={() => scrollTo(0, true)}
           hitSlop={8}
-          style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: hostShowsKey ? 0 : 1, minWidth: 0 }}
+          style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: hostShowsKey ? 0 : 1, flex: hostShowsKey ? undefined : 1, minWidth: 0 }}
         >
           <StatusIcon theme={theme} category={data.statusCategory} label={data.statusName} size={14} />
           {hostShowsKey ? null : (
-            <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foreground, fontSize: 13, fontWeight: "600" }}>
-              {data.identifier}
+            // Paseo's title bar names the list ("Inbox", "Issues"), so this row names the ticket shown,
+            // which stays right when archive or ‹ › change it in place.
+            <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: colors.foreground, fontSize: 13 }}>
+              <Text style={{ fontWeight: "700" }}>{data.identifier}</Text>
+              {`  ${data.title}`}
             </Text>
           )}
         </Pressable>
       ) : null}
-      {chipView ? <View style={{ marginLeft: 4, flexShrink: 1, minWidth: 0 }}>{chipView}</View> : null}
-      <View style={{ flex: 1 }} />
+      {hostShowsKey ? (
+        <>
+          {chipView ? <View style={{ marginLeft: 4, flexShrink: 1, minWidth: 0 }}>{chipView}</View> : null}
+          <View style={{ flex: 1 }} />
+        </>
+      ) : chip && chipRun ? (
+        // No room for "<agent> is working" beside the title: the agent's avatar in an accent ring.
+        <View accessibilityLabel={chip} style={{ padding: 1, borderRadius: 999, borderWidth: 2, borderColor: chipRun.status === "queued" ? colors.border : colors.accent }}>
+          <Avatar theme={theme} name={chipRun.agentName} agent size={20} />
+        </View>
+      ) : null}
       {actions}
       {navButtons}
       {menuButton}
@@ -585,6 +637,8 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           followRef={followRef}
           onFollowLayout={measureFollow}
           onQueued={startFollow}
+          liveRowRef={liveRowRef}
+          onLiveLayout={measureLive}
         />
       )}
     </View>
@@ -624,6 +678,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
               onContentSizeChange={(_width, height) => {
                 geometry.current.content = height;
                 measureLatest();
+                measureLive();
                 measureFollow();
               }}
             >

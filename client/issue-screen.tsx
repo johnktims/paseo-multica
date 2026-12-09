@@ -11,6 +11,7 @@ import { useOpener } from "./open-on";
 import { movedByPicker } from "./routing";
 import { useShownHosts } from "./hosts";
 import { INBOX_LIST_SCOPE, INBOX_TICKET_SCOPE, TicketQueue } from "./ticket-queue";
+import { titleKey } from "./screen-title";
 
 // "inbox" is what older builds stored as the last ticket for the unread queue.
 const LIST_SCOPES = new Set([INBOX_LIST_SCOPE, "inbox"]);
@@ -40,9 +41,9 @@ export function IssueScreen(props: PluginScreenProps & { openScreen(input: Plugi
   }
   const body =
     params.scope === INBOX_TICKET_SCOPE && params.issueId ? (
-      <InboxTicketScreen key={`${params.issueId}:${params.host ?? ""}:${params.connection ?? ""}`} theme={theme} compact={layout.compact} first={{ ...source, issueId: params.issueId }} hostKey={params.identifier} openScreen={openScreen} />
+      <InboxTicketScreen key={`${params.issueId}:${params.host ?? ""}:${params.connection ?? ""}`} theme={theme} compact={layout.compact} first={{ ...source, issueId: params.issueId }} hostKey={titleKey(params)} openScreen={openScreen} />
     ) : (
-      <TicketQueue theme={theme} compact={layout.compact} scope={params.scope} issueId={params.issueId} hostKey={params.identifier} openScreen={openScreen} backToBoard={!layout.compact} />
+      <TicketQueue theme={theme} compact={layout.compact} scope={params.scope} issueId={params.issueId} hostKey={titleKey(params)} openScreen={openScreen} backToBoard={!layout.compact} />
     );
   return (
     <ScreenRoot screenHost={host.id} source={source} keys={{ theme, compact: layout.compact }} paseo={paseo}>
@@ -61,9 +62,9 @@ function InboxTicketScreen({ theme, compact, first, hostKey, openScreen }: { the
   const hosts = useShownHosts();
   const opener = useOpener(openScreen);
   // Not a new screen per ticket, even on a phone: Paseo's openScreen always pushes (it has no replace),
-  // so Back would walk through every archived ticket. The cost: Paseo's title bar keeps the first
-  // ticket's "KEY · title" (a screen's title comes only from the params it was opened with), and
-  // the page's own bar names the ticket shown (TicketPage, when `hostKey` no longer matches).
+  // so Back would walk through every archived ticket. Paseo's title bar says "Inbox" (a screen's
+  // title comes only from the params it was opened with) and the page's own row names the ticket
+  // shown (client/screen-title.ts).
   const select = (next: TicketRef | null) => {
     if (next && next.hostId !== hosts.screenHost) {
       opener.open(next.hostId, { screenId: "issue", params: { issueId: next.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}), ...(next.title ? { title: next.title } : {}) } });

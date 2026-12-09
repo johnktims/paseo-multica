@@ -54,6 +54,13 @@ export function contextBarShown(geometry: ScrollGeometry): boolean {
   return geometry.titleBottom !== null && geometry.titleBottom > 0 && geometry.y > geometry.titleBottom;
 }
 
+// Some part of a span of the page (a live run row: its top and bottom in content coordinates) is in
+// the visible part of the page. Without a measured viewport nothing counts as visible.
+export function spanVisible(span: { top: number; bottom: number }, geometry: Pick<ScrollGeometry, "y" | "viewport">): boolean {
+  if (geometry.viewport <= 0) return false;
+  return span.bottom > geometry.y && span.top < geometry.y + geometry.viewport;
+}
+
 // The newest activity starts below the visible part of the page.
 export function latestOffscreen(geometry: ScrollGeometry): boolean {
   if (geometry.latestTop === null || geometry.viewport <= 0) return false;

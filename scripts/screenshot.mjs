@@ -24,6 +24,8 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // that setting off, so tickets open at the top as their shots expect).
 // --only loading: the ticket and the inbox while a slow host is still answering (skeletons).
 // --only search: Search across two hosts (needs --second-home, like hosts).
+// --only hop: archiving an inbox ticket whose next one is on the other host keeps Undo (needs
+// --second-home), then measures the small controls' tap areas.
 // --only keys: keyboard shortcuts (needs a Paseo app after 0.19.2, so start the dev daemon with PASEO_DEV_BIN).
 // --only outbox: sending comments (issue #68) with the fake's latency and failures; checks order, exactly
 // once, Retry, a reload mid-send and the alert after moving on. A fresh daemon per size.
@@ -586,8 +588,9 @@ async function measureChrome(page, compact) {
 }
 
 // Back after archiving on a phone (`--only back --size phone`): open the inbox's first ticket,
-// archive three in a row, press Back once and report where it lands. Archives for real.
-async function checkBack(page, compact) {
+// archive three in a row, press Back once and report where it lands. Archives for real. The first
+// two archives are shot: Paseo's title bar says "Inbox" and the context row names the ticket shown.
+async function checkBack(page, label, compact) {
   await navTo(page, compact, /^Inbox, \d+ unread$/);
   const rows = page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true });
   await rows.first().click();
@@ -599,6 +602,7 @@ async function checkBack(page, compact) {
     await archive.click();
     await settle(page, 1500);
     await archive.waitFor({ timeout: 30_000 });
+    if (i < 2) await shoot(page, `${label}-inbox-archived-${i + 1}`);
     urls.push(page.url());
   }
   await page.goBack();
@@ -606,6 +610,73 @@ async function checkBack(page, compact) {
   const onList = await rows.first().isVisible().catch(() => false);
   const onTicket = await archive.isVisible().catch(() => false);
   console.log(JSON.stringify({ urls: urls.map((url) => decodeURIComponent(new URL(url).pathname + new URL(url).search)), afterBack: decodeURIComponent(new URL(page.url()).pathname + new URL(page.url()).search), onList, onTicket }));
+}
+
+// Undo across hosts (`--only hop --second-home <home> --size phone`): in the merged inbox, archive a
+// ticket whose next row is on the other host, so the next ticket opens on that host's screen. The
+// "Archived …" row with Undo must be there too, and Undo must reach the first host. Then the tap
+// areas of the small controls are measured (they must be at least 44 × 44 on the web, where hitSlop
+// does not count). Archives for real.
+async function checkHop(context, label, compact) {
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await addSecondHost(page, compact);
+  await openMultica(page, compact);
+  await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  const rows = page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true });
+  await rows.first().waitFor({ timeout: 30_000 });
+  await settle(page, 2500);
+  const names = await rows.evaluateAll((els) => els.map((el) => el.getAttribute("aria-label") ?? ""));
+  // The fixtures interleave the hosts: the first row is Lumen's (this host), the second Operations'.
+  const at = 0;
+  const gone = names[at].replace(/, (un)?read$/, "");
+  const next = names[at + 1].replace(/, (un)?read$/, "");
+  const secondId = readFileSync(join(secondHome, "server-id"), "utf8").trim();
+  await rows.nth(at).click();
+  const archive = page.getByRole("button", { name: "Archive this ticket", exact: true }).filter({ visible: true }).first();
+  await archive.waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  await archive.click();
+  await page.getByText(next, { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  if (!page.url().includes(secondId)) throw new Error(`archiving ${gone} did not open ${next} on the second host: ${page.url()}`);
+  await page.waitForTimeout(500);
+  const undo = page.getByRole("button", { name: "Undo", exact: true }).filter({ visible: true }).first();
+  const shown = await undo.isVisible().catch(() => false);
+  await shoot(page, `${label}-inbox-archived-hop`);
+  if (!shown) throw new Error(`no Undo 500 ms after archiving ${gone} and landing on ${next}`);
+  await undo.click();
+  await settle(page, 1500);
+  const calls = readFileSync(join(home, "fake-multica", "calls.log"), "utf8");
+  console.log(JSON.stringify({ archived: gone, landedOn: next, undoShown: shown, undoReachedFirstHost: /multica inbox unarchive /.test(calls) }));
+  await measureTaps(page, compact);
+}
+
+async function measureTaps(page, compact) {
+  const box = async (name) => {
+    const el = page.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
+    const b = await el.boundingBox({ timeout: 5_000 }).catch(() => null);
+    return b ? `${Math.round(b.width)}x${Math.round(b.height)}` : "not shown";
+  };
+  const out = {};
+  await navTo(page, compact, /^Working/);
+  await settle(page, 1500);
+  await page.getByRole("button", { name: /^LUM-1/ }).filter({ visible: true }).first().click();
+  await page.getByRole("button", { name: "Stop run", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  for (const name of ["Stop run", "Show transcript"]) out[name] = await box(name);
+  await page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first().fill("A note");
+  await settle(page, 300);
+  for (const name of ["Send comment", "Mention an agent"]) out[name] = await box(name);
+  await page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first().fill("");
+  await navTo(page, compact, "Open Search");
+  await searchFor(page, "retry");
+  await settle(page, 500);
+  out["Clear search"] = await box("Clear search");
+  await navTo(page, compact, /^Issues/);
+  await settle(page, 1500);
+  out["New ticket in In Progress"] = await box("New ticket in In Progress");
+  console.log(JSON.stringify(out));
 }
 
 // Settings → Plugins → multica: the phone push switches.
@@ -1638,6 +1709,15 @@ try {
       await context.close();
     }
   }
+  if (only === "hop") {
+    if (!secondHome) throw new Error("--only hop needs --second-home");
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      await checkHop(context, label, compact);
+      await context.close();
+    }
+  }
   if (only === "down") {
     if (!secondHome) throw new Error("--only down needs --second-home");
     for (const label of sizes) {
@@ -1659,7 +1739,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "hosts" || only === "down" || only === "connections" || only === "search" || only === "paseo" || only === "command" ? [] : sizes) {
+  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "search" || only === "paseo" || only === "command" ? [] : sizes) {
     const viewport = SIZES[label];
     const compact = label === "phone";
     const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
@@ -1677,7 +1757,7 @@ try {
       continue;
     }
     if (only === "back") {
-      await checkBack(page, compact);
+      await checkBack(page, label, compact);
       await context.close();
       continue;
     }

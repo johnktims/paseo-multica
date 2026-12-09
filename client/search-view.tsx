@@ -22,6 +22,7 @@ import { clearSearchRecents, rememberQuery, searchMemory, setIncludeClosed, useS
 import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { callOn, keyFor, parseSourceKey, sourceKey, type Source } from "./source";
 import { StatusIcon } from "./status-icon";
+import { TapTarget } from "./tap-target";
 
 // A host that doesn't answer in this time gets an error row (a stopped daemon may never answer).
 const HOST_TIMEOUT_MS = 15_000;
@@ -507,9 +508,9 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
             />
             {anyFetching && term !== null ? <Loading /> : null}
             {text.length > 0 && (
-              <Pressable accessibilityRole="button" accessibilityLabel="Clear search" hitSlop={10} onPress={() => (setText(""), input.current?.focus())}>
+              <TapTarget size={24} label="Clear search" onPress={() => (setText(""), input.current?.focus())}>
                 <Icon name="X" size={16} color={colors.foregroundMuted} />
-              </Pressable>
+              </TapTarget>
             )}
           </View>
         </View>

@@ -13,6 +13,7 @@ import type { OutboxEntry } from "./outbox";
 import { PendingCard, PendingComment, useRecentlySent } from "./outbox-view";
 import { timeAgo } from "./format";
 import { Avatar } from "./avatar";
+import { TapTarget } from "./tap-target";
 
 // Named fonts first on web: a bare `monospace` can resolve to a font with no Latin glyphs on Linux.
 const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace' });
@@ -60,13 +61,22 @@ interface ActivityProps {
   followRef?: RefObject<View | null>;
   onFollowLayout?(): void;
   onQueued?(id: string): void;
+  // Each live run row's view (null when it goes), so the page can hide the header's working chip
+  // while a live row is on screen; `onLiveLayout` runs when one is laid out.
+  liveRowRef?(runId: string, view: View | null): void;
+  onLiveLayout?(): void;
 }
 
 // The Activity section: event lines (grouped, older groups collapsed), comment cards with their own
 // reply box, and a live row for each run in flight.
-export function TicketActivity({ theme, compact, issueId, identifier, items, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, latestId, latestRef, onLatestLayout, followId, followRef, onFollowLayout, onQueued }: ActivityProps) {
+export function TicketActivity({ theme, compact, issueId, identifier, items, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, latestId, latestRef, onLatestLayout, followId, followRef, onFollowLayout, onQueued, liveRowRef, onLiveLayout }: ActivityProps) {
   const { colors } = theme;
   const sent = useRecentlySent(outbox);
+  const liveRow = (run: RunEntry, node: ReactNode, key?: string, style?: { marginTop: number }) => (
+    <View key={key} ref={(view) => liveRowRef?.(run.id, view)} collapsable={false} onLayout={onLiveLayout} style={style}>
+      {node}
+    </View>
+  );
   const follow = (entry: OutboxEntry, node: ReactNode) =>
     entry.id === followId && followRef ? (
       <View ref={followRef} collapsable={false} onLayout={onFollowLayout}>
@@ -108,7 +118,7 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
 
   function activityItem(item: TimelineItem) {
         if (item.kind === "lines") return <LinesGroup key={item.id} theme={theme} issueId={issueId} lines={item.lines} startCollapsed={item.collapsed} now={now} />;
-        if (item.kind === "live") return <LiveRunRow key={item.id} theme={theme} compact={compact} issueId={issueId} run={item.run} now={now} />;
+        if (item.kind === "live") return liveRow(item.run, <LiveRunRow theme={theme} compact={compact} issueId={issueId} run={item.run} now={now} />, item.id);
         return (
           <CommentCard
             key={item.id}
@@ -127,6 +137,7 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
             onHighlightLayout={onHighlightLayout}
             sent={sent}
             follow={follow}
+            liveRow={liveRow}
             onQueued={onQueued}
           />
         );
@@ -231,10 +242,11 @@ interface CommentCardProps {
   // Comment ids sent from this device a moment ago.
   sent: ReadonlySet<string>;
   follow(entry: OutboxEntry, node: ReactNode): ReactNode;
+  liveRow(run: RunEntry, node: ReactNode, key?: string, style?: { marginTop: number }): ReactNode;
   onQueued?(id: string): void;
 }
 
-function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, sent, follow, onQueued }: CommentCardProps) {
+function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, sent, follow, liveRow, onQueued }: CommentCardProps) {
   const { colors } = theme;
   const comments = [thread.root, ...thread.replies];
   return (
@@ -251,9 +263,7 @@ function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, 
             {live
               .filter((run) => run.triggerCommentId === comment.id)
               .map((run) => (
-                <View key={run.id} style={{ marginTop: 8 }}>
-                  <LiveRunRow theme={theme} compact={compact} issueId={issueId} run={run} now={now} />
-                </View>
+                liveRow(run, <LiveRunRow theme={theme} compact={compact} issueId={issueId} run={run} now={now} />, run.id, { marginTop: 8 })
               ))}
           </View>
         );
@@ -317,26 +327,19 @@ function LiveRunRow({ theme, compact, issueId, run, now }: { theme: PluginTheme;
         )}
         {compact ? <View style={{ flex: 1 }} /> : step}
         {model.elapsed && <Text style={{ color: colors.foregroundMuted, fontSize: 13, fontVariant: ["tabular-nums"] }}>{model.elapsed}</Text>}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={transcript ? "Hide transcript" : "Show transcript"}
-          accessibilityState={{ expanded: transcript }}
+        {/* 26 × 26 drawn, 44 × 44 to tap (tap-target.tsx); the 18 between them keeps the two apart. */}
+        <TapTarget
+          size={26}
+          label={transcript ? "Hide transcript" : "Show transcript"}
+          state={{ expanded: transcript }}
           onPress={() => setTranscript(!transcript)}
-          // 26 × 26: 9 of slop makes 44, and the 18 between it and Stop keeps the two apart.
-          hitSlop={9}
-          style={({ pressed }) => ({ padding: 5, borderRadius: 6, backgroundColor: transcript || pressed ? colors.surface2 : "transparent" })}
+          face={(pressed) => ({ borderRadius: 6, backgroundColor: transcript || pressed ? colors.surface2 : "transparent" })}
         >
           <Icon name="ScrollText" size={16} color={colors.foregroundMuted} />
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Stop run"
-          onPress={() => setConfirming(true)}
-          hitSlop={10}
-          style={({ pressed }) => ({ marginLeft: 11, padding: 5, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
-        >
+        </TapTarget>
+        <TapTarget size={26} label="Stop run" onPress={() => setConfirming(true)} style={{ marginLeft: 18 - 9 }} face={(pressed) => ({ borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
           <Icon name="Square" size={15} color={colors.statusDanger} />
-        </Pressable>
+        </TapTarget>
       </View>
       {compact && step}
       {transcript && <Transcript theme={theme} issueId={issueId} runId={run.id} live />}

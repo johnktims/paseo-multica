@@ -19,42 +19,6 @@ export interface TicketRef extends Source {
   title?: string;
 }
 
-// "Archived LUM-6." with Undo, for ten seconds after archiving or snoozing from an open ticket. It
-// lives outside any screen so that it survives moving on to the next ticket's screen.
-export const UNDO_TOAST_MS = 10_000;
-export interface UndoToast {
-  text: string;
-  undo(): void;
-  until: number;
-}
-let undoToast: UndoToast | null = null;
-const undoListeners = new Set<() => void>();
-function setUndoToast(next: UndoToast | null) {
-  undoToast = next;
-  for (const listener of undoListeners) listener();
-}
-export function showUndoToast(text: string, undo: () => void) {
-  setUndoToast({ text, undo, until: Date.now() + UNDO_TOAST_MS });
-}
-export function dismissUndoToast() {
-  setUndoToast(null);
-}
-export function useUndoToast(): UndoToast | null {
-  const [, rerender] = useState(0);
-  useEffect(() => {
-    const listener = () => rerender((n) => n + 1);
-    undoListeners.add(listener);
-    return () => void undoListeners.delete(listener);
-  }, []);
-  const current = undoToast;
-  useEffect(() => {
-    if (!current) return;
-    const timer = setTimeout(() => undoToast === current && setUndoToast(null), Math.max(0, current.until - Date.now()));
-    return () => clearTimeout(timer);
-  }, [current]);
-  return current && current.until > Date.now() ? current : null;
-}
-
 const listKey = (source: Source, filter: InboxFilter) => keyFor(source, "inbox-list", filter);
 
 export interface InboxRows {

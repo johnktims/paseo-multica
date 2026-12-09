@@ -8,27 +8,13 @@ import type { IssueCard } from "../shared/contracts";
 import { activityOf } from "./activity";
 import { ActivityBadge } from "./activity-badge";
 import { Avatar } from "./avatar";
-import { COLUMN_LABELS, groupByCategory } from "./board";
 import { PriorityIcon } from "./card-icons";
 import { StatusIcon } from "./status-icon";
 import { timeAgo } from "./format";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 
-const DESKTOP_COLUMN_WIDTH = 280;
-const NARROW_COLUMN_WIDTH = 240;
-const COLUMN_GAP = 12;
-
-// Four columns at the wide width (plus their gaps) is what a board needs before 280 px is worth it.
-export function columnWidthFor(boardWidth: number): number {
-  return boardWidth > 0 && boardWidth < 4.2 * (DESKTOP_COLUMN_WIDTH + COLUMN_GAP - 4) ? NARROW_COLUMN_WIDTH : DESKTOP_COLUMN_WIDTH;
-}
-
-// How many columns are cut off or out of sight to the right of the visible part.
-export function columnsToRight(scrollX: number, viewWidth: number, contentWidth: number, columnWidth: number): number {
-  if (viewWidth <= 0 || contentWidth <= 0) return 0;
-  const hidden = contentWidth - (scrollX + viewWidth);
-  return hidden > 4 ? Math.ceil((hidden - 4) / (columnWidth + COLUMN_GAP)) : 0;
-}
+import { COLUMN_GAP, COLUMN_LABELS, columnsToRight, columnWidthFor, groupByCategory, shortCardAge } from "./board";
+import { TapTarget } from "./tap-target";
 const PREFERRED_PHONE_COLUMN = "in_progress";
 
 interface BoardViewProps {
@@ -57,10 +43,12 @@ function DraggableCard({
   onHover,
   onDrop,
   focused,
+  columnWidth,
 }: {
   theme: PluginTheme;
   issue: IssueCard;
   focused?: boolean;
+  columnWidth?: number;
   onPress(): void;
   measureColumns(): Promise<Rect[]>;
   onHover(category: string | null): void;
@@ -98,7 +86,7 @@ function DraggableCard({
       {...responder.panHandlers}
       style={{ transform: offset.getTranslateTransform(), zIndex: dragging ? 10 : 0, opacity: dragging ? 0.85 : 1 }}
     >
-      <Card theme={theme} issue={issue} onPress={onPress} focused={focused} />
+      <Card theme={theme} issue={issue} onPress={onPress} focused={focused} columnWidth={columnWidth} />
     </Animated.View>
   );
 }
@@ -131,7 +119,9 @@ function Chip({ theme, children, label, shrink = false }: { theme: PluginTheme; 
 const MAX_LABELS = 2;
 
 // `focused`: the card J and K moved to on a wide board (O opens it).
-export function Card({ theme, issue, onPress, focused = false }: { theme: PluginTheme; issue: IssueCard; onPress(): void; focused?: boolean }) {
+// `columnWidth`: the board column it sits in, when it is one of the wide board's columns.
+export function Card({ theme, issue, onPress, focused = false, columnWidth }: { theme: PluginTheme; issue: IssueCard; onPress(): void; focused?: boolean; columnWidth?: number }) {
+  const narrow = columnWidth !== undefined && shortCardAge(columnWidth);
   const { colors } = theme;
   const customStatus = issue.statusName !== issue.statusCategory && issue.statusName !== COLUMN_LABELS[issue.statusCategory];
   const labels = issue.labels ?? [];
@@ -215,15 +205,20 @@ export function Card({ theme, issue, onPress, focused = false }: { theme: Plugin
           )}
           <View style={{ flex: 1 }} />
           <PrChips theme={theme} issueId={issue.id} />
-          {updated && <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>Updated {timeAgo(updated, { ago: true })}</Text>}
+          {updated && (
+            // A narrow column has no room for "Updated": the age alone, on one line.
+            <Text accessibilityLabel={`Updated ${timeAgo(updated, { ago: true })}`} numberOfLines={1} style={{ flexShrink: 0, color: colors.foregroundMuted, fontSize: 11 }}>
+              {narrow ? timeAgo(updated, { ago: true }) : `Updated ${timeAgo(updated, { ago: true })}`}
+            </Text>
+          )}
         </View>
       )}
     </Pressable>
   );
 }
 
-const FADE_WIDTH = 24;
-const FADE_STEPS = [0.2, 0.45, 0.7, 0.9];
+const FADE_WIDTH = 36;
+const FADE_STEPS = [0.12, 0.3, 0.5, 0.68, 0.84, 0.96];
 
 // A right-edge fade built from a few translucent strips of the page colour (React Native has no
 // gradient primitive). It lets taps through.
@@ -312,15 +307,9 @@ export function BoardView({ theme, compact, issues, showDone, onOpenIssue, onMov
           <View style={{ flex: 1 }} />
           {switcherAccessory}
           {onCreateInColumn && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`New ticket in ${COLUMN_LABELS[active.category] ?? active.category}`}
-              onPress={() => onCreateInColumn(active.category)}
-              hitSlop={10}
-              style={({ pressed }) => ({ padding: 4, borderRadius: 6, backgroundColor: pressed ? theme.colors.surface2 : "transparent" })}
-            >
+            <TapTarget size={24} label={`New ticket in ${COLUMN_LABELS[active.category] ?? active.category}`} onPress={() => onCreateInColumn(active.category)} face={(pressed) => ({ borderRadius: 6, backgroundColor: pressed ? theme.colors.surface2 : "transparent" })}>
               <Icon name="Plus" size={16} color={theme.colors.foregroundMuted} />
-            </Pressable>
+            </TapTarget>
           )}
         </View>
         {active.issues.length === 0 ? (
@@ -409,15 +398,9 @@ function DesktopBoard({
             <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>{column.issues.length}</Text>
             <View style={{ flex: 1 }} />
             {onCreateInColumn && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`New ticket in ${COLUMN_LABELS[column.category]}`}
-                onPress={() => onCreateInColumn(column.category)}
-                hitSlop={6}
-                style={({ pressed }) => ({ padding: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
-              >
+              <TapTarget size={24} label={`New ticket in ${COLUMN_LABELS[column.category]}`} onPress={() => onCreateInColumn(column.category)} face={(pressed) => ({ borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
                 <Icon name="Plus" size={15} color={colors.foregroundMuted} />
-              </Pressable>
+              </TapTarget>
             )}
           </View>
           {column.issues.length === 0 && <EmptyColumn theme={theme} />}
@@ -428,6 +411,7 @@ function DesktopBoard({
                 theme={theme}
                 issue={issue}
                 focused={issue.id === focusedId}
+                columnWidth={columnWidth}
                 onPress={() => onOpenIssue(issue.id)}
                 measureColumns={measureColumns}
                 onHover={setHover}
@@ -437,7 +421,7 @@ function DesktopBoard({
                 }}
               />
             ) : (
-              <Card key={issue.id} theme={theme} issue={issue} focused={issue.id === focusedId} onPress={() => onOpenIssue(issue.id)} />
+              <Card key={issue.id} theme={theme} issue={issue} focused={issue.id === focusedId} onPress={() => onOpenIssue(issue.id)} columnWidth={columnWidth} />
             ),
           )}
         </View>

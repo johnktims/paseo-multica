@@ -10,6 +10,7 @@ import { useCurrentOnScreen, useSidebarViewPresence } from "./sidebar-presence";
 import { sourceParams } from "./source";
 import { useOpener } from "./open-on";
 import { sectionHost } from "./routing";
+import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 
 // The navigation as a Paseo sidebar view (Settings → Sidebar → Sidebar view). Paseo renders it once
 // for all hosts, from one host's installation. A ticket opens on its own host, the board on the
@@ -35,7 +36,7 @@ function SidebarNav({ theme, layout, dismiss, openScreen }: PluginSidebarViewPro
   function navigate(target: NavTarget) {
     if (target.section === "ticket") {
       rememberTicket({ ...target.ticket, scope: "all" });
-      opener.open(target.ticket.hostId, { screenId: "issue", params: { issueId: target.ticket.issueId, scope: "all", ...sourceParams(target.ticket), ...(target.ticket.identifier ? { identifier: target.ticket.identifier } : {}), ...(layout.compact && target.ticket.title ? { title: target.ticket.title } : {}) } });
+      opener.open(target.ticket.hostId, { screenId: "issue", params: { issueId: target.ticket.issueId, scope: "all", ...sourceParams(target.ticket), ...(target.ticket.identifier ? { identifier: target.ticket.identifier } : {}), ...(layout.compact && target.ticket.title ? { title: target.ticket.title } : {}), ...(layout.compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } });
     } else {
       const board = target.section === "board" ? (target.hostId ?? hosts.board.hostId) : hosts.board.hostId;
       const section = applyNavTarget(target, hosts);

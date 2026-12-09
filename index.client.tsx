@@ -19,6 +19,7 @@ import { sourceParams, parseSourceKey } from "./client/source";
 import { openOn } from "./client/open-on";
 import { movedByPicker } from "./client/routing";
 import { ownHostId } from "./client/host-links";
+import { issueScreenTitle } from "./client/screen-title";
 
 // Opens Multica. The first open of a session returns to the last ticket, opened by its own host's
 // copy of the plugin (routing.ts) so Paseo's header names that host.
@@ -54,7 +55,7 @@ export default function contribute(client: PluginClientContext) {
   });
   client.addScreen({
     id: "issue",
-    title: (params) => (isInboxScope(params.scope) && (!params.issueId || movedHere(params)) ? "Inbox" : params.issueId && movedHere(params) ? "Multica" : params.identifier ? (params.title ? `${params.identifier} · ${params.title}` : params.identifier) : "Ticket"),
+    title: (params) => issueScreenTitle(params, { moved: movedHere(params), inboxList: isInboxScope(params.scope) }),
     Component: (props) => <IssueScreen {...props} openScreen={client.openScreen} />,
   });
   // A phone shows the title in its header bar, so it names the pull request ("checkout-web#101").

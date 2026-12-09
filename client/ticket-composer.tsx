@@ -4,7 +4,12 @@ import { ticketDraftPrefix } from "./drafts";
 import { useDraft } from "./use-draft";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
+import { Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
+import { TapTarget } from "./tap-target";
+
+// On the web the browser draws its own focus outline inside the rounded field, whose border already
+// turns the accent colour on focus (as in search-view.tsx).
+const NO_OUTLINE = (Platform.OS === "web" ? { outlineStyle: "none", outlineWidth: 0 } : {}) as object;
 import { TextInput } from "./keyboard";
 import { applyMention, mentionQuery, mentionSuggestions } from "./mention";
 import { queueComment } from "./outbox-store";
@@ -148,35 +153,25 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
             color: colors.foreground,
             fontSize: 14,
             textAlignVertical: "top",
+            ...NO_OUTLINE,
           }}
         />
         {expanded && (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Mention an agent"
-              // 28 × 28: 8 of slop makes 44.
-              hitSlop={8}
+            {/* 28 and 30 drawn, 44 × 44 to tap (tap-target.tsx). */}
+            <TapTarget
+              size={28}
+              label="Mention an agent"
               onPress={() => {
                 setDraft(`${draft}${draft && !/\s$/.test(draft) ? " " : ""}@`);
                 inputRef.current?.focus();
               }}
-              style={{ padding: 6 }}
             >
               <Icon name="AtSign" size={16} color={colors.foregroundMuted} />
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={reply ? "Send reply" : "Send comment"}
-              accessibilityState={{ disabled: !canSend }}
-              disabled={!canSend}
-              onPress={send}
-              // 30 × 30: 7 of slop makes 44.
-              hitSlop={7}
-              style={{ width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: canSend ? colors.accent : colors.surface2 }}
-            >
+            </TapTarget>
+            <TapTarget size={30} label={reply ? "Send reply" : "Send comment"} state={{ disabled: !canSend }} disabled={!canSend} onPress={send} face={() => ({ borderRadius: 15, backgroundColor: canSend ? colors.accent : colors.surface2 })}>
               <Icon name="ArrowUp" size={16} color={canSend ? colors.accentForeground : colors.foregroundMuted} />
-            </Pressable>
+            </TapTarget>
           </View>
         )}
       </View>
