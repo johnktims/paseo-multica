@@ -105,7 +105,11 @@ export async function ticketPrRefs(issueId: string): Promise<PrRef[]> {
 }
 
 export async function getTicketPrs({ issueId }: RpcInput<typeof ticketPrsRpc>): Promise<RpcOutput<typeof ticketPrsRpc>> {
-  const refs = await ticketPrRefs(issueId);
+  return prSummaries(await ticketPrRefs(issueId));
+}
+
+// The PRs a ticket names, each summarized or marked as unavailable with the reason.
+export async function prSummaries(refs: PrRef[]): Promise<PrSummary[]> {
   try {
     const prs = await fetchPrs(refs);
     return refs.map((ref, i) => (prs[i] ? toSummary(prs[i]) : unavailable(ref, "Not found, or gh has no access to this repo")));

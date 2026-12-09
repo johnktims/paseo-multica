@@ -1,5 +1,5 @@
 // Pure helpers for the connection settings: making a new connection from the form, and describing one.
-import { DEFAULT_CONNECTION_ID, type Connection } from "../shared/contracts.ts";
+import { DEFAULT_CONNECTION_ID, isLocalConnection, LOCAL_CONNECTION_ID, type Connection } from "../shared/contracts.ts";
 
 // The workspace select's "no workspace id" choice: the profile's (or the CLI's) default workspace.
 export const PROFILE_DEFAULT = "";
@@ -27,8 +27,16 @@ export function newConnection(label: string, profile: string, workspace: string,
   return { id, label: name, profile: profileName, workspaceId };
 }
 
+// The "Local (Paseo)" connection: this host's own Paseo workspaces and agents as tickets. Null when
+// the host already has it.
+export function localConnection(existing: readonly Connection[]): Connection | null {
+  if (existing.some((item) => isLocalConnection(item) || item.id === LOCAL_CONNECTION_ID)) return null;
+  return { id: LOCAL_CONNECTION_ID, label: "Local", profile: null, workspaceId: null, type: "paseo" };
+}
+
 // "Profile ops · Workspace Operations", naming the workspace when its name is known.
 export function connectionHint(connection: Connection, workspaceNames: ReadonlyMap<string, string>): string {
+  if (isLocalConnection(connection)) return "Local (Paseo) · this host's workspaces and agents, no Multica";
   const parts = [connection.profile ? `Profile ${connection.profile}` : "Default login"];
   if (connection.workspaceId) parts.push(`Workspace ${workspaceNames.get(connection.workspaceId) ?? connection.workspaceId}`);
   else parts.push("its default workspace");

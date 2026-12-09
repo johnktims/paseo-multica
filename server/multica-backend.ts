@@ -1,0 +1,39 @@
+// The Multica backend: today's handlers, which run the `multica` CLI and call Multica's HTTP routes
+// for the connection the request runs in (see connection.ts). Nothing here changes what they do.
+import type { Backend } from "./backend.ts";
+import { addComment, assignIssue, cancelRun, createIssue, getAgents, getComments, getInboxCount, getInboxList, getIssue, getIssues, getPins, getRunTranscript, getTicketActivity, getTree, getUsableAgents, listLabels, listStatuses, quickCreate, runInboxAction, runInboxBulk, searchIssues, setPin, setStatus, updateIssue, whoami } from "./handlers.ts";
+import { getPrList } from "./pr-list.ts";
+import { getTicketPrs } from "./prs.ts";
+import { getRunWorkDirs, getTicketWorkDir } from "./workdirs.ts";
+
+export const multicaBackend: Backend = {
+  tree: getTree,
+  pins: getPins,
+  agents: getAgents,
+  usableAgents: getUsableAgents,
+  whoami,
+  statuses: listStatuses,
+  labels: listLabels,
+  issues: getIssues,
+  issue: getIssue,
+  search: searchIssues,
+  comments: getComments,
+  ticketActivity: getTicketActivity,
+  runTranscript: getRunTranscript,
+  ticketPrs: getTicketPrs,
+  prList: getPrList,
+  ticketWorkDir: (input) => getTicketWorkDir(input),
+  runWorkDirs: (input) => getRunWorkDirs(input),
+  inboxList: getInboxList,
+  inboxCount: getInboxCount,
+  addComment,
+  setPin,
+  assign: assignIssue,
+  setStatus,
+  quickCreate,
+  createIssue,
+  updateIssue,
+  cancelRun,
+  inboxAction: runInboxAction,
+  inboxBulk: runInboxBulk,
+};

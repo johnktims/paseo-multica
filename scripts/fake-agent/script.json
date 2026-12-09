@@ -1,0 +1,9 @@
+[
+  {"match": "Make checkout retry slow payment calls", "tool": "npm test -- checkout", "reply": "Checkout now retries twice (1 s, then 3 s) before it shows the error. Added tests for a slow first call and for two timeouts in a row.", "output": "  checkout\n    ✓ retries a slow payment call (1003 ms)\n    ✓ shows the error after two timeouts (4012 ms)\n\n  14 passing (5 s)"},
+  {"match": "cover a 429 from the payment service", "tool": "npm test -- payment-client", "reply": "A 429 now waits for the Retry-After header (capped at 5 s) before the retry. Covered with a test.", "output": "  payment-client\n    ✓ waits for Retry-After on 429\n    ✓ caps Retry-After at 5 s\n\n  9 passing (1 s)"},
+  {"match": "settings pages follow the dark theme", "tool": "npm run storybook -- --ci", "hold": true},
+  {"match": "payment tests fail one run in ten", "tool": "npm test -- --repeat 20", "reply": "2 of 20 runs failed: the mock clock is shared between tests", "fail": true, "output": "  18 passing, 2 failing\n\n  1) payment › captures after authorize: expected 'captured', got 'pending'"},
+  {"match": "friendlier copy for the empty cart", "tool": "git diff --stat", "reply": "The empty cart now says \"Your cart is empty. Browse the new arrivals?\" with a link.", "output": " src/cart/EmptyCart.tsx | 6 +++---\n 1 file changed, 3 insertions(+), 3 deletions(-)"},
+  {"match": "per-IP rate limit of 10 requests a second", "tool": "go test ./...", "hold": true},
+  {"match": "Send Cache-Control on /status", "tool": "curl -sI localhost:8080/status", "reply": "/status now sends Cache-Control: public, max-age=10. The CDN hit rate should follow.", "output": "HTTP/1.1 200 OK\nContent-Type: application/json\nCache-Control: public, max-age=10"}
+]

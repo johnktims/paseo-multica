@@ -2,7 +2,10 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { Connection } from "../../shared/contracts.ts";
 import { liveSubscription } from "../../shared/contracts.ts";
 import { runMultica } from "../cli.ts";
+import { isLocalConnection } from "../../shared/contracts.ts";
 import { connectionKey, withConnection } from "../connection.ts";
+import { localPaseo, NO_LOCAL_API } from "../paseo-api.ts";
+import { watchLocal } from "./local-live.ts";
 import type { Connections } from "../connections.ts";
 import { diffTopics } from "./diff.ts";
 import { listen, onSubscriberCount, send, subscriberCount } from "./hub.ts";
@@ -67,8 +70,9 @@ export function startLive(server: PluginServerContext, all: Connections, hooks: 
       return null;
     });
     if (!list || stopped) return;
-    configured = new Map(list.map((connection) => [connectionKey(connection), connection]));
-    for (const connection of list) watcherFor(connection);
+    // A local connection has no Multica to poll; its subscribers poll Paseo themselves.
+    configured = new Map(list.filter((connection) => !isLocalConnection(connection)).map((connection) => [connectionKey(connection), connection]));
+    for (const connection of configured.values()) watcherFor(connection);
     for (const [key, watcher] of watchers) {
       if (!configured.has(key) && subscriberCount(key) === 0) {
         watcher.stop();
@@ -77,7 +81,7 @@ export function startLive(server: PluginServerContext, all: Connections, hooks: 
     }
   }
 
-  server.handle(liveSubscription, async (input, { push, signal }) => {
+  server.handle(liveSubscription, async (input, { push, signal, paseo }) => {
     if (signal.aborted) return;
     const deliver = (event: { topics: string[]; error?: string | null }) => void push(event).catch(() => {});
     let connection: Connection;
@@ -88,6 +92,12 @@ export function startLive(server: PluginServerContext, all: Connections, hooks: 
       return;
     }
     if (signal.aborted) return;
+    if (isLocalConnection(connection)) {
+      const api = localPaseo(paseo);
+      if (api) watchLocal(api, deliver, signal);
+      else deliver({ topics: [], error: NO_LOCAL_API });
+      return;
+    }
     const watcher = watcherFor(connection);
     const stop = listen(connectionKey(connection), deliver);
     signal.addEventListener("abort", stop, { once: true });

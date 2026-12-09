@@ -1,0 +1,5 @@
+{
+  "id": "fake-agent",
+  "name": "Fake agent (dev harness)",
+  "requirements": { "paseo": ">=0.18.2" }
+}

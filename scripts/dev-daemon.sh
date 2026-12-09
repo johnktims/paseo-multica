@@ -41,6 +41,8 @@ export FAKE_MULTICA_STATE="$home/fake-multica/state.json"
 export FAKE_MULTICA_LOG="$home/fake-multica/calls.log"
 export FAKE_GH_STATE="$home/fake-gh/state.json"
 export FAKE_GH_LOG="$home/fake-gh/calls.log"
+# The fake agent provider's scripted turns (seed-local installs the provider).
+export FAKE_AGENT_SCRIPT="$repo/scripts/fake-agent/script.json"
 # Where the fake's agent runs "worked" (fixtures.mjs): the existing ones are created on seeding.
 export FAKE_MULTICA_WORKDIRS="$home/multica-runs"
 if [ "$real_multica" = 1 ]; then
@@ -185,6 +187,20 @@ seed_paseo() {
   echo "seeded Paseo workspaces and terminals in $home"
 }
 
+# Local-mode tickets (issue #88), in this dev daemon only: installs the harness's fake agent provider
+# (scripts/fake-agent, deterministic scripted replies, no model) into this home and seeds invented
+# git projects under $home/local with workspaces, labels, ticket metadata and agents that are
+# finished, running, failed or not started. Idempotent. Add the "Local (Paseo)" connection in the
+# plugin settings (or `node scripts/screenshot.mjs --only local`) to see them as tickets.
+seed_local() {
+  alive "$home/daemon.pid" || { echo "daemon not running" >&2; exit 1; }
+  if ! paseo_dev plugin ls 2>/dev/null | grep -q '^fake-agent '; then
+    paseo_dev plugin install "$repo/scripts/fake-agent" >/dev/null
+    echo "fake agent provider installed in $home"
+  fi
+  node "$repo/scripts/seed-local.mjs" "$home" "$(cat "$home/port")"
+}
+
 status() {
   if alive "$home/daemon.pid"; then echo "daemon running: $(url) (home $home)"; else echo "daemon stopped"; fi
   if alive "$home/api.pid"; then echo "fake API running: $(node -p "require('$home/fake-multica/config.json').server_url")"; else echo "fake API stopped"; fi
@@ -197,5 +213,6 @@ case "${1:-}" in
   reinstall) install_plugin ;;
   url) url ;;
   seed-paseo) seed_paseo ;;
-  *) echo "usage: $0 start|stop|status|reinstall|url|seed-paseo" >&2; exit 2 ;;
+  seed-local) seed_local ;;
+  *) echo "usage: $0 start|stop|status|reinstall|url|seed-paseo|seed-local" >&2; exit 2 ;;
 esac

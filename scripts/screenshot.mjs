@@ -24,6 +24,9 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // that setting off, so tickets open at the top as their shots expect).
 // --only loading: the ticket and the inbox while a slow host is still answering (skeletons).
 // --only search: Search across two hosts (needs --second-home, like hosts).
+// --only local: the "Local (Paseo)" connection (issue #88): adds it in the settings, then the board and a
+// ticket read from the host's own Paseo workspaces and agents. Run `scripts/dev-daemon.sh seed-local`
+// on a fresh dev daemon first.
 // --only hop: archiving an inbox ticket whose next one is on the other host keeps Undo (needs
 // --second-home), then measures the small controls' tap areas.
 // --only keys: keyboard shortcuts (needs a Paseo app after 0.19.2, so start the dev daemon with PASEO_DEV_BIN).
@@ -1436,6 +1439,63 @@ async function shootConnections(context, label, compact) {
   await page.close();
 }
 
+// The local connection (issue #88): Paseo workspaces as tickets, from `dev-daemon.sh seed-local`. LW-1 has
+// a finished agent with two turns, LW-2 a running one, LW-3 a failed one.
+async function shootLocal(context, label, compact) {
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await page.goto(`${url}settings`);
+  await page.getByText("Plugins", { exact: true }).first().click();
+  await page.getByText("multica", { exact: true }).first().click();
+  await page.getByTestId("plugin-settings-tab-connections").click();
+  await page.getByTestId("multica-connections").waitFor({ timeout: 30_000 });
+  const add = page.getByTestId("multica-connection-local");
+  if (await add.isVisible({ timeout: 10_000 }).catch(() => false)) {
+    await settle(page, 600);
+    await shoot(page, `${label}-local-settings`);
+    await add.getByRole("button").first().click().catch(() => add.click());
+    await page.getByTestId("multica-connection-paseo").waitFor({ timeout: 15_000 });
+  }
+  await page.goto(url);
+  await passOnboarding(page, compact);
+  await openMultica(page, compact);
+  const local = page.getByRole("button", { name: "Connection Local", exact: true }).first();
+  await local.waitFor({ timeout: 30_000 });
+  if (compact) {
+    for (let i = 0; i < 3 && !(await local.isVisible().catch(() => false)); i++) {
+      await page.goBack();
+      await settle(page, 600);
+    }
+  }
+  await local.click();
+  await settle(page, 800);
+  await navTo(page, compact, /^Issues/);
+  await page.getByText("LW-", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 1500);
+  await shoot(page, `${label}-local-board`);
+  // A phone shows one column at a time; LW-1 is In Review.
+  if (compact) {
+    await page.getByRole("tab", { name: /^In Review, \d+$/ }).first().click();
+    await settle(page, 800);
+    await shoot(page, `${label}-local-board-review`);
+  }
+  await openTicket(page, /^LW-1: /, "A 429 now waits");
+  await shoot(page, `${label}-local-ticket`);
+  const transcript = page.getByRole("button", { name: "Show transcript of Fake agent's run", exact: true }).last();
+  await transcript.scrollIntoViewIfNeeded();
+  await transcript.click();
+  await page.getByText("npm test -- payment-client", { exact: false }).first().waitFor({ timeout: 15_000 });
+  await page.getByText("npm test -- payment-client", { exact: false }).first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await settle(page, 800);
+  await shoot(page, `${label}-local-ticket-run`);
+  await closeTicket(page, compact);
+  if (compact) await page.getByRole("tab", { name: /^In Progress, \d+$/ }).first().click();
+  await openTicket(page, /^LW-2: /, "Make the settings pages follow the dark theme");
+  await settle(page, 1000);
+  await shoot(page, `${label}-local-ticket-running`);
+  await page.close();
+}
+
 // The navigation's Paseo section (issue #63), with a second host: run `scripts/dev-daemon.sh
 // seed-paseo` on both dev daemons first. The rail (wide) or the home (phone) lists both hosts'
 // workspaces with their terminals; a terminal row opens it; "+" on a workspace opens a new terminal
@@ -1675,6 +1735,17 @@ try {
       await context.close();
     }
   }
+  if (only === "local") {
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      await shootLocal(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `local-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
+      await context.close();
+    }
+  }
   if (only === "search") {
     if (!secondHome) throw new Error("--only search needs --second-home");
     for (const label of sizes) {
@@ -1739,7 +1810,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "search" || only === "paseo" || only === "command" ? [] : sizes) {
+  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "search" || only === "paseo" || only === "command" ? [] : sizes) {
     const viewport = SIZES[label];
     const compact = label === "phone";
     const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
