@@ -4,8 +4,9 @@ import { useEffect, useState } from "react";
 import { inboxActionRpc, inboxBulkRpc, inboxCountRpc, inboxListRpc, type INBOX_FILTERS, type InboxListEntry } from "../shared/contracts";
 import { mergeNewestFirst } from "./host-selection";
 import { afterAction, afterBulk, tagRows, toRows, unreadEntries, type BulkAction, type HostRow, type InboxRow } from "./inbox-list";
+import { keepOrder } from "./inbox-order";
 import { liveStateOf, useLiveSources } from "./live";
-import { callOn, keyFor, type Source, sourceOf } from "./source";
+import { callOn, keyFor, type Source, sourceKey, sourceOf } from "./source";
 
 export type InboxFilter = (typeof INBOX_FILTERS)[number];
 export type Until = "1h" | "3h" | "1d" | "3d" | "1w";
@@ -21,8 +22,14 @@ export interface TicketRef extends Source {
 
 const listKey = (source: Source, filter: InboxFilter) => keyFor(source, "inbox-list", filter);
 
+// Which list a kept order (inbox-order.ts) belongs to: a tab over a set of hosts.
+export function inboxListId(filter: InboxFilter, sources: readonly Source[]): string {
+  return `${filter}|${sources.map(sourceKey).join(",")}`;
+}
+
 export interface InboxRows {
-  // Every shown host's rows in one list, newest first.
+  // Every shown host's rows in one list, newest first, except that a row already shown keeps its
+  // place while the list is open (inbox-order.ts).
   rows: HostRow[];
   // True until every host has answered once.
   loading: boolean;
@@ -41,10 +48,11 @@ export function useInboxRows(filter: InboxFilter, sources: readonly Source[]): I
     })),
   });
   const lists = sources.map((source, index) => ({ ...source, items: queries[index]?.data ? toRows(queries[index].data) : [] }));
-  const rows = mergeNewestFirst(lists, (row: InboxRow) => row.at).flatMap(({ hostId, connection, item }) => tagRows(hostId, [item], connection));
+  const newest = mergeNewestFirst(lists, (row: InboxRow) => row.at).flatMap(({ hostId, connection, item }) => tagRows(hostId, [item], connection));
+  const loading = queries.some((query) => query.data === undefined && !query.error);
   return {
-    rows,
-    loading: queries.some((query) => query.data === undefined && !query.error),
+    rows: keepOrder(inboxListId(filter, sources), newest, !loading),
+    loading,
     errors: queries.flatMap((query, index) => (query.error ? [{ hostId: sources[index].hostId, message: query.error.message }] : [])),
     refetch: () => Promise.all(queries.map((query) => query.refetch())),
   };

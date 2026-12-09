@@ -105,6 +105,13 @@ export interface StubPaseo extends LocalPaseo {
   created: { workspaces: { id: string; options: unknown }[]; agents: { id: string; workspaceId: string; options: AgentCreateOptions }[] };
   archived: string[];
   stops: string[];
+  permissionAnswers: { agentId: string; requestId: string; behavior: string }[];
+  // Live updates: listeners on agents.subscribe and workspaces.subscribe, and the streams asked for.
+  listeners: Set<() => void>;
+  streams: number;
+  // Tell the listeners something changed.
+  changed(): void;
+  agent(id: string): LocalAgent;
   // What a running agent does when its turn ends: the queued messages go together as one turn.
   finishTurn(agentId: string): void;
   queueOf(agentId: string): { held: boolean; items: QueueItem[] };
@@ -123,13 +130,17 @@ interface StubOptions {
   // An SDK whose agent handle has its own stop.
   sdkStop?: boolean;
   archiveError?: string;
+  // Timelines beside (or instead of) the default ones, by agent id.
+  timelines?: Record<string, TimelineEntry[]>;
+  // An SDK whose agents and workspaces stream their changes (agents.subscribe, workspaces.subscribe).
+  streaming?: boolean;
 }
 
 // The SDK calls the local backend makes, answered from copies of the records above.
 export function stubPaseo(options: StubOptions = {}): StubPaseo {
   const workspaces: LocalWorkspace[] = structuredClone(options.workspaces ?? WORKSPACES);
   const agents: LocalAgent[] = structuredClone(options.agents ?? AGENTS);
-  const timelines: Record<string, TimelineEntry[]> = structuredClone(TIMELINES);
+  const timelines: Record<string, TimelineEntry[]> = structuredClone({ ...TIMELINES, ...options.timelines });
   const queues = new Map<string, { held: boolean; items: QueueItem[] }>();
   let made = 0;
   const now = () => new Date().toISOString();
@@ -158,6 +169,13 @@ export function stubPaseo(options: StubOptions = {}): StubPaseo {
     created: { workspaces: [], agents: [] },
     archived: [],
     stops: [],
+    permissionAnswers: [],
+    listeners: new Set(),
+    streams: 0,
+    changed() {
+      for (const listener of stub.listeners) listener();
+    },
+    agent: (id) => agents.find((item) => item.id === id)!,
     finishTurn(agentId) {
       const target = agents.find((item) => item.id === agentId)!;
       (timelines[agentId] ??= []).push(entry(lastSeq(agentId) + 1, now(), target.activeTurn?.turnId, { type: "assistant_message", text: "Done." }));
@@ -173,10 +191,17 @@ export function stubPaseo(options: StubOptions = {}): StubPaseo {
     },
     queueOf: (agentId) => structuredClone(queueFor(agentId)),
     workspaces: {
-      async list() {
+      async list(listOptions?: { page?: { limit: number; cursor?: string }; subscribe?: object }) {
+        pageLimit(listOptions?.page);
         const entries = structuredClone(workspaces);
-        return { entries: options.newestFirst ? entries.reverse() : entries, pageInfo: { nextCursor: null, hasMore: false } };
+        if (listOptions?.subscribe) stub.streams++;
+        return { entries: options.newestFirst ? entries.reverse() : entries, pageInfo: { nextCursor: null, hasMore: false }, ...(listOptions?.subscribe ? { subscription: { release: async () => void stub.streams-- } } : {}) };
       },
+      ...(options.streaming ? { subscribe: (handler: (update: unknown) => void) => {
+            const listener = () => handler({ kind: "upsert" });
+            stub.listeners.add(listener);
+            return () => void stub.listeners.delete(listener);
+          } } : {}),
       ...(options.readOnly
         ? {}
         : {
@@ -236,9 +261,16 @@ export function stubPaseo(options: StubOptions = {}): StubPaseo {
       },
     },
     agents: {
-      async list() {
-        return { entries: agents.map((item) => ({ agent: structuredClone(item) })), pageInfo: { nextCursor: null, hasMore: false } };
+      async list(listOptions?: { page?: { limit: number; cursor?: string }; subscribe?: object }) {
+        pageLimit(listOptions?.page);
+        if (listOptions?.subscribe) stub.streams++;
+        return { entries: agents.map((item) => ({ agent: structuredClone(item) })), pageInfo: { nextCursor: null, hasMore: false }, ...(listOptions?.subscribe ? { subscription: { release: async () => void stub.streams-- } } : {}) };
       },
+      ...(options.streaming ? { subscribe: (handler: (update: unknown) => void) => {
+            const listener = () => handler({ kind: "upsert" });
+            stub.listeners.add(listener);
+            return () => void stub.listeners.delete(listener);
+          } } : {}),
       ref(id) {
         const target = () => agents.find((item) => item.id === id)!;
         return {
@@ -290,6 +322,17 @@ export function stubPaseo(options: StubOptions = {}): StubPaseo {
                   },
                 },
               }),
+          ...(options.readOnly
+            ? {}
+            : {
+                async respondToPermission({ requestId, response }: { requestId: string; response: { behavior: string } }) {
+                  const current = target();
+                  const pending = current.pendingPermissions ?? [];
+                  if (!pending.some((request) => request.id === requestId)) throw new Error(`No permission ${requestId}`);
+                  stub.permissionAnswers.push({ agentId: id, requestId, behavior: response.behavior });
+                  current.pendingPermissions = pending.filter((request) => request.id !== requestId);
+                },
+              }),
           ...(options.sdkStop
             ? {
                 async stop() {
@@ -312,4 +355,9 @@ export function stubPaseo(options: StubOptions = {}): StubPaseo {
     },
   };
   return stub;
+}
+
+// Paseo refuses a page over 200 entries ("Too big: expected number to be <=200").
+function pageLimit(page: { limit: number } | undefined): void {
+  if (page && page.limit > 200) throw new Error("Too big: expected number to be <=200");
 }

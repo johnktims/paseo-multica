@@ -104,6 +104,18 @@ export const FROM_DEFAULT: PushFrom = { connection: "default", label: null };
 
 const titled = (from: PushFrom, title: string) => (from.label ? `${from.label} · ${title}` : title);
 
+// A local connection's inbox event (server/local-inbox.ts): "LW-3 · Fake agent finished", with the
+// ticket title and what the agent said, opening the ticket like a Multica push. One key per event,
+// so Paseo drops a repeat.
+export function localPushMessage(ticket: { id: string; identifier: string; title: string }, event: { id: string; headline: string; detail: string }, from: PushFrom = FROM_DEFAULT): PushMessage {
+  return {
+    title: clip(titled(from, `${ticket.identifier} · ${event.headline}`), TITLE_LIMIT),
+    body: clip([ticket.title, event.detail].filter(Boolean).join("\n") || "New inbox item", BODY_LIMIT),
+    key: `local:${event.id}`,
+    open: { type: "screen", screenId: "issue", params: { issueId: ticket.id, scope: "all", connection: from.connection } },
+  };
+}
+
 export interface TicketInfo {
   identifier: string;
   title: string;

@@ -29,6 +29,12 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // on a fresh dev daemon first.
 // --only local-write: the writes on a local connection (issue #89) on a host without Multica: start the
 // dev daemon with PASEO_DEV_NO_MULTICA=1 and run `seed-local` first; a fresh daemon per size.
+// --only local-inbox: the inbox of a local connection (issue #90) on a host without Multica (start the
+// dev daemon with PASEO_DEV_NO_MULTICA=1 and run `seed-local` first; a fresh daemon per size): the
+// seeded events (finished, question, failed, permission), replying, allowing a permission, archive
+// and Undo, snooze, an agent finishing while the list is open (timed, and the rows on screen must not
+// move), the rail count, Jump to next walking the unread rows, and the Working badge on the board.
+// With --second-home (a Multica fake host, FAKE_MULTICA_FIXTURES=ops) also the merged inbox.
 // --only hop: archiving an inbox ticket whose next one is on the other host keeps Undo (needs
 // --second-home), then measures the small controls' tap areas.
 // --only keys: keyboard shortcuts (needs a Paseo app after 0.19.2, so start the dev daemon with PASEO_DEV_BIN).
@@ -1633,6 +1639,207 @@ async function shootLocalWrite(context, label, compact) {
   await page.close();
 }
 
+// The inbox of a local connection (issue #90). See --only local-inbox above.
+async function localClient() {
+  const { createPaseoClient } = await import("@getpaseo/client");
+  const client = createPaseoClient({ url: `ws://127.0.0.1:${readFileSync(join(home, "port"), "utf8").trim()}/ws` });
+  await client.connect();
+  return client;
+}
+
+async function agentOf(client, title) {
+  const { entries } = await client.agents.list({ page: { limit: 200 } });
+  const found = entries.find((entry) => entry.agent.title === title);
+  if (!found) throw new Error(`no agent for "${title}"`);
+  return found.agent;
+}
+
+// Sends a prompt to a ticket's agent from outside the browser, as Paseo itself would, and resolves
+// with the moment the daemon said the turn was over.
+async function agentFinishes(client, title, text) {
+  const agent = await agentOf(client, title);
+  await client.agents.ref(agent.id).run(text, { timeoutMs: 20_000 });
+  return Date.now();
+}
+
+async function rowBoxes(page) {
+  const rows = page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true });
+  const boxes = new Map();
+  for (let i = 0; i < (await rows.count()); i++) {
+    const name = await rows.nth(i).getAttribute("aria-label");
+    const box = await rows.nth(i).boundingBox();
+    if (name && box && box.y >= 0 && box.y < (page.viewportSize()?.height ?? 0)) boxes.set(name.replace(/, (un)?read$/, ""), Math.round(box.y));
+  }
+  return boxes;
+}
+
+async function shootLocalInbox(context, label, compact) {
+  const page = await context.newPage();
+  const button = (name) => page.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
+  const visible = (text) => page.getByText(text, { exact: false }).filter({ visible: true }).first();
+  const row = (title) => page.getByRole("button", { name: new RegExp(`^${title}, (un)?read$`) }).filter({ visible: true }).first();
+  const toList = async () => {
+    if (compact) {
+      for (let i = 0; i < 4 && !(await page.getByRole("tab", { name: "Show Inbox" }).filter({ visible: true }).count()); i++) {
+        await page.goBack();
+        await settle(page, 500);
+      }
+    }
+  };
+  await openApp(page, compact);
+  await openMultica(page, compact);
+  const entry = page.getByRole("button", { name: /^Inbox, \d+ unread$/ }).first();
+  await entry.waitFor({ timeout: 30_000 });
+  await settle(page, 2000);
+  const railCount = Number(/(\d+) unread/.exec(await entry.getAttribute("aria-label"))[1]);
+  await entry.click();
+  await row("Rotate the API keys").waitFor({ timeout: 30_000 });
+  await settle(page, 1200);
+  const unreadRows = await page.getByRole("button", { name: /, unread$/ }).filter({ visible: true }).count();
+  console.log(`${label}: the navigation says ${railCount} unread; the list has ${unreadRows} unread rows`);
+  if (railCount !== unreadRows || railCount === 0) throw new Error("the navigation's count doesn't match the list");
+  await shoot(page, `${label}-local-inbox`);
+
+  // A question: opens at the agent's answer; reply.
+  await row("Search suggestions").click();
+  await visible("Should they also include out-of-stock products?").waitFor({ timeout: 30_000 });
+  await settle(page, 1200);
+  await shoot(page, `${label}-local-inbox-question`);
+  await page.getByRole("textbox", { name: "Comment", exact: true }).fill("Yes, include them, marked as out of stock.");
+  await button("Send comment").click();
+  await visible("Done: Yes, include them").waitFor({ timeout: 30_000 });
+  console.log(`${label}: replied to the question; the agent answered`);
+
+  // A permission: Allow on the ticket, and the agent carries on.
+  await toList();
+  await row("Rotate the API keys").click();
+  const allow = button("Allow Run ./scripts/rotate-keys --env staging");
+  await allow.waitFor({ timeout: 30_000 });
+  await settle(page, 1000);
+  await shoot(page, `${label}-local-inbox-permission`);
+  await allow.click();
+  await visible("Rotated the staging keys").waitFor({ timeout: 30_000 });
+  await settle(page, 1200);
+  await shoot(page, `${label}-local-inbox-allowed`);
+  console.log(`${label}: allowed the permission; the agent ran the script and answered`);
+
+  // Archive a failed run's ticket, then Undo.
+  await toList();
+  await row("Flaky payment tests").click();
+  await visible("the mock clock is shared").waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  await button("Archive this ticket").click();
+  await button("Undo").waitFor({ timeout: 10_000 });
+  await settle(page, 300);
+  await shoot(page, `${label}-local-inbox-undo`);
+  await button("Undo").click();
+  await toList();
+  await row("Flaky payment tests").waitFor({ timeout: 15_000 });
+  console.log(`${label}: archived, Undo brought the row back`);
+
+  // Snooze, and see it under Snoozed.
+  await row("Cache headers for status").click();
+  await visible("Cache-Control: public, max-age=10").waitFor({ timeout: 30_000 });
+  await button("Snooze this ticket").click();
+  await button("Snooze for 1 hour").click();
+  await settle(page, 800);
+  await toList();
+  await page.getByRole("tab", { name: "Show Snoozed" }).filter({ visible: true }).first().click();
+  await row("Cache headers for status").waitFor({ timeout: 15_000 });
+  await settle(page, 800);
+  await shoot(page, `${label}-local-inbox-snoozed`);
+  await page.getByRole("tab", { name: "Show Inbox" }).filter({ visible: true }).first().click();
+  await row("Rotate the API keys").waitFor({ timeout: 15_000 });
+  await settle(page, 1500);
+
+  // An agent finishing while the list is open: the snoozed ticket comes back with a new row, within a
+  // moment, and the rows on screen stay where they were.
+  const client = await localClient();
+  try {
+    const before = await rowBoxes(page);
+    const finished = agentFinishes(client, "Cache headers for status", "Also send an ETag on /status so repeat requests get a 304.");
+    const fresh = row("Cache headers for status");
+    await fresh.waitFor({ state: "attached", timeout: 15_000 });
+    const seen = Date.now();
+    const latency = seen - (await finished);
+    await settle(page, 1000);
+    const after = await rowBoxes(page);
+    const moved = [...before].filter(([name, y]) => after.has(name) && Math.abs(after.get(name) - y) > 1);
+    console.log(`${label}: the agent finished; its row was in the list ${latency} ms later; rows on screen before: ${before.size}, moved: ${moved.length}`);
+    if (moved.length) throw new Error(`rows moved under the reader: ${JSON.stringify(moved.map(([name, y]) => [name, y, after.get(name)]))}`);
+    if (latency > 2000) throw new Error(`the new row took ${latency} ms`);
+    await shoot(page, `${label}-local-inbox-live`);
+    await button(/^Show \d+ new notifications?$/).click().catch(() => page.getByRole("button", { name: /^Show \d+ new notification/ }).first().click());
+    await settle(page, 800);
+    if (!(await row("Cache headers for status").isVisible())) throw new Error("the new row isn't in view after Show new");
+    console.log(`${label}: "new" brought the new row into view`);
+
+    // Jump to next walks the unread rows.
+    const unread = (await page.getByRole("button", { name: /, unread$/ }).filter({ visible: true }).allTextContents()).length;
+    const first = page.getByRole("button", { name: /, unread$/ }).filter({ visible: true }).first();
+    const firstName = (await first.getAttribute("aria-label")).replace(/, unread$/, "");
+    await first.click();
+    await visible(firstName).waitFor({ timeout: 15_000 });
+    await jumpControl(page).waitFor({ timeout: 15_000 });
+    await toggleJump(page);
+    const walked = [firstName];
+    for (let i = 0; i < unread + 2; i++) {
+      const next = page.getByRole("button", { name: NEXT_NEEDING_YOU }).filter({ visible: true }).first();
+      if (!(await next.waitFor({ timeout: 3000 }).then(() => true, () => false))) {
+        const labels = await page.getByRole("button", { name: /^(Next|All caught up|Previous)/ }).evaluateAll((items) => items.map((item) => item.getAttribute("aria-label")));
+        console.log(`${label}: no Next needing you; the buttons say ${JSON.stringify(labels)}`);
+        break;
+      }
+      const target = (await next.getAttribute("aria-label")).replace(NEXT_NEEDING_YOU, "");
+      await next.click();
+      await settle(page, 1000);
+      walked.push(target);
+    }
+    await settle(page, 600);
+    await shoot(page, `${label}-local-inbox-next`);
+    console.log(`${label}: Jump to next walked ${JSON.stringify(walked)} (${unread} unread at the start)`);
+    await toggleJump(page);
+
+    // The board's Working badge follows an agent starting, through the same stream.
+    if (!compact) {
+      await navTo(page, compact, /^Issues/);
+      await page.getByText("LW-", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+      await settle(page, 1000);
+      agentControl({ delayMs: 6000 });
+      const badges = () => page.getByLabel(/working$/).filter({ visible: true }).count();
+      const already = await badges();
+      const agent = await agentOf(client, "Search suggestions");
+      const startedAt = Date.now();
+      const running = client.agents.ref(agent.id).run("Also put recent searches first.", { timeoutMs: 20_000 });
+      const deadline = Date.now() + 10_000;
+      while ((await badges()) <= already && Date.now() < deadline) await page.waitForTimeout(20);
+      const shown = Date.now();
+      console.log(`${label}: the board showed the Working badge ${shown - startedAt} ms after the prompt was sent (the turn takes 6 s)`);
+      await settle(page, 600);
+      await shoot(page, `${label}-local-inbox-board-working`);
+      agentControl({});
+      await running.catch(() => {});
+    }
+  } finally {
+    agentControl({});
+    await client.close();
+  }
+
+  // Two hosts: this local one and a Multica one, in one inbox.
+  if (secondHome) {
+    await addSecondHost(page, compact);
+    await openMultica(page, compact);
+    await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
+    await navTo(page, compact, /^Inbox, \d+ unread$/);
+    await page.getByLabel("On Build box", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await page.getByLabel("On Laptop", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await settle(page, 1500);
+    await shoot(page, `${label}-local-inbox-hosts`);
+    console.log(`${label}: the merged inbox shows both hosts' rows`);
+  }
+  await page.close();
+}
+
 // The navigation's Paseo section (issue #63), with a second host: run `scripts/dev-daemon.sh
 // seed-paseo` on both dev daemons first. The rail (wide) or the home (phone) lists both hosts'
 // workspaces with their terminals; a terminal row opens it; "+" on a workspace opens a new terminal
@@ -1894,6 +2101,17 @@ try {
       await context.close();
     }
   }
+  if (only === "local-inbox") {
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      await shootLocalInbox(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `local-inbox-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
+      await context.close();
+    }
+  }
   if (only === "search") {
     if (!secondHome) throw new Error("--only search needs --second-home");
     for (const label of sizes) {
@@ -1958,7 +2176,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "search" || only === "paseo" || only === "command" ? [] : sizes) {
+  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "search" || only === "paseo" || only === "command" ? [] : sizes) {
     const viewport = SIZES[label];
     const compact = label === "phone";
     const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });

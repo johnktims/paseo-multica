@@ -39,4 +39,7 @@ export const multicaBackend: Backend = {
   archiveIssue: async () => {
     throw new NotSupportedError("Multica tickets are closed by their status");
   },
+  respondPermission: async () => {
+    throw new NotSupportedError("Multica agents don't ask for permissions here");
+  },
 };

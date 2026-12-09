@@ -53,6 +53,13 @@ const PROJECTS = [
       },
       { title: "Upgrade the router", branch: "upgrade-router", labels: ["tech debt"], meta: { priority: "medium", description: "Move to the router's next major version." }, turns: [] },
       {
+        title: "Search suggestions",
+        branch: "search-suggestions",
+        labels: ["feature"],
+        meta: { priority: "medium", description: "Suggest popular searches while the user types." },
+        turns: ["Suggest searches as the user types, from the most common ones."],
+      },
+      {
         title: "Copy for the empty cart",
         branch: "empty-cart-copy",
         labels: ["design"],
@@ -71,6 +78,15 @@ const PROJECTS = [
         labels: ["performance"],
         meta: { priority: "urgent", description: "One client polls every 100 ms. Limit each IP to 10 requests a second." },
         turns: ["Add a per-IP rate limit of 10 requests a second to /status."],
+        holds: true,
+      },
+      {
+        title: "Rotate the API keys",
+        branch: "rotate-api-keys",
+        labels: ["security"],
+        meta: { priority: "high", description: "The staging keys are a year old." },
+        turns: ["Rotate the staging API keys with the rotate-keys script."],
+        // It asks permission to run the script, and waits for the answer.
         holds: true,
       },
       { title: "Export incident history", branch: "incident-export", labels: ["feature"], meta: { priority: "low", status: "backlog", description: "A CSV of past incidents for the quarterly report." }, turns: [] },

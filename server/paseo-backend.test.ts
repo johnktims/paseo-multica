@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import type { ZodType } from "zod";
 import { NotSupportedError } from "./backend.ts";
-import { stubPaseo, type StubPaseo } from "./paseo-fixtures.ts";
+import { AGENTS, stubPaseo, type StubPaseo } from "./paseo-fixtures.ts";
+import type { TimelineEntry } from "./paseo-api.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "paseo-backend-test-"));
 process.env.PASEO_MULTICA_BIN = join(dir, "no-multica");
@@ -149,7 +150,7 @@ test("ticket page: threads, activity, runs, transcript and work directory", asyn
   assert.equal(workdir.commands, true);
 });
 
-test("navigation: projects, pins, labels, statuses, agents, search, an empty inbox", async () => {
+test("navigation: projects, pins, labels, statuses, agents, search, the inbox", async () => {
   const paseo = stubPaseo();
   const tree = await call("multica.tree", {}, paseo);
   assert.deepEqual(tree.unfiled.map((project: any) => [project.title, project.issueCount]).sort(), [["lumen-web", 3], ["status-api", 1]]);
@@ -166,8 +167,9 @@ test("navigation: projects, pins, labels, statuses, agents, search, an empty inb
   const hits = await call("multica.search", { query: "429" }, paseo);
   assert.deepEqual(hits.map((hit: any) => [hit.identifier, hit.matchSource]), [["LW-1", "comment"]]);
   assert.deepEqual((await call("multica.search", { query: "export", includeClosed: false }, paseo)).map((hit: any) => hit.identifier), ["SA-1"]);
-  assert.deepEqual(await call("multica.inbox.list", { filter: "inbox" }, paseo), []);
-  assert.deepEqual(await call("multica.inbox.count", {}, paseo), { unread: 0 });
+  // LW-1's agent finished a turn; LW-2's is still on its first.
+  assert.deepEqual((await call("multica.inbox.list", { filter: "inbox" }, paseo)).map((row: any) => row.identifier), ["LW-1"]);
+  assert.deepEqual(await call("multica.inbox.count", {}, paseo), { unread: 1 });
   assert.deepEqual(await call("multica.ticket.prs", { issueId: "LW-1" }, paseo), []);
   assert.deepEqual((await call("multica.pr.list", {}, paseo)).rows, []);
   assert.equal((await call("multica.workdirs", {}, paseo)).length, 0);
@@ -186,7 +188,7 @@ test("live: a subscriber to the local connection hears which tickets changed", a
   const before = await localFingerprints(paseo);
   await paseo.workspaces.ref("wks_aaaa000000000003").setMetadata({ "multica.ticket": { status: "done" } });
   const topics = changedTopics(before, await localFingerprints(paseo));
-  assert.deepEqual(topics, ["issues", "runs", "issue:wks-aaaa000000000003"]);
+  assert.deepEqual(topics, ["issues", "runs", "inbox", "issue:wks-aaaa000000000003"]);
   assert.deepEqual(changedTopics(before, before), []);
 });
 
@@ -385,7 +387,9 @@ test("a Paseo without the write calls says so, and never touches the multica CLI
   const paseo = stubPaseo({ readOnly: true });
   await assert.rejects(draft(paseo), /doesn't let plugins create workspaces/);
   await assert.rejects(call("multica.issue.assign", { issueId: "LW-1", agentId: "fake-agent" }, paseo), /create workspaces/);
-  await assert.rejects(handlers.get("multica.inbox.action")!.handler({ connection: "paseo", issueId: "LW-1", notificationId: "n1", action: "read", until: null }, { paseo }), (error: Error) => error instanceof NotSupportedError);
+  await assert.rejects(handlers.get("multica.issue.quick-create")!.handler({ connection: "paseo", agentId: "fake-agent", prompt: "x", projectId: null }, { paseo }), (error: Error) => error instanceof NotSupportedError);
+  // The inbox's read and archive marks are the plugin's own, so they work on a read-only Paseo too.
+  assert.deepEqual(await call("multica.inbox.action", { issueId: "LW-1", notificationId: "n1", action: "read", until: null }, paseo), { ok: true });
 });
 
 test("agent tools: set the status, add a note, create a draft in the same project", async () => {
@@ -408,4 +412,254 @@ test("agent tools: set the status, add a note, create a draft in the same projec
   assert.equal(page.assigneeName, null);
   assert.equal(paseo.created.workspaces.length, 0);
   assert.equal(((await tool("multica_set_status").execute({ status: "nope" }, context)) as { isError?: boolean }).isError, true);
+});
+
+// ---- The inbox (issue #90): rows from agent events, read/archive/snooze, permissions, push, live ----
+
+const FINISHED_AGENT = "11111111-1111-4111-8111-111111111111";
+const QUESTION_AGENT = "44444444-4444-4444-8444-444444444444";
+const FAILED_AGENT = "66666666-6666-4666-8666-666666666666";
+const WAITING_AGENT = "55555555-5555-4555-8555-555555555555";
+
+function inboxPaseo(options: Parameters<typeof stubPaseo>[0] = {}): StubPaseo {
+  const base = AGENTS[0]!;
+  const at = (time: string) => `2026-03-02T${time}.000Z`;
+  const line = (seq: number, time: string, turnId: string | undefined, item: TimelineEntry["item"]): TimelineEntry => ({ item, timestamp: at(time), seqStart: seq, ...(turnId ? { turnId } : {}) });
+  return stubPaseo({
+    agents: [
+      ...AGENTS,
+      { ...base, id: QUESTION_AGENT, workspaceId: "wks_aaaa000000000003", createdAt: at("09:19:00"), updatedAt: at("09:21:00") },
+      { ...base, id: FAILED_AGENT, workspaceId: "wks_aaaa000000000002", status: "error", lastError: "2 of 20 runs failed", createdAt: at("10:30:00"), updatedAt: at("10:31:00") },
+      {
+        ...base,
+        id: WAITING_AGENT,
+        workspaceId: "wks_bbbb000000000001",
+        status: "running",
+        activeTurn: { turnId: "turn-1", startedAt: at("10:40:00") },
+        pendingPermissions: [{ id: "permission-1", name: "shell", title: "Run ./scripts/rotate-keys --env staging", description: "Rotates the staging keys." }],
+        attentionTimestamp: at("10:41:00"),
+        createdAt: at("10:39:00"),
+        updatedAt: at("10:41:00"),
+      },
+    ],
+    timelines: {
+      [QUESTION_AGENT]: [
+        line(1, "09:20:00", "turn-1", { type: "user_message", text: "Suggest searches as the user types." }),
+        line(2, "09:21:00", "turn-1", { type: "assistant_message", text: "Suggestions come from the most common searches.\nShould they include out-of-stock products?" }),
+      ],
+      [FAILED_AGENT]: [
+        line(1, "10:30:00", "turn-1", { type: "user_message", text: "Find the flaky payment test." }),
+        line(2, "10:31:00", undefined, { type: "assistant_message", text: "[System Error] 2 of 20 runs failed" }),
+      ],
+      [WAITING_AGENT]: [
+        line(1, "10:40:00", "turn-1", { type: "user_message", text: "Rotate the staging API keys." }),
+        line(2, "10:40:05", "turn-1", { type: "tool_call", name: "shell", status: "running", detail: { type: "shell", command: "./scripts/rotate-keys --env staging" } }),
+      ],
+    },
+    ...options,
+  });
+}
+
+const inbox = async (paseo: StubPaseo, filter = "inbox") => (await call("multica.inbox.list", { filter }, paseo)) as any[];
+const keys = (rows: any[]) => rows.map((row) => row.identifier);
+const act = (paseo: StubPaseo, row: any, action: string, until: string | null = null) => call("multica.inbox.action", { issueId: row.issueId, notificationId: row.notificationId, action, until }, paseo);
+
+test("inbox: one row per ticket from its newest agent event, newest first, in the Multica shapes", async () => {
+  const paseo = inboxPaseo();
+  const rows = await inbox(paseo);
+  assert.deepEqual(keys(rows), ["SA-1", "LW-2", "LW-3", "LW-1"]);
+  assert.deepEqual(
+    rows.map((row) => [row.kind, row.preview, row.read]),
+    [
+      ["permission_requested", "Fake agent is waiting for permission: Run ./scripts/rotate-keys --env staging", false],
+      ["agent_failed", "Fake agent failed: 2 of 20 runs failed", false],
+      ["agent_question", "Fake agent asked: Should they include out-of-stock products?", false],
+      ["agent_finished", "Fake agent finished: A 429 waits for Retry-After.", false],
+    ],
+  );
+  assert.deepEqual(rows[3].actor, { name: "Fake agent", kind: "agent", emoji: null });
+  assert.equal(rows[3].commentId, "11111111-1111-4111-8111-111111111111-c6");
+  assert.deepEqual(rows[3].status, { name: "In Review", category: "in_review" });
+  // LW-2's other agent is still working: the row carries the Working badge.
+  assert.equal(rows[1].activity.state, "running");
+  assert.deepEqual(await call("multica.inbox.count", {}, paseo), { unread: 4 });
+  assert.deepEqual(await inbox(paseo, "snoozed"), []);
+  assert.deepEqual(await inbox(paseo, "archived"), []);
+});
+
+test("inbox: read, unread, archive, unarchive, snooze, unsnooze, each undone exactly", async () => {
+  const paseo = inboxPaseo();
+  const { readStore } = await import("./local-store.ts");
+  const [waiting, failed, question, finished] = await inbox(paseo);
+  await act(paseo, finished, "read");
+  assert.equal((await inbox(paseo)).find((row) => row.identifier === "LW-1").read, true);
+  assert.deepEqual(await call("multica.inbox.count", {}, paseo), { unread: 3 });
+  await act(paseo, question, "done");
+  assert.deepEqual(keys(await inbox(paseo)), ["SA-1", "LW-2", "LW-1"]);
+  assert.deepEqual(keys(await inbox(paseo, "archived")), ["LW-3"]);
+  await act(paseo, waiting, "snooze", "3h");
+  assert.deepEqual(keys(await inbox(paseo)), ["LW-2", "LW-1"]);
+  assert.deepEqual(keys(await inbox(paseo, "snoozed")), ["SA-1"]);
+  assert.deepEqual(await call("multica.inbox.count", {}, paseo), { unread: 1 });
+  // Undo each, in reverse.
+  await act(paseo, waiting, "unsnooze");
+  await act(paseo, question, "unarchive");
+  await act(paseo, finished, "unread");
+  assert.deepEqual(keys(await inbox(paseo)), ["SA-1", "LW-2", "LW-3", "LW-1"]);
+  assert.equal((await inbox(paseo)).every((row) => !row.read), true);
+  assert.deepEqual((await readStore()).inbox, {});
+  // A ticket can be named by its key too, as the ticket screen does.
+  await call("multica.inbox.action", { issueId: "LW-2", notificationId: failed.notificationId, action: "read", until: null }, paseo);
+  assert.equal((await inbox(paseo)).find((row) => row.identifier === "LW-2").read, true);
+});
+
+test("inbox: a newer event on the ticket replaces its row and comes in unread, even after archive", async () => {
+  const paseo = inboxPaseo();
+  const before = (await inbox(paseo)).find((row) => row.identifier === "LW-1");
+  await act(paseo, before, "read");
+  await act(paseo, before, "done");
+  assert.equal(keys(await inbox(paseo)).includes("LW-1"), false);
+  await call("multica.comment.add", { issueId: "LW-1", content: "Log each retry too.", parentId: null, clientId: "c-1" }, paseo);
+  // Working on it: the row stays archived until the agent has something new.
+  assert.equal(keys(await inbox(paseo)).includes("LW-1"), false);
+  paseo.finishTurn(FINISHED_AGENT);
+  const after = (await inbox(paseo)).find((row) => row.identifier === "LW-1");
+  assert.notEqual(after.notificationId, before.notificationId);
+  assert.equal(after.read, false);
+  assert.equal(after.preview, "Fake agent finished: Done.");
+  assert.deepEqual(keys(await inbox(paseo, "archived")), []);
+});
+
+test("inbox: bulk actions over the Inbox tab, as Multica's", async () => {
+  const paseo = inboxPaseo();
+  const [, , question] = await inbox(paseo);
+  await act(paseo, question, "read");
+  await call("multica.inbox.bulk", { action: "archive_read" }, paseo);
+  assert.deepEqual(keys(await inbox(paseo, "archived")), ["LW-3"]);
+  await call("multica.issue.status", { issueId: "LW-1", status: "done" }, paseo);
+  await call("multica.inbox.bulk", { action: "archive_completed" }, paseo);
+  assert.deepEqual(keys(await inbox(paseo)), ["SA-1", "LW-2"]);
+  await call("multica.inbox.bulk", { action: "read_all" }, paseo);
+  assert.deepEqual(await call("multica.inbox.count", {}, paseo), { unread: 0 });
+  await call("multica.inbox.bulk", { action: "archive_all" }, paseo);
+  assert.deepEqual(await inbox(paseo), []);
+  assert.deepEqual(keys(await inbox(paseo, "archived")), ["SA-1", "LW-2", "LW-3", "LW-1"]);
+});
+
+test("permissions: shown on the ticket, answered through Paseo, and the row counts as read", async () => {
+  const paseo = inboxPaseo();
+  const activity = await call("multica.ticket.activity", { issueId: "SA-1" }, paseo);
+  assert.deepEqual(activity.permissions, [{ agentId: WAITING_AGENT, agentName: "Fake agent", requestId: "permission-1", title: "Run ./scripts/rotate-keys --env staging", description: "Rotates the staging keys.", at: "2026-03-02T10:41:00.000Z" }]);
+  assert.deepEqual((await call("multica.ticket.activity", { issueId: "LW-1" }, paseo)).permissions, []);
+  await call("multica.permission.respond", { issueId: "SA-1", agentId: WAITING_AGENT, requestId: "permission-1", allow: true }, paseo);
+  assert.deepEqual(paseo.permissionAnswers, [{ agentId: WAITING_AGENT, requestId: "permission-1", behavior: "allow" }]);
+  assert.deepEqual((await call("multica.ticket.activity", { issueId: "SA-1" }, paseo)).permissions, []);
+  // Its agent is working again, with nothing finished yet: no row for SA-1 until it has something new.
+  assert.equal(keys(await inbox(paseo)).includes("SA-1"), false);
+  await assert.rejects(call("multica.permission.respond", { issueId: "SA-1", agentId: "nobody", requestId: "permission-1", allow: false }, paseo), /isn't on this ticket/);
+  await assert.rejects(call("multica.permission.respond", { issueId: "SA-1", agentId: WAITING_AGENT, requestId: "x", allow: false }, inboxPaseo({ readOnly: true })), /doesn't let plugins answer permissions/);
+});
+
+test("pull requests the plugin already knows of make their own rows; nothing asks GitHub for the inbox", async () => {
+  const paseo = inboxPaseo();
+  const pr = { repo: "lumen-demo/checkout-web", number: 101, title: "Retry slow payment calls", url: "https://github.com/lumen-demo/checkout-web/pull/101", state: "OPEN", isDraft: false, additions: 1, deletions: 1, changedFiles: 1, reviewDecision: "REVIEW_REQUIRED", mergeStateStatus: "CLEAN", checks: { passed: 2, skipped: 0, failed: 0, pending: 0 }, canAdminMerge: false, canEnableAutoMerge: false, canDisableAutoMerge: false, autoMergeOn: false, mergeMethod: "squash", headSha: "abc123def456", error: null };
+  assert.equal(backend.rememberPrs("wks-aaaa000000000001", [pr], "2026-03-02T11:00:00.000Z"), true);
+  assert.equal(backend.rememberPrs("wks-aaaa000000000001", [pr], "2026-03-02T11:30:00.000Z"), false);
+  const row = (await inbox(paseo))[0];
+  assert.deepEqual([row.identifier, row.kind, row.preview, row.at], ["LW-1", "pr_review", "Pull request #101 needs your review", "2026-03-02T11:00:00.000Z"]);
+});
+
+async function until<T>(read: () => T | undefined, ms = 2_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = read();
+    if (value !== undefined) return value;
+    if (Date.now() > end) throw new Error("timed out");
+    await new Promise((done) => setTimeout(done, 10));
+  }
+}
+
+test("push: a finished turn and a permission are pushed once each, through the existing settings", async () => {
+  const { localPushHooks } = await import("./watch/local-push.ts");
+  const paseo = inboxPaseo();
+  const hooks = new Map<string, (payload: unknown, context: unknown) => Promise<unknown>>();
+  const sent: any[] = [];
+  const sender = { prefs: async () => ({ enabled: true, kinds: contracts.DEFAULT_PUSH_KINDS }), send: async (message: unknown) => (sent.push(message), true), rateLimited: () => false };
+  const log = console.log;
+  console.log = () => {};
+  const { listen } = await import("./watch/hub.ts");
+  const { connectionKey } = await import("./connection.ts");
+  const told: string[][] = [];
+  const stopListening = listen(connectionKey(LOCAL), (event: { topics: string[] }) => void told.push(event.topics));
+  try {
+    localPushHooks({ addHook: ((name: string, handler: never) => (hooks.set(name, handler), () => {})) as never }, { list: async () => [LOCAL] }, sender);
+    const agent = { id: FINISHED_AGENT, workspaceId: "wks_aaaa000000000001", provider: "fake-agent", background: false };
+    await call("multica.comment.add", { issueId: "LW-1", content: "Log each retry too.", parentId: null, clientId: "c-2" }, paseo);
+    paseo.finishTurn(FINISHED_AGENT);
+    await hooks.get("agent.turn.after")!({ agent, turnId: "turn-3", outcome: { kind: "completed" } }, { paseo });
+    const first = await until(() => sent[0]);
+    assert.equal(first.title, "LW-1 · Fake agent finished");
+    assert.equal(first.body, "Retry timeouts on checkout\nDone.");
+    assert.deepEqual(first.open.params, { issueId: "wks-aaaa000000000001", scope: "all", connection: "paseo" });
+    // The open lists are told once the finished turn has been read (the stream may have looked before).
+    await until(() => told.find((topics) => topics.includes("inbox") && topics.includes("issue:wks-aaaa000000000001")));
+    // The same event again (a second hook, a repeat): not pushed twice. A stopped turn: nothing.
+    await hooks.get("agent.turn.after")!({ agent, turnId: "turn-3", outcome: { kind: "completed" } }, { paseo });
+    await hooks.get("agent.turn.after")!({ agent, turnId: "turn-3", outcome: { kind: "canceled", reason: "stopped" } }, { paseo });
+    await new Promise((done) => setTimeout(done, 600));
+    assert.equal(sent.length, 1);
+    // A permission: pushed as the agent waiting on you, unless you have already read it.
+    const waiting = { id: WAITING_AGENT, workspaceId: "wks_bbbb000000000001", provider: "fake-agent" };
+    await hooks.get("agent.permission.before")!({ agent: waiting, request: { id: "permission-2", name: "shell", kind: "tool", title: "Run ./deploy" } }, { paseo });
+    const second = await until(() => sent[1]);
+    assert.equal(second.title, "SA-1 · Fake agent needs permission");
+    assert.equal(second.body, "Export incident history\nRun ./deploy");
+    const { permissionEventId } = await import("./local-inbox.ts");
+    await call("multica.inbox.action", { issueId: "SA-1", notificationId: permissionEventId(WAITING_AGENT, "permission-3"), action: "read", until: null }, paseo);
+    await hooks.get("agent.permission.before")!({ agent: waiting, request: { id: "permission-3", name: "shell", kind: "tool", title: "Run ./deploy --prod" } }, { paseo });
+    await new Promise((done) => setTimeout(done, 100));
+    assert.equal(sent.length, 2);
+  } finally {
+    console.log = log;
+    stopListening();
+  }
+});
+
+test("live: an agent changing state reaches the subscriber within a moment, inbox included", async () => {
+  const { watchLocal } = await import("./watch/local-live.ts");
+  const paseo = inboxPaseo({ streaming: true });
+  const events: { topics: string[]; at: number }[] = [];
+  const abort = new AbortController();
+  watchLocal(paseo, (event) => void events.push({ ...event, at: Date.now() }), abort.signal, { pollMs: 60_000, fallbackPollMs: 60_000, settleMs: 20 });
+  await until(() => (paseo.streams === 2 ? true : undefined));
+  await new Promise((done) => setTimeout(done, 50));
+  const agent = paseo.agent(QUESTION_AGENT);
+  agent.updatedAt = new Date().toISOString();
+  agent.status = "running";
+  const changedAt = Date.now();
+  paseo.changed();
+  const event = await until(() => events.find((item) => item.topics.length > 0));
+  assert.deepEqual(event.topics, ["issues", "runs", "inbox", "issue:wks-aaaa000000000003"]);
+  assert.ok(event.at - changedAt < 500, `took ${event.at - changedAt} ms`);
+  abort.abort();
+  await until(() => (paseo.streams === 0 ? true : undefined));
+});
+
+test("live: the subscription stays open until the subscriber goes (the SDK closes it when the handler settles)", async () => {
+  const paseo = inboxPaseo({ streaming: true });
+  const events: { topics: string[] }[] = [];
+  const abort = new AbortController();
+  const entry = handlers.get("multica.live");
+  assert.ok(entry);
+  let settled = false;
+  const running = entry.handler({ connection: "paseo" }, { paseo, signal: abort.signal, push: async (event: { topics: string[] }) => void events.push(event) }).finally(() => (settled = true));
+  await until(() => (paseo.streams === 2 ? true : undefined));
+  await new Promise((done) => setTimeout(done, 300));
+  assert.equal(settled, false, "the handler returned while the subscriber was still there");
+  paseo.agent(QUESTION_AGENT).updatedAt = new Date().toISOString();
+  paseo.changed();
+  await until(() => events.find((event) => event.topics.includes("inbox")));
+  abort.abort();
+  await running;
+  assert.equal(settled, true);
 });

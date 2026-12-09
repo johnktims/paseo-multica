@@ -134,10 +134,20 @@ export function runOutcome(run: RunEntry): string {
 // new run for each comment that is for an agent (the ticket's agent, one it mentions, or the agent
 // a reply answers), behind whatever that agent is doing; a comment is not added to a run already
 // going (issue #68). Null once the run is over, or when the comment started none.
-export function commentRunHint(commentId: string, runs: RunEntry[]): string | null {
+// `together`: a local (Paseo) connection, where every comment waiting for an agent reaches it at
+// once, as its next turn, rather than one run each.
+export function commentRunHint(commentId: string, runs: RunEntry[], together = false): string | null {
   const run = runs.find((candidate) => candidate.triggerCommentId === commentId && isActive(candidate));
   if (!run) return null;
   if (run.status !== "queued") return `${run.agentName} is working on this`;
+  if (together) {
+    const sameAgent = runs.filter((other) => other !== run && other.agentName === run.agentName);
+    const busy = sameAgent.some((other) => isActive(other) && other.status !== "queued");
+    if (!busy) return `Queued · waiting for ${run.agentName}`;
+    const others = sameAgent.filter((other) => other.status === "queued").length;
+    if (others === 0) return `Queued · ${run.agentName} picks this up after the current run`;
+    return `Queued · ${run.agentName} gets this after the current run, with ${others} other waiting comment${others === 1 ? "" : "s"}`;
+  }
   // Multica's times are to the second; its ids (UUIDv7) break the tie in time order.
   const earlier = (other: RunEntry) => other.createdAt < run.createdAt || (other.createdAt === run.createdAt && other.id < run.id);
   const ahead = runs.filter((other) => other !== run && other.agentName === run.agentName && isActive(other) && earlier(other));

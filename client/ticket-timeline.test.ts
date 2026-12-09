@@ -87,6 +87,12 @@ test("what Multica did with a comment, from the run it queued", () => {
   const tied = [run("01a-1", "running", 1, null), run("01a-3", "queued", 1, "late"), run("01a-2", "queued", 1, "early")];
   assert.equal(commentRunHint("early", tied), "Queued · Builder picks this up after the current run");
   assert.equal(commentRunHint("late", tied), "Queued · Builder picks this up after 2 runs ahead of it");
+  // A local connection: comments waiting for an agent reach it together, as its next turn.
+  assert.equal(commentRunHint("c1", runs, true), "Queued · Builder gets this after the current run, with 1 other waiting comment");
+  assert.equal(commentRunHint("c2", runs, true), "Queued · Builder gets this after the current run, with 1 other waiting comment");
+  assert.equal(commentRunHint("c1", [run("r1", "running", 1, null), run("r2", "queued", 2, "c1")], true), "Queued · Builder picks this up after the current run");
+  assert.equal(commentRunHint("c1", [run("r1", "running", 1, null), run("r2", "queued", 2, "c1"), run("r3", "queued", 3, "c2"), run("r5", "queued", 5, "c3")], true), "Queued · Builder gets this after the current run, with 2 other waiting comments");
+  assert.equal(commentRunHint("c9", runs, true), "Queued · waiting for Reviewer");
 });
 
 test("a run in flight sits in the thread of the comment that started it, not at the end", () => {

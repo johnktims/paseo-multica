@@ -12,9 +12,11 @@ import { listWorkspaces } from "./handlers.ts";
 import { localPaseo, NO_LOCAL_API } from "./paseo-api.ts";
 import { commandHandlers } from "./command-handlers.ts";
 import { startLive } from "./watch/live.ts";
-import { pushHook } from "./watch/notify.ts";
+import { pushHook, pushSender } from "./watch/notify.ts";
+import { localPushHooks } from "./watch/local-push.ts";
+import { runMultica } from "./cli.ts";
 import { registerAgentTools } from "./agent-tools.ts";
-import { archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import { permissionRespondRpc, archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 
 // Everything the plugin's server entry registers (index.server.ts), importable by the tests.
 export function contribute(server: PluginServerContext) {
@@ -81,10 +83,14 @@ export function contribute(server: PluginServerContext) {
   route(runTranscriptRpc, (backend, input) => backend.runTranscript(input));
   route(cancelRunRpc, (backend, input) => backend.cancelRun(input));
   route(archiveIssueRpc, (backend, input) => backend.archiveIssue(input));
+  route(permissionRespondRpc, (backend, input) => backend.respondPermission(input));
   const stopTools = registerAgentTools(server, all);
-  const stopLive = startLive(server, all, [pushHook(server)]);
+  const sender = pushSender(server);
+  const stopLive = startLive(server, all, [pushHook(server, runMultica, sender)]);
+  const stopLocalPush = localPushHooks(server, all, sender);
   return () => {
     stopLive();
+    stopLocalPush();
     stopTools();
     commands.stop();
   };

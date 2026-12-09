@@ -17,6 +17,7 @@ import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { useLiveUpdates } from "./live";
 import { scrollToView } from "./scroll";
 import { StopUnavailable, TicketActivity } from "./ticket-activity";
+import { TicketPermissions } from "./ticket-permissions";
 import { TicketHeading } from "./ticket-heading";
 import { Composer } from "./ticket-composer";
 import { TicketProperties } from "./ticket-properties";
@@ -647,6 +648,11 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
 
   const composer = (
     <View style={{ width: "100%", maxWidth: compact ? undefined : COLUMN_MAX_WIDTH, alignSelf: "center", paddingHorizontal: compact ? 8 : 24, paddingTop: 8, paddingBottom: compact ? 8 : 16 }}>
+      {activity.data?.permissions?.length ? (
+        <View style={{ marginBottom: 8 }}>
+          <TicketPermissions theme={theme} compact={compact} issueId={data.id} permissions={activity.data.permissions} />
+        </View>
+      ) : null}
       <Composer theme={theme} issueId={data.id} identifier={data.identifier} parentId={null} agents={agents} placeholder="Leave a comment…" accessibilityLabel="Comment" onQueued={startFollow} onSent={onCommentSent} focusRequest={replyRequest} />
     </View>
   );
