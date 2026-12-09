@@ -1,8 +1,8 @@
 // The Working list: tickets an agent is queued or running on, across the shown hosts.
 import { useQueries } from "@tanstack/react-query";
 import { issuesRpc, type IssueCard } from "../shared/contracts";
-import { isWorking } from "./activity";
-import { workingCards } from "./views";
+import { isBusy, isWaiting } from "./activity";
+import { waitingFirst, workingCards } from "./views";
 import { mergeNewestFirst, type Tagged } from "./host-selection";
 import { liveStateOf, useLiveSources } from "./live";
 import { callOn, keyFor, type Source } from "./source";
@@ -19,13 +19,19 @@ export function useWorking(sources: readonly Source[]) {
       refetchInterval: liveStateOf(source).live ? (false as const) : 30_000,
     })),
   });
-  const tickets: Tagged<IssueCard>[] = mergeNewestFirst(
-    sources.map((source, index) => ({ ...source, items: workingCards(queries[index]?.data ?? []) })),
-    (card) => card.updatedAt ?? card.lastActivityAt,
+  // Waiting on you first (issue #96), then newest first.
+  const tickets: Tagged<IssueCard>[] = waitingFirst(
+    mergeNewestFirst(
+      sources.map((source, index) => ({ ...source, items: workingCards(queries[index]?.data ?? []) })),
+      (card) => card.updatedAt ?? card.lastActivityAt,
+    ),
+    (tagged) => tagged.item,
   );
   return {
     tickets,
-    running: tickets.filter(({ item }) => isWorking(item)).length,
+    // The rail's "Working N": running, and waiting on you.
+    running: tickets.filter(({ item }) => isBusy(item)).length,
+    waiting: tickets.filter(({ item }) => isWaiting(item)).length,
     loading: queries.some((query) => query.data === undefined && !query.error),
     errors: queries.flatMap((query, index) => (query.error ? [{ hostId: sources[index].hostId, message: query.error.message }] : [])),
     refetch: () => Promise.all(queries.map((query) => query.refetch())),

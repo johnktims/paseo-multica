@@ -3,7 +3,8 @@ import { useRpc, useKey } from "./source";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useIsLocal } from "./local";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { whoamiRpc, type IssueCard } from "../shared/contracts";
 import { assigneeOptions, DEFAULT_ASSIGNEE_FILTER, matchesAssignees, selectedKeys, type Me } from "./assignee-filter";
@@ -12,7 +13,9 @@ import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 export function useMe(): Me | undefined {
   const qk = useKey();
   const whoami = useRpc(whoamiRpc);
-  return useQuery({ queryKey: qk("whoami"), queryFn: () => whoami({}), staleTime: Infinity }).data;
+  const local = useIsLocal();
+  const me = useQuery({ queryKey: qk("whoami"), queryFn: () => whoami({}), staleTime: Infinity }).data;
+  return useMemo(() => (me ? { ...me, local } : undefined), [me, local]);
 }
 
 export function useAssigneeFilter(issues: IssueCard[] | undefined, me: Me | undefined, alwaysKeep?: string): IssueCard[] | undefined {

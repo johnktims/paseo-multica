@@ -940,3 +940,64 @@ test("fake agent: a scripted turn calls the plugin's agent tools over MCP; its n
     mcp.close();
   }
 });
+
+// Issue #96: the fake agent provider asks a permission ([ask]) and waits. Paseo keeps such an agent
+// running with the request pending; a stand-in Paseo carrying that very request shows the ticket
+// waiting on you (board card, inbox row, Agents page), still In Progress. Allowed through the
+// plugin, the answer reaches the fake agent, which runs its tool call and replies, and the ticket is
+// working again.
+test("fake agent: a pending permission is 'waiting' on the ticket until it is allowed", async () => {
+  const { stubPaseo, AGENTS } = await import("./paseo-fixtures.ts");
+  const { paseoBackend } = await import("./paseo-backend.ts");
+  const { withConnection } = await import("./connection.ts");
+  const local = { id: "paseo", label: "Local", profile: null, workspaceId: null, type: "paseo" as const };
+  let provider: { connect(request: unknown): Promise<{ send(input: unknown): Promise<void>; onEvent(listener: (event: Record<string, any>) => void): () => void; close(): Promise<void> }> } | undefined;
+  const { default: contribute } = await import("../scripts/fake-agent/index.server.ts");
+  contribute({ registerProvider: (definition: never) => void (provider = definition) } as never);
+  const connection = await provider!.connect({ versions: [1], capabilities: ["prompt.message", "session.configure", "session.persistence", "permission"] });
+  const events: Record<string, any>[] = [];
+  connection.onEvent((event) => events.push(event));
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 200 && !check(); i++) await new Promise((done) => setTimeout(done, 10));
+    assert.ok(check());
+  };
+  try {
+    await connection.send({ type: "session.open", requestId: "r-1", sessionId: "s-1", config: { cwd: dir, model: "echo-1", env: {}, settings: {} } });
+    await connection.send({ type: "session.prompt", sessionId: "s-1", prompt: { clientMessageId: "m-1", input: { type: "message", content: [{ type: "text", text: "Rotate the keys [ask]\nTOOL: ./rotate-keys\nREPLY: Rotated." }] } } });
+    await until(() => events.some((event) => event.type === "session.permission"));
+    const request = events.find((event) => event.type === "session.permission")!.request;
+    assert.equal(request.title, "Run ./rotate-keys");
+    // No reply yet: the turn waits on the answer.
+    assert.equal(events.some((event) => event.type === "session.turn" && event.state === "completed"), false);
+
+    const agentId = "44444444-4444-4444-8444-444444444444";
+    const asking = { ...AGENTS[0]!, id: agentId, workspaceId: "wks_aaaa000000000003", status: "running", activeTurn: { turnId: "turn-1", startedAt: "2026-03-02T11:01:00.000Z" }, pendingPermissions: [request], attentionTimestamp: "2026-03-02T11:01:05.000Z", createdAt: "2026-03-02T11:00:00.000Z", updatedAt: "2026-03-02T11:01:05.000Z" };
+    const paseo = stubPaseo({ agents: [...AGENTS, asking] });
+    const backend = paseoBackend(paseo);
+    await withConnection(local, async () => {
+      const card = (await backend.issues({ projectIds: null })).find((item) => item.identifier === "LW-3")!;
+      assert.deepEqual(card.activity, { state: "waiting", agentId: "fake-agent", agentName: "Fake agent" });
+      assert.equal(card.statusKey, "in_progress");
+      const row = (await backend.inboxList({ filter: "inbox" })).find((item) => item.identifier === "LW-3");
+      assert.equal(row?.activity?.state, "waiting");
+      assert.equal(row?.preview.includes("rotate-keys"), true);
+      const echo = (await backend.agents({})).find((item) => item.id === "fake-agent/echo-1")!;
+      assert.equal(echo.waiting, true);
+      assert.equal(echo.group, "Fake agent");
+
+      const shown = (await backend.ticketActivity({ issueId: "LW-3" })).permissions![0]!;
+      assert.equal(shown.title, "Run ./rotate-keys");
+      await backend.respondPermission({ issueId: "LW-3", agentId: shown.agentId, requestId: request.id, allow: true });
+      assert.deepEqual(paseo.permissionAnswers, [{ agentId, requestId: request.id, behavior: "allow" }]);
+      // Paseo hands the answer to the agent's provider.
+      await connection.send({ type: "session.permission", sessionId: "s-1", permissionId: request.id, response: { behavior: "allow" } });
+      const after = (await backend.issues({ projectIds: null })).find((item) => item.identifier === "LW-3")!;
+      assert.equal(after.activity?.state, "running");
+      assert.equal(after.statusKey, "in_progress");
+    });
+    await until(() => events.some((event) => event.type === "session.turn" && event.state === "completed"));
+    assert.equal(events.find((event) => event.type === "timeline.item" && event.item.type === "assistant_message")?.item.text, "Rotated.");
+  } finally {
+    await connection.close();
+  }
+});

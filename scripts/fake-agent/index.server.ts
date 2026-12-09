@@ -20,7 +20,7 @@
 //
 // $FAKE_AGENT_CONTROL (dev-daemon.sh sets <home>/fake-agent/control.json) is read at the start of
 // every turn: {"delayMs": 8000} keeps each turn running that long (a running tool call) before it
-// answers, so comments sent meanwhile queue behind it; {"failAfterPost": "<text>"} takes a prompt
+// answers (an [ask] turn: that long after it is allowed), so comments sent meanwhile queue behind it; {"failAfterPost": "<text>"} takes a prompt
 // with that text and then reports it failed (once per text); a missing file means neither. Stop cancels a
 // delayed turn like a held one.
 import { readFileSync } from "node:fs";
@@ -190,7 +190,16 @@ function connection(offered: readonly string[]) {
       const permissionId = `permission-${n}`;
       session.asking = {
         permissionId,
-        run: () => finish(sessionId, session, n, turnId, text, shown, scripted, command),
+        // Allowed: with a delayMs control, the tool call keeps running that long first, so the
+        // ticket is seen working again after waiting on you (issue #96).
+        run: () => {
+          const delay = delayMs();
+          if (delay === 0) return finish(sessionId, session, n, turnId, text, shown, scripted, command);
+          session.timer = setTimeout(() => {
+            session.timer = null;
+            if (session.activeTurnId === turnId) finish(sessionId, session, n, turnId, text, shown, scripted, command);
+          }, delay);
+        },
         deny: () => {
           emit({ type: "timeline.item", sessionId, item: { type: "tool_call", id: `tool-${n}`, callId: `call-${n}`, name: "shell", status: "failed", error: { message: "Permission denied" }, detail: { type: "shell", command, cwd: session.cwd } } });
           session.activeTurnId = null;

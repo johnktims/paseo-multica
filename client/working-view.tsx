@@ -5,7 +5,7 @@ import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
 import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
 import { ActivityBadge } from "./activity-badge";
-import { activityOf } from "./activity";
+import { activityOf, isWaiting } from "./activity";
 import { HostTag } from "./host-tag";
 import { useShownHosts } from "./hosts";
 import type { TicketRef } from "./inbox-data";
@@ -13,7 +13,8 @@ import { timeAgo } from "./format";
 import { StatusIcon } from "./status-icon";
 import { useWorking } from "./working";
 
-// Tickets an agent is queued or running on, across the shown hosts, newest activity first.
+// Tickets an agent is queued or running on, across the shown hosts, newest activity first; tickets
+// an agent is waiting on you for come first, under a "Waiting on you" heading (issue #96).
 export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; compact: boolean; onOpen(ticket: TicketRef): void }) {
   const { colors } = theme;
   const hosts = useShownHosts();
@@ -33,10 +34,19 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
       {!working.loading && working.tickets.length === 0 && working.errors.length < Math.max(1, hosts.shown.length) && (
         <ListEmpty theme={theme} title="No agent is working" hint="Tickets show here while an agent is queued or running on them." />
       )}
-      {working.tickets.map(({ hostId, connection, item }) => {
+      {working.tickets.map(({ hostId, connection, item }, index) => {
         const updated = item.updatedAt ?? item.lastActivityAt;
+        const waiting = isWaiting(item);
+        // The waiting group's heading, and a plain "Working" one after it when both are present.
+        const heading = index === 0 && waiting ? "Waiting on you" : !waiting && index > 0 && isWaiting(working.tickets[index - 1]!.item) ? "Working" : null;
         return (
-          <StaleRow key={`${hostId}/${connection ?? ""}:${item.id}`} stale={hosts.isStale(hostId)}>
+          <View key={`${hostId}/${connection ?? ""}:${item.id}`}>
+          {heading ? (
+            <Text accessibilityRole="header" style={{ color: waiting ? colors.statusWarning : colors.foregroundMuted, fontSize: 12, fontWeight: "600", paddingHorizontal: compact ? 12 : 16, paddingTop: 12, paddingBottom: 4 }}>
+              {heading}
+            </Text>
+          ) : null}
+          <StaleRow stale={hosts.isStale(hostId)}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${item.identifier}: ${item.title}`}
@@ -63,6 +73,7 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
             </View>
           </Pressable>
           </StaleRow>
+          </View>
         );
       })}
     </ScrollView>

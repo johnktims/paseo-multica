@@ -37,6 +37,9 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // With --second-home (a Multica fake host, FAKE_MULTICA_FIXTURES=ops) also the merged inbox.
 // --only local-empty: a host without Multica and without any Paseo project (start the dev daemon
 // with PASEO_DEV_NO_MULTICA=1 and don't seed it): the board, New ticket and Agents say how to start.
+// --only local-waiting: an agent waiting on a permission (issue #96) on a host without Multica
+// (PASEO_DEV_NO_MULTICA=1, then `seed-local`; a fresh daemon per size): "Waiting on you" on the board
+// card, first in the Working list, on the inbox row and in the ticket header; Allow, and it works again.
 // --only local-check: browser checks on a local connection (PASEO_DEV_NO_MULTICA=1 and
 // PASEO_DEV_SNOOZE_SECONDS=20, then `seed-local`; a fresh daemon per size): assigning an agent and
 // model from the grouped picker; an agent calling the plugin's tools (its note and status show on
@@ -1646,6 +1649,86 @@ async function shootLocalWrite(context, label, compact) {
   await page.close();
 }
 
+// An agent waiting on you (issue #96), on a host without Multica after `seed-local`: "Rotate the API
+// keys" asks a permission and waits. It shows "Waiting on you" on its board card, first in the Working
+// list, on its inbox row and in the ticket's header; after Allow (the fake agent then keeps working
+// for a few seconds) it is working again within a moment. A fresh daemon per size.
+async function shootLocalWaiting(context, label, compact) {
+  const page = await context.newPage();
+  const title = "Rotate the API keys";
+  const visible = (text) => page.getByText(text, { exact: true }).filter({ visible: true }).first();
+  await openApp(page, compact);
+  await openMultica(page, compact);
+  await navTo(page, compact, /^Issues/);
+  if (compact) await page.getByRole("tab", { name: /^In Progress, \d+$/ }).first().click();
+  const card = page.getByRole("button", { name: new RegExp(`: ${title}$`) }).filter({ visible: true }).first();
+  await card.waitFor({ timeout: 30_000 });
+  await card.getByText("Waiting on you", { exact: true }).waitFor({ timeout: 30_000 });
+  const chip = page.getByRole("button", { name: /^\d+ waiting( · \d+ working)?, show them$/ }).filter({ visible: true }).first();
+  await chip.waitFor({ timeout: 10_000 });
+  console.log(`${label}: board card waits on you; the chip says "${await chip.getAttribute("aria-label")}"`);
+  await settle(page, 1200);
+  await shoot(page, `${label}-local-waiting-board`);
+
+  // The Working list: the waiting ticket first, under its own heading.
+  await navTo(page, compact, /^Working, /);
+  const heading = visible("Waiting on you");
+  await heading.waitFor({ timeout: 20_000 });
+  const rows = await page.getByRole("button", { name: /^[A-Z]+-\d+: / }).filter({ visible: true }).evaluateAll((items) => items.map((item) => item.getAttribute("aria-label")));
+  console.log(`${label}: Working list ${JSON.stringify(rows)}`);
+  if (!rows[0]?.endsWith(`: ${title}`)) throw new Error("the waiting ticket isn't first in the Working list");
+  const rail = await page.getByRole("button", { name: /^Working, / }).first().getAttribute("aria-label").catch(() => null);
+  if (rail) console.log(`${label}: rail says "${rail}"`);
+  await settle(page, 800);
+  await shoot(page, `${label}-local-waiting-working`);
+
+  // Agents: a row per provider and model, under the provider; the one asking says so.
+  await navTo(page, compact, /^Agents/);
+  await visible("waiting on you").waitFor({ timeout: 20_000 });
+  await settle(page, 800);
+  await shoot(page, `${label}-local-waiting-agents`);
+
+  // The inbox row.
+  await navTo(page, compact, /^Inbox, /);
+  const row = page.getByRole("button", { name: new RegExp(`^${title}, (un)?read$`) }).filter({ visible: true }).first();
+  await row.waitFor({ timeout: 30_000 });
+  await row.getByText("Waiting on you", { exact: true }).waitFor({ timeout: 10_000 });
+  await settle(page, 1000);
+  await shoot(page, `${label}-local-waiting-inbox`);
+
+  // The ticket: its header says so; Allow, and it is working again.
+  await row.click();
+  const waitingChip = page.getByLabel("Fake agent is waiting on you", { exact: true }).filter({ visible: true }).first();
+  await waitingChip.waitFor({ timeout: 30_000 });
+  const allow = page.getByRole("button", { name: "Allow Run ./scripts/rotate-keys --env staging", exact: true }).filter({ visible: true }).first();
+  await allow.waitFor({ timeout: 30_000 });
+  await settle(page, 1000);
+  await shoot(page, `${label}-local-waiting-ticket`);
+  agentControl({ delayMs: 15_000 });
+  try {
+    const clicked = Date.now();
+    await allow.click();
+    await waitingChip.waitFor({ state: "hidden", timeout: 5000 });
+    const latency = Date.now() - clicked;
+    console.log(`${label}: allowed; "waiting on you" left the header ${latency} ms later`);
+    if (latency > 2500) throw new Error(`the header still said waiting after ${latency} ms`);
+    await settle(page, 300);
+    await shoot(page, `${label}-local-waiting-allowed`);
+    // The agent runs its tool call now (15 s): the Working list has it as working, no waiting group.
+    await navTo(page, compact, /^Working, /);
+    const working = page.getByRole("button", { name: new RegExp(`: ${title}$`) }).filter({ visible: true }).first();
+    await working.getByText("Working", { exact: true }).waitFor({ timeout: 5000 });
+    if (await visible("Waiting on you").isVisible().catch(() => false)) throw new Error("the Working list still has a waiting group");
+    console.log(`${label}: the Working list has it working ${Date.now() - clicked} ms after Allow`);
+    // Past the "Allowed" toast.
+    await settle(page, 4000);
+    await shoot(page, `${label}-local-waiting-working-again`);
+  } finally {
+    agentControl({});
+  }
+  await page.close();
+}
+
 // The inbox of a local connection (issue #90). See --only local-inbox above.
 async function localClient() {
   const { createPaseoClient } = await import("@getpaseo/client");
@@ -2284,7 +2367,7 @@ try {
       await context.close();
     }
   }
-  for (const [set, run] of [["local-empty", shootLocalEmpty], ["local-check", shootLocalCheck]]) {
+  for (const [set, run] of [["local-empty", shootLocalEmpty], ["local-check", shootLocalCheck], ["local-waiting", shootLocalWaiting]]) {
     if (only !== set) continue;
     for (const label of sizes) {
       const compact = label === "phone";
@@ -2360,7 +2443,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "search" || only === "paseo" || only === "command" ? [] : sizes) {
+  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "search" || only === "paseo" || only === "command" ? [] : sizes) {
     const viewport = SIZES[label];
     const compact = label === "phone";
     const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });

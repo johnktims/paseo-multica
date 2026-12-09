@@ -456,7 +456,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
             `a:${match.source}:${match.agent.id}`,
             <Avatar theme={theme} name={match.agent.name} agent size={18} />,
             match.agent.name,
-            match.agent.working ? `working on ${match.agent.activeRuns[0]?.issueIdentifier ?? "a ticket"}` : match.agent.runtimeOnline ? "idle" : "offline",
+            match.agent.waiting ? "waiting on you" : match.agent.working ? `working on ${match.agent.activeRuns[0]?.issueIdentifier ?? "a ticket"}` : match.agent.runtimeOnline ? "idle" : "offline",
             match.source,
             `Agent ${match.agent.name}`,
             () => {

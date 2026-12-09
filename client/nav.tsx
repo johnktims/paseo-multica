@@ -310,7 +310,7 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
         {row("search", "Search", "Search", on("search"), () => onNavigate({ section: "search" }), <KeyHint action="search" />, 0, "Open Search")}
         {row("inbox", "Inbox", "Inbox", on("inbox"), () => onNavigate({ section: "inbox" }), count(unread.total, true), 0, `Inbox, ${unread.total} unread`)}
         {row("mine", "My issues", "CircleUser", on("board", "mine"), () => onNavigate({ section: "board", view: "mine" }))}
-        {row("working", "Working", "Activity", on("working"), () => onNavigate({ section: "working" }), count(working.running), 0, `Working, ${working.running} running`)}
+        {row("working", "Working", "Activity", on("working"), () => onNavigate({ section: "working" }), count(working.running), 0, working.waiting > 0 ? `Working, ${working.waiting} waiting on you, ${working.running - working.waiting} running` : `Working, ${working.running} running`)}
         {heading("Workspace")}
         {issuesRows}
         {row(

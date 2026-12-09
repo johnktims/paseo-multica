@@ -73,3 +73,25 @@ test("options list the fixed choices, then other assignees present, without repe
     ["me", "my-agents", "unassigned-mine", "unassigned-others", "id:u-other", "id:a-other"],
   );
 });
+
+test("local connection (issue #96): one chip per agent and model, and Unassigned; no Me, no mine/others", () => {
+  const local = { userId: "local", agentIds: ["fake-agent", "fake-agent/echo-1"], local: true };
+  const cards = [
+    card("echo", "agent", "fake-agent/echo-1", "Fake agent", ""),
+    card("mini", "agent", "fake-agent/echo-mini", "Fake agent", ""),
+    card("draft", null, null, null, ""),
+  ];
+  cards.forEach((item) => (item.creatorId = null));
+  assert.deepEqual(assigneeOptions(cards, local), [
+    { key: "id:fake-agent/echo-1", label: "Fake agent · echo-1" },
+    { key: "id:fake-agent/echo-mini", label: "Fake agent · echo-mini" },
+    { key: "unassigned", label: "Unassigned" },
+  ]);
+  const shown = (selected: string[] | null) => cards.filter((item) => matchesAssignees(item, selected, local)).map((item) => item.id);
+  assert.deepEqual(shown(null), ["echo", "mini", "draft"]);
+  assert.deepEqual(shown(["id:fake-agent/echo-mini"]), ["mini"]);
+  assert.deepEqual(shown(["unassigned"]), ["draft"]);
+  // A filter saved before: the Multica unassigned keys still mean Unassigned; My work is every agent's.
+  assert.deepEqual(shown(["unassigned-others"]), ["draft"]);
+  assert.deepEqual(shown(["me", "my-agents"]), ["echo", "mini"]);
+});

@@ -96,6 +96,10 @@ const tree = z.object({
   foldersError: z.string().nullable(),
 });
 
+// What an agent is doing on a ticket: running, queued behind something, or waiting on you.
+export const ACTIVITY_STATES = ["running", "queued", "waiting"] as const;
+export type ActivityState = (typeof ACTIVITY_STATES)[number];
+
 const issueCard = z.object({
   id: z.string(),
   identifier: z.string(),
@@ -116,9 +120,11 @@ const issueCard = z.object({
   // True while an agent run on this ticket is queued, dispatched or running.
   active: z.boolean().optional(),
   // Which: `running` when a run has status running, `queued` when the only active runs are queued,
-  // dispatched or waiting for a local directory. Absent when nothing is active.
+  // dispatched or waiting for a local directory. Absent when nothing is active. `waiting` (issue
+  // #96): the agent is blocked on the owner, a pending permission on a local connection; Multica
+  // connections never send it.
   activity: z
-    .object({ state: z.enum(["running", "queued"]), agentId: z.string().optional(), agentName: z.string().optional(), agentEmoji: z.string().optional() })
+    .object({ state: z.enum(ACTIVITY_STATES), agentId: z.string().optional(), agentName: z.string().optional(), agentEmoji: z.string().optional() })
     .optional(),
   // Card anatomy (issue #8). Optional so older servers and hand-built cards still parse.
   projectName: z.string().nullable().optional(),
@@ -143,6 +149,10 @@ const agentSummary = z.object({
   name: z.string(),
   runtimeOnline: z.boolean(),
   working: z.boolean(),
+  // Local connections (issue #96): one row per provider and model, `group` naming the provider, and
+  // `waiting` while one of its agents waits on you (a pending permission). Multica sends neither.
+  group: z.string().optional(),
+  waiting: z.boolean().optional(),
   activeRuns: z.array(run),
   lastRun: run.nullable(),
 });
@@ -937,7 +947,7 @@ const inboxEntry = z.object({
   actor: z.object({ name: z.string(), kind: z.enum(["agent", "member"]), emoji: z.string().nullable() }),
   status: z.object({ name: z.string(), category: z.string() }).nullable(),
   // The agent run on the ticket, when one is queued or running.
-  activity: z.object({ state: z.enum(["running", "queued"]), agentId: z.string().optional(), agentName: z.string().optional() }).nullable(),
+  activity: z.object({ state: z.enum(ACTIVITY_STATES), agentId: z.string().optional(), agentName: z.string().optional() }).nullable(),
 });
 
 export const inboxListRpc = defineRpc({
