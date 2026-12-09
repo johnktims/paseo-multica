@@ -988,6 +988,55 @@ async function addSecondHost(page, compact) {
   }
 }
 
+// A host that goes away: with the inbox open on both hosts, stop the second daemon. Its rows stay,
+// dimmed and without "Working" badges, under "Can't reach Build box. Showing what it last sent.";
+// after a reload the banner still says so; once it is back the banner goes. Needs --second-home;
+// stops and restarts that daemon itself (keeping its state).
+function secondDaemon(command) {
+  const port = readFileSync(join(secondHome, "port"), "utf8").trim();
+  execFileSync(join(repo, "scripts", "dev-daemon.sh"), [command], { stdio: "ignore", env: { ...process.env, PASEO_DEV_HOME: secondHome, PASEO_DEV_PORT: port, FAKE_MULTICA_FIXTURES: "ops", KEEP_STATE: "1" } });
+}
+
+async function openInbox(page, compact) {
+  await openMultica(page, compact);
+  await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+}
+
+async function shootDown(context, label, compact) {
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await addSecondHost(page, compact);
+  await openInbox(page, compact);
+  const buildBoxRows = page.getByLabel("On Build box", { exact: true }).filter({ visible: true });
+  await buildBoxRows.first().waitFor({ timeout: 30_000 });
+  await settle(page, 1500);
+  const banner = page.getByText(/^Can't reach Build box/).filter({ visible: true }).first();
+  const port = readFileSync(join(secondHome, "port"), "utf8").trim();
+  const stopped = Date.now();
+  secondDaemon("stop");
+  await banner.waitFor({ timeout: 8_000 });
+  console.log(`${label}: banner after ${Date.now() - stopped} ms: ${await banner.innerText()}`);
+  if ((await buildBoxRows.count()) === 0) throw new Error("Build box's rows went away");
+  await settle(page, 800);
+  await shoot(page, `${label}-host-down`);
+  // A fresh load (from the start page: a Build box screen can't load while Build box is away).
+  await page.goto(url);
+  await passOnboarding(page, compact);
+  await openInbox(page, compact);
+  await banner.waitFor({ timeout: 15_000 });
+  console.log(`${label}: after a reload: ${await banner.innerText()}`);
+  await settle(page, 800);
+  await shoot(page, `${label}-host-down-reload`);
+  secondDaemon("start");
+  if (readFileSync(join(secondHome, "port"), "utf8").trim() !== port) throw new Error("the second daemon came back on another port");
+  await banner.waitFor({ state: "hidden", timeout: 60_000 });
+  await buildBoxRows.first().waitFor({ timeout: 30_000 });
+  await settle(page, 1500);
+  await shoot(page, `${label}-host-back`);
+  console.log(`${label}: Build box back, banner gone`);
+}
+
 // Paseo's header host picker (it shows once the plugin is on two hosts): the host it names.
 async function pickerLabel(page) {
   return (await page.getByTestId("plugin-host-filter-trigger").filter({ visible: true }).first().innerText().catch(() => "")).trim();
@@ -1589,6 +1638,18 @@ try {
       await context.close();
     }
   }
+  if (only === "down") {
+    if (!secondHome) throw new Error("--only down needs --second-home");
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      await shootDown(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `down-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
+      await context.close();
+    }
+  }
   if (only === "hosts") {
     if (!secondHome) throw new Error("--only hosts needs --second-home");
     for (const label of sizes) {
@@ -1598,7 +1659,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "hosts" || only === "connections" || only === "search" || only === "paseo" || only === "command" ? [] : sizes) {
+  for (const label of only === "hosts" || only === "down" || only === "connections" || only === "search" || only === "paseo" || only === "command" ? [] : sizes) {
     const viewport = SIZES[label];
     const compact = label === "phone";
     const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });

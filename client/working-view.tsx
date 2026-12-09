@@ -3,7 +3,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
-import { ListEmpty, ListError } from "./list-state";
+import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
 import { ActivityBadge } from "./activity-badge";
 import { activityOf } from "./activity";
 import { HostTag } from "./host-tag";
@@ -25,7 +25,8 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
       contentContainerStyle={{ paddingBottom: 24 }}
       refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.foregroundMuted} />}
     >
-      {working.errors.map((error) => (
+      <HostDownBanner theme={theme} onRetry={() => void working.refetch()} />
+      {working.errors.filter((error) => !hosts.isStale(error.hostId)).map((error) => (
         <ListError key={error.hostId} theme={theme} where={hosts.multi ? hosts.label(error.hostId) : null} host={hosts.label(error.hostId)} message={error.message} onRetry={working.refetch} />
       ))}
       {working.loading && working.tickets.length === 0 && <ListSkeleton theme={theme} />}
@@ -35,8 +36,8 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
       {working.tickets.map(({ hostId, connection, item }) => {
         const updated = item.updatedAt ?? item.lastActivityAt;
         return (
+          <StaleRow key={`${hostId}/${connection ?? ""}:${item.id}`} stale={hosts.isStale(hostId)}>
           <Pressable
-            key={`${hostId}/${connection ?? ""}:${item.id}`}
             accessibilityRole="button"
             accessibilityLabel={`${item.identifier}: ${item.title}`}
             onPress={() => (rememberTicketHint(item.id, { identifier: item.identifier, title: item.title }), onOpen({ hostId, connection, issueId: item.id, identifier: item.identifier, title: item.title }))}
@@ -61,6 +62,7 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
               {updated ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{timeAgo(updated)}</Text> : null}
             </View>
           </Pressable>
+          </StaleRow>
         );
       })}
     </ScrollView>

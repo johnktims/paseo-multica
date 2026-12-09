@@ -5,6 +5,8 @@
 import type { PluginRpcContract } from "@getpaseo/plugin";
 import { createContext, useCallback, useContext, type ReactNode } from "react";
 import type { input as ZodInput, output as ZodOutput, ZodType } from "zod";
+import { noteCallFailed, noteCallOk } from "./host-down";
+import { isOfflineError } from "./host-error";
 import { transportFor } from "./host-links";
 
 export { parseSourceKey, recordSource, sourceKey, sourceOf, sourceParams, type Source } from "./source-key";
@@ -43,9 +45,21 @@ export class HostUnavailableError extends Error {}
 
 export function callOn<I extends ZodType, O extends ZodType>(source: Source, contract: PluginRpcContract<I, O>, input: ZodInput<I>): Promise<ZodOutput<O>> {
   const transport = transportFor(source.hostId);
-  if (!transport) return Promise.reject(new HostUnavailableError("Multica isn't reachable on this host"));
+  if (!transport) {
+    noteCallFailed(source.hostId);
+    return Promise.reject(new HostUnavailableError("Multica isn't reachable on this host"));
+  }
   // Every contract's input takes the connection (shared/contracts.ts adds it).
-  return transport.rpc(contract, (source.connection ? { ...(input as object), connection: source.connection } : input) as never);
+  return transport.rpc(contract, (source.connection ? { ...(input as object), connection: source.connection } : input) as never).then(
+    (output) => {
+      noteCallOk(source.hostId);
+      return output;
+    },
+    (error: unknown) => {
+      if (isOfflineError(error instanceof Error ? error.message : String(error))) noteCallFailed(source.hostId);
+      throw error;
+    },
+  );
 }
 
 // Like the SDK's useRpc, but for the surrounding source's host.

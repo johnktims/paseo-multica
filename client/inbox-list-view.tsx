@@ -7,7 +7,7 @@ import { useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
-import { ListEmpty, ListError } from "./list-state";
+import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
 import { INBOX_BULK_ACTIONS, INBOX_FILTERS, INBOX_SNOOZES } from "../shared/contracts";
 import { useInboxActions, useInboxRows, useUnreadCounts, type InboxFilter } from "./inbox-data";
 import { useShownHosts } from "./hosts";
@@ -170,7 +170,8 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
         refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.foregroundMuted} />}
         contentContainerStyle={{ paddingBottom: 24 }}
       >
-        {list.errors.map((error) => (
+        <HostDownBanner theme={theme} onRetry={() => void list.refetch()} />
+        {list.errors.filter((error) => !hosts.isStale(error.hostId)).map((error) => (
           <ListError key={error.hostId} theme={theme} where={hosts.multi ? hosts.label(error.hostId) : null} host={hosts.label(error.hostId)} message={error.message} onRetry={() => void list.refetch()} />
         ))}
         {list.loading && rows.length === 0 && <ListSkeleton theme={theme} />}
@@ -178,6 +179,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
         {rows.map((row) => (
           // Each row reads its own host's data (its PR chips).
           <SourceProvider key={row.key} source={sourceOf(row)}>
+          <StaleRow stale={hosts.isStale(row.hostId)}>
           <InboxRowView
             theme={theme}
             row={row}
@@ -192,6 +194,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
             onMenu={() => setMenu({ kind: "row", row, stage: "main" })}
             onArchive={() => runRowAction(row, "archive")}
           />
+          </StaleRow>
           </SourceProvider>
         ))}
       </ScrollView>

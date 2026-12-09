@@ -9,7 +9,7 @@ import { Pressable, RefreshControl, Switch, Text, View, type ScrollView } from "
 import { isOfflineError } from "./host-error";
 import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
-import { ListError } from "./list-state";
+import { HostDownBanner, ListError, StaleRow } from "./list-state";
 import { type BoardViewName, type IssueCard, setStatusRpc as setIssueStatusRpc, statusesRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts";
 import { AssigneeFilterButton, useAssigneeFilter, useMe } from "./assignee-chips";
 import { ViewSwitcher, WorkingChip } from "./board-controls";
@@ -271,7 +271,15 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
         </>
       )}
 
-      {error ? (
+      <HostDownBanner
+        theme={theme}
+        hostIds={[source.hostId]}
+        onRetry={() => {
+          void tree.refetch();
+          void active.refetch();
+        }}
+      />
+      {error && hosts.isStale(source.hostId) ? null : error ? (
         <ListError
           theme={theme}
           host={hosts.label(source.hostId)}
@@ -300,6 +308,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
       )}
 
       {issues.data && me && boardIssues ? (
+          <StaleRow fill stale={hosts.isStale(source.hostId)}>
           <BoardView
             theme={theme}
             compact={layout.compact}
@@ -315,6 +324,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
               </>
             }
           />
+          </StaleRow>
         ) : (
           !error && <ListSkeleton theme={theme} />
         )}

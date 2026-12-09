@@ -2,13 +2,13 @@
 // small PR chips on board cards and inbox rows. All read one cached `multica.pr.list` result.
 import { usePullRefresh } from "./pull-refresh";
 import type { PluginTheme } from "@getpaseo/plugin";
-import { callOn, keyFor, useKey, useRpc, type Source } from "./source";
+import { callOn, keyFor, useKey, useRpc, useSource, type Source } from "./source";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useShownHosts } from "./hosts";
 import { ListSkeleton } from "./skeleton";
-import { ListEmpty, ListError } from "./list-state";
+import { HostDownBanner, ListEmpty, ListError } from "./list-state";
 import { prListRpc, type PrListRow } from "../shared/contracts";
 import { groupPrs, needsReviewCount, reviewState, type ReviewTone } from "../shared/pr-rules";
 import { ChecksBadge } from "./ticket-prs";
@@ -122,6 +122,7 @@ function PrRow({ theme, compact, row, onOpenPr, onOpenTicket }: { theme: PluginT
 export function PrListView({ theme, compact, onOpenPr, onOpenTicket }: { theme: PluginTheme; compact: boolean; onOpenPr(row: PrListRow): void; onOpenTicket(row: PrListRow): void }) {
   const { colors } = theme;
   const qk = useKey();
+  const source = useSource();
   const list = useRpc(prListRpc);
   const queryClient = useQueryClient();
   const query = usePrList();
@@ -131,8 +132,9 @@ export function PrListView({ theme, compact, onOpenPr, onOpenTicket }: { theme: 
     queryClient.setQueryData(qk("pr-list"), fresh);
   };
   const pull = usePullRefresh(refresh);
+  const hostId = source.hostId;
   if (!query.data) {
-    return <View style={{ flex: 1, paddingVertical: 8 }}>{query.error ? <ListError theme={theme} host={hosts.label(hosts.screenHost)} message={query.error.message} onRetry={() => void query.refetch()} /> : <ListSkeleton theme={theme} />}</View>;
+    return <View style={{ flex: 1, paddingVertical: 8 }}><HostDownBanner theme={theme} hostIds={[hostId]} onRetry={() => void query.refetch()} />{hosts.isStale(hostId) ? null : query.error ? <ListError theme={theme} host={hosts.label(hosts.screenHost)} message={query.error.message} onRetry={() => void query.refetch()} /> : <ListSkeleton theme={theme} />}</View>;
   }
   const groups = groupPrs(query.data.rows);
   return (
@@ -145,6 +147,7 @@ export function PrListView({ theme, compact, onOpenPr, onOpenTicket }: { theme: 
           <Icon name="RefreshCw" size={14} color={colors.foregroundMuted} />
         </Pressable>
       </View>
+      <HostDownBanner theme={theme} hostIds={[hostId]} onRetry={() => void query.refetch()} />
       {query.data.errors.map((error, i) => (
         <ListError key={i} theme={theme} message={error} onRetry={() => void refresh()} />
       ))}
