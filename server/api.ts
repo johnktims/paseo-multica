@@ -29,6 +29,7 @@ export function configPath(env: NodeJS.ProcessEnv = process.env, profile: string
 // The current connection's server and token; its workspace id, when set, wins over the config's.
 async function readConfig(): Promise<MulticaConfig> {
   const connection = currentConnection();
+  if (connection.type === "paseo") throw new Error("A local (Paseo) connection doesn't call Multica");
   const path = configPath(process.env, connection.profile);
   let config: MulticaConfig;
   try {

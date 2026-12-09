@@ -1,0 +1,87 @@
+import type { PluginRpcContract } from "@getpaseo/plugin";
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { ZodType } from "zod";
+import type { output as ZodOutput } from "zod";
+import type { Backend } from "./backend.ts";
+import { backendFor } from "./backends.ts";
+import { withConnection } from "./connection.ts";
+import { connections } from "./connections.ts";
+import { getJobSteps, getStepLog } from "./jobs.ts";
+import { getFileLines, getPrOptions, getPrPage, previewPrOp, runPrOp } from "./pr-review.ts";
+import { listWorkspaces } from "./handlers.ts";
+import { localPaseo, NO_LOCAL_API } from "./paseo-api.ts";
+import { commandHandlers } from "./command-handlers.ts";
+import { startLive } from "./watch/live.ts";
+import { pushHook } from "./watch/notify.ts";
+import { connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+
+// Everything the plugin's server entry registers (index.server.ts), importable by the tests.
+export function contribute(server: PluginServerContext) {
+  const all = connections(server);
+  // Every RPC runs inside the connection its input names, so the CLI calls and API requests it
+  // makes go to that Multica instance.
+  type Handler<I extends ZodType, O extends ZodType> = Parameters<typeof server.handle<I, O>>[1];
+  const handle = <I extends ZodType, O extends ZodType>(contract: PluginRpcContract<I, O>, handler: Handler<I, O>) =>
+    server.handle(contract, async (input, context) => withConnection(await all.resolve((input as { connection?: string | null }).connection), () => handler(input, context)));
+  // Ticket RPCs go to the connection's backend: the multica CLI, or this host's Paseo for a local
+  // connection (server/backend.ts).
+  const route = <I extends ZodType, O extends ZodType>(contract: PluginRpcContract<I, O>, call: (backend: Backend, input: ZodOutput<I>) => ReturnType<Handler<I, O>>) =>
+    server.handle(contract, async (input, context) => {
+      const connection = await all.resolve((input as { connection?: string | null }).connection);
+      return withConnection(connection, () => call(backendFor(connection, context.paseo), input));
+    });
+  server.handle(connectionsRpc, async () => (await all.list()).map(({ id, label }) => ({ id, label })));
+  server.handle(localSupportRpc, async (_input, context) => {
+    const api = localPaseo(context.paseo);
+    if (!api) return { available: false, reason: NO_LOCAL_API };
+    try {
+      await api.workspaces.list({ page: { limit: 1 } });
+      return { available: true, reason: null };
+    } catch (error) {
+      return { available: false, reason: `This host's Paseo didn't list its workspaces: ${(error as Error).message}` };
+    }
+  });
+  handle(workspacesRpc, listWorkspaces);
+  route(treeRpc, (backend, input) => backend.tree(input));
+  route(issuesRpc, (backend, input) => backend.issues(input));
+  route(issueRpc, (backend, input) => backend.issue(input));
+  route(agentsRpc, (backend, input) => backend.agents(input));
+  route(commentsRpc, (backend, input) => backend.comments(input));
+  route(addCommentRpc, (backend, input) => backend.addComment(input));
+  route(pinsRpc, (backend, input) => backend.pins(input));
+  route(setPinRpc, (backend, input) => backend.setPin(input));
+  route(assignRpc, (backend, input) => backend.assign(input));
+  route(whoamiRpc, (backend, input) => backend.whoami(input));
+  route(statusesRpc, (backend, input) => backend.statuses(input));
+  route(setStatusRpc, (backend, input) => backend.setStatus(input));
+  route(ticketPrsRpc, (backend, input) => backend.ticketPrs(input));
+  const commands = commandHandlers(server, { resolve: (id) => all.resolve(id), backendFor });
+  route(ticketWorkDirRpc, async (backend, input) => ({ ...(await backend.ticketWorkDir(input)), commands: await commands.allowed() }));
+  route(runWorkDirsRpc, (backend, input) => backend.runWorkDirs(input));
+  handle(prPageRpc, getPrPage);
+  handle(prFileLinesRpc, getFileLines);
+  handle(prOptionsRpc, getPrOptions);
+  handle(prOpPreviewRpc, previewPrOp);
+  handle(prOpRunRpc, runPrOp);
+  route(prListRpc, (backend, input) => backend.prList(input));
+  handle(jobStepsRpc, getJobSteps);
+  route(searchRpc, (backend, input) => backend.search(input));
+  route(inboxListRpc, (backend, input) => backend.inboxList(input));
+  route(inboxActionRpc, (backend, input) => backend.inboxAction(input));
+  route(inboxBulkRpc, (backend, input) => backend.inboxBulk(input));
+  route(inboxCountRpc, (backend, input) => backend.inboxCount(input));
+  handle(stepLogRpc, getStepLog);
+  route(usableAgentsRpc, (backend, input) => backend.usableAgents(input));
+  route(quickCreateRpc, (backend, input) => backend.quickCreate(input));
+  route(createIssueRpc, (backend, input) => backend.createIssue(input));
+  route(updateIssueRpc, (backend, input) => backend.updateIssue(input));
+  route(labelsRpc, (backend, input) => backend.labels(input));
+  route(ticketActivityRpc, (backend, input) => backend.ticketActivity(input));
+  route(runTranscriptRpc, (backend, input) => backend.runTranscript(input));
+  route(cancelRunRpc, (backend, input) => backend.cancelRun(input));
+  const stopLive = startLive(server, all, [pushHook(server)]);
+  return () => {
+    stopLive();
+    commands.stop();
+  };
+}

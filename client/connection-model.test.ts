@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { connectionHint, newConnection, PROFILE_DEFAULT } from "./connection-model.ts";
+import { connectionHint, localConnection, newConnection, PROFILE_DEFAULT } from "./connection-model.ts";
 import { pickConnection } from "./host-selection.ts";
 import { parseSourceKey, sourceKey } from "./source-key.ts";
 
@@ -47,4 +47,13 @@ test("source keys tell connections apart and parse back", () => {
   assert.equal(sourceKey({ hostId: "srv_a", connection: "operations" }), "srv_a/operations");
   assert.deepEqual(parseSourceKey("srv_a/operations"), { hostId: "srv_a", connection: "operations" });
   assert.deepEqual(parseSourceKey("srv_a"), { hostId: "srv_a", connection: null });
+});
+
+test("the local (Paseo) connection: one per host, described as such", () => {
+  const local = localConnection([]);
+  assert.deepEqual(local, { id: "paseo", label: "Local", profile: null, workspaceId: null, type: "paseo" });
+  assert.equal(localConnection([local!]), null);
+  assert.match(connectionHint(local!, new Map()), /^Local \(Paseo\)/);
+  // A Multica connection added beside it still needs a profile or a workspace.
+  assert.equal(newConnection("Ops", "", "", [local!]), null);
 });

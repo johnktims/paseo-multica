@@ -19,6 +19,9 @@ export const connection = z.object({
   label: z.string().min(1),
   profile: profileName.nullable(),
   workspaceId: recordId.nullable(),
+  // "paseo": the host's own Paseo workspaces and agents as tickets, no Multica involved (issue #87).
+  // Absent (every connection saved before it existed) is "multica".
+  type: z.enum(["multica", "paseo"]).optional(),
 });
 export type Connection = z.infer<typeof connection>;
 const connectionField = { connection: connectionId.nullable().optional() };
@@ -32,6 +35,20 @@ export const connectionsSettings = defineSettings({
   scope: "host",
   version: 1,
   schema: z.object({ connections: z.array(connection).default([]) }),
+});
+
+// The id of the "Local (Paseo)" connection; a host has at most one.
+export const LOCAL_CONNECTION_ID = "paseo";
+
+export function isLocalConnection(connection: Pick<Connection, "type">): boolean {
+  return connection.type === "paseo";
+}
+
+// Whether this host's Paseo exposes what the "Local (Paseo)" connection reads, for the settings.
+export const localSupportRpc = defineRpc({
+  name: "multica.local.support",
+  input: z.object({}),
+  output: z.object({ available: z.boolean(), reason: z.string().nullable() }),
 });
 
 // The host's connections, the default first, for the navigation's switcher.

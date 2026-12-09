@@ -17,8 +17,10 @@ export function withConnection<T>(connection: Connection, run: () => T): T {
   return store.run(connection, run);
 }
 
-// The CLI's global flags for a connection; nothing for the default one.
+// The CLI's global flags for a connection; nothing for the default one. A local (Paseo) connection
+// never runs the CLI: without this, a stray call would quietly read the default login's Multica.
 export function connectionArgs(connection: Connection = currentConnection()): string[] {
+  if (connection.type === "paseo") throw new Error("A local (Paseo) connection doesn't use the multica CLI");
   return [...(connection.profile ? ["--profile", connection.profile] : []), ...(connection.workspaceId ? ["--workspace-id", connection.workspaceId] : [])];
 }
 

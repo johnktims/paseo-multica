@@ -3,8 +3,10 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { commandExtendRpc, commandRunSubscription, commandSettings, commandStopRpc, type Connection } from "../shared/contracts.ts";
 import { CommandRunner } from "./commands.ts";
+import type { Backend } from "./backend.ts";
 import { connectionKey, withConnection } from "./connection.ts";
-import { getTicketWorkDir } from "./workdirs.ts";
+import { multicaBackend } from "./multica-backend.ts";
+import type { getTicketWorkDir } from "./workdirs.ts";
 
 export const COMMANDS_OFF = "Running commands from tickets is turned off on this host";
 
@@ -12,12 +14,15 @@ interface Deps {
   resolve(connection: string | null | undefined): Promise<Connection>;
   runner?: CommandRunner;
   workDir?: typeof getTicketWorkDir;
+  // The backend a connection reads its tickets from (default: the multica CLI's).
+  backendFor?: (connection: Connection, paseo: unknown) => Backend;
 }
 
 export function commandHandlers(server: Pick<PluginServerContext, "registerSettings" | "handle">, deps: Deps) {
   const settings = server.registerSettings(commandSettings);
   const runner = deps.runner ?? new CommandRunner();
-  const workDir = deps.workDir ?? getTicketWorkDir;
+  const workDir = (input: { issueId: string }, connection: Connection, paseo: unknown) =>
+    deps.workDir ? deps.workDir(input) : (deps.backendFor?.(connection, paseo) ?? multicaBackend).ticketWorkDir(input);
 
   async function allowed(): Promise<boolean> {
     const state = await settings.read().catch(() => null);
@@ -26,7 +31,7 @@ export function commandHandlers(server: Pick<PluginServerContext, "registerSetti
 
   const keyOf = (connection: Connection, issueId: string) => `${connectionKey(connection)}\0${issueId}`;
 
-  server.handle(commandRunSubscription, async (input, { push, signal }) => {
+  server.handle(commandRunSubscription, async (input, { push, signal, paseo }) => {
     if (!(await allowed())) throw new Error(COMMANDS_OFF);
     const connection = await deps.resolve(input.connection);
     const key = keyOf(connection, input.issueId);
@@ -34,7 +39,7 @@ export function commandHandlers(server: Pick<PluginServerContext, "registerSetti
     let cwd: string;
     try {
       // The directory comes from the ticket's own latest run, checked on disk; nothing in the input names one.
-      const dir = await withConnection(connection, () => workDir({ issueId: input.issueId }));
+      const dir = await withConnection(connection, () => workDir({ issueId: input.issueId }, connection, paseo));
       if (!dir.path) throw new Error(dir.reason ?? "This ticket has no run directory on this host");
       cwd = dir.path;
     } catch (error) {
