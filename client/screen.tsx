@@ -31,6 +31,7 @@ import { WorkingView } from "./working-view";
 import { useShortcut } from "./shortcut-runtime";
 import { SearchView, type SearchOpen } from "./search-view";
 import { selectionKey } from "./picker";
+import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 
 const RAIL_WIDTH = 240;
 
@@ -144,7 +145,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   function showTicket(next: OpenTicket) {
     setMovedNote(false);
     rememberTicket(next);
-    const ref = { scope: next.scope, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}), ...(layout.compact && next.title ? { title: next.title } : {}) };
+    const ref = { scope: next.scope, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}), ...(layout.compact && next.title ? { title: next.title } : {}), ...(layout.compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) };
     if (layout.compact) open(next.hostId, { screenId: "issue", params: { issueId: next.issueId, ...ref } });
     else if (next.hostId === here) setTicket(next);
     else open(next.hostId, { screenId: "board", params: { section, ticket: next.issueId, ...ref, at: String(Date.now()) } });

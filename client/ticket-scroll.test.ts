@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contextBarShown, followOffset, initialScroll, latestItem, latestOffscreen, latestOffset, unseenAfter, type ScrollGeometry } from "./ticket-scroll.ts";
+import { contextBarShown, followOffset, initialScroll, latestItem, latestOffscreen, latestOffset, spanVisible, unseenAfter, type ScrollGeometry } from "./ticket-scroll.ts";
 import type { TimelineItem } from "./ticket-timeline.ts";
 
 const comment = (id: string, createdAt: string) => ({ id, createdAt }) as never;
@@ -82,4 +82,14 @@ test("followOffset puts a sent comment's bottom just above the composer, once", 
   assert.equal(followOffset({ top: 1000, bottom: 1800 }, { y: 0, viewport: 600 }), 988);
   // Not laid out yet.
   assert.equal(followOffset({ top: 10, bottom: 20 }, { y: 0, viewport: 0 }), null);
+});
+
+test("a live row counts as visible while any part of it is in the viewport", () => {
+  const view = { y: 400, viewport: 600 };
+  assert.equal(spanVisible({ top: 500, bottom: 560 }, view), true);
+  assert.equal(spanVisible({ top: 380, bottom: 420 }, view), true, "partly above");
+  assert.equal(spanVisible({ top: 980, bottom: 1040 }, view), true, "partly below");
+  assert.equal(spanVisible({ top: 300, bottom: 400 }, view), false, "scrolled out above");
+  assert.equal(spanVisible({ top: 1000, bottom: 1060 }, view), false, "below the fold");
+  assert.equal(spanVisible({ top: 0, bottom: 60 }, { y: 0, viewport: 0 }), false, "no viewport yet");
 });

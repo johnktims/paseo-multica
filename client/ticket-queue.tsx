@@ -13,7 +13,7 @@ import { TicketScreen } from "./ticket-screen";
 import { useViewPrefs } from "./view-prefs";
 
 export const INBOX_LIST_SCOPE = "inbox-list";
-export const INBOX_TICKET_SCOPE = "inbox-ticket";
+export { INBOX_TICKET_SCOPE } from "./screen-title";
 
 interface TicketQueueProps {
   theme: PluginTheme;

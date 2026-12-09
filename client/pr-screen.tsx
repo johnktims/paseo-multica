@@ -36,6 +36,7 @@ import { SubmitReviewSheet } from "./pr-submit";
 import { Button, MONO, Pill, prPageKey, usePrOp } from "./pr-ui";
 import { ChecksBadge } from "./ticket-prs";
 import type { PluginTheme } from "@getpaseo/plugin";
+import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 
 type Tab = "conversation" | "files" | "checks";
 
@@ -196,7 +197,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   // Rapid review: "next" leaves the PR for the next ticket's page.
   const rapid = useRapid({
     currentId: issueId,
-    jump: (target) => opener.open(target.source.hostId, { screenId: "issue", params: { issueId: target.issueId, scope: "all", ...sourceParams(target.source), ...(target.identifier ? { identifier: target.identifier } : {}) } }),
+    jump: (target) => opener.open(target.source.hostId, { screenId: "issue", params: { issueId: target.issueId, scope: "all", ...sourceParams(target.source), ...(target.identifier ? { identifier: target.identifier } : {}), ...(compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } }),
     openBoard: opener.openBoard,
   });
   // A phone has no rapid bar: ‹ › sit on the title row, only for a PR opened from the inbox (its
@@ -339,7 +340,8 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
           onClose={() => setQuick(false)}
           onSent={() => {
             setQuick(false);
-            rapid.handedBack(issueId ? "Commented on the PR and told the agent." : "Commented on the PR.");
+            // Like a ticket comment: marks the ticket handled without a toast; with Jump to next on, the banner.
+            rapid.handedBack(issueId ? "Commented on the PR and told the agent." : "Commented on the PR.", undefined, { quiet: true });
           }}
         />
       ) : null}
@@ -388,7 +390,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
                 theme={theme}
                 page={data}
                 issueId={issueId}
-                onQuickSent={() => rapid.handedBack("Commented on the PR and told the agent.")}
+                onQuickSent={() => rapid.handedBack("Commented on the PR and told the agent.", undefined, { quiet: true })}
                 mergeBox={<MergeBox theme={theme} page={data} issueId={issueId} onMerged={() => rapid.handedBack("Merged.")} />}
               />
             </>

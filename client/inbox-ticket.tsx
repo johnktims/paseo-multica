@@ -3,7 +3,8 @@ import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { INBOX_SNOOZES } from "../shared/contracts";
-import { showUndoToast, dismissUndoToast, useInboxActions, useInboxRows, useUndoToast, type TicketRef, type Until } from "./inbox-data";
+import { useInboxActions, useInboxRows, type TicketRef, type Until } from "./inbox-data";
+import { dismissUndoToast, showUndoToast, useUndoToast } from "./undo-toast";
 import { nextAfter, rowKey } from "./inbox-list";
 import { useShownHosts } from "./hosts";
 import { RapidBanner, RapidBar, ticketNavigation, useRapid } from "./rapid-view";
@@ -11,6 +12,7 @@ import { SourceProvider, sourceOf, sourceParams } from "./source";
 import { useOpener } from "./open-on";
 import { HeaderButton, TicketPage } from "./ticket-page";
 import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
+import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 
 interface InboxTicketProps {
   theme: PluginTheme;
@@ -159,7 +161,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
         hostKey={hostKey}
         highlightCommentId={row?.commentId ?? undefined}
         onOpenPr={(repo, number) => opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId, from: "inbox", ...sourceParams(source) } })}
-        onOpenIssue={(id, identifier) => opener.open(source.hostId, { screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source), ...(identifier ? { identifier } : {}) } })}
+        onOpenIssue={(id, identifier) => opener.open(source.hostId, { screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source), ...(identifier ? { identifier } : {}), ...(compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } })}
         navigation={navigation}
         menu={menu}
         footer={<UndoToastRow theme={theme} compact={compact} />}
