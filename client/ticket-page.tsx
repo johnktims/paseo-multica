@@ -11,7 +11,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSettings } from "@getpaseo/plugin/client";
 import { ActivityIndicator, Pressable, RefreshControl, type ScrollView, Text, View } from "react-native";
 import { commentsRpc, issueRpc, navSettings, ticketActivityRpc } from "../shared/contracts";
-import { contextBarShown, initialScroll, latestItem, latestOffscreen, latestOffset, unseenAfter, type ScrollGeometry } from "./ticket-scroll";
+import { contextBarShown, followOffset, initialScroll, latestItem, latestOffscreen, latestOffset, unseenAfter, type ScrollGeometry } from "./ticket-scroll";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { useLiveUpdates } from "./live";
 import { scrollToView } from "./scroll";
@@ -43,6 +43,8 @@ const PANEL_WIDTH = 300;
 const PANEL_MIN_COLUMN = 420;
 // How long the first scroll to the newest activity keeps up with the page laying out.
 const SETTLE_MS = 1500;
+// How long after the scroll to a comment you sent a later layout may still correct it.
+const FOLLOW_SETTLE_MS = 800;
 
 export interface TicketPageProps {
   theme: PluginTheme;
@@ -101,8 +103,9 @@ export function HeaderButton({ theme, compact, icon, label, onPress, active = fa
   );
 }
 
-// Floats at the bottom right of the page while its newest activity is below the view; the dot says
-// something arrived while you were scrolled up.
+// Shows while the page's newest activity is below the view; the dot says something arrived while you
+// were scrolled up. It sits in its own strip just above the composer, on the left, not over the page,
+// so it never covers a button in the timeline.
 function JumpToLatest({ theme, compact, unseen, onPress }: { theme: PluginTheme; compact: boolean; unseen: boolean; onPress(): void }) {
   const { colors } = theme;
   return (
@@ -112,9 +115,9 @@ function JumpToLatest({ theme, compact, unseen, onPress }: { theme: PluginTheme;
       onPress={onPress}
       hitSlop={6}
       style={({ pressed }) => ({
-        position: "absolute",
-        right: compact ? 12 : 20,
-        bottom: compact ? 10 : 14,
+        alignSelf: "flex-start",
+        marginLeft: compact ? 12 : 24,
+        marginTop: 6,
         flexDirection: "row",
         alignItems: "center",
         gap: 6,
@@ -235,8 +238,13 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const latest = comments.data && activity.data ? latestItem(items) : null;
   const newestPending = pending.filter((entry) => !entry.parentId).at(-1) ?? null;
   const latestKey = newestPending ? `pending:${newestPending.id}` : (latest?.key ?? null);
-  // After a send the page follows the new comment down, once it is laid out.
-  const followLatest = useRef(false);
+  // After a send the page scrolls once to your comment (or a thread's pending reply), once it is laid
+  // out: `following` is its outbox id. For a moment after that first scroll a later layout (the
+  // viewport growing back as the composer empties, Markdown sizing) may correct it, but only when the
+  // comment is out of view, so the page never jumps again (not when the send completes either).
+  const [following, setFollowing] = useState<string | null>(null);
+  const followRef = useRef<View>(null);
+  const followUntil = useRef(0);
   // Wait for the settings: opening at the top and then jumping would be the jarring part.
   const start = nav.status === "loading" ? null : initialScroll({ highlightCommentId, openAtLatest, hasLatest: latest !== null });
 
@@ -266,10 +274,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     if (!target || !contentRef.current) return;
     target.measureLayout(contentRef.current, (_x, y) => {
       geometry.current.latestTop = y + padTop;
-      if (followLatest.current) {
-        followLatest.current = false;
-        jumpToLatest(true);
-      } else if (firstScroll.current !== "done" && start === "latest") {
+      if (firstScroll.current !== "done" && start === "latest") {
         if (firstScroll.current === "pending") {
           firstScroll.current = "settling";
           setTimeout(() => (firstScroll.current = "done"), SETTLE_MS);
@@ -277,6 +282,23 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
         jumpToLatest(false);
       }
       update();
+    });
+  }
+
+  function startFollow(id: string) {
+    firstScroll.current = "done";
+    followUntil.current = Number.POSITIVE_INFINITY;
+    setFollowing(id);
+  }
+
+  function measureFollow() {
+    const target = followRef.current;
+    if (!target || !contentRef.current || Date.now() > followUntil.current) return;
+    if (followUntil.current === Number.POSITIVE_INFINITY) followUntil.current = Date.now() + FOLLOW_SETTLE_MS;
+    target.measureLayout(contentRef.current, (_x, y, _width, height) => {
+      const g = geometry.current;
+      const offset = followOffset({ top: y + padTop, bottom: y + padTop + height }, g);
+      if (offset !== null) scrollTo(offset, false);
     });
   }
 
@@ -559,6 +581,10 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           latestId={latest?.id ?? null}
           latestRef={latestRef}
           onLatestLayout={measureLatest}
+          followId={following}
+          followRef={followRef}
+          onFollowLayout={measureFollow}
+          onQueued={startFollow}
         />
       )}
     </View>
@@ -566,7 +592,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
 
   const composer = (
     <View style={{ width: "100%", maxWidth: compact ? undefined : COLUMN_MAX_WIDTH, alignSelf: "center", paddingHorizontal: compact ? 8 : 24, paddingTop: 8, paddingBottom: compact ? 8 : 16 }}>
-      <Composer theme={theme} issueId={data.id} identifier={data.identifier} parentId={null} agents={agents} placeholder="Leave a comment…" accessibilityLabel="Comment" onQueued={() => (followLatest.current = true)} onSent={onCommentSent} focusRequest={replyRequest} />
+      <Composer theme={theme} issueId={data.id} identifier={data.identifier} parentId={null} agents={agents} placeholder="Leave a comment…" accessibilityLabel="Comment" onQueued={startFollow} onSent={onCommentSent} focusRequest={replyRequest} />
     </View>
   );
 
@@ -593,17 +619,19 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
               onLayout={(event) => {
                 geometry.current.viewport = event.nativeEvent.layout.height;
                 update();
+                measureFollow();
               }}
               onContentSizeChange={(_width, height) => {
                 geometry.current.content = height;
                 measureLatest();
+                measureFollow();
               }}
             >
               <View style={{ width: "100%", maxWidth: compact ? undefined : COLUMN_MAX_WIDTH, alignSelf: "center" }}>{column}</View>
             </KeyboardAwareScrollView>
             {barFloats ? <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}>{bar}</View> : null}
-            {floating.offscreen ? <JumpToLatest theme={theme} compact={compact} unseen={floating.unseen} onPress={() => jumpToLatest(true)} /> : null}
           </View>
+          {floating.offscreen ? <JumpToLatest theme={theme} compact={compact} unseen={floating.unseen} onPress={() => jumpToLatest(true)} /> : null}
           {footer}
           <View style={{ borderTopWidth: compact ? 1 : 0, borderTopColor: colors.border }}>{composer}</View>
         </View>

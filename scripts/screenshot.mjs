@@ -27,6 +27,9 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // --only keys: keyboard shortcuts (needs a Paseo app after 0.19.2, so start the dev daemon with PASEO_DEV_BIN).
 // --only outbox: sending comments (issue #68) with the fake's latency and failures; checks order, exactly
 // once, Retry, a reload mid-send and the alert after moving on. A fresh daemon per size.
+// --only send: sending while scrolled up (issue #71), with an 8 s send: measures that the page scrolls
+// once so your comment's bottom sits above the composer, and stays put when the send completes. Also
+// a thread reply. A fresh daemon per size.
 const only = values.only ?? null;
 // --size desktop|phone: one size only. The inbox shots archive and snooze for real, so for a clean set run each size
 // against a freshly started dev daemon.
@@ -788,6 +791,90 @@ async function shootOutbox(page, label, compact) {
   }
 }
 
+// Samples where `target` and a fixed reference (the Activity heading) are every 100 ms for `ms`:
+// the bottom of the target against the top of the composer, and how many separate times the page
+// moved (a run of samples in which the reference moved counts once).
+function activityTop(page) {
+  return page.getByText("Activity", { exact: true }).filter({ visible: true }).first().boundingBox().then((box) => (box ? Math.round(box.y) : null)).catch(() => null);
+}
+
+// `before`: where the reference was before Send, so a scroll before the first sample counts.
+async function watchSend(page, target, composer, ms, before) {
+  const samples = before === undefined ? [] : [{ bottom: null, ref: before, top: 0 }];
+  for (const end = Date.now() + ms; Date.now() < end; ) {
+    const box = await target().boundingBox().catch(() => null);
+    const ref = await activityTop(page);
+    const top = (await composer.boundingBox())?.y ?? 0;
+    samples.push({ bottom: box ? Math.round(box.y + box.height) : null, ref, top: Math.round(top) });
+    await page.waitForTimeout(100);
+  }
+  let jumps = 0;
+  let moving = false;
+  for (let i = 1; i < samples.length; i++) {
+    const moved = samples[i].ref !== samples[i - 1].ref;
+    if (moved && !moving) jumps++;
+    moving = moved;
+  }
+  return { samples, jumps };
+}
+
+function report(label, what, { samples, jumps }, viewportHeight) {
+  const shown = samples.filter((sample) => sample.bottom !== null);
+  const first = shown.find(() => true);
+  const last = shown.at(-1);
+  const ok = (sample) => sample && sample.bottom < sample.top && sample.bottom > 0 && sample.bottom <= viewportHeight;
+  console.log(`${label} ${what}: page moved ${jumps}x; comment bottom ${first?.bottom ?? "never shown"} -> ${last?.bottom ?? "-"}, composer top ${last?.top ?? "-"}; visible above the composer from first sample ${shown.length ? shown.findIndex(ok) : -1} of ${samples.length}, at the end ${ok(last)}`);
+  return ok(last) && jumps <= 1;
+}
+
+async function shootSend(page, label, compact) {
+  const viewportHeight = page.viewportSize().height;
+  const box = page.getByRole("textbox", { name: "Comment", exact: true });
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  let ok = true;
+  try {
+    // Scrolled to the top (tickets open there in this set); an 8 s send.
+    commentControl({ delayMs: 8000 });
+    const text = `Send check from the top (${label})`;
+    await box.fill(text);
+    const before = await activityTop(page);
+    await page.getByRole("button", { name: "Send comment", exact: true }).click();
+    const target = () => page.getByLabel(/^Your comment, /).filter({ hasText: text }).last().or(page.getByText(text, { exact: true }).last()).last();
+    const pending = await watchSend(page, target, box, 3000, before);
+    ok = report(label, "while sending", pending, viewportHeight) && ok;
+    await shoot(page, `${label}-send-pending`);
+    await waitForComments("LUM-1", [text], 20_000);
+    commentControl(null);
+    const after = await watchSend(page, () => page.getByText(text, { exact: true }).last(), box, 4000);
+    ok = report(label, "after the send completed", after, viewportHeight) && after.jumps === 0 && ok;
+    await shoot(page, `${label}-send-sent`);
+
+    // A thread reply: LUM-3's review thread.
+    await page.getByRole("button", { name: "Open sub-issue LUM-3" }).click();
+    await page.getByText("Review notes", { exact: false }).first().waitFor({ timeout: 30_000 });
+    await settle(page, 800);
+    const open = page.getByRole("button", { name: /^Reply to / }).first();
+    const replyBox = page.getByRole("textbox", { name: /^Reply to / }).first();
+    if (await open.count()) {
+      await open.scrollIntoViewIfNeeded();
+      await open.click();
+    } else await replyBox.scrollIntoViewIfNeeded();
+    await replyBox.waitFor({ timeout: 5_000 });
+    const reply = `Reply check (${label})`;
+    commentControl({ delayMs: 8000 });
+    await replyBox.fill(reply);
+    const beforeReply = await activityTop(page);
+    await page.getByRole("button", { name: "Send reply", exact: true }).first().click();
+    const replied = await watchSend(page, () => page.getByText(reply, { exact: true }).last(), box, 3000, beforeReply);
+    ok = report(label, "thread reply while sending", replied, viewportHeight) && ok;
+    await shoot(page, `${label}-send-reply`);
+    await waitForComments("LUM-3", [reply], 20_000);
+  } finally {
+    commentControl(null);
+  }
+  if (!ok) throw new Error(`${label}: a sent comment was not left in view above the composer, or the page moved more than once`);
+}
+
 // Settings → Plugins → multica → Rapid review.
 async function shootRapidSettings(page, label) {
   await page.goto(`${url}settings`);
@@ -1515,6 +1602,11 @@ try {
     }
     if (only === "keys") {
       await shootKeys(page, label, compact);
+      await context.close();
+      continue;
+    }
+    if (only === "send") {
+      await shootSend(page, label, compact);
       await context.close();
       continue;
     }

@@ -169,7 +169,8 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
             <RapidBanner theme={theme} rapid={rapid} compact={compact} />
           </>
         }
-        onCommentSent={() => rapid.handedBack("Sent to the agent.")}
+        // With Jump to next off there is no toast: the comment's own line ("Queued · …", a brief "Sent") says it went.
+        onCommentSent={() => (rapid.on ? rapid.handedBack("Sent to the agent.") : undefined)}
         actions={actions}
         actionsPanel={actionsPanel}
       />

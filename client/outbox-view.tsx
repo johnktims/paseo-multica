@@ -3,6 +3,7 @@
 // other screens an alert names a ticket whose comment wasn't sent and opens it.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { Avatar } from "./avatar";
 import { heldBy, laneOf, statusLine, type OutboxEntry } from "./outbox";
@@ -13,7 +14,8 @@ import { parseSourceKey } from "./source-key";
 function LinkButton({ theme, label, accessibilityLabel, onPress, danger }: { theme: PluginTheme; label: string; accessibilityLabel: string; onPress(): void; danger?: boolean }) {
   const { colors } = theme;
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress} hitSlop={6} style={({ pressed }) => ({ paddingHorizontal: 6, paddingVertical: 3, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
+    // About 23 tall: 11 of slop above and below makes 44.
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress} hitSlop={{ top: 11, bottom: 11, left: 6, right: 6 }} style={({ pressed }) => ({ paddingHorizontal: 6, paddingVertical: 3, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
       <Text style={{ color: danger ? colors.statusDanger : colors.accent, fontSize: 13, fontWeight: "500" }}>{label}</Text>
     </Pressable>
   );
@@ -49,6 +51,28 @@ export function OutboxStatus({ theme, entry, all }: { theme: PluginTheme; entry:
       )}
     </View>
   );
+}
+
+// How long a comment you sent shows a quiet "Sent" once Multica has it (instead of a toast).
+const SENT_SHOWN_MS = 2_000;
+
+// The ids of comments this device sent in the last SENT_SHOWN_MS. The outbox drops a sent entry as
+// soon as the ticket's comments include it, so the ids are remembered here.
+export function useRecentlySent(entries: OutboxEntry[]): ReadonlySet<string> {
+  const seen = useRef(new Map<string, number>());
+  const [, rerender] = useState(0);
+  for (const entry of entries) {
+    if (entry.status === "sent" && entry.commentId && !seen.current.has(entry.commentId)) seen.current.set(entry.commentId, Date.parse(entry.sentAt ?? "") || Date.now());
+  }
+  const now = Date.now();
+  const shown = new Set([...seen.current].filter(([, at]) => now - at < SENT_SHOWN_MS).map(([id]) => id));
+  const next = Math.min(...[...seen.current.values()].map((at) => at + SENT_SHOWN_MS).filter((end) => end > now));
+  useEffect(() => {
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(() => rerender((n) => n + 1), next - Date.now() + 10);
+    return () => clearTimeout(timer);
+  }, [next]);
+  return shown;
 }
 
 // A comment of yours not yet in the ticket's comments: dimmed until Multica has it.

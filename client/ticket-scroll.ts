@@ -73,3 +73,15 @@ export function unseenAfter(previous: { key: string | null; unseen: boolean }, n
   if (previous.key !== null && next.key !== null && next.key !== previous.key) return true;
   return previous.unseen;
 }
+
+// After you send a comment the page scrolls once so its bottom sits just above the composer. The
+// scroll view ends where the composer (and, on a phone, the keyboard under it) begins, so its visible
+// height already leaves them out. `top` and `bottom` are the comment's edges in content coordinates.
+// Null when the comment is already in full view: then the page stays put. A comment taller than the
+// view shows its start instead.
+export function followOffset(target: { top: number; bottom: number }, view: { y: number; viewport: number }, margin = 12): number | null {
+  if (view.viewport <= 0) return null;
+  if (target.top >= view.y && target.bottom + margin <= view.y + view.viewport) return null;
+  if (target.bottom - target.top + 2 * margin > view.viewport) return Math.max(0, target.top - margin);
+  return Math.max(0, target.bottom + margin - view.viewport);
+}
