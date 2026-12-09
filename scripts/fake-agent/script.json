@@ -5,5 +5,9 @@
   {"match": "payment tests fail one run in ten", "tool": "npm test -- --repeat 20", "reply": "2 of 20 runs failed: the mock clock is shared between tests", "fail": true, "output": "  18 passing, 2 failing\n\n  1) payment › captures after authorize: expected 'captured', got 'pending'"},
   {"match": "friendlier copy for the empty cart", "tool": "git diff --stat", "reply": "The empty cart now says \"Your cart is empty. Browse the new arrivals?\" with a link.", "output": " src/cart/EmptyCart.tsx | 6 +++---\n 1 file changed, 3 insertions(+), 3 deletions(-)"},
   {"match": "per-IP rate limit of 10 requests a second", "tool": "go test ./...", "hold": true},
-  {"match": "Send Cache-Control on /status", "tool": "curl -sI localhost:8080/status", "reply": "/status now sends Cache-Control: public, max-age=10. The CDN hit rate should follow.", "output": "HTTP/1.1 200 OK\nContent-Type: application/json\nCache-Control: public, max-age=10"}
+  {"match": "Send Cache-Control on /status", "tool": "curl -sI localhost:8080/status", "reply": "/status now sends Cache-Control: public, max-age=10. The CDN hit rate should follow.", "output": "HTTP/1.1 200 OK\nContent-Type: application/json\nCache-Control: public, max-age=10"},
+  {"match": "Suggest searches as the user types", "tool": "npm test -- search", "reply": "Suggestions now come from the 200 most common searches, after two letters. Should they also include out-of-stock products?", "output": "  search\n    ✓ suggests after two letters\n\n  6 passing (1 s)"},
+  {"match": "Rotate the staging API keys", "tool": "./scripts/rotate-keys --env staging", "ask": "Run ./scripts/rotate-keys --env staging", "reply": "Rotated the staging keys; the old ones stop working in 24 h.", "output": "rotated 3 keys"},
+  {"match": "Also send an ETag", "tool": "curl -sI localhost:8080/status", "reply": "/status sends an ETag now, so repeat requests get a 304.", "output": "HTTP/1.1 304 Not Modified\nETag: \"5f2c\""},
+  {"match": "Check the uptime badge", "tool": "curl -s localhost:8080/badge", "reply": "The badge failed to render: the font file is missing", "fail": true, "output": "Error: ENOENT fonts/inter.woff2"}
 ]

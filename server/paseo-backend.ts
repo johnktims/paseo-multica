@@ -10,7 +10,8 @@
 // messageId, which Paseo keeps once. A comment on a ticket no agent reads is a note in its metadata.
 // Stop is local-stop.ts. Archiving archives the workspace and keeps the ticket's fields.
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { IssueCard, RunEntry, Thread, issueRpc, IssueChange, createIssueRpc } from "../shared/contracts.ts";
+import type { InboxListEntry, IssueCard, PrSummary, RunEntry, Thread, issueRpc, IssueChange, createIssueRpc } from "../shared/contracts.ts";
+import { agentEvent, applyAction, bulkMarks, isRead, newestEvent, permissionEventId, permissionText, placeOf, prEvent, pruneMarks, type InboxMark, type InboxPlace, type LocalEvent } from "./local-inbox.ts";
 import { NotSupportedError, type Backend } from "./backend.ts";
 import { COMMENT_LIMIT, idempotencyKey } from "./comment-add.ts";
 import { newDraftId, readStore, updateStore, type ArchivedTicket, type Draft, type StoreData } from "./local-store.ts";
@@ -89,7 +90,7 @@ let assigning: Promise<unknown> = Promise.resolve();
 // Agent timelines, kept while the agent hasn't changed; a running agent is always read afresh.
 const timelines = new Map<string, { stamp: string; entries: TimelineEntry[] }>();
 
-async function listAll<T>(list: (options: { page: { limit: number; cursor?: string } }) => Promise<{ entries: T[]; pageInfo: { nextCursor: string | null; hasMore: boolean } }>): Promise<T[]> {
+export async function listAll<T>(list: (options: { page: { limit: number; cursor?: string } }) => Promise<{ entries: T[]; pageInfo: { nextCursor: string | null; hasMore: boolean } }>): Promise<T[]> {
   const all: T[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < 50; page++) {
@@ -161,10 +162,41 @@ export function promptFor(title: string, description: string | undefined): strin
 
 export class WaitingError extends Error {}
 
+// A ticket's inbox event as the push path sees it (server/watch/local-push.ts).
+export interface TicketEventView {
+  card: IssueCard;
+  event: LocalEvent;
+  read: boolean;
+  place: InboxPlace;
+}
+
 export type LocalBackend = Backend & {
   // A note on the ticket a workspace is, written by an agent (the plugin's agent tools).
   addNoteFrom(workspaceId: string, text: string, author: string): Promise<{ id: string; replayed: boolean }>;
+  // The inbox event of the ticket a workspace is, read afresh (null: none, or no such ticket).
+  inboxEventFor(workspaceId: string): Promise<TicketEventView | null>;
+  // The ticket a workspace is, with what the inbox has on it, and the name its agents go by.
+  ticketOf(workspaceId: string): Promise<{ card: IssueCard; mark: InboxMark | undefined; agentName(provider: string): string } | null>;
 };
+
+const INBOX_LIST_LIMIT = 60;
+
+// Pull request states the plugin has learnt (a ticket page's PR list), as inbox events per ticket.
+// The inbox reads these and never asks GitHub itself. An event keeps the time it was first seen.
+const knownPrs = new Map<string, LocalEvent[]>();
+
+export function rememberPrs(ticketId: string, prs: readonly PrSummary[], now = new Date().toISOString()): boolean {
+  const before = knownPrs.get(ticketId) ?? [];
+  const events = prs.flatMap((pr) => {
+    const event = prEvent(ticketId, pr, now);
+    if (!event) return [];
+    const known = before.find((item) => item.id === event.id);
+    return [known ? { ...event, at: known.at } : event];
+  });
+  if (events.length) knownPrs.set(ticketId, events);
+  else knownPrs.delete(ticketId);
+  return events.map((event) => event.id).join() !== before.map((event) => event.id).join();
+}
 
 export function paseoBackend(paseo: LocalPaseo): LocalBackend {
   async function loadProviders(): Promise<Provider[]> {
@@ -235,7 +267,7 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       listAll((options) => paseo.agents.list(options)),
       paseo.projects.list().then((result) => result.projects, () => [] as LocalProject[]),
       loadProviders(),
-      readStore().catch(() => ({ version: 1, drafts: [], archived: [], pinnedProjects: [] }) as StoreData),
+      readStore().catch(() => ({ version: 1, drafts: [], archived: [], pinnedProjects: [], inbox: {} }) as StoreData),
     ]);
     const agents = agentEntries.map((entry) => entry.agent);
     const projectMap = new Map(projects.map((project) => [project.projectId, project]));
@@ -327,6 +359,53 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
     const perAgent = await Promise.all(agents.map(async (agent) => toRunEntries(agent, await turnsOf(agent), nameOf(state, agent), await queuedOf(agent))));
     return perAgent.flat().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
+
+  // ---- Inbox (issue #90) ----
+
+  interface TicketEvent {
+    workspace: LocalWorkspace;
+    card: IssueCard;
+    event: LocalEvent;
+  }
+
+  // Each live ticket's newest event. Drafts and archived tickets have no agents, so none.
+  async function ticketEvents(state: State, only?: (workspace: LocalWorkspace) => boolean): Promise<TicketEvent[]> {
+    const live = state.workspaces.filter((workspace) => !state.extras.has(workspace.id) && (!only || only(workspace)));
+    const found = await Promise.all(
+      live.map(async (workspace): Promise<TicketEvent[]> => {
+        const agents = agentsOf(state, workspace);
+        const events = await Promise.all(agents.map(async (agent) => agentEvent(agent, await turnsOf(agent), nameOf(state, agent))));
+        const card = cardOf(state, workspace);
+        const event = newestEvent([...events, ...(knownPrs.get(card.id) ?? [])]);
+        return event ? [{ workspace, card, event }] : [];
+      }),
+    );
+    return found.flat().sort((a, b) => b.event.at.localeCompare(a.event.at));
+  }
+
+  function inboxRow({ card, event }: TicketEvent, mark: InboxMark | undefined): InboxListEntry {
+    return {
+      issueId: card.id,
+      identifier: card.identifier,
+      title: card.title,
+      notificationId: event.id,
+      commentId: event.commentId,
+      at: event.at,
+      read: isRead(event.id, mark),
+      kind: event.kind,
+      preview: event.preview,
+      actor: { name: event.actorName, kind: event.actorKind, emoji: null },
+      status: { name: card.statusName, category: card.statusCategory },
+      activity: card.activity ?? null,
+    };
+  }
+
+  async function inboxState(): Promise<{ events: TicketEvent[]; marks: Record<string, InboxMark> }> {
+    const [state, store] = await Promise.all([load(), readStore().catch(() => null)]);
+    return { events: await ticketEvents(state), marks: store?.inbox ?? {} };
+  }
+
+  const inTab = (filter: InboxPlace, marks: Record<string, InboxMark>, now = Date.now()) => (item: TicketEvent) => placeOf(item.event.id, marks[item.card.id], now) === filter;
 
   const usable = (state: State) =>
     state.providers
@@ -620,7 +699,10 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       const state = await load();
       const workspace = find(state, issueId);
       const agents = agentsOf(state, workspace);
-      return { events: createdEvent(workspace, state.extras.get(workspace.id)?.kind === "draft"), runs: await runsOf(state, workspace), children: [], stop: stopSupport(agents[0] ? paseo.agents.ref(agents[0].id) : null) };
+      const permissions = agents.flatMap((agent) =>
+        (agent.pendingPermissions ?? []).map((request) => ({ agentId: encodeId(agent.id), agentName: nameOf(state, agent), requestId: request.id, title: permissionText(request), description: request.description?.trim() || null, at: agent.attentionTimestamp ?? null })),
+      );
+      return { events: createdEvent(workspace, state.extras.get(workspace.id)?.kind === "draft"), runs: await runsOf(state, workspace), children: [], stop: stopSupport(agents[0] ? paseo.agents.ref(agents[0].id) : null), permissions };
     },
 
     async runTranscript({ issueId, runId }) {
@@ -637,8 +719,12 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
 
     async ticketPrs({ issueId }) {
       const state = await load();
-      const url = find(state, issueId).githubRuntime?.pullRequest?.url;
-      return url ? prSummaries(extractPrRefs([url])) : [];
+      const workspace = find(state, issueId);
+      const url = workspace.githubRuntime?.pullRequest?.url;
+      const prs = url ? await prSummaries(extractPrRefs([url])) : [];
+      // What the PR needs (a review, failing checks) becomes the ticket's inbox event.
+      if (rememberPrs(encodeId(workspace.id), prs)) publish([TOPICS.inbox]);
+      return prs;
     },
 
     async prList() {
@@ -671,12 +757,17 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       return rows.flat();
     },
 
-    // Derived from agent events in a later phase (#87).
-    async inboxList() {
-      return [];
+    async inboxList({ filter }) {
+      const { events, marks } = await inboxState();
+      return events
+        .filter(inTab(filter, marks))
+        .slice(0, INBOX_LIST_LIMIT)
+        .map((item) => inboxRow(item, marks[item.card.id]));
     },
+
     async inboxCount() {
-      return { unread: 0 };
+      const { events, marks } = await inboxState();
+      return { unread: events.filter(inTab("inbox", marks)).filter((item) => !isRead(item.event.id, marks[item.card.id])).length };
     },
 
     async addComment({ issueId, content, parentId, clientId, retry }) {
@@ -857,8 +948,30 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       return { ok: true };
     },
 
-    inboxAction: async () => notSupported(),
-    inboxBulk: async () => notSupported(),
+    // Marks the event the row showed (`notificationId`): a newer event on the ticket stays as it is.
+    async inboxAction({ issueId, notificationId, action, until }) {
+      const state = await load();
+      const ticket = encodeId(find(state, issueId).id);
+      await updateStore((data) => {
+        const mark = applyAction(data.inbox[ticket], notificationId, action, until, Date.now());
+        if (Object.keys(mark).length) data.inbox[ticket] = mark;
+        else delete data.inbox[ticket];
+      });
+      publish([TOPICS.inbox]);
+      return { ok: true };
+    },
+
+    async inboxBulk({ action }) {
+      const { events, marks } = await inboxState();
+      const rows = events.filter(inTab("inbox", marks)).map((item) => ({ ticketId: item.card.id, eventId: item.event.id, read: isRead(item.event.id, marks[item.card.id]), statusCategory: item.card.statusCategory }));
+      const current = new Map(events.map((item) => [item.card.id, item.event.id]));
+      await updateStore((data) => {
+        // Read over the store's own copy: a row action that landed meanwhile is kept.
+        data.inbox = pruneMarks({ ...data.inbox, ...bulkMarks(rows, data.inbox, action) }, current, Date.now());
+      });
+      publish([TOPICS.inbox]);
+      return { ok: true };
+    },
 
     async archiveIssue({ issueId }) {
       const state = await load();
@@ -904,6 +1017,42 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       }
       publish([TOPICS.issues, TOPICS.runs, issueTopic(encodeId(workspace.id))]);
       return { ok: true };
+    },
+
+    async respondPermission({ issueId, agentId, requestId, allow }) {
+      const state = await load();
+      const workspace = find(state, issueId);
+      const agent = agentsOf(state, workspace).find((item) => encodeId(item.id) === agentId);
+      if (!agent) throw new Error("That agent isn't on this ticket any more");
+      const handle = paseo.agents.ref(agent.id);
+      if (typeof handle.respondToPermission !== "function") throw new Error("This host's Paseo doesn't let plugins answer permissions; open the agent in Paseo");
+      await handle.respondToPermission({ requestId, response: allow ? { behavior: "allow" } : { behavior: "deny", message: "Denied from the ticket" } });
+      // Answered here, so its inbox row counts as read.
+      const ticket = encodeId(workspace.id);
+      await updateStore((data) => {
+        data.inbox[ticket] = applyAction(data.inbox[ticket], permissionEventId(agent.id, requestId), "read", null, Date.now());
+      });
+      timelines.delete(agent.id);
+      publish([TOPICS.inbox, TOPICS.runs, issueTopic(ticket)]);
+      return { ok: true };
+    },
+
+    async inboxEventFor(workspaceId) {
+      const state = await load();
+      for (const agent of state.byWorkspace.get(workspaceId) ?? []) timelines.delete(agent.id);
+      const [found] = await ticketEvents(state, (workspace) => workspace.id === workspaceId);
+      if (!found) return null;
+      const mark = (await readStore().catch(() => null))?.inbox[found.card.id];
+      return { card: found.card, event: found.event, read: isRead(found.event.id, mark), place: placeOf(found.event.id, mark, Date.now()) };
+    },
+
+    async ticketOf(workspaceId) {
+      const state = await load();
+      const workspace = state.workspaces.find((item) => item.id === workspaceId);
+      if (!workspace || state.extras.has(workspace.id)) return null;
+      const card = cardOf(state, workspace);
+      const mark = (await readStore().catch(() => null))?.inbox[card.id];
+      return { card, mark, agentName: (provider) => providerName(provider, state.labels) };
     },
 
     async addNoteFrom(workspaceId, text, author) {
@@ -967,6 +1116,7 @@ function applyToDraft(state: { workspaces: LocalWorkspace[] }, draft: Draft, cha
 // Forgets cached timelines and unsaved keys (tests).
 export function resetPaseoBackend(): void {
   timelines.clear();
+  knownPrs.clear();
   givenKeys.clear();
   reserved.clear();
   assigning = Promise.resolve();

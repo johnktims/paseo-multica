@@ -2,6 +2,7 @@
 // backend uses, typed here by hand: the plugin also has to compile against the oldest SDK it
 // supports, and the calls are feature-detected at run time rather than trusted from the types.
 // Field lists are the subset read; Paseo sends more.
+import type { PermissionRequest } from "./local-inbox.ts";
 
 export interface LocalWorkspace {
   id: string;
@@ -39,6 +40,9 @@ export interface LocalAgent {
   title: string | null;
   lastError?: string;
   archivedAt?: string | null;
+  // What the agent is waiting on you for (Paseo's AgentPermissionRequest; the fields read).
+  pendingPermissions?: PermissionRequest[] | null;
+  attentionTimestamp?: string | null;
 }
 
 export interface LocalProject {
@@ -121,6 +125,11 @@ export interface WorkspaceHandle {
   agents?: { create(options: AgentCreateOptions): Promise<{ id: string }> };
 }
 
+export interface PermissionResponse {
+  behavior: "allow" | "deny";
+  message?: string;
+}
+
 export interface AgentHandle {
   timeline: {
     refetch(options: { direction: "tail" | "before"; cursor?: { epoch: string; seq: number }; limit: number }): Promise<TimelinePage>;
@@ -128,12 +137,16 @@ export interface AgentHandle {
   send?(text: string, options?: { messageId?: string; activeTurnBehavior?: "queue" | "interrupt" | "steer" }): Promise<void>;
   // Paseo 0.20+ only.
   queue?: AgentQueue;
+  respondToPermission?(options: { requestId: string; response: PermissionResponse }): Promise<void>;
 }
 
 export interface LocalPaseo {
   workspaces: {
     list(options?: { page?: { limit: number; cursor?: string } }): Promise<{ entries: LocalWorkspace[]; pageInfo: PageInfo }>;
     ref(id: string): WorkspaceHandle;
+    // Live updates (feature-detected, see liveFeed()): listing with `subscribe` asks the daemon to
+    // stream changes, which `subscribe` then hears.
+    subscribe?(handler: (update: unknown) => void): () => void;
     create?(options: {
       source: { kind: "worktree"; cwd?: string; projectId?: string; action?: "branch-off"; branchName?: string; worktreeSlug?: string } | { kind: "directory"; path: string; projectId?: string };
       title?: string;
@@ -144,6 +157,7 @@ export interface LocalPaseo {
   agents: {
     list(options?: { page?: { limit: number; cursor?: string } }): Promise<{ entries: { agent: LocalAgent }[]; pageInfo: PageInfo }>;
     ref(id: string): AgentHandle;
+    subscribe?(handler: (update: unknown) => void): () => void;
   };
   providers: {
     snapshot(): Promise<{ entries: { provider: string; label: string; enabled?: boolean; status?: string; models?: { id: string; isDefault?: boolean }[] }[] }>;
@@ -179,3 +193,32 @@ export function queueOf(handle: AgentHandle): AgentQueue | null {
 export const NO_LOCAL_WRITES = "This host's Paseo doesn't let plugins create workspaces; update Paseo to change tickets on a local connection";
 
 export const NO_LOCAL_API = "This host's Paseo doesn't let plugins read its workspaces and agents; update Paseo to use a local connection";
+
+// The streams the live updates of a local connection listen to: agent and workspace changes, on a
+// Paseo whose SDK has them (0.20+). Null when it doesn't, and the subscriber polls instead.
+export interface LiveFeed {
+  // Asks the daemon to stream; resolves once it does. `release` stops it again.
+  start(): Promise<{ release(): void }>;
+  listen(onChange: () => void): () => void;
+}
+
+interface Streamable {
+  list(options: { page: { limit: number }; subscribe: Record<string, never> }): Promise<{ subscription?: { release(): Promise<void> } }>;
+  subscribe(handler: (update: unknown) => void): () => void;
+}
+
+export function liveFeed(paseo: LocalPaseo): LiveFeed | null {
+  const parts = [paseo.agents, paseo.workspaces] as unknown as Partial<Streamable>[];
+  if (!parts.every((part) => fn(part.subscribe) && fn(part.list))) return null;
+  const streams = parts as Streamable[];
+  return {
+    async start() {
+      const lists = await Promise.all(streams.map((part) => part.list({ page: { limit: 1 }, subscribe: {} })));
+      return { release: () => lists.forEach((list) => void list.subscription?.release().catch(() => {})) };
+    },
+    listen(onChange) {
+      const stops = streams.map((part) => part.subscribe(() => onChange()));
+      return () => stops.forEach((stop) => stop());
+    },
+  };
+}

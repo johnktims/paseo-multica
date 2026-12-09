@@ -38,6 +38,7 @@ export function PushSettings() {
             key={kind.value}
             testID={`multica-push-${kind.value}`}
             label={kind.label}
+            hint={"hint" in kind ? kind.hint : undefined}
             value={values.kinds.includes(kind.value)}
             disabled={busy || !values.enabled}
             onValueChange={(on) => toggle(kind.value, on)}
@@ -54,7 +55,7 @@ export function PushSettings() {
         <SettingsAction
           testID="multica-push-defaults"
           label="Defaults"
-          hint="Mentions, comments from agents, assignments to you and failed runs."
+          hint="Mentions, comments from agents, assignments to you, failed runs and agents waiting on you."
           actionLabel="Reset"
           disabled={busy || (values.enabled && sameKinds(values.kinds, DEFAULT_PUSH_KINDS))}
           onPress={() => save({ enabled: true, kinds: DEFAULT_PUSH_KINDS })}

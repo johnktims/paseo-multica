@@ -81,7 +81,14 @@ export function startLive(server: PluginServerContext, all: Connections, hooks: 
     }
   }
 
-  server.handle(liveSubscription, async (input, { push, signal, paseo }) => {
+  // The SDK closes a subscription when the promise its handler returns settles, so the handler
+  // only returns once the subscriber has gone (an error stays on the stream until then too).
+  server.handle(liveSubscription, async (input, context) => {
+    await watch(input, context);
+    await untilAborted(context.signal);
+  });
+
+  async function watch(input: { connection?: string | null }, { push, signal, paseo }: { push: (event: { topics: string[]; error?: string | null }) => Promise<void>; signal: AbortSignal; paseo: Parameters<typeof localPaseo>[0] }) {
     if (signal.aborted) return;
     const deliver = (event: { topics: string[]; error?: string | null }) => void push(event).catch(() => {});
     let connection: Connection;
@@ -105,7 +112,7 @@ export function startLive(server: PluginServerContext, all: Connections, hooks: 
     const stop = listen(connectionKey(connection), deliver);
     signal.addEventListener("abort", stop, { once: true });
     if (watcher.lastError) deliver({ topics: [], error: watcher.lastError.message });
-  });
+  }
 
   const stopCounting = onSubscriberCount((key, size) => {
     const watcher = watchers.get(key);
@@ -126,4 +133,9 @@ export function startLive(server: PluginServerContext, all: Connections, hooks: 
     for (const watcher of watchers.values()) watcher.stop();
     watchers.clear();
   };
+}
+
+export function untilAborted(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
 }

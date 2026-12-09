@@ -114,6 +114,12 @@ test("version 1 settings migrate: action required to the defaults, all to everyt
   assert.deepEqual(migratePushSettings(null, 1), DEFAULTS);
 });
 
+test("version 2 settings keep their choices and gain the local connections' agents waiting on you", () => {
+  assert.deepEqual(migratePushSettings({ enabled: true, kinds: ["mentioned"] }, 2), { enabled: true, kinds: ["mentioned", "agent_waiting"] });
+  assert.deepEqual(migratePushSettings({ enabled: false, kinds: [] }, 2), { enabled: false, kinds: ["agent_waiting"] });
+  assert.ok(DEFAULT_PUSH_KINDS.includes("agent_waiting"));
+});
+
 test("one push per ticket, from its newest notification, oldest ticket first", () => {
   const fresh = [item("late", "2", { created_at: at(9) }), item("first", "1", { created_at: at(3) }), item("second", "1", { created_at: at(7) })];
   const plan = planPushes(fresh, EVERYTHING);

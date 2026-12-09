@@ -12,6 +12,7 @@ import type {
   agentsRpc,
   archiveIssueRpc,
   assignRpc,
+  permissionRespondRpc,
   cancelRunRpc,
   commentsRpc,
   createIssueRpc,
@@ -78,8 +79,9 @@ export interface Backend {
   cancelRun: Method<typeof cancelRunRpc>;
   inboxAction: Method<typeof inboxActionRpc>;
   inboxBulk: Method<typeof inboxBulkRpc>;
-  // Local connections only: archiving the ticket's workspace.
+  // Local connections only: archiving the ticket's workspace, answering an agent's permission.
   archiveIssue: Method<typeof archiveIssueRpc>;
+  respondPermission: Method<typeof permissionRespondRpc>;
 }
 
 export class NotSupportedError extends Error {}

@@ -5,12 +5,16 @@
 //   - pinnedProjects: favorite projects.
 //   - archived: tickets whose workspace the plugin archived. Paseo can't list archived workspaces,
 //     so their fields are remembered here to keep them on the board (Done) and in search.
+//   - inbox: per ticket, the event it was marked read, archived or snoozed on (local-inbox.ts). Kept
+//     here rather than in each workspace's metadata so a bulk action is one atomic write and marking
+//     a row read doesn't count as a change to the ticket.
 // The SDK gives plugins no data directory, so it lives under the daemon's home, beside the plugins
 // Paseo keeps there: $PASEO_HOME/plugin-data/multica/local.json (PASEO_MULTICA_DATA overrides the
 // directory, for tests). Writes go one at a time and replace the file atomically.
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
+import type { InboxMark } from "./local-inbox.ts";
 
 export interface Note {
   id: string;
@@ -58,9 +62,27 @@ export interface StoreData {
   archived: ArchivedTicket[];
   // Favorite projects (their encoded ids), like Multica's project pins.
   pinnedProjects: string[];
+  // Inbox marks by ticket (the encoded workspace id).
+  inbox: Record<string, InboxMark>;
 }
 
-const EMPTY: StoreData = { version: 1, drafts: [], archived: [], pinnedProjects: [] };
+const EMPTY: StoreData = { version: 1, drafts: [], archived: [], pinnedProjects: [], inbox: {} };
+
+function parseMarks(raw: unknown): Record<string, InboxMark> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const marks: Record<string, InboxMark> = {};
+  for (const [ticket, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== "object") continue;
+    const item = value as Record<string, unknown>;
+    const mark: InboxMark = {};
+    if (typeof item.read === "string") mark.read = item.read;
+    if (typeof item.archived === "string") mark.archived = item.archived;
+    const snoozed = item.snoozed as Record<string, unknown> | undefined;
+    if (snoozed && typeof snoozed.event === "string" && typeof snoozed.until === "string") mark.snoozed = { event: snoozed.event, until: snoozed.until };
+    if (Object.keys(mark).length) marks[ticket] = mark;
+  }
+  return marks;
+}
 
 export function dataDir(env: NodeJS.ProcessEnv = process.env): string {
   if (env.PASEO_MULTICA_DATA && isAbsolute(env.PASEO_MULTICA_DATA)) return env.PASEO_MULTICA_DATA;
@@ -82,7 +104,7 @@ export function parseStore(text: string): StoreData {
   const drafts = Array.isArray(value?.drafts) ? value.drafts.filter((draft) => draft && typeof draft.id === "string" && typeof draft.key === "string" && typeof draft.title === "string" && typeof draft.projectId === "string") : [];
   const archived = Array.isArray(value?.archived) ? value.archived.filter((ticket) => ticket && typeof ticket.workspaceId === "string" && typeof ticket.title === "string") : [];
   const pinned = Array.isArray(value?.pinnedProjects) ? value.pinnedProjects.filter((id): id is string => typeof id === "string") : [];
-  return { version: 1, drafts: drafts.map((draft) => ({ ...draft, labels: draft.labels ?? [], notes: draft.notes ?? [] })), archived, pinnedProjects: pinned };
+  return { version: 1, drafts: drafts.map((draft) => ({ ...draft, labels: draft.labels ?? [], notes: draft.notes ?? [] })), archived, pinnedProjects: pinned, inbox: parseMarks(value?.inbox) };
 }
 
 let chain: Promise<unknown> = Promise.resolve();

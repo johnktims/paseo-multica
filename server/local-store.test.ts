@@ -16,14 +16,16 @@ test("the store lives in the plugin's data directory under the daemon's home", (
 });
 
 test("parse: keeps what is valid and drops the rest", () => {
-  assert.deepEqual(parseStore("not json"), { version: 1, drafts: [], archived: [], pinnedProjects: [] });
+  assert.deepEqual(parseStore("not json"), { version: 1, drafts: [], archived: [], pinnedProjects: [], inbox: {} });
   const parsed = parseStore(
     JSON.stringify({
       drafts: [{ id: "draft-a", key: "LW-9", title: "Ok", projectId: "prj_1" }, { id: "draft-b", title: "No key" }, null],
       archived: [{ workspaceId: "wks_1", title: "Gone" }, { title: "No id" }],
       pinnedProjects: ["prj-1", 3],
+      inbox: { "wks-1": { read: "e1", snoozed: { event: "e1", until: "2026-03-03T00:00:00.000Z" }, junk: 1 }, "wks-2": { read: 3 }, "wks-3": null },
     }),
   );
+  assert.deepEqual(parsed.inbox, { "wks-1": { read: "e1", snoozed: { event: "e1", until: "2026-03-03T00:00:00.000Z" } } });
   assert.deepEqual(parsed.drafts, [{ id: "draft-a", key: "LW-9", title: "Ok", projectId: "prj_1", labels: [], notes: [] }]);
   assert.equal(parsed.archived.length, 1);
   assert.deepEqual(parsed.pinnedProjects, ["prj-1"]);

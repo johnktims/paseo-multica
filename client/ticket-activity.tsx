@@ -8,6 +8,7 @@ import { createContext, useContext, useState, type ReactNode, type RefObject } f
 import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
 import { cancelRunRpc, runTranscriptRpc, type Comment, type RunEntry, type Thread } from "../shared/contracts";
 import { Composer } from "./ticket-composer";
+import { useIsLocal } from "./local";
 import { commentRunHint, runOutcome, runRowModel, type TimelineItem, type TimelineLine } from "./ticket-timeline";
 import type { OutboxEntry } from "./outbox";
 import { PendingCard, PendingComment, useRecentlySent } from "./outbox-view";
@@ -252,6 +253,8 @@ interface CommentCardProps {
 
 function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, sent, follow, liveRow, onQueued }: CommentCardProps) {
   const { colors } = theme;
+  // Queued comments on a local connection reach the agent together (commentRunHint).
+  const local = useIsLocal();
   const comments = [thread.root, ...thread.replies];
   return (
     <View style={{ gap: 12, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}>
@@ -263,7 +266,7 @@ function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, 
             ref={highlighted ? (view) => void (view && onHighlightLayout?.(view)) : undefined}
             style={index > 0 ? { marginLeft: 12, paddingLeft: 12, borderLeftWidth: 2, borderLeftColor: colors.border } : undefined}
           >
-            <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs)} justSent={sent.has(comment.id)} />
+            <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs, local)} justSent={sent.has(comment.id)} />
             {live
               .filter((run) => run.triggerCommentId === comment.id)
               .map((run) => (

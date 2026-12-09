@@ -8,6 +8,10 @@
 //   TOOL: <command> a shell tool call shown before the reply (default: "git status")
 //   [hold]          the turn keeps running (with a running tool call) until it is stopped
 //   [fail]          the turn fails
+//   [ask]           the turn asks permission to run its tool call first, and waits for the answer:
+//                   allowed, it runs and replies; denied, it replies that it didn't run it
+//
+// A reply that ends with a question mark is how the plugin's inbox tells a question (issue #90).
 //
 // $FAKE_AGENT_CONTROL (dev-daemon.sh sets <home>/fake-agent/control.json) is read at the start of
 // every turn: {"delayMs": 8000} keeps each turn running that long (a running tool call) before it
@@ -23,6 +27,14 @@ interface Scripted {
   reply?: string;
   hold?: boolean;
   fail?: boolean;
+  // Ask permission to run the tool call first (the permission's title).
+  ask?: string;
+}
+
+interface Asking {
+  permissionId: string;
+  run: () => void;
+  deny: () => void;
 }
 
 function delayMs(): number {
@@ -55,13 +67,14 @@ interface Session {
   turn: number;
   activeTurnId: string | null;
   timer: ReturnType<typeof setTimeout> | null;
+  asking: Asking | null;
 }
 
 const MODELS = [
   { id: "echo-1", label: "Echo 1", isDefault: true },
   { id: "echo-mini", label: "Echo mini" },
 ];
-const CAPABILITIES = ["prompt.message", "session.configure", "session.persistence"];
+const CAPABILITIES = ["prompt.message", "session.configure", "session.persistence", "permission"];
 
 function textOf(content: { type: string; text?: string }[]): string {
   return content
@@ -100,7 +113,7 @@ function connection(offered: readonly string[]) {
     const turnId = `turn-${session.turn}`;
     const n = session.turn;
     const text = textOf(input.input.content ?? []);
-    const shown = text.replace(/^(REPLY|TOOL):.*$/gm, "").replace(/\[(hold|fail)\]/g, "").trim();
+    const shown = text.replace(/^(REPLY|TOOL):.*$/gm, "").replace(/\[(hold|fail|ask)\]/g, "").trim();
     session.activeTurnId = turnId;
     emit({ type: "timeline.item", sessionId, item: { type: "user_message", id: `user-${n}`, text: shown, clientMessageId: input.clientMessageId } });
     emit({ type: "session.prompt_result", sessionId, clientMessageId: input.clientMessageId, result: { type: "turn", turnId } });
@@ -109,6 +122,24 @@ function connection(offered: readonly string[]) {
     const command = scripted?.tool ?? marker(text, "TOOL") ?? "git status";
     if (scripted?.hold ?? text.includes("[hold]")) {
       emit({ type: "timeline.item", sessionId, item: { type: "tool_call", id: `tool-${n}`, callId: `call-${n}`, name: "shell", status: "running", error: null, detail: { type: "shell", command, cwd: session.cwd } } });
+      return;
+    }
+    const ask = scripted?.ask ?? (text.includes("[ask]") ? `Run ${command}` : null);
+    if (ask) {
+      // A running tool call, waiting on the permission.
+      emit({ type: "timeline.item", sessionId, item: { type: "tool_call", id: `tool-${n}`, callId: `call-${n}`, name: "shell", status: "running", error: null, detail: { type: "shell", command, cwd: session.cwd } } });
+      const permissionId = `permission-${n}`;
+      session.asking = {
+        permissionId,
+        run: () => finish(sessionId, session, n, turnId, text, shown, scripted, command),
+        deny: () => {
+          emit({ type: "timeline.item", sessionId, item: { type: "tool_call", id: `tool-${n}`, callId: `call-${n}`, name: "shell", status: "failed", error: { message: "Permission denied" }, detail: { type: "shell", command, cwd: session.cwd } } });
+          session.activeTurnId = null;
+          emit({ type: "timeline.item", sessionId, item: { type: "assistant_message", id: `assistant-${n}`, text: `Understood: I didn't run \`${command}\`.` } });
+          emit({ type: "session.turn", sessionId, turnId, state: "completed", metrics: [{ label: "Model", value: session.model }] });
+        },
+      };
+      emit({ type: "session.permission", sessionId, request: { id: permissionId, name: "shell", kind: "tool", title: ask, description: `The fake agent wants to run \`${command}\` in ${session.cwd}.`, detail: { type: "shell", command, cwd: session.cwd } } });
       return;
     }
     const delay = delayMs();
@@ -151,7 +182,7 @@ function connection(offered: readonly string[]) {
         emit({ type: "sessions", requestId: input.requestId, sessions: [] });
         return;
       case "session.open": {
-        const session: Session = { cwd: input.config.cwd, model: input.config.model ?? "echo-1", turn: 0, activeTurnId: null, timer: null };
+        const session: Session = { cwd: input.config.cwd, model: input.config.model ?? "echo-1", turn: 0, activeTurnId: null, timer: null, asking: null };
         sessions.set(input.sessionId, session);
         const persistence: { version: number; data: Json } = input.persistence ?? { version: 1, data: { session: input.sessionId } };
         emit({ type: "session.opened", requestId: input.requestId, sessionId: input.sessionId, capabilities, restoration: "core", persistence, cwd: session.cwd });
@@ -175,6 +206,10 @@ function connection(offered: readonly string[]) {
           clearTimeout(session.timer);
           session.timer = null;
         }
+        if (session?.asking) {
+          emit({ type: "session.permission_resolved", sessionId: input.sessionId, permissionId: session.asking.permissionId });
+          session.asking = null;
+        }
         if (session?.activeTurnId) {
           emit({ type: "session.turn", sessionId: input.sessionId, turnId: session.activeTurnId, state: "canceled" });
           session.activeTurnId = null;
@@ -182,9 +217,16 @@ function connection(offered: readonly string[]) {
         emit({ type: "request.completed", requestId: input.requestId });
         return;
       }
-      case "session.permission":
+      case "session.permission": {
         emit({ type: "session.permission_resolved", sessionId: input.sessionId, permissionId: input.permissionId });
+        const session = sessions.get(input.sessionId);
+        const asking = session?.asking;
+        if (!session || !asking || asking.permissionId !== input.permissionId) return;
+        session.asking = null;
+        if (input.response?.behavior === "allow") asking.run();
+        else asking.deny();
         return;
+      }
       case "session.close":
         sessions.delete(input.sessionId);
         emit({ type: "session.closed", sessionId: input.sessionId });

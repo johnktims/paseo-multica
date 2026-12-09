@@ -3,13 +3,14 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { ConfirmButtons } from "./pr-ui";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
 import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
 import { INBOX_BULK_ACTIONS, INBOX_FILTERS, INBOX_SNOOZES } from "../shared/contracts";
-import { useInboxActions, useInboxRows, useUnreadCounts, type InboxFilter } from "./inbox-data";
+import { inboxListId, useInboxActions, useInboxRows, useUnreadCounts, type InboxFilter } from "./inbox-data";
+import { resetOrder } from "./inbox-order";
 import { useShownHosts } from "./hosts";
 import { bulkNeedsConfirm, EMPTY_TEXT, FILTER_LABELS, menuActions, ROW_ACTION_LABELS, unreadCount, type BulkAction, type HostRow } from "./inbox-list";
 import { InboxRowView } from "./inbox-row";
@@ -36,12 +37,20 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
   const [menu, setMenu] = useState<Menu>(null);
   const [swiped, setSwiped] = useState<string | null>(null);
   const hosts = useShownHosts();
+  // Opening the list, or another tab, starts newest first; after that rows keep their places.
+  const listId = inboxListId(filter, hosts.shown);
+  const orderedFor = useRef<string | null>(null);
+  if (orderedFor.current !== listId) {
+    resetOrder(listId);
+    orderedFor.current = listId;
+  }
   const list = useInboxRows(filter, hosts.shown);
   const pull = usePullRefresh(list.refetch);
   const { rows } = list;
   const counts = useUnreadCounts(hosts.shown);
   const unread = filter === "inbox" ? unreadCount(rows) : counts.total;
   const { act, bulk } = useInboxActions();
+  const keep = useKeptPlace(listId, rows.map((row) => row.key), list.loading);
 
   function open(row: HostRow) {
     rememberTicketHint(row.issueId, { identifier: row.identifier, title: row.title });
@@ -164,11 +173,17 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
           </Pressable>
         )}
       </View>
+      <View style={{ flex: 1 }}>
       <ScrollView
+        ref={keep.scrollRef}
         style={{ flex: 1 }}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.foregroundMuted} />}
-        contentContainerStyle={{ paddingBottom: 24 }}
+        contentContainerStyle={{ paddingBottom: 24, minHeight: keep.minHeight }}
+        scrollEventThrottle={32}
+        onScroll={keep.onScroll}
+        onLayout={keep.onViewport}
+        onContentSizeChange={keep.onContent}
       >
         <HostDownBanner theme={theme} onRetry={() => void list.refetch()} />
         {list.errors.filter((error) => !hosts.isStale(error.hostId)).map((error) => (
@@ -178,7 +193,8 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
         {!list.loading && rows.length === 0 && list.errors.length < Math.max(1, hosts.shown.length) && <ListEmpty theme={theme} title={empty.title} hint={empty.hint} />}
         {rows.map((row) => (
           // Each row reads its own host's data (its PR chips).
-          <SourceProvider key={row.key} source={sourceOf(row)}>
+          <View key={row.key} onLayout={(event) => keep.onRow(row.key, event.nativeEvent.layout.y, event.nativeEvent.layout.height)}>
+          <SourceProvider source={sourceOf(row)}>
           <StaleRow stale={hosts.isStale(row.hostId)}>
           <InboxRowView
             theme={theme}
@@ -196,11 +212,154 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
           />
           </StaleRow>
           </SourceProvider>
+          </View>
         ))}
       </ScrollView>
+      {keep.fresh > 0 ? (
+        <View pointerEvents="box-none" style={{ position: "absolute", top: 8, left: 0, right: 0, alignItems: "center" }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Show ${keep.fresh} new ${keep.fresh === 1 ? "notification" : "notifications"}`}
+            hitSlop={8}
+            onPress={() => {
+              resetOrder(listId);
+              keep.toTop();
+            }}
+            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: pressed ? colors.surface2 : colors.surface1, borderWidth: 1, borderColor: colors.border })}
+          >
+            <Icon name="ArrowUp" size={14} color={colors.accent} />
+            <Text style={{ color: colors.accent, fontSize: 13, fontWeight: "600" }}>{keep.fresh} new</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      </View>
       <Modal title={menu?.kind === "row" ? menu.row.title : "Inbox"} open={menu !== null} onOpenChange={(isOpen) => !isOpen && setMenu(null)}>
         <Modal.Content>{menuBody()}</Modal.Content>
       </Modal>
     </View>
   );
+}
+
+// Keeps what is on screen still while rows come in above it (a newer event's ticket at the top):
+// the first row in view stays at the same height on screen, the list scrolls by what was added,
+// and "N new" floats over the list until you scroll up to them or tap it. A row you archive or
+// snooze still closes up as before.
+function useKeptPlace(listId: string, keys: readonly string[], loading: boolean) {
+  const scrollRef = useRef<ScrollView>(null);
+  const rows = useRef(new Map<string, { y: number; height: number }>());
+  const y = useRef(0);
+  const viewport = useRef(0);
+  const content = useRef(0);
+  const anchor = useRef<{ key: string; offset: number } | null>(null);
+  const shown = useRef<Set<string> | null>(null);
+  const [fresh, setFresh] = useState<string[]>([]);
+  const [spare, setSpare] = useState(0);
+  const pending = useRef(false);
+  const order = useRef(keys);
+  order.current = keys;
+  // Another tab (or set of hosts) is another list: start again at its top.
+  const keptFor = useRef(listId);
+  if (keptFor.current !== listId) {
+    keptFor.current = listId;
+    rows.current = new Map();
+    anchor.current = null;
+    shown.current = null;
+    y.current = 0;
+  }
+  useEffect(() => {
+    setFresh([]);
+    setSpare(0);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [listId]);
+
+  // Where each row is now. Worked out from the order and the rows' heights, because a row that only
+  // moves down doesn't report it (on the web, layout events come from size changes).
+  function positions() {
+    const at = new Map<string, number>();
+    const first = order.current.find((key) => rows.current.has(key));
+    let top = first ? rows.current.get(first)!.y : 0;
+    for (const key of order.current.slice(0, first ? order.current.indexOf(first) : 0)) top -= rows.current.get(key)?.height ?? 0;
+    for (const key of order.current) {
+      at.set(key, top);
+      top += rows.current.get(key)?.height ?? 0;
+    }
+    return at;
+  }
+
+  function measureAnchor() {
+    const at = positions();
+    const first = order.current.find((key) => {
+      const row = rows.current.get(key);
+      return row && at.get(key)! + row.height > y.current + 1;
+    });
+    anchor.current = first ? { key: first, offset: at.get(first)! - y.current } : null;
+  }
+
+  function hold() {
+    if (pending.current) return;
+    pending.current = true;
+    setTimeout(() => {
+      pending.current = false;
+      const kept = anchor.current;
+      const at = kept ? positions().get(kept.key) : undefined;
+      if (!kept || at === undefined || !rows.current.has(kept.key)) return measureAnchor();
+      const target = at - kept.offset;
+      if (Math.abs(target - y.current) < 1) return;
+      // The list may be too short to scroll that far yet: make room, and come back once it has.
+      const room = Math.max(0, content.current - viewport.current);
+      if (target > room) setSpare(target + viewport.current);
+      else {
+        scrollRef.current?.scrollTo({ y: target, animated: false });
+        y.current = target;
+      }
+    }, 0);
+  }
+
+  // New keys above the row in view are the "new" ones.
+  useEffect(() => {
+    if (loading) return;
+    const before = shown.current;
+    shown.current = new Set(keys);
+    if (!before) return;
+    const added = keys.filter((key) => !before.has(key));
+    const kept = anchor.current?.key;
+    const above = kept ? keys.slice(0, keys.indexOf(kept)) : [];
+    const arrived = added.filter((key) => above.includes(key));
+    setFresh((current) => {
+      const next = [...new Set([...current, ...arrived])].filter((key) => keys.includes(key));
+      return next.length === current.length && next.every((key, index) => key === current[index]) ? current : next;
+    });
+  }, [keys.join("\n"), loading]);
+
+  return {
+    scrollRef,
+    minHeight: spare || undefined,
+    fresh: fresh.length,
+    onRow(key: string, rowY: number, height: number) {
+      rows.current.set(key, { y: rowY, height });
+      if (!anchor.current) measureAnchor();
+      else hold();
+    },
+    onScroll(event: { nativeEvent: { contentOffset: { y: number } } }) {
+      y.current = event.nativeEvent.contentOffset.y;
+      measureAnchor();
+      // Back at the top: the new rows are in view.
+      if (y.current <= 1 && fresh.length) {
+        setFresh([]);
+        setSpare(0);
+      }
+    },
+    onViewport(event: { nativeEvent: { layout: { height: number } } }) {
+      viewport.current = event.nativeEvent.layout.height;
+    },
+    onContent(_width: number, height: number) {
+      content.current = height;
+      hold();
+    },
+    toTop() {
+      setFresh([]);
+      setSpare(0);
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    },
+  };
 }

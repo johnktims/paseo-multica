@@ -7,36 +7,51 @@ import { newUnread, planPushes, pushKind, pushMessage, summaryMessage, type Push
 
 type IssueGet = (args: string[]) => Promise<unknown>;
 
-// Phone push for new inbox items, run after every poll of every connection's watcher (inside that
-// connection, so `issue get` asks the right instance). The only extra calls are `issue get` per
-// ticket pushed. The rate limit is shared: Paseo limits the plugin, not a connection.
-export function pushHook(server: Pick<PluginServerContext, "registerSettings" | "notifications">, issueGet: IssueGet = runMultica): SnapshotHook {
+// The push settings and Paseo's notifications, shared by the Multica watchers and the local
+// connection's hooks (local-push.ts). The rate limit is shared: Paseo limits the plugin, not a
+// connection.
+export interface PushSender {
+  prefs(): Promise<PushPrefs>;
+  // False when Paseo rate-limited it (the caller stops for this round).
+  send(message: PushMessage): Promise<boolean>;
+  rateLimited(): boolean;
+}
+
+export function pushSender(server: Pick<PluginServerContext, "registerSettings" | "notifications">): PushSender {
   const settings = server.registerSettings(pushSettings);
   let rateLimitedUntil = 0;
+  return {
+    async prefs() {
+      const state = await settings.read().catch(() => null);
+      return state?.status === "ready" ? state.values : { enabled: true, kinds: DEFAULT_PUSH_KINDS };
+    },
+    async send(message) {
+      try {
+        const result = await server.notifications.send(message);
+        console.log(`[multica] push "${message.title}" (${message.key}): ${result.status}`);
+        if (result.status === "rate_limited") {
+          // Dropped, not retried: Paseo refills one push every 6 s, and a retry loop would only add to it.
+          rateLimitedUntil = Date.now() + 60_000;
+          return false;
+        }
+      } catch (error) {
+        console.error(`[multica] push "${message.title}" failed: ${(error as Error).message}`);
+      }
+      return true;
+    },
+    rateLimited: () => Date.now() < rateLimitedUntil,
+  };
+}
 
-  async function prefs(): Promise<PushPrefs> {
-    const state = await settings.read().catch(() => null);
-    return state?.status === "ready" ? state.values : { enabled: true, kinds: DEFAULT_PUSH_KINDS };
-  }
+// Phone push for new inbox items, run after every poll of every connection's watcher (inside that
+// connection, so `issue get` asks the right instance). The only extra calls are `issue get` per
+// ticket pushed.
+export function pushHook(server: Pick<PluginServerContext, "registerSettings" | "notifications">, issueGet: IssueGet = runMultica, sender: PushSender = pushSender(server)): SnapshotHook {
+  const { prefs, send } = sender;
 
   async function ticket(issueId: string): Promise<TicketInfo | null> {
     const issue = (await issueGet(["issue", "get", issueId]).catch(() => null)) as RawIssue | null;
     return issue ? { identifier: issue.identifier, title: issue.title } : null;
-  }
-
-  async function send(message: PushMessage): Promise<boolean> {
-    try {
-      const result = await server.notifications.send(message);
-      console.log(`[multica] push "${message.title}" (${message.key}): ${result.status}`);
-      if (result.status === "rate_limited") {
-        // Dropped, not retried: Paseo refills one push every 6 s, and a retry loop would only add to it.
-        rateLimitedUntil = Date.now() + 60_000;
-        return false;
-      }
-    } catch (error) {
-      console.error(`[multica] push "${message.title}" failed: ${(error as Error).message}`);
-    }
-    return true;
   }
 
   return async (previous, next, source) => {
@@ -49,7 +64,7 @@ export function pushHook(server: Pick<PluginServerContext, "registerSettings" | 
       console.log(`[multica] push off: skipped ${fresh.length} new item(s)${where}`);
       return;
     }
-    if (Date.now() < rateLimitedUntil) {
+    if (sender.rateLimited()) {
       console.log(`[multica] push skipped for ${fresh.length} item(s)${where}: rate limited a moment ago`);
       return;
     }

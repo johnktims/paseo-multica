@@ -814,12 +814,16 @@ export const keyboardSettings = defineSettings({
 
 // Phone push for new inbox items, chosen per host (the daemon sends the pushes): a master switch
 // and the kinds of inbox item to push. A kind is the Multica notification type, with comments split
-// by who wrote them. server/watch/push.ts maps a notification to its kind.
+// by who wrote them. server/watch/push.ts maps a notification to its kind; a local connection's
+// events map onto the same kinds (server/local-inbox.ts: a finished turn is a comment from an agent,
+// a failed one a failed run), plus one of their own: an agent waiting on you (a permission or a
+// question).
 export const PUSH_KINDS = [
   { value: "mentioned", label: "Mentions", byDefault: true },
   { value: "agent_comment", label: "Comments from agents", byDefault: true },
   { value: "issue_assigned", label: "Assigned to me", byDefault: true },
   { value: "task_failed", label: "Failed runs", byDefault: true },
+  { value: "agent_waiting", label: "Agents waiting on you", hint: "A permission to answer or a question (local connections)", byDefault: true },
   { value: "member_comment", label: "Comments from people", byDefault: false },
   { value: "status_changed", label: "Status changes", byDefault: false },
   { value: "other", label: "Everything else", byDefault: false },
@@ -840,17 +844,24 @@ export type PushPrefs = z.infer<typeof pushSchema>;
 
 // Version 1 had one mode: "action_required" (by severity, which Multica leaves at info for replies
 // and mentions), "all" or "off". Action required becomes the new defaults, all becomes every kind.
+// Version 2 had no "agent_waiting" (local connections): it is switched on, as it is by default.
 export function migratePushSettings(values: unknown, fromVersion: number): PushPrefs {
+  if (fromVersion === 2) {
+    const parsed = pushSchema.safeParse(values);
+    if (parsed.success) return { ...parsed.data, kinds: [...new Set([...parsed.data.kinds, ...NEW_IN_3])] };
+  }
   const mode = fromVersion < 2 ? (values as { mode?: unknown } | null)?.mode : undefined;
   if (mode === "off") return { enabled: false, kinds: DEFAULT_PUSH_KINDS };
   if (mode === "all") return { enabled: true, kinds: ALL_PUSH_KINDS };
   return { enabled: true, kinds: DEFAULT_PUSH_KINDS };
 }
 
+const NEW_IN_3: PushKind[] = ["agent_waiting"];
+
 export const pushSettings = defineSettings({
   id: "push",
   scope: "host",
-  version: 2,
+  version: 3,
   schema: pushSchema,
   migrate: migratePushSettings,
 });
@@ -1055,6 +1066,18 @@ export type ActivityEvent = z.infer<typeof activityEvent>;
 export type RunEntry = z.infer<typeof runEntry>;
 export type TranscriptEntry = z.infer<typeof transcriptEntry>;
 
+const permissionRequest = z.object({
+  // The agent's encoded id, for permissionRespondRpc.
+  agentId: z.string(),
+  agentName: z.string(),
+  requestId: z.string(),
+  // What it asks, in a few words ("Run rm -rf build"), and more when the agent says more.
+  title: z.string(),
+  description: z.string().nullable(),
+  at: z.string().nullable(),
+});
+export type PermissionRequestView = z.infer<typeof permissionRequest>;
+
 export const ticketActivityRpc = defineRpc({
   name: "multica.ticket.activity",
   input: z.object({ issueId: recordId }),
@@ -1064,7 +1087,16 @@ export const ticketActivityRpc = defineRpc({
     children: z.array(z.object({ id: z.string(), identifier: z.string(), title: z.string(), statusCategory: z.string(), statusName: z.string() })),
     // Whether Stop can work here, and why not. Missing (older servers, Multica): it can.
     stop: z.object({ available: z.boolean(), reason: z.string().nullable() }).optional(),
+    // Local connections (issue #90): permissions the ticket's agents are waiting on. Missing: none.
+    permissions: z.array(permissionRequest).optional(),
   }),
+});
+
+// Allow or deny a permission a local ticket's agent is waiting on (issue #90). Multica has none.
+export const permissionRespondRpc = defineRpc({
+  name: "multica.permission.respond",
+  input: z.object({ issueId: recordId, agentId: recordId, requestId: z.string().min(1).max(200), allow: z.boolean() }),
+  output: z.object({ ok: z.boolean() }),
 });
 
 export const runTranscriptRpc = defineRpc({
