@@ -5,7 +5,7 @@ import { forgetShown, useOutboxEntries, useShownTicket } from "./outbox-store";
 import { useRememberOpenedTicket } from "./search-prefs";
 import { HostTag } from "./host-tag";
 import { useOptionalShownHosts } from "./hosts";
-import { Icon, Loading, Markdown } from "@getpaseo/plugin/client/ui";
+import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSettings } from "@getpaseo/plugin/client";
@@ -26,6 +26,9 @@ import { StatusIcon } from "./status-icon";
 import { TicketPrs } from "./ticket-prs";
 import { buildTimeline, isActive, workingLabel } from "./ticket-timeline";
 import { useNow } from "./use-now";
+import { hostErrorMessage } from "./host-error";
+import { TicketSkeleton } from "./skeleton";
+import { ticketHint } from "./ticket-hint";
 
 // Without the live stream: poll, faster while an agent works on the ticket.
 const ACTIVE_REFRESH_MS = 5_000;
@@ -162,6 +165,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const firstScroll = useRef<"pending" | "settling" | "done">("pending");
   const programmatic = useRef(false);
 
+  const hint = ticketHint(issueId) ?? (hostKey ? { identifier: hostKey } : undefined);
   const issue = useQuery({ queryKey: qk("issue", issueId), queryFn: () => getIssue({ id: issueId }) });
   // Search's "Recently opened", on this device.
   useRememberOpenedTicket(source, issue.data ? { issueId, identifier: issue.data.identifier, title: issue.data.title } : null);
@@ -366,9 +370,14 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
         {header}
         {rapid}
-        <View style={{ padding: 24, gap: 12 }}>
-          {issue.error ? <Text style={{ color: colors.statusDanger }}>{issue.error.message}</Text> : <Loading />}
-        </View>
+        {hint?.identifier || hint?.title ? (
+          // What the opener knew: the key and title draw at once, the rest follows.
+          <View accessibilityLabel={`${hint.identifier ?? ""} ${hint.title ?? ""}`.trim()} style={{ paddingHorizontal: compact ? 12 : 16, paddingTop: 12, gap: 4 }}>
+            {hint.identifier ? <Text style={{ color: colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>{hint.identifier}</Text> : null}
+            {hint.title ? <Text style={{ color: colors.foreground, fontSize: 20, fontWeight: "600" }}>{hint.title}</Text> : null}
+          </View>
+        ) : null}
+        {issue.error ? <Text style={{ padding: 24, color: colors.statusDanger }}>{hostErrorMessage(issue.error.message, hosts?.label(source.hostId))}</Text> : <TicketSkeleton theme={theme} />}
       </View>
     );
   }
@@ -451,7 +460,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       <TicketWorkspaces theme={theme} compact={compact} issueId={data.id} identifier={data.identifier} />
       <TicketCommand theme={theme} compact={compact} issueId={data.id} identifier={data.identifier} focusRequest={commandRequest} />
 
-      {(comments.isPending || activity.isPending) && <Loading />}
+      {(comments.isPending || activity.isPending) && <TicketSkeleton theme={theme} />}
       {comments.error && <Text style={{ color: colors.statusDanger }}>{comments.error.message}</Text>}
       {activity.error && <Text style={{ color: colors.statusDanger }}>{activity.error.message}</Text>}
       {comments.data && activity.data && (

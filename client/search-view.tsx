@@ -13,6 +13,8 @@ import { Avatar } from "./avatar";
 import { HostTag } from "./host-tag";
 import { useShownHosts } from "./hosts";
 import { KeyboardAwareView, TextInput } from "./keyboard";
+import { isOfflineError } from "./host-error";
+import { rememberTicketHint } from "./ticket-hint";
 import { ListError } from "./list-state";
 import { timeAgo } from "./format";
 import { DEBOUNCE_MS, FIRST_PAGE, isFresh, matchAgents, matchLabel, matchProjects, matchPrs, MAX_PAGE, mergeHits, MORE_PAGE, moveHighlight, searchTerm, type HostAnswer, type MergedHit } from "./search-model";
@@ -164,12 +166,13 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
   const exact = merged.filter((row) => row.exact);
   const rest = merged.filter((row) => !row.exact);
 
-  function openTicket(row: { source: string; issueId: string; identifier: string }) {
+  function openTicket(row: { source: string; issueId: string; identifier: string; title?: string }) {
     rememberQuery(text);
+    rememberTicketHint(row.issueId, { identifier: row.identifier, title: row.title });
     open.ticket(parseSourceKey(row.source), { issueId: row.issueId, identifier: row.identifier });
   }
 
-  const ticketRow = (row: MergedHit): Row => ({ key: `t:${row.source}:${row.hit.id}`, open: () => openTicket({ source: row.source, issueId: row.hit.id, identifier: row.hit.identifier }) });
+  const ticketRow = (row: MergedHit): Row => ({ key: `t:${row.source}:${row.hit.id}`, open: () => openTicket({ source: row.source, issueId: row.hit.id, identifier: row.hit.identifier, title: row.hit.title }) });
   const rows: Row[] =
     term === null
       ? settings.tickets.map((ticket) => ({ key: `r:${ticket.source}:${ticket.issueId}`, open: () => open.ticket(parseSourceKey(ticket.source), { issueId: ticket.issueId, identifier: ticket.identifier }) }))
@@ -245,7 +248,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
     const where = matchLabel(hit.matchSource);
     const meta = [hit.projectName, hit.assigneeName].filter(Boolean).join(" · ");
     return (
-      <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${hit.identifier}: ${hit.title}${hosts.multi ? `, on ${label(row.source)}` : ""}`} accessibilityState={{ selected: showHighlight && key === current }} onPress={() => openTicket({ source: row.source, issueId: hit.id, identifier: hit.identifier })} style={({ pressed }) => rowStyle(key, pressed)}>
+      <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${hit.identifier}: ${hit.title}${hosts.multi ? `, on ${label(row.source)}` : ""}`} accessibilityState={{ selected: showHighlight && key === current }} onPress={() => openTicket({ source: row.source, issueId: hit.id, identifier: hit.identifier, title: hit.title })} style={({ pressed }) => rowStyle(key, pressed)}>
         <StatusIcon theme={theme} category={hit.statusCategory} label={hit.statusName} size={16} />
         <View style={{ flex: 1, gap: 3 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -312,7 +315,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
     if (term === null || !query) return [];
     const fresh = isFresh(query.data, term);
     if (query.error && !query.isFetching) {
-      return [<ListError key={`e-${key}`} theme={theme} where={hosts.multi ? name : null} message={`Couldn't search: ${reason(query.error)}`} onRetry={() => void query.refetch()} />];
+      return [<ListError key={`e-${key}`} theme={theme} where={hosts.multi ? name : null} host={name} message={isOfflineError(reason(query.error)) ? reason(query.error) : `Couldn't search: ${reason(query.error)}`} onRetry={() => void query.refetch()} />];
     }
     if (query.isFetching && !fresh) {
       return [

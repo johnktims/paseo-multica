@@ -1,10 +1,12 @@
 import { usePullRefresh } from "./pull-refresh";
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, Loading } from "@getpaseo/plugin/client/ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { ConfirmButtons } from "./pr-ui";
 import { useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { ListSkeleton } from "./skeleton";
+import { rememberTicketHint } from "./ticket-hint";
 import { ListEmpty, ListError } from "./list-state";
 import { INBOX_BULK_ACTIONS, INBOX_FILTERS, INBOX_SNOOZES } from "../shared/contracts";
 import { useInboxActions, useInboxRows, useUnreadCounts, type InboxFilter } from "./inbox-data";
@@ -42,6 +44,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
   const { act, bulk } = useInboxActions();
 
   function open(row: HostRow) {
+    rememberTicketHint(row.issueId, { identifier: row.identifier, title: row.title });
     if (row.unread) act(row, "read");
     onOpen(row);
   }
@@ -168,9 +171,9 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
         contentContainerStyle={{ paddingBottom: 24 }}
       >
         {list.errors.map((error) => (
-          <ListError key={error.hostId} theme={theme} where={hosts.multi ? hosts.label(error.hostId) : null} message={error.message} onRetry={() => void list.refetch()} />
+          <ListError key={error.hostId} theme={theme} where={hosts.multi ? hosts.label(error.hostId) : null} host={hosts.label(error.hostId)} message={error.message} onRetry={() => void list.refetch()} />
         ))}
-        {list.loading && rows.length === 0 && <Loading />}
+        {list.loading && rows.length === 0 && <ListSkeleton theme={theme} />}
         {!list.loading && rows.length === 0 && list.errors.length < Math.max(1, hosts.shown.length) && <ListEmpty theme={theme} title={empty.title} hint={empty.hint} />}
         {rows.map((row) => (
           // Each row reads its own host's data (its PR chips).
