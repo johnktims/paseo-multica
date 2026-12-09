@@ -15,7 +15,7 @@ import { useShownHosts } from "./hosts";
 import { KeyboardAwareView, TextInput } from "./keyboard";
 import { isOfflineError } from "./host-error";
 import { rememberTicketHint } from "./ticket-hint";
-import { ListError } from "./list-state";
+import { HostDownBanner, ListError } from "./list-state";
 import { timeAgo } from "./format";
 import { DEBOUNCE_MS, FIRST_PAGE, isFresh, matchAgents, matchLabel, matchProjects, matchPrs, MAX_PAGE, mergeHits, MORE_PAGE, moveHighlight, searchTerm, type HostAnswer, type MergedHit } from "./search-model";
 import { clearSearchRecents, rememberQuery, searchMemory, setIncludeClosed, useSearchSettings } from "./search-prefs";
@@ -312,7 +312,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
     const query = answers[index];
     const name = hosts.label(source.hostId);
     const key = keys[index];
-    if (term === null || !query) return [];
+    if (term === null || !query || hosts.isStale(source.hostId)) return [];
     const fresh = isFresh(query.data, term);
     if (query.error && !query.isFetching) {
       return [<ListError key={`e-${key}`} theme={theme} where={hosts.multi ? name : null} host={name} message={isOfflineError(reason(query.error)) ? reason(query.error) : `Couldn't search: ${reason(query.error)}`} onRetry={() => void query.refetch()} />];
@@ -545,6 +545,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
           }
         }}
       >
+        <HostDownBanner theme={theme} onRetry={() => answers.forEach((query) => void query.refetch())} />
         {body}
       </ScrollView>
     </KeyboardAwareView>

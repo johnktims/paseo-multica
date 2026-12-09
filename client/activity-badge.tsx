@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, Text, View } from "react-native";
 import type { Activity } from "./activity";
 import { Avatar } from "./avatar";
+import { useStale } from "./host-down";
 
 // Multica's mobile app pulses a dot beside "Working": opacity 0.3 to 1.0 and back over 2 s.
 export const DOT_LOW = 0.3;
@@ -57,7 +58,9 @@ function PulsingDot({ theme }: { theme: PluginTheme }) {
 // Agent avatar plus "Working" (with a pulsing dot) or a muted, static "Queued". Renders nothing when idle.
 export function ActivityBadge({ theme, activity, showName = false, compact = false }: { theme: PluginTheme; activity: Activity | null | undefined; showName?: boolean; compact?: boolean }) {
   const { colors } = theme;
-  if (!activity) return null;
+  // A row from a host that can't be reached: its activity is no longer known to be true.
+  const stale = useStale();
+  if (!activity || stale) return null;
   const running = activity.state === "running";
   const who = activity.agentName ? `${activity.agentName} ` : "";
   return (

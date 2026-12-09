@@ -2,8 +2,11 @@
 // message, and an error with Retry. Loading is a skeleton (client/skeleton.tsx).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
+import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
+import { StaleContext, unreachableMessage } from "./host-down";
 import { hostErrorMessage, isOfflineError } from "./host-error";
+import { useOptionalShownHosts } from "./hosts";
 
 export function ListEmpty({ theme, title, hint }: { theme: PluginTheme; title: string; hint?: string }) {
   const { colors } = theme;
@@ -44,5 +47,47 @@ export function ListError({ theme, message: raw, where: rawWhere, host, onRetry 
         </Pressable>
       ) : null}
     </View>
+  );
+}
+
+// One line at the top of a merged list while some of its hosts can't be reached (client/host-down.ts):
+// "Can't reach Build box. Showing what it last sent." `hostIds` narrows it to the hosts the list
+// shows (default: every shown host). Nothing when all are reachable.
+export function HostDownBanner({ theme, hostIds, onRetry }: { theme: PluginTheme; hostIds?: readonly string[]; onRetry?(): void }) {
+  const hosts = useOptionalShownHosts();
+  const down = (hosts?.down ?? []).filter((id) => !hostIds || hostIds.includes(id));
+  if (!hosts || down.length === 0) return null;
+  const message = unreachableMessage(down.map((id) => ({ label: hosts.label(id), seen: hosts.seen(id) })));
+  const { colors } = theme;
+  return (
+    <View
+      accessibilityLabel={message}
+      accessibilityRole="alert"
+      style={{ flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: 12, marginVertical: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}
+    >
+      <Icon name="CloudOff" size={14} color={colors.statusWarning} />
+      <Text numberOfLines={2} style={{ flex: 1, color: colors.foreground, fontSize: 13 }}>{message}</Text>
+      {onRetry ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Retry unreachable hosts"
+          onPress={onRetry}
+          hitSlop={10}
+          style={({ pressed }) => ({ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface0 })}
+        >
+          <Text style={{ color: colors.foreground, fontSize: 13 }}>Retry</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+// Wraps a row from a host that can't be reached: dimmed, and its live badges hidden.
+export function StaleRow({ stale, fill, children }: { stale: boolean; fill?: boolean; children: ReactNode }) {
+  if (!stale) return <>{children}</>;
+  return (
+    <StaleContext.Provider value={true}>
+      <View style={{ opacity: 0.5, ...(fill ? { flex: 1 } : null) }}>{children}</View>
+    </StaleContext.Provider>
   );
 }

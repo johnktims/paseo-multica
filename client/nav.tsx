@@ -2,6 +2,7 @@
 // My issues, Working, the workspace (Issues, Projects, Agents), pins and New issue. One component,
 // shown as a rail beside the Multica screen on wide layouts, as the Multica home screen on phones,
 // and as an optional Paseo sidebar view.
+import { HostDownBanner, StaleRow } from "./list-state";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
@@ -244,9 +245,11 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
   const tag = (hostId: string) => (hosts.multi ? <HostTag theme={theme} label={hosts.label(hostId)} hostId={hostId} /> : null);
 
   const issuesRows = hosts.multi
-    ? hosts.shown.map((source) =>
-        row(`issues-${source.hostId}`, "Issues", "LayoutDashboard", on("board") && current?.view !== "mine" && hosts.board.hostId === source.hostId, () => onNavigate({ section: "board", view: "all", hostId: source.hostId }), tag(source.hostId), 0, `Issues on ${hosts.label(source.hostId)}`),
-      )
+    ? hosts.shown.map((source) => (
+        <StaleRow key={`issues-${source.hostId}`} stale={hosts.isStale(source.hostId)}>
+          {row(`issues-${source.hostId}`, "Issues", "LayoutDashboard", on("board") && current?.view !== "mine" && hosts.board.hostId === source.hostId, () => onNavigate({ section: "board", view: "all", hostId: source.hostId }), tag(source.hostId), 0, `Issues on ${hosts.label(source.hostId)}`)}
+        </StaleRow>
+      ))
     : [row("issues", "Issues", "LayoutDashboard", on("board") && current?.view !== "mine", () => onNavigate({ section: "board", view: "all" }))];
 
   const projectRows = projectsOpen
@@ -262,7 +265,7 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
               </View>,
             ]
           : [];
-        return [
+        const items = [
           ...header,
           ...orderProjects(allProjects(tree), pinned).map((project) =>
             row(
@@ -277,6 +280,7 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
             ),
           ),
         ];
+        return hosts.isStale(source.hostId) ? [<StaleRow key={`ps-${source.hostId}`} stale>{items}</StaleRow>] : items;
       })
     : [];
 
@@ -302,6 +306,7 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
       <HostButtons theme={theme} compact={compact} />
       <ConnectionSwitcher theme={theme} compact={compact} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 16, paddingTop: 2 }}>
+        <HostDownBanner theme={theme} onRetry={() => void working.refetch()} />
         {row("search", "Search", "Search", on("search"), () => onNavigate({ section: "search" }), <KeyHint action="search" />, 0, "Open Search")}
         {row("inbox", "Inbox", "Inbox", on("inbox"), () => onNavigate({ section: "inbox" }), count(unread.total, true), 0, `Inbox, ${unread.total} unread`)}
         {row("mine", "My issues", "CircleUser", on("board", "mine"), () => onNavigate({ section: "board", view: "mine" }))}
