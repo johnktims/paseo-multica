@@ -160,7 +160,7 @@ export interface LocalPaseo {
     subscribe?(handler: (update: unknown) => void): () => void;
   };
   providers: {
-    snapshot(): Promise<{ entries: { provider: string; label: string; enabled?: boolean; status?: string; models?: { id: string; isDefault?: boolean }[] }[] }>;
+    snapshot(): Promise<{ entries: { provider: string; label: string; enabled?: boolean; status?: string; models?: { id: string; label?: string; isDefault?: boolean }[] }[] }>;
     listModels?(provider: string): Promise<{ models?: { id: string; isDefault?: boolean }[] }>;
   };
 }

@@ -94,7 +94,7 @@ export const TIMELINES: Record<string, TimelineEntry[]> = {
 
 export const PROVIDERS = [
   { provider: "claude", label: "Claude", enabled: false, status: "unavailable" },
-  { provider: "fake-agent", label: "Fake agent", enabled: true, status: "available" },
+  { provider: "fake-agent", label: "Fake agent", enabled: true, status: "available", models: [{ id: "echo-mini", label: "Echo mini" }, { id: "echo-1", label: "Echo 1", isDefault: true }] },
 ];
 
 export interface StubPaseo extends LocalPaseo {

@@ -17,6 +17,7 @@ import { PrListView } from "./pr-list";
 import { useLiveUpdates } from "./live";
 import { applyNavTarget, Nav, parseSection, type NavTarget, type Section } from "./nav";
 import { useSharedCurrent, useSidebarViewShown } from "./sidebar-presence";
+import { useIsLocal } from "./local";
 import { ListEmpty, ListError } from "./list-state";
 import { ScreenRoot } from "./screen-root";
 import { keyFor, recordSource, SourceProvider, useKey, useRpc, type Source, sourceKey, sourceOf, sourceParams } from "./source";
@@ -352,8 +353,9 @@ function HostAgents({ theme, onOpen }: { theme: PluginTheme; onOpen(issueId: str
   const getAgents = useRpc(agentsRpc);
   const live = useLiveUpdates();
   const agents = useQuery({ queryKey: qk("agents"), queryFn: () => getAgents({}), refetchInterval: live.live ? false : 30_000 });
+  const local = useIsLocal();
   if (agents.error && !agents.data) return <ListError theme={theme} message={agents.error.message} onRetry={() => void agents.refetch()} />;
   if (!agents.data) return <Loading />;
-  if (agents.data.length === 0) return <ListEmpty theme={theme} title="No agents yet" hint="Agents created in Multica show here." />;
+  if (agents.data.length === 0) return <ListEmpty theme={theme} title="No agents yet" hint={local ? "Turn on an agent provider in Paseo's Settings → Providers; its agents show here." : "Agents created in Multica show here."} />;
   return <AgentsView theme={theme} agents={agents.data} onOpenIssue={onOpen} />;
 }

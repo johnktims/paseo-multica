@@ -11,7 +11,7 @@ See [OVERVIEW.md](OVERVIEW.md) for everything it does. On a Paseo app newer than
 You need, on each machine that runs a Paseo daemon:
 
 - Paseo 0.18.2 or newer.
-- The `multica` CLI, logged in (`multica issue list` should print your issues).
+- The `multica` CLI, logged in (`multica issue list` should print your issues). Without it, the plugin shows the host's own Paseo workspaces as tickets instead; see [Without Multica](#without-multica).
 - Optional, for pull request review: the GitHub CLI `gh`, logged in (`gh auth status`).
 
 Then:
@@ -44,6 +44,21 @@ Install the plugin on every Paseo host you want to see; each host talks to its o
 ### More than one Multica on a host
 
 Open **Settings → Plugins → Multica → Connections** and add a connection for each CLI profile or workspace.
+
+### Without Multica
+
+A host with no `multica` CLI (or no CLI login) still gets the board, ticket page, inbox and phone push, backed by Paseo itself: the plugin's default connection there is **Local (Paseo)**, with nothing to set up. A host that has Multica can add it under **Settings → Plugins → Multica → Connections**.
+
+- **A ticket is a Paseo workspace.** Every workspace on the host is one, in its Paseo project, with its Paseo labels. A new ticket gets its own worktree workspace in the project you pick; one written without an agent is a draft until you assign it. Keys (`LW-3`), status, priority, description and notes live in the workspace's metadata.
+- **The assignee is an agent provider and model** (for example "Claude · Opus"). Assigning starts a Paseo agent in the ticket's workspace, prompted with the ticket. The last one you picked is the next new ticket's default.
+- **A run is one agent turn**, with its transcript; Stop stops the turn. **A thread is an agent's conversation**: your comments go to the agent (queued behind a running turn, never interrupting it), its answers come back as replies.
+- **Status follows the agents** unless you set it: working is In Progress, a finished turn is In Review, a merged pull request or an archived workspace is Done.
+- **An inbox row** is the ticket's newest agent event (finished, asked a question, failed, waiting for a permission you can Allow or Deny on the ticket) or what its pull request needs (a review, failing checks). Read, archive and snooze work as on Multica.
+- **Agents can talk back** through plugin tools: set the ticket's status, add a note, create a ticket in the same project.
+
+Not there without Multica: teammates and shared servers, autopilots, skills, tickets an agent writes from a prompt (Quick Create), cloud runtimes, parent tickets and blockers, and moving a ticket to another project. Pull request inbox rows are not pushed to the phone.
+
+It needs Paseo 0.20 or newer. The plugin checks for the SDK calls it uses rather than the version number: a Paseo that can list workspaces and agents but not create them shows the board read only and says so; one that can't list them doesn't offer the connection.
 
 ### Phone notifications
 

@@ -10,12 +10,18 @@
 //   [fail]          the turn fails
 //   [ask]           the turn asks permission to run its tool call first, and waits for the answer:
 //                   allowed, it runs and replies; denied, it replies that it didn't run it
+//   CALL: <tool> <json input>
+//                   calls a plugin agent tool (e.g. multica_add_note) before it replies, as a real
+//                   agent would: through the MCP server Paseo hands every agent session (its
+//                   "paseo" entry, which carries the plugins' tools). One per line; a script entry's
+//                   `calls` list does the same. The tool's answer is the tool call's output.
 //
 // A reply that ends with a question mark is how the plugin's inbox tells a question (issue #90).
 //
 // $FAKE_AGENT_CONTROL (dev-daemon.sh sets <home>/fake-agent/control.json) is read at the start of
 // every turn: {"delayMs": 8000} keeps each turn running that long (a running tool call) before it
-// answers, so comments sent meanwhile queue behind it; a missing file means no delay. Stop cancels a
+// answers, so comments sent meanwhile queue behind it; {"failAfterPost": "<text>"} takes a prompt
+// with that text and then reports it failed (once per text); a missing file means neither. Stop cancels a
 // delayed turn like a held one.
 import { readFileSync } from "node:fs";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -29,6 +35,38 @@ interface Scripted {
   fail?: boolean;
   // Ask permission to run the tool call first (the permission's title).
   ask?: string;
+  // Plugin agent tools to call, in order, before the reply.
+  calls?: { name: string; input: Record<string, unknown> }[];
+}
+
+type McpServer = { type: string; url?: string; headers?: Record<string, string> };
+
+// Calls a tool on the agent's MCP server (streamable HTTP): initialize, then tools/call. Returns the
+// tool's text, or throws with what went wrong.
+async function callTool(server: McpServer | undefined, name: string, input: Record<string, unknown>): Promise<string> {
+  if (!server?.url) throw new Error("this session has no MCP server to call tools on");
+  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream", ...(server.headers ?? {}) };
+  const post = async (body: Record<string, unknown>) => {
+    const response = await fetch(server.url!, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", ...body }) });
+    const session = response.headers.get("mcp-session-id");
+    if (session) headers["mcp-session-id"] = session;
+    const text = await response.text();
+    if (!response.ok) throw new Error(`MCP ${response.status}: ${text.slice(0, 200)}`);
+    const data = text.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).at(-1) ?? text;
+    return data ? (JSON.parse(data) as { result?: { content?: { type: string; text?: string }[]; isError?: boolean }; error?: { message: string } }) : {};
+  };
+  await post({ id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "fake-agent", version: "1" } } });
+  await post({ method: "notifications/initialized" });
+  const answer = await post({ id: 2, method: "tools/call", params: { name, arguments: input } });
+  if (answer.error) throw new Error(answer.error.message);
+  const text = (answer.result?.content ?? []).map((part) => part.text ?? "").join("\n");
+  if (answer.result?.isError) throw new Error(text || "the tool failed");
+  return text;
+}
+
+function callsIn(text: string, scripted: Scripted | undefined): { name: string; input: Record<string, unknown> }[] {
+  const marked = [...text.matchAll(/^CALL:\s*(\S+)\s*(\{.*\})?\s*$/gm)].map((match) => ({ name: match[1]!, input: match[2] ? (JSON.parse(match[2]) as Record<string, unknown>) : {} }));
+  return [...(scripted?.calls ?? []), ...marked];
 }
 
 interface Asking {
@@ -37,15 +75,30 @@ interface Asking {
   deny: () => void;
 }
 
-function delayMs(): number {
+function control(): { delayMs?: unknown; failAfterPost?: unknown } {
   const path = process.env.FAKE_AGENT_CONTROL;
-  if (!path) return 0;
+  if (!path) return {};
   try {
-    const value = (JSON.parse(readFileSync(path, "utf8")) as { delayMs?: unknown }).delayMs;
-    return typeof value === "number" && value > 0 ? Math.min(value, 120_000) : 0;
+    return JSON.parse(readFileSync(path, "utf8")) as { delayMs?: unknown; failAfterPost?: unknown };
   } catch {
-    return 0;
+    return {};
   }
+}
+
+function delayMs(): number {
+  const value = control().delayMs;
+  return typeof value === "number" && value > 0 ? Math.min(value, 120_000) : 0;
+}
+
+// {"failAfterPost": "<text>"}: a prompt containing that text is taken (it shows in the conversation)
+// and then reported failed, once per prompt text: a send that got through but whose answer was
+// lost, as a retry then sees it.
+const failedOnce = new Set<string>();
+function failsAfterPost(text: string): boolean {
+  const match = control().failAfterPost;
+  if (typeof match !== "string" || !match || !text.includes(match) || failedOnce.has(text)) return false;
+  failedOnce.add(text);
+  return true;
 }
 
 function script(): Scripted[] {
@@ -65,6 +118,7 @@ interface Session {
   cwd: string;
   model: string;
   turn: number;
+  mcp: McpServer | undefined;
   activeTurnId: string | null;
   timer: ReturnType<typeof setTimeout> | null;
   asking: Asking | null;
@@ -113,9 +167,14 @@ function connection(offered: readonly string[]) {
     const turnId = `turn-${session.turn}`;
     const n = session.turn;
     const text = textOf(input.input.content ?? []);
-    const shown = text.replace(/^(REPLY|TOOL):.*$/gm, "").replace(/\[(hold|fail|ask)\]/g, "").trim();
+    const shown = text.replace(/^(REPLY|TOOL|CALL):.*$/gm, "").replace(/\[(hold|fail|ask)\]/g, "").trim();
     session.activeTurnId = turnId;
     emit({ type: "timeline.item", sessionId, item: { type: "user_message", id: `user-${n}`, text: shown, clientMessageId: input.clientMessageId } });
+    if (failsAfterPost(text)) {
+      session.activeTurnId = null;
+      emit({ type: "session.prompt_result", sessionId, clientMessageId: input.clientMessageId, result: { type: "failed", error: { message: "The fake agent lost the answer on purpose" } } });
+      return;
+    }
     emit({ type: "session.prompt_result", sessionId, clientMessageId: input.clientMessageId, result: { type: "turn", turnId } });
     emit({ type: "session.turn", sessionId, turnId, state: "started" });
     const scripted = script().find((entry) => text.includes(entry.match));
@@ -155,6 +214,25 @@ function connection(offered: readonly string[]) {
   }
 
   function finish(sessionId: string, session: Session, n: number, turnId: string, text: string, shown: string, scripted: Scripted | undefined, command: string) {
+    const calls = callsIn(text, scripted);
+    if (calls.length === 0) return answer(sessionId, session, n, turnId, text, shown, scripted, command);
+    void (async () => {
+      for (const [i, call] of calls.entries()) {
+        const id = `plugin-${n}-${i}`;
+        const detail = (output?: string) => ({ type: "plain_text", label: call.name, text: output ?? JSON.stringify(call.input), icon: "wrench" });
+        emit({ type: "timeline.item", sessionId, item: { type: "tool_call", id, callId: id, name: call.name, status: "running", error: null, detail: detail() } });
+        try {
+          const output = await callTool(session.mcp, call.name, call.input);
+          emit({ type: "timeline.item", sessionId, item: { type: "tool_call", id, callId: id, name: call.name, status: "completed", error: null, detail: detail(output) } });
+        } catch (error) {
+          emit({ type: "timeline.item", sessionId, item: { type: "tool_call", id, callId: id, name: call.name, status: "failed", error: { message: (error as Error).message }, detail: detail((error as Error).message) } });
+        }
+      }
+      if (session.activeTurnId === turnId) answer(sessionId, session, n, turnId, text, shown, scripted, command);
+    })();
+  }
+
+  function answer(sessionId: string, session: Session, n: number, turnId: string, text: string, shown: string, scripted: Scripted | undefined, command: string) {
     const failed = scripted?.fail ?? text.includes("[fail]");
     emit({
       type: "timeline.item",
@@ -182,7 +260,7 @@ function connection(offered: readonly string[]) {
         emit({ type: "sessions", requestId: input.requestId, sessions: [] });
         return;
       case "session.open": {
-        const session: Session = { cwd: input.config.cwd, model: input.config.model ?? "echo-1", turn: 0, activeTurnId: null, timer: null, asking: null };
+        const session: Session = { cwd: input.config.cwd, model: input.config.model ?? "echo-1", turn: 0, mcp: input.config.mcpServers?.paseo, activeTurnId: null, timer: null, asking: null };
         sessions.set(input.sessionId, session);
         const persistence: { version: number; data: Json } = input.persistence ?? { version: 1, data: { session: input.sessionId } };
         emit({ type: "session.opened", requestId: input.requestId, sessionId: input.sessionId, capabilities, restoration: "core", persistence, cwd: session.cwd });

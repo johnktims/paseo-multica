@@ -1,3 +1,4 @@
+import { useIsLocal } from "./local";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc, useKey } from "./source";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
@@ -55,6 +56,7 @@ export function Option({
   color,
   disabled,
   onPress,
+  accessibilityLabel,
 }: {
   theme: PluginTheme;
   label: string;
@@ -62,12 +64,14 @@ export function Option({
   color?: string;
   disabled?: boolean;
   onPress(): void;
+  // When the label alone is ambiguous (a model under its provider's heading).
+  accessibilityLabel?: string;
 }) {
   const { colors } = theme;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected, disabled }}
       disabled={disabled}
       onPress={onPress}
@@ -191,6 +195,14 @@ export function ProjectOptions({
   const projects = useProjects();
   const [query, setQuery] = useState("");
   const matches = rankByName(projects, query, (project) => project.title).slice(0, MAX_SUGGESTIONS);
+  const local = useIsLocal();
+  if (projects.length === 0) {
+    return (
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+        {local ? "No projects on this host yet. Add one with Add project in Paseo's sidebar; it shows up here." : "No projects yet."}
+      </Text>
+    );
+  }
   return (
     <View style={{ gap: 8 }}>
       <FilterInput theme={theme} value={query} onChange={setQuery} placeholder="Find a project" />

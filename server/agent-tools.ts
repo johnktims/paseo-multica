@@ -42,7 +42,7 @@ export function localTools(paseo: unknown, connection: Connection, agent: ToolAg
       name: "multica_set_status",
       title: "Set ticket status",
       description:
-        "Set the status of the ticket you are working on (this workspace) on the Multica board: backlog, todo, in_progress, in_review, blocked, done or cancelled. Use in_review when your work is ready for review. \"auto\" goes back to the status derived from your activity.",
+        "Set the status of the ticket you are working on (this workspace) on the ticket board: backlog, todo, in_progress, in_review, blocked, done or cancelled. Use in_review when your work is ready for review. \"auto\" goes back to the status derived from your activity.",
       input: z.object({ status: z.enum(STATUS_KEYS) }),
       execute: ({ status }) =>
         run(async () => {
@@ -58,7 +58,8 @@ export function localTools(paseo: unknown, connection: Connection, agent: ToolAg
       execute: ({ text }) =>
         run(async () => {
           const local = backend();
-          const name = (await local.usableAgents({})).find((item) => item.id === agent.provider)?.name ?? agent.provider;
+          const choice = (await local.usableAgents({})).find((item) => item.id === agent.provider || item.id.startsWith(`${agent.provider}/`));
+          const name = choice?.group ?? choice?.name ?? agent.provider;
           await local.addNoteFrom(agent.workspaceId, text, name);
           return "Added the note to the ticket.";
         }),

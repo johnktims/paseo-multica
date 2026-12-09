@@ -35,6 +35,13 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // and Undo, snooze, an agent finishing while the list is open (timed, and the rows on screen must not
 // move), the rail count, Jump to next walking the unread rows, and the Working badge on the board.
 // With --second-home (a Multica fake host, FAKE_MULTICA_FIXTURES=ops) also the merged inbox.
+// --only local-empty: a host without Multica and without any Paseo project (start the dev daemon
+// with PASEO_DEV_NO_MULTICA=1 and don't seed it): the board, New ticket and Agents say how to start.
+// --only local-check: browser checks on a local connection (PASEO_DEV_NO_MULTICA=1 and
+// PASEO_DEV_SNOOZE_SECONDS=20, then `seed-local`; a fresh daemon per size): assigning an agent and
+// model from the grouped picker; an agent calling the plugin's tools (its note and status show on
+// the ticket); Deny on a permission; a snoozed row coming back when the snooze runs out; a comment
+// whose answer is lost on the way back, retried and delivered exactly once.
 // --only hop: archiving an inbox ticket whose next one is on the other host keeps Undo (needs
 // --second-home), then measures the small controls' tap areas.
 // --only keys: keyboard shortcuts (needs a Paseo app after 0.19.2, so start the dev daemon with PASEO_DEV_BIN).
@@ -1565,7 +1572,7 @@ async function shootLocalWrite(context, label, compact) {
   agentControl({ delayMs: 30_000 });
   await propertiesShown(page, compact);
   await page.getByRole("button", { name: "Change assignee" }).first().click();
-  await page.getByRole("button", { name: "Fake agent", exact: true }).first().click();
+  await page.getByRole("button", { name: "Fake agent · Echo 1", exact: true }).first().click();
   await page.getByLabel("Fake agent is working").first().waitFor({ timeout: 30_000 });
   await settle(page, 800);
   const box = page.getByRole("textbox", { name: "Comment", exact: true });
@@ -1576,7 +1583,7 @@ async function shootLocalWrite(context, label, compact) {
     await box.fill(text);
     await send.click();
   }
-  await page.getByText("Queued · Fake agent picks this up after", { exact: false }).first().waitFor({ timeout: 20_000 });
+  await page.getByText("Queued · Fake agent ", { exact: false }).first().waitFor({ timeout: 20_000 });
   await toLatest(page);
   await settle(page, 800);
   const order = await page.getByText(/^Also check the image sizes \(\d of 3\)$/).allTextContents();
@@ -1836,6 +1843,171 @@ async function shootLocalInbox(context, label, compact) {
     await settle(page, 1500);
     await shoot(page, `${label}-local-inbox-hosts`);
     console.log(`${label}: the merged inbox shows both hosts' rows`);
+  }
+  await page.close();
+}
+
+// A host without Multica and without projects (issue #91): what a new user sees first.
+async function shootLocalEmpty(context, label, compact) {
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await openMultica(page, compact);
+  await navTo(page, compact, /^Issues/);
+  await page.getByText("No projects yet", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  await shoot(page, `${label}-local-empty-board`);
+  // New ticket: the project picker says where projects come from.
+  if (compact) await page.goBack();
+  await settle(page, 500);
+  await page.getByRole("button", { name: /^New (issue|ticket)$/ }).filter({ visible: true }).first().click();
+  await page.getByRole("button", { name: "Choose project", exact: true }).click();
+  await page.getByText("No projects on this host yet", { exact: false }).first().waitFor({ timeout: 10_000 });
+  await settle(page, 500);
+  await shoot(page, `${label}-local-empty-new`);
+  console.log(`${label}: the empty board and New ticket say how to start`);
+  await page.close();
+}
+
+// Browser checks on a local connection (issue #91). See --only local-check above.
+async function shootLocalCheck(context, label, compact) {
+  // Every frame from the page to its daemon goes through here: `lose` drops every answer on the socket
+  // that carries the next comment the page sends (the frame reaches the daemon, its reply never comes
+  // back), until the page reloads, as when a connection dies mid-send.
+  let lose = false;
+  let sends = 0;
+  let lost = false;
+  await context.routeWebSocket(/\/ws(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    let muted = false;
+    ws.onMessage((message) => {
+      server.send(message);
+      if (String(message).includes("multica.comment.add")) {
+        sends++;
+        if (lose) {
+          lose = false;
+          muted = true;
+          lost = true;
+        }
+      }
+    });
+    server.onMessage((message) => {
+      if (!muted) ws.send(message);
+    });
+  });
+  const page = await context.newPage();
+  const button = (name) => page.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
+  const visible = (text) => page.getByText(text, { exact: false }).filter({ visible: true }).first();
+  const board = async () => {
+    await navTo(page, compact, /^Issues/);
+    await page.getByText("LW-", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  };
+  const open = async (key, columnTab) => {
+    if (compact && columnTab) await page.getByRole("tab", { name: new RegExp(`^${columnTab}, \\d+$`) }).first().click();
+    await page.getByRole("button", { name: new RegExp(`^${key}: `) }).first().click();
+    await settle(page, 1200);
+  };
+  await openApp(page, compact);
+  await openMultica(page, compact);
+  await board();
+  const client = await localClient();
+  try {
+    // Assign from the grouped picker: provider, then model.
+    await open("LW-4", "Todo");
+    await propertiesShown(page, compact);
+    await page.getByRole("button", { name: "Change assignee" }).first().click();
+    await button("Fake agent · Echo mini").waitFor({ timeout: 15_000 });
+    await settle(page, 500);
+    await shoot(page, `${label}-local-assignee`);
+    await button("Fake agent · Echo mini").click();
+    await visible("Done: Upgrade the router").waitFor({ timeout: 30_000 });
+    const agent = await agentOf(client, "Upgrade the router");
+    if (agent.model !== "echo-mini") throw new Error(`the agent runs ${agent.model}, not the model picked`);
+    console.log(`${label}: assigned Fake agent · Echo mini; the agent runs ${agent.model}`);
+
+    // The agent calls the plugin's tools (as a real agent would, over Paseo's MCP server): its
+    // note and the status it sets show on the open ticket.
+    // scripts/fake-agent/script.json makes this turn call multica_add_note and multica_set_status.
+    const prompt = "Check the router docs before the upgrade.";
+    const started = Date.now();
+    await client.agents.ref(agent.id).run(prompt, { timeoutMs: 20_000 });
+    await visible("The router docs still describe version 5").waitFor({ timeout: 15_000 });
+    await page.getByText("Blocked", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    console.log(`${label}: the agent's note and Blocked status showed ${Date.now() - started} ms after its turn started`);
+    await visible("The router docs still describe version 5").evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await settle(page, 800);
+    await shoot(page, `${label}-local-agent-note`);
+    await closeTicket(page, compact);
+
+    // Deny a permission: the agent carries on without running it.
+    await open("SA-2", "In Progress");
+    const deny = button("Deny Run ./scripts/rotate-keys --env staging");
+    await deny.waitFor({ timeout: 30_000 });
+    await deny.click();
+    await visible("Understood: I didn't run").waitFor({ timeout: 30_000 });
+    if (await page.getByRole("button", { name: "Allow Run ./scripts/rotate-keys --env staging" }).isVisible().catch(() => false)) throw new Error("the permission card stayed after Deny");
+    await settle(page, 1000);
+    await shoot(page, `${label}-local-denied`);
+    console.log(`${label}: denied the permission; the agent answered without running the script`);
+    await closeTicket(page, compact);
+
+    // Retry exactly once: the answer to a comment is lost on the way back and the socket drops.
+    await open("LW-5", "In Review");
+    const text = "Put recent searches above the popular ones (sent once).";
+    lose = true;
+    await page.getByRole("textbox", { name: "Comment", exact: true }).fill(text);
+    await button("Send comment").click();
+    for (let i = 0; i < 50 && !lost; i++) await page.waitForTimeout(100);
+    if (!lost) throw new Error("the comment never went out");
+    // The daemon has it; the page never heard back. Reload: the outbox sends it again.
+    await page.waitForTimeout(1500);
+    const retried = Date.now();
+    await page.reload();
+    await passOnboarding(page, compact);
+    await openMultica(page, compact).catch(() => {});
+    if (!(await page.getByRole("textbox", { name: "Comment", exact: true }).isVisible().catch(() => false))) {
+      await board();
+      await open("LW-5", "In Review");
+    }
+    for (let i = 0; i < 60 && sends < 2; i++) {
+      const retry = page.getByRole("button", { name: /^Retry/ }).filter({ visible: true }).first();
+      if (await retry.isVisible().catch(() => false)) await retry.click().catch(() => {});
+      await page.waitForTimeout(500);
+    }
+    if (sends < 2) throw new Error("the comment was never sent again after the lost answer");
+    await visible(`Done: ${text}`).waitFor({ timeout: 30_000 });
+    await settle(page, 2000);
+    const shown = await page.getByText(text, { exact: true }).filter({ visible: true }).count();
+    const timeline = await client.agents.ref((await agentOf(client, "Search suggestions")).id).timeline.refetch({ direction: "tail", limit: 50 });
+    const posted = timeline.entries.filter((entry) => entry.item.type === "user_message" && entry.item.text === text).length;
+    const answered = timeline.entries.filter((entry) => entry.item.type === "assistant_message" && entry.item.text === `Done: ${text}`).length;
+    console.log(`${label}: lost the answer to a comment; sent ${sends} times, ${Date.now() - retried} ms to deliver; Paseo has it ${posted} time(s), answered ${answered} time(s); the page shows it ${shown} time(s)`);
+    if (posted !== 1 || answered !== 1 || shown !== 1) throw new Error("the retried comment wasn't delivered exactly once");
+    await shoot(page, `${label}-local-retry`);
+    await closeTicket(page, compact);
+
+    // Snooze runs out (PASEO_DEV_SNOOZE_SECONDS): the row comes back to the Inbox tab by itself.
+    await navTo(page, compact, /^Inbox, \d+ unread$/);
+    const row = (title) => page.getByRole("button", { name: new RegExp(`^${title}, (un)?read$`) }).filter({ visible: true }).first();
+    await row("Cache headers for status").click();
+    await visible("Cache-Control: public, max-age=10").waitFor({ timeout: 30_000 });
+    await button("Snooze this ticket").click();
+    await button("Snooze for 1 hour").click();
+    const snoozed = Date.now();
+    if (compact) {
+      for (let i = 0; i < 4 && !(await page.getByRole("tab", { name: "Show Inbox" }).filter({ visible: true }).count()); i++) {
+        await page.goBack();
+        await settle(page, 500);
+      }
+    }
+    await page.getByRole("tab", { name: "Show Inbox" }).filter({ visible: true }).first().click();
+    await page.waitForFunction(() => !document.body.innerText.includes("Cache headers for status"), null, { timeout: 10_000 }).catch(() => {});
+    await row("Cache headers for status").waitFor({ timeout: 60_000 });
+    const back = Date.now() - snoozed;
+    console.log(`${label}: the snoozed row came back to the inbox ${back} ms after snoozing (snoozes last ${process.env.PASEO_DEV_SNOOZE_SECONDS ?? "?"} s here)`);
+    await settle(page, 800);
+    await shoot(page, `${label}-local-snooze-back`);
+  } finally {
+    await client.close();
   }
   await page.close();
 }
@@ -2112,6 +2284,18 @@ try {
       await context.close();
     }
   }
+  for (const [set, run] of [["local-empty", shootLocalEmpty], ["local-check", shootLocalCheck]]) {
+    if (only !== set) continue;
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      await run(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `${set}-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
+      await context.close();
+    }
+  }
   if (only === "search") {
     if (!secondHome) throw new Error("--only search needs --second-home");
     for (const label of sizes) {
@@ -2176,7 +2360,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "search" || only === "paseo" || only === "command" ? [] : sizes) {
+  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "search" || only === "paseo" || only === "command" ? [] : sizes) {
     const viewport = SIZES[label];
     const compact = label === "phone";
     const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });

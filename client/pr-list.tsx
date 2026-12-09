@@ -141,7 +141,7 @@ export function PrListView({ theme, compact, onOpenPr, onOpenTicket }: { theme: 
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 24 }} refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.foregroundMuted} />}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: compact ? 12 : 16, paddingVertical: 6 }}>
         <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>
-          {query.data.rows.length} open, linked to Multica tickets · updated {timeAgo(query.data.fetchedAt, { ago: true })}
+          {query.data.rows.length} open, linked to tickets · updated {timeAgo(query.data.fetchedAt, { ago: true })}
         </Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Refresh pull requests" onPress={() => void refresh()} hitSlop={6} style={{ padding: 4 }}>
           <Icon name="RefreshCw" size={14} color={colors.foregroundMuted} />

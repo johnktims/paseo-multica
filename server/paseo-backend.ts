@@ -10,7 +10,7 @@
 // messageId, which Paseo keeps once. A comment on a ticket no agent reads is a note in its metadata.
 // Stop is local-stop.ts. Archiving archives the workspace and keeps the ticket's fields.
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { InboxListEntry, IssueCard, PrSummary, RunEntry, Thread, issueRpc, IssueChange, createIssueRpc } from "../shared/contracts.ts";
+import type { InboxListEntry, IssueCard, PrListRow, PrSummary, RunEntry, Thread, issueRpc, IssueChange, createIssueRpc, prListRpc } from "../shared/contracts.ts";
 import { agentEvent, applyAction, bulkMarks, isRead, newestEvent, permissionEventId, permissionText, placeOf, prEvent, pruneMarks, type InboxMark, type InboxPlace, type LocalEvent } from "./local-inbox.ts";
 import { NotSupportedError, type Backend } from "./backend.ts";
 import { COMMENT_LIMIT, idempotencyKey } from "./comment-add.ts";
@@ -18,8 +18,10 @@ import { newDraftId, readStore, updateStore, type ArchivedTicket, type Draft, ty
 import { stopAgent, stopSupport } from "./local-stop.ts";
 import { queueOf, writeSupport, type LocalAgent, type LocalPaseo, type LocalProject, type LocalWorkspace, type QueueItem, type TimelineEntry } from "./paseo-api.ts";
 import {
+  agentChoices,
   agentsByWorkspace,
   agentSummaries,
+  assigneeIdOf,
   assignKeys,
   createdEvent,
   encodeId,
@@ -33,6 +35,7 @@ import {
   parseRunId,
   providerName,
   rawMeta,
+  splitChoice,
   splitTurns,
   STATUSES,
   ticketMeta,
@@ -46,7 +49,8 @@ import {
   type Turn,
 } from "./paseo-model.ts";
 import { extractPrRefs } from "./pr-refs.ts";
-import { prSummaries } from "./prs.ts";
+import { fetchPrs, prSummaries, toSummary, type RawPr } from "./prs.ts";
+import { LIST_FIELDS, toRow, type RawListPr } from "./pr-list.ts";
 import { checkDir } from "./workdirs.ts";
 import { buildTree } from "./tree.ts";
 import { publish } from "./watch/hub.ts";
@@ -64,7 +68,16 @@ interface Provider {
   provider: string;
   label: string;
   available: boolean;
-  models: { id: string; isDefault?: boolean }[];
+  models: { id: string; label?: string; isDefault?: boolean }[];
+}
+
+// What an assignee picker offers on a local connection: one entry per provider and model, so the
+// model is chosen with the agent. `id` is "provider/model" (Paseo's own agent config), or the bare
+// provider when Paseo lists no models for it.
+export interface AgentChoice {
+  id: string;
+  name: string;
+  group?: string;
 }
 
 type Extra = { kind: "draft"; draft: Draft } | { kind: "archived"; archived: ArchivedTicket };
@@ -86,6 +99,16 @@ interface State {
 // can't hand out the same number twice (creating a ticket takes its key the same way).
 const givenKeys = new Map<string, string>();
 let assigning: Promise<unknown> = Promise.resolve();
+
+// A ticket that started as a draft keeps answering to the draft's id (a page opened on the draft
+// stays on it), so its live topics go out under both ids: encoded workspace id → encoded draft id.
+const draftAliases = new Map<string, string>();
+
+// The `issue:` topics of a ticket: its own, and the draft id it started as, if any.
+export function ticketTopics(encodedWorkspaceId: string): string[] {
+  const alias = draftAliases.get(encodedWorkspaceId);
+  return [issueTopic(encodedWorkspaceId), ...(alias ? [issueTopic(alias)] : [])];
+}
 
 // Agent timelines, kept while the agent hasn't changed; a running agent is always read afresh.
 const timelines = new Map<string, { stamp: string; entries: TimelineEntry[] }>();
@@ -198,11 +221,20 @@ export function rememberPrs(ticketId: string, prs: readonly PrSummary[], now = n
   return events.map((event) => event.id).join() !== before.map((event) => event.id).join();
 }
 
+// The open PRs of the host's live workspaces (Paseo knows each workspace's PR), read from GitHub at
+// most once a minute, as the Multica PR list caches its own. Each read also teaches the inbox what
+// those PRs need (rememberPrs), so a review request or failing checks show up without the ticket
+// page having been opened. One local connection per host, so one cache.
+const PR_LIST_MS = 60_000;
+const PR_BATCH = 50;
+let prListCache: { at: number; value: RpcOutput<typeof prListRpc> } | null = null;
+let prListRunning: Promise<RpcOutput<typeof prListRpc>> | null = null;
+
 export function paseoBackend(paseo: LocalPaseo): LocalBackend {
   async function loadProviders(): Promise<Provider[]> {
     try {
       const snapshot = await paseo.providers.snapshot();
-      return snapshot.entries.map((entry) => ({ provider: entry.provider, label: entry.label, available: entry.enabled !== false && entry.status !== "unavailable", models: entry.models ?? [] }));
+      return snapshot.entries.map((entry) => ({ provider: entry.provider, label: entry.label, available: entry.enabled !== false && entry.status !== "unavailable", models: (entry.models ?? []) as Provider["models"] }));
     } catch {
       return [];
     }
@@ -270,6 +302,10 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       readStore().catch(() => ({ version: 1, drafts: [], archived: [], pinnedProjects: [], inbox: {} }) as StoreData),
     ]);
     const agents = agentEntries.map((entry) => entry.agent);
+    for (const workspace of workspaces) {
+      const draftId = ticketMeta(workspace).draftId;
+      if (draftId) draftAliases.set(encodeId(workspace.id), encodeId(draftId));
+    }
     const projectMap = new Map(projects.map((project) => [project.projectId, project]));
     const live = new Set(workspaces.map((workspace) => workspace.id));
     const extras = new Map<string, Extra>();
@@ -413,6 +449,66 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       .map((provider) => ({ id: provider.provider, name: provider.label }))
       .sort((a, b) => a.name.localeCompare(b.name));
 
+  // The pickers' choices: each available provider's models, its default model first.
+  const choices = (state: State): AgentChoice[] => agentChoices(state.providers);
+
+  // Reads the live tickets' PRs from GitHub (only tickets Paseo says have one) and learns what each
+  // needs for the inbox. A ticket whose PR closed forgets its event.
+  async function buildPrList(): Promise<RpcOutput<typeof prListRpc>> {
+    const state = await load();
+    const tickets = state.workspaces.filter((workspace) => !state.extras.has(workspace.id)).map((workspace) => ({ workspace, card: cardOf(state, workspace) }));
+    const linked = tickets.flatMap(({ workspace, card }) => {
+      const url = workspace.githubRuntime?.pullRequest?.url;
+      const [ref] = url ? extractPrRefs([url]) : [];
+      return ref ? [{ ref, card }] : [];
+    });
+    const errors: string[] = [];
+    const rows: PrListRow[] = [];
+    const seen = new Map<string, PrSummary[]>();
+    for (let i = 0; i < linked.length; i += PR_BATCH) {
+      const slice = linked.slice(i, i + PR_BATCH);
+      try {
+        const prs = await fetchPrs<RawPr & RawListPr>(slice.map((item) => item.ref), LIST_FIELDS);
+        prs.forEach((pr, j) => {
+          const { card } = slice[j]!;
+          if (!pr) return;
+          seen.set(card.id, [toSummary(pr)]);
+          if (pr.state === "OPEN") rows.push(toRow({ id: card.id, identifier: card.identifier, title: card.title }, pr));
+        });
+      } catch (error) {
+        errors.push((error as Error).message);
+      }
+    }
+    // Only what was read is relearnt (a merged or closed PR drops its event); a failed batch keeps
+    // what the inbox knew.
+    let changed = false;
+    for (const [ticket, prs] of seen) changed = rememberPrs(ticket, prs) || changed;
+    if (changed) publish([TOPICS.inbox]);
+    return { rows, errors, fetchedAt: new Date().toISOString() };
+  }
+
+  async function prList(refresh = false): Promise<RpcOutput<typeof prListRpc>> {
+    if (!refresh && prListCache && Date.now() - prListCache.at < PR_LIST_MS) return prListCache.value;
+    if (!prListRunning) {
+      prListRunning = buildPrList()
+        .then((value) => {
+          prListCache = { at: Date.now(), value };
+          return value;
+        })
+        .finally(() => {
+          prListRunning = null;
+        });
+    }
+    return prListRunning;
+  }
+
+  // The inbox learns PR states on its own, on the PR list's schedule: a look at the inbox starts a
+  // read in the background when the last one is older than a minute; what it learns is published.
+  function learnPrs(): void {
+    if (prListRunning || (prListCache && Date.now() - prListCache.at < PR_LIST_MS)) return;
+    void prList().catch(() => {});
+  }
+
   // ---- Writes ----
 
   function canWrite(): void {
@@ -426,11 +522,14 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
     return project;
   }
 
-  // "provider/model": Paseo refuses a bare provider id. The provider's default model, else its first.
-  async function agentConfig(state: State, provider: string): Promise<string> {
+  // "provider/model": Paseo refuses a bare provider id. A choice that names its model keeps it;
+  // a bare provider gets its default model, else its first.
+  async function agentConfig(state: State, choice: string): Promise<string> {
+    const { provider, model: picked } = splitChoice(choice, state.providers);
     const known = state.providers.find((item) => item.provider === provider);
     if (!known) throw new Error(`No agent "${provider}" on this host`);
     if (!known.available) throw new Error(`${known.label} isn't available on this host`);
+    if (picked) return `${provider}/${picked}`;
     let models = known.models;
     if (models.length === 0 && typeof paseo.providers.listModels === "function") models = (await paseo.providers.listModels(provider).catch(() => ({ models: [] }))).models ?? [];
     const model = models.find((item) => item.isDefault) ?? models[0];
@@ -484,11 +583,12 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       throw new Error(`Couldn't create a worktree in ${project.projectDisplayName}: ${(error as Error).message}`);
     }
     reserved.delete(fields.key);
+    if (fields.draftId) draftAliases.set(encodeId(workspace.id), encodeId(fields.draftId));
     const handle = paseo.workspaces.ref(workspace.id);
     for (const label of fields.labels) await handle.setLabel?.(label, { assigned: true }).catch(() => {});
     const agent = await handle.agents!.create({ config: { provider: config }, prompt: promptFor(fields.title, fields.description), title: fields.title });
     await handle.setMetadata({ [TICKET_META]: { ...meta, assignee: agent.id } }).catch(() => {});
-    publish([TOPICS.issues, TOPICS.runs, issueTopic(encodeId(workspace.id))]);
+    publish([TOPICS.issues, TOPICS.runs, ...ticketTopics(encodeId(workspace.id))]);
     return workspace.id;
   }
 
@@ -524,7 +624,7 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
         add(notes);
         meta.notes = notes;
       });
-    publish([issueTopic(encodeId(workspace.id))]);
+    publish([...ticketTopics(encodeId(workspace.id))]);
     return { id: note.id, replayed };
   }
 
@@ -582,13 +682,13 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
     },
 
     async usableAgents() {
-      return usable(await load());
+      return choices(await load());
     },
 
     async whoami() {
       const state = await load();
       // Every agent on a local host is the user's: the available providers and any in use.
-      return { userId: "local", agentIds: [...new Set([...usable(state).map((agent) => agent.id), ...state.agents.map((agent) => agent.provider)])] };
+      return { userId: "local", agentIds: [...new Set([...usable(state).map((agent) => agent.id), ...choices(state).map((agent) => agent.id), ...state.agents.flatMap((agent) => [agent.provider, assigneeIdOf(agent)])])] };
     },
 
     async statuses() {
@@ -639,7 +739,7 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
         ...card,
         description: meta.description ?? "",
         runs: [...runs].reverse().slice(0, RECENT_RUNS).map((entry) => toRun(entry, card)),
-        agents: usable(state),
+        agents: choices(state),
         details,
       };
     },
@@ -727,8 +827,8 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       return prs;
     },
 
-    async prList() {
-      return { rows: [], errors: [], fetchedAt: new Date().toISOString() };
+    async prList({ refresh }) {
+      return prList(refresh === true);
     },
 
     async ticketWorkDir({ issueId }) {
@@ -758,6 +858,7 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
     },
 
     async inboxList({ filter }) {
+      learnPrs();
       const { events, marks } = await inboxState();
       return events
         .filter(inTab(filter, marks))
@@ -766,6 +867,7 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
     },
 
     async inboxCount() {
+      learnPrs();
       const { events, marks } = await inboxState();
       return { unread: events.filter(inTab("inbox", marks)).filter((item) => !isRead(item.event.id, marks[item.card.id])).length };
     },
@@ -798,7 +900,7 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
         }
       }
       timelines.delete(agent.id);
-      publish([issueTopic(encodeId(workspace.id)), TOPICS.runs]);
+      publish([...ticketTopics(encodeId(workspace.id)), TOPICS.runs]);
       return { id, replayed };
     },
 
@@ -827,7 +929,7 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       }
       if (!agentId) {
         await setMeta(workspace, (meta) => void (meta.assignee = "none"));
-        publish([TOPICS.issues, issueTopic(encodeId(workspace.id))]);
+        publish([TOPICS.issues, ...ticketTopics(encodeId(workspace.id))]);
         return { assigneeName: null };
       }
       // A new agent in the same workspace: a thread of its own, prompted with the ticket.
@@ -838,7 +940,7 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       const title = workspace.title?.trim() || workspace.name;
       const agent = await handle.agents.create({ config: { provider: config }, prompt: promptFor(title, meta.description), title });
       await setMeta(workspace, (raw) => void (raw.assignee = agent.id));
-      publish([TOPICS.issues, TOPICS.runs, issueTopic(encodeId(workspace.id))]);
+      publish([TOPICS.issues, TOPICS.runs, ...ticketTopics(encodeId(workspace.id))]);
       return { assigneeName: providerName(agentId, state.labels) };
     },
 
@@ -864,7 +966,7 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
           else meta.status = status;
         });
       }
-      publish([TOPICS.issues, issueTopic(encodeId(workspace.id))]);
+      publish([TOPICS.issues, ...ticketTopics(encodeId(workspace.id))]);
       return { ok: true };
     },
 
@@ -917,7 +1019,7 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
             await setMeta(workspace, (meta) => applyToMeta(meta, change));
         }
       }
-      publish([TOPICS.issues, issueTopic(encodeId(workspace.id))]);
+      publish([TOPICS.issues, ...ticketTopics(encodeId(workspace.id))]);
       return { ok: true };
     },
 
@@ -944,7 +1046,7 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
         }
       }
       timelines.delete(agent.id);
-      publish([TOPICS.runs, TOPICS.issues, issueTopic(encodeId(workspace.id))]);
+      publish([TOPICS.runs, TOPICS.issues, ...ticketTopics(encodeId(workspace.id))]);
       return { ok: true };
     },
 
@@ -1015,7 +1117,7 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
           throw new Error(`Paseo didn't archive the workspace: ${result.error}`);
         }
       }
-      publish([TOPICS.issues, TOPICS.runs, issueTopic(encodeId(workspace.id))]);
+      publish([TOPICS.issues, TOPICS.runs, ...ticketTopics(encodeId(workspace.id))]);
       return { ok: true };
     },
 
@@ -1033,7 +1135,7 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
         data.inbox[ticket] = applyAction(data.inbox[ticket], permissionEventId(agent.id, requestId), "read", null, Date.now());
       });
       timelines.delete(agent.id);
-      publish([TOPICS.inbox, TOPICS.runs, issueTopic(ticket)]);
+      publish([TOPICS.inbox, TOPICS.runs, ...ticketTopics(ticket)]);
       return { ok: true };
     },
 
@@ -1117,7 +1219,10 @@ function applyToDraft(state: { workspaces: LocalWorkspace[] }, draft: Draft, cha
 export function resetPaseoBackend(): void {
   timelines.clear();
   knownPrs.clear();
+  prListCache = null;
+  prListRunning = null;
   givenKeys.clear();
   reserved.clear();
+  draftAliases.clear();
   assigning = Promise.resolve();
 }

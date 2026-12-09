@@ -4,7 +4,8 @@
 // slow poll behind it in case a stream event is missed; otherwise the host is read every few
 // seconds. Local reads, so a look costs little. Phone push doesn't need this: it comes from Paseo's
 // lifecycle hooks (local-push.ts).
-import { readStore } from "../local-store.ts";
+import { nextSnoozeEnd } from "../local-inbox.ts";
+import { onStoreChange, readStore } from "../local-store.ts";
 import { liveFeed, type LocalPaseo } from "../paseo-api.ts";
 import { listAll } from "../paseo-backend.ts";
 import { encodeId, TICKET_META } from "../paseo-model.ts";
@@ -22,7 +23,11 @@ export async function localFingerprints(paseo: LocalPaseo): Promise<Map<string, 
   // Paseo pages lists at 200 at most.
   const [workspaces, agents] = await Promise.all([listAll((options) => paseo.workspaces.list(options)), listAll((options) => paseo.agents.list(options))]);
   const lines = new Map<string, string>();
+  // A ticket that started as a draft is also watched under the draft's id (a page opened on it).
+  const aliases = new Map<string, string>();
   for (const workspace of workspaces) {
+    const draftId = (workspace.metadata?.[TICKET_META] as { draftId?: unknown } | undefined)?.draftId;
+    if (typeof draftId === "string") aliases.set(encodeId(workspace.id), encodeId(draftId));
     lines.set(encodeId(workspace.id), JSON.stringify([workspace.title ?? workspace.name, workspace.status, workspace.labels ?? [], workspace.metadata?.[TICKET_META] ?? null, workspace.pinnedAt ?? null, workspace.githubRuntime?.pullRequest ?? null]));
   }
   for (const { agent } of agents) {
@@ -31,6 +36,7 @@ export async function localFingerprints(paseo: LocalPaseo): Promise<Map<string, 
     const waiting = (agent.pendingPermissions ?? []).map((request) => request.id).join(",");
     lines.set(id, `${lines.get(id) ?? ""}|${agent.id}:${agent.status}:${agent.updatedAt}:${agent.archivedAt ?? ""}:${waiting}`);
   }
+  for (const [id, alias] of aliases) lines.set(alias, lines.get(id) ?? "");
   return lines;
 }
 
@@ -61,6 +67,8 @@ export function watchLocal(paseo: LocalPaseo, deliver: (event: { topics: string[
   let clock: string | null = null;
   let failing: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // A look when the next snooze runs out, so the row comes back on time rather than at the next poll.
+  let wake: ReturnType<typeof setTimeout> | undefined;
   let running = false;
   let again = false;
 
@@ -87,6 +95,10 @@ export function watchLocal(paseo: LocalPaseo, deliver: (event: { topics: string[
       }
       previous = next;
       clock = nextClock;
+      clearTimeout(wake);
+      const end = nextSnoozeEnd(store?.inbox ?? {}, Date.now());
+      // Timers hold at most ~24.8 days; a later snooze is seen by a later look.
+      if (end !== null && end - Date.now() < 2 ** 31 - 1) wake = setTimeout(() => void tick(), end - Date.now() + 50);
     } catch (error) {
       const message = (error as Error).message;
       if (!signal.aborted && message !== failing) deliver({ topics: [], error: (failing = message) });
@@ -114,12 +126,14 @@ export function watchLocal(paseo: LocalPaseo, deliver: (event: { topics: string[
     "abort",
     () => {
       clearTimeout(timer);
+      clearTimeout(wake);
       clearTimeout(settle);
       for (const stop of stops) stop();
     },
     { once: true },
   );
 
+  stops.push(onStoreChange(changed));
   if (feed) {
     // Listen first, so nothing between the first look and the stream starting is missed.
     stops.push(feed.listen(changed));

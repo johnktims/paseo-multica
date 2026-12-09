@@ -10,6 +10,7 @@ import { KeyboardAwareScrollView, KeyboardInHostSheet, TextInput } from "./keybo
 import { KeyHint } from "./shortcut-runtime";
 import { createIssueRpc, PRIORITIES, quickCreateRpc, statusesRpc, usableAgentsRpc } from "../shared/contracts";
 import { useMe } from "./assignee-chips";
+import { choiceLabel, groupChoices } from "./assignee-picker";
 import { COLUMN_LABELS } from "./board";
 import { StatusIcon } from "./status-icon";
 import { statusForColumn } from "./statuses";
@@ -82,7 +83,8 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
   // picked under "Agent writes it", if any; picking "Unassigned" (null) is a choice of its own.
   const [pickedAssignee, setPickedAssignee] = useState<string | null | undefined>(undefined);
   const assigneeId = pickedAssignee === undefined ? (agents.find((candidate) => candidate.id === savedAgentId)?.id ?? null) : pickedAssignee;
-  const assigneeName = agents.find((candidate) => candidate.id === assigneeId)?.name ?? null;
+  const assigneeChoice = agents.find((candidate) => candidate.id === assigneeId);
+  const assigneeName = assigneeChoice ? choiceLabel(assigneeChoice) : null;
   const [priority, setPriority] = useState<(typeof PRIORITIES)[number]>("none");
   const [choosing, setChoosing] = useState<"assignee" | "priority" | null>(null);
   const [another, setAnother] = useState(false);
@@ -108,7 +110,10 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
               statusCategory,
             )
           : null;
-        return createIssue({ title, description, projectId, status, assigneeId, priority });
+        const created = await createIssue({ title, description, projectId, status, assigneeId, priority });
+        // On a local connection the agent and model picked here are the next ticket's default.
+        if (local && assigneeId) updateViewPrefs({ quickCreateAgentId: assigneeId });
+        return created;
       }
       await quickCreate({ agentId: agent!.id, prompt, projectId });
       updateViewPrefs({ quickCreateAgentId: agent!.id });
@@ -265,9 +270,17 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
           {choosing === "assignee" && (
             <Options>
               <Option theme={theme} label="Unassigned" selected={assigneeId === null} onPress={() => { setPickedAssignee(null); setChoosing(null); }} />
-              {agents.map((candidate) => (
-                <Option key={candidate.id} theme={theme} label={candidate.name} selected={candidate.id === assigneeId} onPress={() => { setPickedAssignee(candidate.id); setChoosing(null); }} />
+              {groupChoices(agents).map(({ group, items }) => (
+                <View key={group ?? ""} style={{ gap: 2 }}>
+                  {group && <Text style={{ color: colors.foregroundMuted, fontSize: 12, fontWeight: "600", paddingHorizontal: 10, paddingTop: 6 }}>{group}</Text>}
+                  {items.map((candidate) => (
+                    <Option key={candidate.id} theme={theme} label={candidate.name} accessibilityLabel={choiceLabel(candidate)} selected={candidate.id === assigneeId} onPress={() => { setPickedAssignee(candidate.id); setChoosing(null); }} />
+                  ))}
+                </View>
               ))}
+              {local && agents.length === 0 && (
+                <Text style={{ color: colors.foregroundMuted, fontSize: 12, paddingHorizontal: 10, paddingVertical: 6 }}>No agent providers are on for this host. Turn one on in Paseo's Settings → Providers.</Text>
+              )}
             </Options>
           )}
           {choosing === "priority" && (

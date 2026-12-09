@@ -9,7 +9,8 @@ import { Pressable, RefreshControl, Switch, Text, View, type ScrollView } from "
 import { isOfflineError } from "./host-error";
 import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
-import { HostDownBanner, ListError, StaleRow } from "./list-state";
+import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
+import { useIsLocal } from "./local";
 import { type BoardViewName, type IssueCard, setStatusRpc as setIssueStatusRpc, statusesRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts";
 import { AssigneeFilterButton, useAssigneeFilter, useMe } from "./assignee-chips";
 import { ViewSwitcher, WorkingChip } from "./board-controls";
@@ -103,6 +104,12 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
   const workingAgent = visibleIssues ? busiestAgent(visibleIssues) : undefined;
   const active = issues;
   const error = tree.error ?? active.error;
+  // A board with nothing on it says how to start: on a local connection a ticket is a workspace in a
+  // Paseo project, so with no projects the first step is in Paseo itself (the SDK can't open that
+  // flow). Only for the unfiltered board: a project or folder with no tickets keeps its columns.
+  const local = useIsLocal();
+  const noProjects = tree.data ? tree.data.unfiled.length === 0 && tree.data.folders.every((folder) => folder.projects.length === 0) : false;
+  const emptyBoard = issues.data?.length === 0 && selection.kind === "all" && !error;
 
   useEffect(() => {
     if (pickerRequest) onRequestsDone?.();
@@ -307,7 +314,18 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
         </View>
       )}
 
-      {issues.data && me && boardIssues ? (
+      {emptyBoard ? (
+        local && noProjects ? (
+          <ListEmpty theme={theme} title="No projects yet" hint="A ticket here is a Paseo workspace, so it needs a project: add one with Add project in Paseo's sidebar, then come back to create tickets in it." />
+        ) : (
+          <ListEmpty
+            theme={theme}
+            title="No tickets yet"
+            hint={local ? "A new ticket gets its own workspace in a project; assign it an agent to start work." : "Create one here, or ask an agent to write it."}
+            action={{ label: "New ticket", onPress: () => setCreating({ category: null }) }}
+          />
+        )
+      ) : issues.data && me && boardIssues ? (
           <StaleRow fill stale={hosts.isStale(source.hostId)}>
           <BoardView
             theme={theme}
