@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contextBarShown, initialScroll, latestItem, latestOffscreen, latestOffset, unseenAfter, type ScrollGeometry } from "./ticket-scroll.ts";
+import { contextBarShown, followOffset, initialScroll, latestItem, latestOffscreen, latestOffset, unseenAfter, type ScrollGeometry } from "./ticket-scroll.ts";
 import type { TimelineItem } from "./ticket-timeline.ts";
 
 const comment = (id: string, createdAt: string) => ({ id, createdAt }) as never;
@@ -65,4 +65,21 @@ test("the dot: something newer arrived while scrolled up, cleared once the newes
   assert.equal(unseenAfter({ key: "a", unseen: false }, { key: "b", offscreen: false }), false);
   // The first load isn't news.
   assert.equal(unseenAfter({ key: null, unseen: false }, { key: "a", offscreen: true }), false);
+});
+
+test("followOffset puts a sent comment's bottom just above the composer, once", () => {
+  // Scrolled to the top of a long page; the new comment is far below: its bottom lands 12 above the
+  // view's end (where the composer starts).
+  assert.equal(followOffset({ top: 1600, bottom: 1700 }, { y: 0, viewport: 600 }), 1112);
+  // Already in full view (you were at the bottom, or the layout settled there): the page stays put,
+  // so a second layout pass never jumps again.
+  assert.equal(followOffset({ top: 1600, bottom: 1700 }, { y: 1112, viewport: 600 }), null);
+  // Partly hidden behind the composer: scrolls just enough.
+  assert.equal(followOffset({ top: 500, bottom: 620 }, { y: 0, viewport: 600 }), 32);
+  // Above the view (a reply in a thread you scrolled past): brought back with its bottom above the composer.
+  assert.equal(followOffset({ top: 100, bottom: 200 }, { y: 400, viewport: 600 }), 0);
+  // Taller than the view: its start shows.
+  assert.equal(followOffset({ top: 1000, bottom: 1800 }, { y: 0, viewport: 600 }), 988);
+  // Not laid out yet.
+  assert.equal(followOffset({ top: 10, bottom: 20 }, { y: 0, viewport: 0 }), null);
 });

@@ -4,13 +4,13 @@ import { ConfirmButtons } from "./pr-ui";
 import { Icon, Loading, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type RefObject } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
 import { cancelRunRpc, runTranscriptRpc, type Comment, type RunEntry, type Thread } from "../shared/contracts";
 import { Composer } from "./ticket-composer";
 import { commentRunHint, runOutcome, runRowModel, type TimelineItem, type TimelineLine } from "./ticket-timeline";
 import type { OutboxEntry } from "./outbox";
-import { PendingCard, PendingComment } from "./outbox-view";
+import { PendingCard, PendingComment, useRecentlySent } from "./outbox-view";
 import { timeAgo } from "./format";
 import { Avatar } from "./avatar";
 
@@ -53,12 +53,28 @@ interface ActivityProps {
   latestId?: string | null;
   latestRef?: RefObject<View | null>;
   onLatestLayout?(): void;
+  // Your comment the page scrolls to after you send it (client/ticket-scroll.ts `followOffset`): its
+  // outbox id, the ref its view gets and a call when it is laid out. `onQueued` runs when a reply
+  // box queues a reply.
+  followId?: string | null;
+  followRef?: RefObject<View | null>;
+  onFollowLayout?(): void;
+  onQueued?(id: string): void;
 }
 
 // The Activity section: event lines (grouped, older groups collapsed), comment cards with their own
 // reply box, and a live row for each run in flight.
-export function TicketActivity({ theme, compact, issueId, identifier, items, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, latestId, latestRef, onLatestLayout }: ActivityProps) {
+export function TicketActivity({ theme, compact, issueId, identifier, items, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, latestId, latestRef, onLatestLayout, followId, followRef, onFollowLayout, onQueued }: ActivityProps) {
   const { colors } = theme;
+  const sent = useRecentlySent(outbox);
+  const follow = (entry: OutboxEntry, node: ReactNode) =>
+    entry.id === followId && followRef ? (
+      <View ref={followRef} collapsable={false} onLayout={onFollowLayout}>
+        {node}
+      </View>
+    ) : (
+      node
+    );
   const threadIds = new Set(items.flatMap((item) => (item.kind === "thread" ? [item.thread.root.id] : [])));
   // Replies wait in their thread's card; comments (and replies to a thread not shown) at the end.
   const loose = pending.filter((entry) => !entry.parentId || !threadIds.has(entry.parentId));
@@ -81,10 +97,10 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
       {loose.map((entry) =>
         entry.id === latest && latestRef ? (
           <View key={entry.id} ref={latestRef} collapsable={false} onLayout={onLatestLayout}>
-            <PendingCard theme={theme} entry={entry} all={outbox} />
+            {follow(entry, <PendingCard theme={theme} entry={entry} all={outbox} />)}
           </View>
         ) : (
-          <PendingCard key={entry.id} theme={theme} entry={entry} all={outbox} />
+          <View key={entry.id}>{follow(entry, <PendingCard theme={theme} entry={entry} all={outbox} />)}</View>
         ),
       )}
     </View>
@@ -109,6 +125,9 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
             now={now}
             highlightCommentId={highlightCommentId}
             onHighlightLayout={onHighlightLayout}
+            sent={sent}
+            follow={follow}
+            onQueued={onQueued}
           />
         );
   }
@@ -170,7 +189,7 @@ function Line({ theme, issueId, line, now }: { theme: PluginTheme; issueId: stri
   );
 }
 
-function CommentView({ theme, comment, now, highlighted, small, hint }: { theme: PluginTheme; comment: Comment; now: number; highlighted: boolean; small: boolean; hint: string | null }) {
+function CommentView({ theme, comment, now, highlighted, small, hint, justSent }: { theme: PluginTheme; comment: Comment; now: number; highlighted: boolean; small: boolean; hint: string | null; justSent: boolean }) {
   const { colors } = theme;
   return (
     <View style={{ flexDirection: "row", gap: 10, padding: highlighted ? 6 : 0, margin: highlighted ? -6 : 0, borderRadius: 6, backgroundColor: highlighted ? colors.surface2 : "transparent" }}>
@@ -178,6 +197,9 @@ function CommentView({ theme, comment, now, highlighted, small, hint }: { theme:
       <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
         <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>
           <Text style={{ color: colors.foreground, fontWeight: "600" }}>{comment.authorName}</Text> · {timeAgo(comment.createdAt, { now, ago: true })}
+          {/* For a moment after your comment is sent: a quiet check on the line it already has, so the
+              row keeps its height when it goes. */}
+          {justSent ? <Text accessibilityLabel="Sent">{"  ✓ Sent"}</Text> : null}
         </Text>
         <Markdown>{comment.content}</Markdown>
         {hint ? (
@@ -206,9 +228,13 @@ interface CommentCardProps {
   now: number;
   highlightCommentId?: string;
   onHighlightLayout?(target: View): void;
+  // Comment ids sent from this device a moment ago.
+  sent: ReadonlySet<string>;
+  follow(entry: OutboxEntry, node: ReactNode): ReactNode;
+  onQueued?(id: string): void;
 }
 
-function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout }: CommentCardProps) {
+function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, sent, follow, onQueued }: CommentCardProps) {
   const { colors } = theme;
   const comments = [thread.root, ...thread.replies];
   return (
@@ -221,7 +247,7 @@ function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, 
             ref={highlighted ? (view) => void (view && onHighlightLayout?.(view)) : undefined}
             style={index > 0 ? { marginLeft: 12, paddingLeft: 12, borderLeftWidth: 2, borderLeftColor: colors.border } : undefined}
           >
-            <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs)} />
+            <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs)} justSent={sent.has(comment.id)} />
             {live
               .filter((run) => run.triggerCommentId === comment.id)
               .map((run) => (
@@ -233,8 +259,13 @@ function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, 
         );
       })}
       {pending.map((entry) => (
-        <View key={entry.id} style={{ marginLeft: 12, paddingLeft: 12, borderLeftWidth: 2, borderLeftColor: colors.border }}>
-          <PendingComment theme={theme} entry={entry} all={outbox} small />
+        <View key={entry.id}>
+          {follow(
+            entry,
+            <View style={{ marginLeft: 12, paddingLeft: 12, borderLeftWidth: 2, borderLeftColor: colors.border }}>
+              <PendingComment theme={theme} entry={entry} all={outbox} small />
+            </View>,
+          )}
         </View>
       ))}
       <Composer
@@ -245,6 +276,7 @@ function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, 
         agents={agents}
         placeholder="Leave a reply…"
         accessibilityLabel={`Reply to ${thread.root.authorName}`}
+        onQueued={onQueued}
       />
     </View>
   );
@@ -290,7 +322,8 @@ function LiveRunRow({ theme, compact, issueId, run, now }: { theme: PluginTheme;
           accessibilityLabel={transcript ? "Hide transcript" : "Show transcript"}
           accessibilityState={{ expanded: transcript }}
           onPress={() => setTranscript(!transcript)}
-          hitSlop={6}
+          // 26 × 26: 9 of slop makes 44, and the 18 between it and Stop keeps the two apart.
+          hitSlop={9}
           style={({ pressed }) => ({ padding: 5, borderRadius: 6, backgroundColor: transcript || pressed ? colors.surface2 : "transparent" })}
         >
           <Icon name="ScrollText" size={16} color={colors.foregroundMuted} />
@@ -299,8 +332,8 @@ function LiveRunRow({ theme, compact, issueId, run, now }: { theme: PluginTheme;
           accessibilityRole="button"
           accessibilityLabel="Stop run"
           onPress={() => setConfirming(true)}
-          hitSlop={6}
-          style={({ pressed }) => ({ padding: 5, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+          hitSlop={10}
+          style={({ pressed }) => ({ marginLeft: 11, padding: 5, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
         >
           <Icon name="Square" size={15} color={colors.statusDanger} />
         </Pressable>

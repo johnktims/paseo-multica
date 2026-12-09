@@ -20,8 +20,8 @@ interface ComposerProps {
   placeholder: string;
   accessibilityLabel: string;
   onFocus?(): void;
-  // As soon as the comment is in the outbox.
-  onQueued?(): void;
+  // As soon as the comment is in the outbox, with its outbox id.
+  onQueued?(id: string): void;
   // Once Multica has the comment.
   onSent?(): void;
   // Each new value focuses the box (the ticket's Comment shortcut).
@@ -29,7 +29,8 @@ interface ComposerProps {
 }
 
 // A comment box: @ suggests the agents you can invoke, Send posts it. The main composer docks at the
-// bottom of the ticket page; each thread card ends with a compact one for replies.
+// bottom of the ticket page; each thread card ends with a small Reply button that opens a reply box in
+// place, focused, and closes again when it is left empty.
 //
 // Send hands the text to the device's outbox (client/outbox.ts) and clears the box at once: the
 // comment shows in the timeline as it goes out, the box stays free for the next one, and nothing
@@ -41,18 +42,25 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
   const draftKey = ticketDraftPrefix(source, issueId) + (parentId ?? "");
   const { text: draft, setText: setDraft, latest } = useDraft(draftKey);
   const [focused, setFocused] = useState(false);
+  const focusedNow = useRef(false);
   const inputRef = useRef<NativeTextInput>(null);
   const reply = parentId !== null;
+  // A reply box opens from its Reply button (or with a draft kept from before).
+  const [open, setOpen] = useState(false);
+  const shown = !reply || open || draft.length > 0;
   useEffect(() => {
     if (focusRequest) inputRef.current?.focus();
   }, [focusRequest]);
+  useEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open]);
 
   const send = () => {
     const content = latest();
     if (!content.trim()) return;
     setDraft("");
-    queueComment({ source, issueId, identifier, parentId, content, draftKey }, onSent);
-    onQueued?.();
+    const id = queueComment({ source, issueId, identifier, parentId, content, draftKey }, onSent);
+    onQueued?.(id);
     // Ready for the next one.
     inputRef.current?.focus();
   };
@@ -60,14 +68,30 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
   const query = mentionQuery(draft);
   const suggestions = query !== null ? mentionSuggestions(agents, query) : [];
   const canSend = draft.trim().length > 0;
-  const expanded = !reply || focused || draft.length > 0;
+  const expanded = shown;
+
+  if (!shown) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        onPress={() => setOpen(true)}
+        // 28 tall: 8 of slop above and below makes 44.
+        hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+        style={({ pressed }) => ({ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6, height: 28, paddingHorizontal: 8, marginLeft: -8, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+      >
+        <Icon name="Reply" size={14} color={colors.foregroundMuted} />
+        <Text style={{ color: colors.foregroundMuted, fontSize: 13, fontWeight: "500" }}>Reply</Text>
+      </Pressable>
+    );
+  }
 
   return (
     <View
       style={{
         gap: 8,
         paddingHorizontal: 10,
-        paddingVertical: reply && !expanded ? 6 : 8,
+        paddingVertical: 8,
         borderRadius: 8,
         borderWidth: 1,
         borderColor: focused ? colors.accent : colors.border,
@@ -101,17 +125,24 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
           value={draft}
           onChangeText={setDraft}
           onFocus={() => {
+            focusedNow.current = true;
             setFocused(true);
             onFocus?.();
           }}
-          onBlur={() => setFocused(false)}
+          onBlur={() => {
+            focusedNow.current = false;
+            setFocused(false);
+            // An empty reply box closes back to its button once you leave it; the wait lets a tap on
+            // Mention (which takes the focus first) land.
+            if (reply) setTimeout(() => !focusedNow.current && !latest().length && setOpen(false), 200);
+          }}
           onSend={send}
           canSend={canSend}
           multiline
           numberOfLines={expanded ? 2 : 1}
           style={{
             flex: 1,
-            minHeight: reply ? (expanded ? 40 : 22) : 44,
+            minHeight: reply ? 40 : 44,
             maxHeight: 180,
             paddingVertical: 2,
             color: colors.foreground,
@@ -124,7 +155,8 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Mention an agent"
-              hitSlop={6}
+              // 28 × 28: 8 of slop makes 44.
+              hitSlop={8}
               onPress={() => {
                 setDraft(`${draft}${draft && !/\s$/.test(draft) ? " " : ""}@`);
                 inputRef.current?.focus();
@@ -139,6 +171,8 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
               accessibilityState={{ disabled: !canSend }}
               disabled={!canSend}
               onPress={send}
+              // 30 × 30: 7 of slop makes 44.
+              hitSlop={7}
               style={{ width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: canSend ? colors.accent : colors.surface2 }}
             >
               <Icon name="ArrowUp" size={16} color={canSend ? colors.accentForeground : colors.foregroundMuted} />
