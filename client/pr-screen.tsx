@@ -1,3 +1,4 @@
+import { usePullRefresh } from "./pull-refresh";
 import { MERGED } from "./fixed-colors";
 import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl } from "@getpaseo/plugin/client";
@@ -143,6 +144,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   const queryClient = useQueryClient();
   const key = prPageKey(qk, repo, number);
   const page = useQuery({ queryKey: key, queryFn: () => getPage({ repo, number }), enabled: Boolean(repo && number) });
+  const pull = usePullRefresh(page.refetch);
   // The ticket's key for the header (usually cached: the PR was opened from the ticket).
   const getIssue = useRpc(issueRpc);
   const ticket = useQuery({ queryKey: qk("issue", issueId ?? ""), queryFn: () => getIssue({ id: issueId ?? "" }), enabled: Boolean(issueId) });
@@ -312,7 +314,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
         </View>
       ) : (
         <KeyboardAwareScrollView
-          refreshControl={<RefreshControl refreshing={page.isRefetching} onRefresh={() => void page.refetch()} tintColor={colors.foregroundMuted} />}
+          refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.foregroundMuted} />}
           style={{ flex: 1 }}
           contentContainerStyle={{ padding: pad, gap: 12 }}
         >

@@ -1,3 +1,4 @@
+import { usePullRefresh } from "./pull-refresh";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Loading } from "@getpaseo/plugin/client/ui";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
@@ -16,11 +17,12 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
   const { colors } = theme;
   const hosts = useShownHosts();
   const working = useWorking(hosts.shown);
+  const pull = usePullRefresh(working.refetch);
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: colors.surface0 }}
       contentContainerStyle={{ paddingBottom: 24 }}
-      refreshControl={<RefreshControl refreshing={working.refreshing} onRefresh={working.refetch} tintColor={colors.foregroundMuted} />}
+      refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.foregroundMuted} />}
     >
       {working.errors.map((error) => (
         <ListError key={error.hostId} theme={theme} where={hosts.multi ? hosts.label(error.hostId) : null} message={error.message} onRetry={working.refetch} />

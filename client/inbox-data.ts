@@ -23,9 +23,8 @@ export interface InboxRows {
   rows: HostRow[];
   // True until every host has answered once.
   loading: boolean;
-  refreshing: boolean;
   errors: { hostId: string; message: string }[];
-  refetch(): void;
+  refetch(): Promise<unknown>;
 }
 
 // One `inbox list` per shown host, merged.
@@ -43,9 +42,8 @@ export function useInboxRows(filter: InboxFilter, sources: readonly Source[]): I
   return {
     rows,
     loading: queries.some((query) => query.data === undefined && !query.error),
-    refreshing: queries.some((query) => query.isRefetching),
     errors: queries.flatMap((query, index) => (query.error ? [{ hostId: sources[index].hostId, message: query.error.message }] : [])),
-    refetch: () => queries.forEach((query) => void query.refetch()),
+    refetch: () => Promise.all(queries.map((query) => query.refetch())),
   };
 }
 

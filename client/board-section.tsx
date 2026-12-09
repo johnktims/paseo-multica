@@ -1,3 +1,4 @@
+import { usePullRefresh } from "./pull-refresh";
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useKey, useRpc, useSource } from "./source";
@@ -98,7 +99,6 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
   const workingAgent = visibleIssues ? busiestAgent(visibleIssues) : undefined;
   const active = issues;
   const error = tree.error ?? active.error;
-  const refreshing = active.isRefetching || tree.isRefetching;
 
   useEffect(() => {
     if (pickerRequest) onRequestsDone?.();
@@ -137,10 +137,8 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
     updateViewPrefs({ selection: selectionKey(next), lastTicket: null });
   }
 
-  function refresh() {
-    void tree.refetch();
-    void active.refetch();
-  }
+  const refresh = () => Promise.all([tree.refetch(), active.refetch()]);
+  const pull = usePullRefresh(refresh);
 
   const newButton = (
     <Pressable
@@ -205,7 +203,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
       ref={scrollRef}
       style={{ flex: 1 }}
       contentContainerStyle={{ padding: layout.compact ? 12 : 24, gap: 12 }}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.foregroundMuted} />}
+      refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.foregroundMuted} />}
     >
       <View style={{ gap: layout.compact ? 10 : 12 }}>
       {layout.compact ? (

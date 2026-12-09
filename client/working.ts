@@ -27,8 +27,7 @@ export function useWorking(sources: readonly Source[]) {
     tickets,
     running: tickets.filter(({ item }) => isWorking(item)).length,
     loading: queries.some((query) => query.data === undefined && !query.error),
-    refreshing: queries.some((query) => query.isRefetching),
     errors: queries.flatMap((query, index) => (query.error ? [{ hostId: sources[index].hostId, message: query.error.message }] : [])),
-    refetch: () => queries.forEach((query) => void query.refetch()),
+    refetch: () => Promise.all(queries.map((query) => query.refetch())),
   };
 }
