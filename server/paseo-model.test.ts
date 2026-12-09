@@ -258,3 +258,51 @@ test("assignee choices: each model of each available provider, grouped, default 
   assert.equal(model.assigneeIdOf({ provider: "claude", model: "opus" }), "claude/opus");
   assert.equal(model.assigneeIdOf({ provider: "claude", model: null }), "claude");
 });
+
+test("waiting (issue #96): a pending permission makes the ticket wait on you, still In Progress", () => {
+  const labels = new Map([["fake-agent", "Fake agent"]]);
+  const projects = new Map(PROJECTS.map((p) => [p.projectId, p]));
+  const permission = { id: "permission-1", name: "shell", title: "Run ./scripts/rotate-keys" };
+  // Paseo keeps the agent running while it asks; an idle-looking agent with a request waits too.
+  const asking = { ...running, pendingPermissions: [permission] };
+  const askingIdle = { ...finished, status: "idle", activeTurn: null, pendingPermissions: [permission] };
+  assert.equal(model.agentActivityState(asking), "waiting");
+  assert.equal(model.agentActivityState(askingIdle), "waiting");
+  assert.equal(model.agentActivityState(running), "running");
+  assert.equal(model.agentActivityState({ ...running, status: "initializing", activeTurn: null }), "queued");
+  assert.equal(model.agentActivityState(finished), null);
+  assert.equal(model.agentActivityState({ ...running, pendingPermissions: [] }), "running");
+  for (const agent of [asking, askingIdle]) {
+    const card = toCard(dark, { key: "LW-2", agents: [agent], providerLabels: labels, projects });
+    assert.deepEqual(card.activity, { state: "waiting", agentId: "fake-agent", agentName: "Fake agent" });
+    assert.equal(card.active, true);
+    assert.equal(card.statusKey, "in_progress");
+  }
+  // Waiting wins over another agent working on the same ticket, whichever is newer.
+  assert.equal(toCard(dark, { key: "LW-2", agents: [asking, { ...running, id: "other" }], providerLabels: labels, projects }).activity?.state, "waiting");
+  assert.equal(toCard(dark, { key: "LW-2", agents: [{ ...running, id: "other" }, asking], providerLabels: labels, projects }).activity?.state, "waiting");
+  // A status set by hand still wins.
+  assert.equal(deriveStatus({ ...dark, metadata: { "multica.ticket": { status: "blocked" } } }, [asking]).key, "blocked");
+});
+
+test("agents page (issue #96): one row per provider and model, grouped by provider, waiting flagged", () => {
+  const providers = [
+    { provider: "claude", label: "Claude", available: false, models: [] },
+    { provider: "fake-agent", label: "Fake agent", available: true, models: [{ id: "echo-mini", label: "Echo mini" }, { id: "echo-1", label: "Echo 1", isDefault: true }] },
+  ];
+  const permission = { id: "permission-1", name: "shell", title: "Run it" };
+  const agents: LocalAgent[] = [
+    { ...running, pendingPermissions: [permission] },
+    { ...finished, provider: "claude", model: "opus", id: "c-1" },
+  ];
+  const rows = model.agentSummaries(providers, agents, () => []);
+  assert.deepEqual(
+    rows.map((row) => [row.id, row.group, row.name, row.runtimeOnline, row.waiting]),
+    [
+      ["fake-agent/echo-1", "Fake agent", "Echo 1", true, true],
+      ["fake-agent/echo-mini", "Fake agent", "Echo mini", true, false],
+      // Used but no longer available: still listed, offline.
+      ["claude/opus", "Claude", "opus", false, false],
+    ],
+  );
+});

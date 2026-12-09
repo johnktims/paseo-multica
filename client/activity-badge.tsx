@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, Text, View } from "react-native";
-import type { Activity } from "./activity";
+import { activityText, type Activity } from "./activity";
 import { Avatar } from "./avatar";
 import { useStale } from "./host-down";
 
@@ -55,35 +55,55 @@ function PulsingDot({ theme }: { theme: PluginTheme }) {
   );
 }
 
-// Agent avatar plus "Working" (with a pulsing dot) or a muted, static "Queued". Renders nothing when idle.
+// How each state is drawn: its colour, and whether the dot pulses (only while working).
+function stateStyle(theme: PluginTheme, state: Activity["state"]): { color: string; strong: boolean; ring: string | null } {
+  const { colors } = theme;
+  switch (state) {
+    case "running":
+      return { color: colors.accent, strong: true, ring: colors.accent };
+    case "waiting":
+      return { color: colors.statusWarning, strong: true, ring: colors.statusWarning };
+    case "queued":
+      return { color: colors.foregroundMuted, strong: false, ring: null };
+    default:
+      return { color: colors.foregroundMuted, strong: false, ring: null };
+  }
+}
+
+// Agent avatar plus "Working" (with a pulsing dot), "Waiting on you" (warning colour, still) or a
+// muted, static "Queued". Renders nothing when idle, or when the row's host can't be reached.
 export function ActivityBadge({ theme, activity, showName = false, compact = false }: { theme: PluginTheme; activity: Activity | null | undefined; showName?: boolean; compact?: boolean }) {
   const { colors } = theme;
   // A row from a host that can't be reached: its activity is no longer known to be true.
   const stale = useStale();
   if (!activity || stale) return null;
   const running = activity.state === "running";
+  const look = stateStyle(theme, activity.state);
+  const text = activityText(activity.state);
   const who = activity.agentName ? `${activity.agentName} ` : "";
+  // The compact form (inbox rows, phone) is the avatar alone, except that waiting on you is spelled out.
+  const showText = !compact || activity.state === "waiting";
   return (
     <View
       accessible
-      accessibilityLabel={running ? `${who}working` : `${who}queued`}
+      accessibilityLabel={`${who}${text.toLowerCase()}`}
       style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}
     >
-      {activity.agentName && compact && running ? (
-        <View testID="activity-ring" style={{ padding: 1, borderRadius: 999, borderWidth: 1, borderColor: colors.accent }}>
+      {activity.agentName && compact && look.ring ? (
+        <View testID="activity-ring" style={{ padding: 1, borderRadius: 999, borderWidth: 1, borderColor: look.ring }}>
           <Avatar theme={theme} name={activity.agentName} emoji={activity.agentEmoji} size={14} />
         </View>
       ) : (
-        activity.agentName && <Avatar theme={theme} name={activity.agentName} emoji={activity.agentEmoji} size={16} dim={!running} />
+        activity.agentName && <Avatar theme={theme} name={activity.agentName} emoji={activity.agentEmoji} size={16} dim={!look.strong} />
       )}
       {showName && activity.agentName && (
-        <Text numberOfLines={1} style={{ color: running ? colors.foreground : colors.foregroundMuted, fontSize: 12, maxWidth: 120 }}>
+        <Text numberOfLines={1} style={{ color: look.strong ? colors.foreground : colors.foregroundMuted, fontSize: 12, maxWidth: 120 }}>
           {activity.agentName}
         </Text>
       )}
       {running && !compact && <PulsingDot theme={theme} />}
-      {!compact && <Text style={{ color: running ? colors.accent : colors.foregroundMuted, fontSize: 12, fontWeight: running ? "600" : "400" }}>
-        {running ? "Working" : "Queued"}
+      {showText && <Text style={{ color: look.color, fontSize: 12, fontWeight: look.strong ? "600" : "400" }}>
+        {text}
       </Text>}
     </View>
   );

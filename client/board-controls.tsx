@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { BOARD_VIEWS, type BoardViewName } from "../shared/contracts";
 import { Avatar } from "./avatar";
-import { VIEW_LABELS } from "./views";
+import { VIEW_LABELS, workingChipText } from "./views";
 
 const VIEW_ICONS: Record<BoardViewName, string> = { all: "LayoutGrid", mine: "UserRound", working: "Activity" };
 
@@ -91,14 +91,16 @@ export function ViewSwitcher({ theme, view, onChange }: { theme: PluginTheme; vi
   );
 }
 
-// "N working" with the busiest agent's avatar. Tapping it toggles the Working view.
-export function WorkingChip({ theme, count, agentName, selected, onPress }: { theme: PluginTheme; count: number; agentName?: string; selected: boolean; onPress(): void }) {
+// "N working" with the busiest agent's avatar; "1 waiting · 2 working" when an agent is waiting on
+// you (its count in the warning colour). Tapping it toggles the Working view.
+export function WorkingChip({ theme, count, waiting = 0, agentName, selected, onPress }: { theme: PluginTheme; count: number; waiting?: number; agentName?: string; selected: boolean; onPress(): void }) {
   const { colors } = theme;
-  if (count === 0) return null;
+  if (count + waiting === 0) return null;
+  const text = workingChipText(count, waiting);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={selected ? `${count} working, show all issues` : `${count} working, show them`}
+      accessibilityLabel={selected ? `${text}, show all issues` : `${text}, show them`}
       accessibilityState={{ selected }}
       onPress={onPress}
       hitSlop={4}
@@ -111,13 +113,23 @@ export function WorkingChip({ theme, count, agentName, selected, onPress }: { th
         paddingRight: 9,
         borderRadius: 999,
         borderWidth: 1,
-        borderColor: selected ? colors.accent : colors.border,
+        borderColor: selected ? colors.accent : waiting > 0 ? colors.statusWarning : colors.border,
         backgroundColor: pressed || selected ? colors.surface2 : colors.surface1,
       })}
     >
       <Avatar theme={theme} name={agentName ?? "•"} size={18} />
-      <Text style={{ color: colors.foreground, fontSize: 12, fontWeight: "600" }}>{count}</Text>
-      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>working</Text>
+      {waiting > 0 ? (
+        <>
+          <Text style={{ color: colors.statusWarning, fontSize: 12, fontWeight: "600" }}>{waiting}</Text>
+          <Text style={{ color: colors.statusWarning, fontSize: 12 }}>{count > 0 ? "waiting ·" : "waiting"}</Text>
+        </>
+      ) : null}
+      {count > 0 ? (
+        <>
+          <Text style={{ color: colors.foreground, fontSize: 12, fontWeight: "600" }}>{count}</Text>
+          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>working</Text>
+        </>
+      ) : null}
     </Pressable>
   );
 }

@@ -2,7 +2,7 @@
 // timelines into the shapes the Multica handlers return. A ticket is a workspace, a thread is an
 // agent's conversation, a run is one agent turn. No Node or Paseo imports, so it's unit-tested
 // against invented records shaped like Paseo's (paseo-model.test.ts).
-import type { ActivityEvent, AgentSummary, Comment, IssueCard, Run, RunEntry, Thread, TranscriptEntry } from "../shared/contracts.ts";
+import type { ActivityEvent, ActivityState, AgentSummary, Comment, IssueCard, Run, RunEntry, Thread, TranscriptEntry } from "../shared/contracts.ts";
 import type { LocalAgent, LocalProject, LocalWorkspace, QueueItem, TimelineEntry, TimelineItem } from "./paseo-api.ts";
 
 // The one workspace metadata key the plugin owns. Everything a ticket has and a workspace doesn't
@@ -180,12 +180,34 @@ export const STATUSES = [
 
 const STATUS_BY_KEY = new Map<string, (typeof STATUSES)[number]>(STATUSES.map((status) => [status.key, status]));
 
-const isRunning = (agent: Pick<LocalAgent, "status" | "activeTurn">) => agent.status === "running" || agent.status === "initializing" || Boolean(agent.activeTurn);
+const isWaiting = (agent: Pick<LocalAgent, "pendingPermissions">) => (agent.pendingPermissions?.length ?? 0) > 0;
+// An agent waiting on a permission is mid-turn, whatever its status says.
+const isRunning = (agent: Pick<LocalAgent, "status" | "activeTurn" | "pendingPermissions">) => agent.status === "running" || agent.status === "initializing" || Boolean(agent.activeTurn) || isWaiting(agent);
+
+// What an agent is doing, for the ticket's activity (issue #96): waiting on you (a pending
+// permission) wins over running, which wins over starting up (queued). Null when idle.
+export function agentActivityState(agent: Pick<LocalAgent, "status" | "activeTurn" | "pendingPermissions">): ActivityState | null {
+  if (isWaiting(agent)) return "waiting";
+  if (!isRunning(agent)) return null;
+  return agent.status === "initializing" ? "queued" : "running";
+}
+
+// The ticket's activity across its agents: the one most in need of you (waiting, then running,
+// then queued); the newest agent among equals.
+export function ticketActivity(agents: readonly LocalAgent[], providerLabels: ReadonlyMap<string, string>): NonNullable<IssueCard["activity"]> | null {
+  const RANK: Record<ActivityState, number> = { waiting: 0, running: 1, queued: 2 };
+  let best: { agent: LocalAgent; state: ActivityState } | null = null;
+  for (const agent of agents) {
+    const state = agentActivityState(agent);
+    if (state && (!best || RANK[state] <= RANK[best.state])) best = { agent, state };
+  }
+  return best ? { state: best.state, agentId: best.agent.provider, agentName: providerName(best.agent.provider, providerLabels) } : null;
+}
 
 // A status set by hand wins. Otherwise: archived or its pull request merged → Done; an agent
 // working → In Progress; an agent that has finished a turn → In Review (it needs you); no agent,
 // or none prompted yet → Todo.
-export function deriveStatus(workspace: Pick<LocalWorkspace, "metadata" | "archivingAt" | "githubRuntime">, agents: readonly Pick<LocalAgent, "status" | "activeTurn" | "lastUserMessageAt">[]): (typeof STATUSES)[number] {
+export function deriveStatus(workspace: Pick<LocalWorkspace, "metadata" | "archivingAt" | "githubRuntime">, agents: readonly Pick<LocalAgent, "status" | "activeTurn" | "lastUserMessageAt" | "pendingPermissions">[]): (typeof STATUSES)[number] {
   const manual = ticketMeta(workspace).status;
   if (manual) return STATUS_BY_KEY.get(manual)!;
   if (workspace.archivingAt || workspace.githubRuntime?.pullRequest?.isMerged) return STATUS_BY_KEY.get("done")!;
@@ -291,9 +313,8 @@ export function toCard(workspace: LocalWorkspace, context: CardContext): IssueCa
   const meta = ticketMeta(workspace);
   const status = deriveStatus(workspace, context.agents);
   const main = mainAgent(context.agents, meta.assignee);
-  const running = context.agents.filter(isRunning).at(-1);
   const project = context.projects.get(workspace.projectId);
-  const activity = running ? { state: running.status === "initializing" ? ("queued" as const) : ("running" as const), agentId: running.provider, agentName: providerName(running.provider, context.providerLabels) } : null;
+  const activity = ticketActivity(context.agents, context.providerLabels);
   const at = lastActivity(workspace, context.agents);
   return {
     id: encodeId(workspace.id),
@@ -367,7 +388,7 @@ export function finalMessage(turn: Turn): TimelineEntry | null {
 }
 
 // running, completed, failed or cancelled (a turn that stopped without answering).
-export function turnStatus(turn: Turn, agent: Pick<LocalAgent, "status" | "activeTurn">, isLast: boolean): string {
+export function turnStatus(turn: Turn, agent: Pick<LocalAgent, "status" | "activeTurn" | "pendingPermissions">, isLast: boolean): string {
   if (isLast && isRunning(agent)) return agent.status === "initializing" ? "queued" : "running";
   if (failureOf(turn) !== null) return "failed";
   return finalMessage(turn) ? "completed" : "cancelled";
@@ -489,22 +510,31 @@ export function createdEvent(workspace: LocalWorkspace, draft = false): Activity
 }
 
 // The agents view: one row per provider that has agents here or is available.
-export function agentSummaries(
-  providers: readonly { provider: string; label: string; available: boolean }[],
-  agents: readonly LocalAgent[],
-  runsFor: (agent: LocalAgent) => Run[],
-): AgentSummary[] {
-  const ids = [...new Set([...providers.filter((provider) => provider.available).map((provider) => provider.provider), ...agents.map((agent) => agent.provider)])];
-  return ids.map((id) => {
-    const provider = providers.find((item) => item.provider === id);
-    const runs = agents.filter((agent) => agent.provider === id).flatMap(runsFor);
+export function agentSummaries(providers: readonly ProviderModels[], agents: readonly LocalAgent[], runsFor: (agent: LocalAgent) => Run[]): AgentSummary[] {
+  // Every choice the pickers offer, then any provider and model in use that they don't (a provider
+  // since turned off, or a model it no longer lists).
+  const rows = new Map<string, { name: string; group: string; online: boolean }>();
+  for (const choice of agentChoices(providers)) rows.set(choice.id, { name: choice.name, group: choice.group ?? choice.name, online: true });
+  for (const agent of agents) {
+    const id = assigneeIdOf(agent);
+    if (rows.has(id)) continue;
+    const provider = providers.find((item) => item.provider === agent.provider);
+    const label = provider?.label ?? agent.provider;
+    const model = agent.model ? provider?.models.find((item) => item.id === agent.model) : undefined;
+    rows.set(id, { name: agent.model ? model?.label?.trim() || agent.model : label, group: label, online: provider?.available ?? false });
+  }
+  return [...rows].map(([id, row]) => {
+    const mine = agents.filter((agent) => assigneeIdOf(agent) === id);
+    const runs = mine.flatMap(runsFor);
     const newestFirst = [...runs].sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? ""));
     const activeRuns = newestFirst.filter((run) => run.status === "running" || run.status === "queued");
     return {
       id,
-      name: provider?.label ?? id,
-      runtimeOnline: provider?.available ?? false,
+      name: row.name,
+      group: row.group,
+      runtimeOnline: row.online,
       working: activeRuns.length > 0,
+      waiting: mine.some((agent) => agentActivityState(agent) === "waiting"),
       activeRuns,
       lastRun: newestFirst.find((run) => !activeRuns.includes(run)) ?? null,
     };

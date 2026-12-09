@@ -167,7 +167,8 @@ export function matchAgents(lists: readonly { source: string; agents: AgentSumma
   const found: { item: AgentMatch; score: number; name: string }[] = [];
   for (const { source, agents } of lists) {
     for (const agent of agents ?? []) {
-      const score = textScore(term, agent.name);
+      // A local connection's model rows match by provider too ("Claude" finds Opus and Sonnet).
+      const score = textScore(term, agent.name) ?? (agent.group ? textScore(term, `${agent.group} ${agent.name}`) : null);
       if (score !== null) found.push({ item: { source, agent }, score, name: agent.name });
     }
   }

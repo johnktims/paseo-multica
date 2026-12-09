@@ -17,6 +17,7 @@ import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { useLiveUpdates } from "./live";
 import { scrollToView } from "./scroll";
 import { StopUnavailable, TicketActivity } from "./ticket-activity";
+import { activityPhrase } from "./activity";
 import { TicketPermissions } from "./ticket-permissions";
 import { TicketHeading } from "./ticket-heading";
 import { Composer } from "./ticket-composer";
@@ -348,8 +349,12 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     if (start !== null && start !== "latest" && latest) firstScroll.current = "done";
     measureLatest();
   }, [latestKey, start]);
-  const chip = liveShown ? null : workingLabel(runs);
+  // An agent waiting on you (a pending permission, issue #96) says so even beside the live run row,
+  // which can't tell waiting from working.
+  const waitingOn = data?.activity?.state === "waiting" ? data.activity : null;
+  const chip = waitingOn ? activityPhrase("waiting", waitingOn.agentName) : liveShown ? null : workingLabel(runs);
   const chipRun = runs.find((run) => isActive(run) && run.status !== "queued") ?? runs.find(isActive);
+  const chipRingColor = waitingOn ? colors.statusWarning : chipRun?.status === "queued" ? colors.border : colors.accent;
   const agents = comments.data?.agents ?? data?.agents ?? [];
 
   function refresh() {
@@ -383,7 +388,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       accessibilityLabel={chip}
       style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: colors.surface2, flexShrink: compact ? 1 : 0, minWidth: 0 }}
     >
-      {chip.endsWith("queued") ? <Icon name="Clock" size={12} color={colors.foregroundMuted} /> : <ActivityIndicator size="small" color={colors.accent} style={{ transform: [{ scale: 0.6 }], width: 12, height: 12 }} />}
+      {waitingOn ? <Icon name="ShieldAlert" size={12} color={colors.statusWarning} /> : chip.endsWith("queued") ? <Icon name="Clock" size={12} color={colors.foregroundMuted} /> : <ActivityIndicator size="small" color={colors.accent} style={{ transform: [{ scale: 0.6 }], width: 12, height: 12 }} />}
       <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foreground, fontSize: 12 }}>
         {chip}
       </Text>
@@ -467,10 +472,11 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           {chipView ? <View style={{ marginLeft: 4, flexShrink: 1, minWidth: 0 }}>{chipView}</View> : null}
           <View style={{ flex: 1 }} />
         </>
-      ) : chip && chipRun ? (
-        // No room for "<agent> is working" beside the title: the agent's avatar in an accent ring.
-        <View accessibilityLabel={chip} style={{ padding: 1, borderRadius: 999, borderWidth: 2, borderColor: chipRun.status === "queued" ? colors.border : colors.accent }}>
-          <Avatar theme={theme} name={chipRun.agentName} agent size={20} />
+      ) : chip && (chipRun || waitingOn) ? (
+        // No room for "<agent> is working" beside the title: the agent's avatar in an accent ring
+        // (the warning colour while it waits on you).
+        <View accessibilityLabel={chip} style={{ padding: 1, borderRadius: 999, borderWidth: 2, borderColor: chipRingColor }}>
+          <Avatar theme={theme} name={chipRun?.agentName ?? waitingOn?.agentName ?? "?"} agent size={20} />
         </View>
       ) : null}
       {actions}
