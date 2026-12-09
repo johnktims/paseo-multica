@@ -6,17 +6,20 @@ import type { TimelineItem } from "./ticket-timeline.ts";
 // thread with the newest comment (a reply in an older thread counts), else the last item. `key`
 // changes whenever something newer arrives, even inside the same item.
 export function latestItem(items: readonly TimelineItem[]): { id: string; key: string } | null {
-  let live: TimelineItem | null = null;
+  let live: { id: string; runId: string } | null = null;
   let thread: { id: string; at: string; commentId: string } | null = null;
   for (const item of items) {
-    if (item.kind === "live") live = item;
+    if (item.kind === "live") live = { id: item.id, runId: item.run.id };
     else if (item.kind === "thread") {
+      // A run a comment here started shows inside this thread's card.
+      const run = item.live.at(-1);
+      if (run) live = { id: item.id, runId: run.id };
       for (const comment of [item.thread.root, ...item.thread.replies]) {
         if (!thread || comment.createdAt.localeCompare(thread.at) >= 0) thread = { id: item.id, at: comment.createdAt, commentId: comment.id };
       }
     }
   }
-  if (live) return { id: live.id, key: `live:${live.id}` };
+  if (live) return { id: live.id, key: `live:${live.runId}` };
   if (thread) return { id: thread.id, key: `comment:${thread.commentId}` };
   const last = items.at(-1);
   if (!last) return null;

@@ -88,3 +88,16 @@ test("what Multica did with a comment, from the run it queued", () => {
   assert.equal(commentRunHint("early", tied), "Queued · Builder picks this up after the current run");
   assert.equal(commentRunHint("late", tied), "Queued · Builder picks this up after 2 runs ahead of it");
 });
+
+test("a run in flight sits in the thread of the comment that started it, not at the end", () => {
+  const first: Thread = { ...thread("c1", 10), replies: [{ id: "c1r", authorName: "Ada", authorIsAgent: false, content: "and this", createdAt: at(60) }] };
+  const items = buildTimeline(
+    [first, thread("c2", 30)],
+    [],
+    [run("r1", "running", 61, { triggerCommentId: "c1r" }), run("r2", "queued", 62, { triggerCommentId: "gone" }), run("r3", "completed", 5, { triggerCommentId: "c1", completedAt: at(6) })],
+  );
+  assert.deepEqual(items.map((item) => `${item.kind}:${item.id}`), ["lines:lines-r3", "thread:c1", "thread:c2", "live:r2"]);
+  const card = items[1];
+  assert.ok(card?.kind === "thread");
+  assert.deepEqual(card.live.map((entry) => entry.id), ["r1"]);
+});
