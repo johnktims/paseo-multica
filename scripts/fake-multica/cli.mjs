@@ -388,6 +388,14 @@ function run(argv) {
       return mutate((draft) => {
         const issue = createIssue(draft, { title: String(flags.title ?? "Untitled"), description, projectId: flags.project || null, creatorId: draft.me });
         if (flags.status) setStatus(draft, issue, flags.status);
+        if (flags.priority) issue.priority = String(flags.priority);
+        if (flags["assignee-id"]) {
+          const agent = draft.agents.find((item) => item.id === flags["assignee-id"]);
+          const member = draft.members.find((item) => item.user_id === flags["assignee-id"]);
+          if (!agent && !member) throw new Error(`no agent or member "${flags["assignee-id"]}"`);
+          issue.assignee_id = flags["assignee-id"];
+          issue.assignee_type = agent ? "agent" : "member";
+        }
         return issue;
       });
     }

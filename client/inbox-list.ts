@@ -82,6 +82,11 @@ export function unreadCount(rows: { unread: boolean }[]): number {
   return rows.filter((row) => row.unread).length;
 }
 
+// Tickets with something unread in an Inbox list: what the rail's badge shows.
+export function unreadEntries(entries: readonly InboxListEntry[]): number {
+  return entries.filter((entry) => !entry.read).length;
+}
+
 // The same list after an action, so it can update before the server answers.
 export function afterAction(entries: InboxListEntry[], issueId: string, action: "read" | "unread" | "remove"): InboxListEntry[] {
   if (action === "remove") return entries.filter((entry) => entry.issueId !== issueId);

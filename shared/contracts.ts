@@ -952,6 +952,9 @@ export const createIssueRpc = defineRpc({
     projectId: recordId.nullable(),
     // A workflow status key; the board's per-column + presets it. Omitted means Multica's default.
     status: statusKey.nullable().optional(),
+    // An agent to assign at creation, and a priority; both omitted means Multica's defaults.
+    assigneeId: recordId.nullable().optional(),
+    priority: z.enum(["none", "urgent", "high", "medium", "low"]).nullable().optional(),
   }),
   output: z.object({ id: z.string(), identifier: z.string() }),
 });

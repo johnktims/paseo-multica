@@ -4,16 +4,16 @@ import { useOptionalShownHosts } from "./hosts";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { useRef, useState } from "react";
+import { Platform, Pressable, Switch, Text, View } from "react-native";
 import { KeyboardAwareScrollView, KeyboardInHostSheet, TextInput } from "./keyboard";
 import { KeyHint } from "./shortcut-runtime";
-import { createIssueRpc, quickCreateRpc, statusesRpc, usableAgentsRpc } from "../shared/contracts";
+import { createIssueRpc, PRIORITIES, quickCreateRpc, statusesRpc, usableAgentsRpc } from "../shared/contracts";
 import { useMe } from "./assignee-chips";
 import { COLUMN_LABELS } from "./board";
 import { StatusIcon } from "./status-icon";
 import { statusForColumn } from "./statuses";
-import { ProjectOptions, useProjects } from "./field-editors";
+import { Option, Options, PRIORITY_LABELS, ProjectOptions, useProjects } from "./field-editors";
 import { ValueDropdown } from "./value-dropdown";
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 
@@ -74,6 +74,16 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
     agents.find((candidate) => candidate.id === (pickedAgentId ?? savedAgentId)) ??
     agents.find((candidate) => me?.agentIds.includes(candidate.id)) ??
     agents[0];
+  // Write it myself: the ticket's assignee and priority. The assignee starts as the agent last
+  // picked under "Agent writes it", if any; picking "Unassigned" (null) is a choice of its own.
+  const [pickedAssignee, setPickedAssignee] = useState<string | null | undefined>(undefined);
+  const assigneeId = pickedAssignee === undefined ? (agents.find((candidate) => candidate.id === savedAgentId)?.id ?? null) : pickedAssignee;
+  const assigneeName = agents.find((candidate) => candidate.id === assigneeId)?.name ?? null;
+  const [priority, setPriority] = useState<(typeof PRIORITIES)[number]>("none");
+  const [choosing, setChoosing] = useState<"assignee" | "priority" | null>(null);
+  const [another, setAnother] = useState(false);
+  const [lastCreated, setLastCreated] = useState<{ id: string; identifier: string } | null>(null);
+  const titleRef = useRef<{ focus?(): void } | null>(null);
   const [projectId, setProjectId] = useState(project?.id ?? null);
   const [choosingProject, setChoosingProject] = useState(false);
   const projectTitle = useProjects().find((candidate) => candidate.id === projectId)?.title ?? (projectId === project?.id ? project?.label : undefined);
@@ -94,7 +104,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
               statusCategory,
             )
           : null;
-        return createIssue({ title, description, projectId, status });
+        return createIssue({ title, description, projectId, status, assigneeId, priority });
       }
       await quickCreate({ agentId: agent!.id, prompt, projectId });
       updateViewPrefs({ quickCreateAgentId: agent!.id });
@@ -102,6 +112,15 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
     },
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: qk() });
+      if (created && another) {
+        // Stay open for the next one: the project, assignee and priority carry over, the text does not.
+        toast.show(`Created ${created.identifier}.`, { variant: "success" });
+        setLastCreated(created);
+        setTitle("");
+        setDescription("");
+        setTimeout(() => titleRef.current?.focus?.(), 0);
+        return;
+      }
       onClose();
       if (created) {
         toast.show(`Created ${created.identifier}.`, { variant: "success" });
@@ -201,6 +220,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
       ) : (
         <>
           <TextInput
+            ref={titleRef as never}
             accessibilityLabel="Title"
             placeholder="Title"
             placeholderTextColor={colors.foregroundMuted}
@@ -211,6 +231,59 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
             autoFocus
             style={inputStyle}
           />
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            <View style={{ flexGrow: 1, flexBasis: 150, flexDirection: "row" }}>
+              <ValueDropdown
+                theme={theme}
+                icon="User"
+                accessibilityLabel="Choose assignee"
+                value={assigneeName ?? "Unassigned"}
+                open={choosing === "assignee"}
+                onPress={() => setChoosing(choosing === "assignee" ? null : "assignee")}
+              />
+            </View>
+            <View style={{ flexGrow: 1, flexBasis: 150, flexDirection: "row" }}>
+              <ValueDropdown
+                theme={theme}
+                icon="Flag"
+                accessibilityLabel="Choose priority"
+                value={PRIORITY_LABELS[priority]}
+                open={choosing === "priority"}
+                onPress={() => setChoosing(choosing === "priority" ? null : "priority")}
+              />
+            </View>
+          </View>
+          {choosing === "assignee" && (
+            <Options>
+              <Option theme={theme} label="Unassigned" selected={assigneeId === null} onPress={() => { setPickedAssignee(null); setChoosing(null); }} />
+              {agents.map((candidate) => (
+                <Option key={candidate.id} theme={theme} label={candidate.name} selected={candidate.id === assigneeId} onPress={() => { setPickedAssignee(candidate.id); setChoosing(null); }} />
+              ))}
+            </Options>
+          )}
+          {choosing === "priority" && (
+            <Options>
+              {PRIORITIES.map((value) => (
+                <Option key={value} theme={theme} label={PRIORITY_LABELS[value]} selected={priority === value} onPress={() => { setPriority(value); setChoosing(null); }} />
+              ))}
+            </Options>
+          )}
+          {lastCreated && (
+            <View accessibilityLabel={`Created ${lastCreated.identifier}`} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Text style={{ color: colors.foregroundMuted }}>Created {lastCreated.identifier}.</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${lastCreated.identifier}`}
+                onPress={() => {
+                  onClose();
+                  onCreated(lastCreated.id);
+                }}
+                hitSlop={8}
+              >
+                <Text style={{ color: colors.accent, fontWeight: "600" }}>Open</Text>
+              </Pressable>
+            </View>
+          )}
           <TextInput
             accessibilityLabel="Description"
             placeholder="Description (optional)"
@@ -228,7 +301,13 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
   );
 
   const submit = (
-    <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+    <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+      {mode === "manual" && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Switch accessibilityLabel="Create another" value={another} onValueChange={setAnother} />
+          <Text style={{ color: colors.foreground }}>Create another</Text>
+        </View>
+      )}
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ disabled: !canSubmit }}

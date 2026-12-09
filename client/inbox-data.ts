@@ -2,7 +2,7 @@ import { useToast } from "@getpaseo/plugin/client/ui";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { inboxActionRpc, inboxBulkRpc, inboxCountRpc, inboxListRpc, type INBOX_FILTERS, type InboxListEntry } from "../shared/contracts";
 import { mergeNewestFirst } from "./host-selection";
-import { afterAction, afterBulk, tagRows, toRows, type BulkAction, type HostRow, type InboxRow } from "./inbox-list";
+import { afterAction, afterBulk, tagRows, toRows, unreadEntries, type BulkAction, type HostRow, type InboxRow } from "./inbox-list";
 import { liveStateOf, useLiveSources } from "./live";
 import { callOn, keyFor, type Source, sourceOf } from "./source";
 
@@ -56,6 +56,9 @@ const CLI_ACTION = { read: "read", unread: "unread", archive: "done", snooze: "s
 // The tab each action takes a row out of.
 const LEAVES: Partial<Record<Change, InboxFilter>> = { archive: "inbox", snooze: "inbox", unsnooze: "snoozed", unarchive: "archived" };
 
+// These bring a row into the Inbox list, which may not hold it yet; the server's count settles them.
+const ENTERS = new Set<Change>(["unsnooze", "unarchive"]);
+
 type ActedRow = Pick<HostRow, "hostId" | "connection" | "issueId" | "notificationId" | "identifier">;
 
 // What Undo (Z) reverses: the last archive, snooze or read/unread toggle made through the plugin
@@ -73,6 +76,13 @@ export function useInboxActions() {
     void queryClient.invalidateQueries({ queryKey: keyFor(source, "inbox-count") });
   }
 
+  // The rail's badge reads its own count query; move it with the Inbox list so the two agree
+  // until the server's answer arrives.
+  function syncCount(source: Source) {
+    const list = queryClient.getQueryData<InboxListEntry[]>(listKey(source, "inbox"));
+    if (list) queryClient.setQueryData(keyFor(source, "inbox-count"), { unread: unreadEntries(list) });
+  }
+
   // `undoable`: Z can take it back. Archive and snooze always can.
   function act(row: ActedRow, change: Change, until: Until | null = null, undoable = change === "archive" || change === "snooze") {
     if (undoable && UNDO[change]) lastChange = { row, change };
@@ -80,6 +90,7 @@ export function useInboxActions() {
     const leaves = LEAVES[change];
     if (leaves) queryClient.setQueryData<InboxListEntry[]>(listKey(source, leaves), (current) => current && afterAction(current, row.issueId, "remove"));
     else queryClient.setQueryData<InboxListEntry[]>(listKey(source, "inbox"), (current) => current && afterAction(current, row.issueId, change as "read" | "unread"));
+    if (!ENTERS.has(change)) syncCount(source);
     callOn(source, inboxActionRpc, { issueId: row.issueId, notificationId: row.notificationId, action: CLI_ACTION[change], until })
       .catch((error: Error) => toast.error(`Couldn't update ${row.identifier || "the ticket"}: ${error.message}`))
       .finally(() => settle(source));
@@ -88,6 +99,7 @@ export function useInboxActions() {
   function bulk(action: BulkAction, sources: readonly Source[]) {
     for (const source of sources) {
       queryClient.setQueryData<InboxListEntry[]>(listKey(source, "inbox"), (current) => current && afterBulk(current, action));
+      syncCount(source);
       callOn(source, inboxBulkRpc, { action })
         .catch((error: Error) => toast.error(`Couldn't update the inbox: ${error.message}`))
         .finally(() => settle(source));

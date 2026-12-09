@@ -16,6 +16,7 @@ import {
   swipeOffset,
   toRows,
   unreadCount,
+  unreadEntries,
 } from "./inbox-list.ts";
 
 const entry = (id: string, at: string, over: Partial<InboxListEntry> = {}): InboxListEntry => ({
@@ -148,4 +149,12 @@ test("a row's long press opens its menu, a tap opens the ticket, and a swipe is 
   handlers(true, false).onPress();
   handlers(false, true).onPress();
   assert.deepEqual(calls, ["menu", "open", "swipe false"]);
+});
+
+test("the rail's badge counts tickets with something unread, the same as the tab", () => {
+  const list = [entry("1", "2026-12-04T10:00:00Z"), entry("2", "2026-12-04T09:00:00Z", { read: true }), entry("3", "2026-12-04T08:00:00Z")];
+  assert.equal(unreadEntries(list), 2);
+  assert.equal(unreadEntries(afterAction(list, "1", "read")), 1);
+  assert.equal(unreadEntries(afterAction(list, "3", "remove")), 1);
+  assert.equal(unreadEntries(afterBulk(list, "read_all")), 0);
 });

@@ -9,7 +9,7 @@ import { emojiAvatar, previewText } from "../shared/inbox-text.ts";
 import { buildThreads } from "./comments.ts";
 import { buildDetails, type RawDetailsIssue } from "./details.ts";
 import { latestStep, runsNeedingSteps, toActivityEvents, toRunEntries, toTranscript, type RawActivity, type RawRunDetail, type RawRunMessage } from "./runs.ts";
-import { projectInfo, updateArgs, assignArgs, groupInbox, inboxBulkArgs, inboxActionArgs, inboxListArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
+import { projectInfo, createArgs, updateArgs, assignArgs, groupInbox, inboxBulkArgs, inboxActionArgs, inboxListArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
 import { loadRuns } from "./task-snapshot.ts";
 import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
 import { issueTopic, TOPICS } from "./watch/diff.ts";
@@ -460,8 +460,8 @@ export async function quickCreate({ agentId, prompt, projectId }: RpcInput<typeo
   return { ok: true };
 }
 
-export async function createIssue({ title, description, projectId, status }: RpcInput<typeof createIssueRpc>): Promise<RpcOutput<typeof createIssueRpc>> {
-  const args = ["issue", "create", `--title=${title}`, ...(projectId ? [`--project=${projectId}`] : []), ...(status ? [`--status=${status}`] : [])];
+export async function createIssue({ title, description, projectId, status, assigneeId, priority }: RpcInput<typeof createIssueRpc>): Promise<RpcOutput<typeof createIssueRpc>> {
+  const args = createArgs({ title, projectId, status, assigneeId, priority });
   const issue = (
     description.trim() ? (await runMulticaWithStdin([...args, "--description-stdin"], description)).output : await runMultica(args)
   ) as { id: string; identifier: string };

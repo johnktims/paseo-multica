@@ -98,6 +98,19 @@ export function updateArgs(issueId: string, change: IssueChange): string[] {
   }
 }
 
+// `issue create`: priority "none" is Multica's default, so it is not passed.
+export function createArgs(input: { title: string; projectId: string | null; status?: string | null; assigneeId?: string | null; priority?: string | null }): string[] {
+  return [
+    "issue",
+    "create",
+    `--title=${input.title}`,
+    ...(input.projectId ? [`--project=${input.projectId}`] : []),
+    ...(input.status ? [`--status=${input.status}`] : []),
+    ...(input.assigneeId ? [`--assignee-id=${input.assigneeId}`] : []),
+    ...(input.priority && input.priority !== "none" ? [`--priority=${input.priority}`] : []),
+  ];
+}
+
 export function assignArgs(issueId: string, agentId: string | null): string[] {
   return agentId ? ["issue", "assign", issueId, "--to-id", agentId] : ["issue", "assign", issueId, "--unassign"];
 }
