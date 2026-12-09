@@ -5,14 +5,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import type { IssueCard } from "../shared/contracts";
 import { COLUMN_LABELS } from "./board";
-import type { QueuedReply } from "./issue-chat";
 import { IssueDetail } from "./issue-detail";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { scrollToView } from "./scroll";
 import { TicketHeader } from "./ticket-header";
 import { buildQueue, categoriesIncluding, QUEUE_ORDER, queuePages, wrapIndex } from "./queue";
 import { AssigneeChips, useAssigneeFilter, useMe } from "./assignee-chips";
-import { useSession } from "./session";
+import { useOutboxEntries } from "./outbox-store";
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 import { useKey } from "./source";
 
@@ -21,13 +20,12 @@ interface QueueViewProps {
   issues: IssueCard[];
   initialIssueId: string;
   scope: string;
-  onSendReply(reply: QueuedReply): void;
   compact: boolean;
   onRefresh(): Promise<unknown>;
   onOpenPr(repo: string, number: number, issueId: string): void;
 }
 
-export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, compact, onRefresh, onOpenPr }: QueueViewProps) {
+export function QueueView({ theme, issues, initialIssueId, scope, compact, onRefresh, onOpenPr }: QueueViewProps) {
   const updateViewPrefs = useUpdateViewPrefs();
   const qk = useKey();
   const { colors } = theme;
@@ -37,7 +35,7 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
   const onScrollToView = (target: View) => scrollToView(scrollRef, contentRef, target);
   const queryClient = useQueryClient();
   const [refreshing, setRefreshing] = useState(false);
-  const { pendingSends, failedReplies } = useSession();
+  const pendingSends = useOutboxEntries().filter((entry) => entry.status === "queued" || entry.status === "sending").length;
   const savedCategories = useViewPrefs().prefs.categories;
   const [categories, setCategories] = useState<string[]>(() =>
     categoriesIncluding(savedCategories, issues.find((issue) => issue.id === initialIssueId)?.statusCategory),
@@ -236,13 +234,7 @@ export function QueueView({ theme, issues, initialIssueId, scope, onSendReply, c
                         issueId={current.id}
                         onRevealComposer={onRevealComposer}
                         onScrollToView={onScrollToView}
-                        background={{
-                          failed: failedReplies.get(current.id),
-                          send: (reply) => {
-                            onSendReply(reply);
-                            moveTo(index + 1);
-                          },
-                        }}
+                        background={{ sent: () => moveTo(index + 1) }}
                       />
                       )
                     )}

@@ -2,15 +2,13 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useRpc, useKey, useSource, sourceParams } from "./source";
 import { useOpener } from "./open-on";
-import { Loading, useToast } from "@getpaseo/plugin/client/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Loading } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
 import { Text, View } from "react-native";
-import { addCommentRpc, issuesRpc, treeRpc } from "../shared/contracts";
-import type { QueuedReply } from "./issue-chat";
+import { issuesRpc, treeRpc } from "../shared/contracts";
 import { parseSelection, projectIdsFor, selectionKey } from "./picker";
 import { useLiveUpdates } from "./live";
 import { QueueView } from "./queue-view";
-import { sendInBackground } from "./session";
 import { TicketScreen } from "./ticket-screen";
 import { useViewPrefs } from "./view-prefs";
 
@@ -43,9 +41,6 @@ function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, 
   const selection = parseSelection(params.scope);
   const getTree = useRpc(treeRpc);
   const getIssues = useRpc(issuesRpc);
-  const postComment = useRpc(addCommentRpc);
-  const queryClient = useQueryClient();
-  const toast = useToast();
 
   const prefs = useViewPrefs();
   const tree = useQuery({ queryKey: qk("tree"), queryFn: () => getTree({}), });
@@ -55,17 +50,6 @@ function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, 
     queryFn: () => getIssues({ projectIds: projectIds ?? null }),
     enabled: projectIds !== undefined,
   });
-  function sendReply(reply: QueuedReply) {
-    sendInBackground(
-      reply,
-      () => postComment({ issueId: reply.issueId, content: reply.content, parentId: reply.parentId }),
-      (message) => toast.error(`Couldn't send a reply: ${message}`),
-      () => {
-        void queryClient.invalidateQueries({ queryKey: qk("comments", reply.issueId) });
-      },
-    );
-  }
-
   // A ticket from the board, search or the sidebar's last ticket: the full ticket page.
   if (params.issueId) {
     return (
@@ -94,7 +78,6 @@ function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, 
         theme={theme}
         issues={list}
         initialIssueId={initialIssueId}
-        onSendReply={sendReply}
         compact={layout.compact}
         onRefresh={() => issues.refetch()}
         onOpenPr={(repo, number, issueId) => opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId, ...sourceParams(source) } })}

@@ -2,7 +2,8 @@ import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { issueActivity, summarizeRuns, toRun, usableAgents, type InvocableAgent, type IssueActivity, type RawRun } from "./agents.ts";
 import { fetchFolders, listPins, multicaApi, setProjectPin } from "./api.ts";
-import { runMultica, runMulticaWithStdin } from "./cli.ts";
+import { CliTimeoutError, runMultica, runMulticaWithStdin } from "./cli.ts";
+import { COMMENT_LIMIT, COMMENT_TIMEOUT_MS, failureMessage, findEarlier, idempotencyKey, keyUnsupported, replayed } from "./comment-add.ts";
 import { DEFAULT_CONNECTION, perConnection, withConnection } from "./connection.ts";
 import { emojiAvatar, previewText } from "../shared/inbox-text.ts";
 import { buildThreads } from "./comments.ts";
@@ -213,13 +214,44 @@ export async function getComments({ issueId }: RpcInput<typeof commentsRpc>): Pr
   };
 }
 
-export async function addComment({ issueId, content, parentId }: RpcInput<typeof addCommentRpc>): Promise<RpcOutput<typeof addCommentRpc>> {
+// Whether this CLI takes --idempotency-key; learnt from the first refusal.
+let keysUnsupported = false;
+
+export async function addComment({ issueId, content, parentId, clientId, retry, since }: RpcInput<typeof addCommentRpc>): Promise<RpcOutput<typeof addCommentRpc>> {
   if (!content.trim()) throw new Error("A comment needs some text.");
+  if (content.length > COMMENT_LIMIT) throw new Error(`A comment holds at most ${COMMENT_LIMIT.toLocaleString("en-US")} characters; this one has ${content.length.toLocaleString("en-US")}.`);
   const args = ["issue", "comment", "add", issueId, "--content-stdin"];
   if (parentId) args.push("--parent", parentId);
-  const created = (await runMulticaWithStdin(args, content)) as { id: string };
+  const post = async (key: string | null) => {
+    try {
+      const { output, stderr } = await runMulticaWithStdin(key ? [...args, "--idempotency-key", key] : args, content, { timeoutMs: COMMENT_TIMEOUT_MS });
+      return { id: (output as { id: string }).id, replayed: replayed(stderr) };
+    } catch (error) {
+      throw new Error(failureMessage(error as Error, error instanceof CliTimeoutError));
+    }
+  };
+  let result: { id: string; replayed: boolean };
+  if (clientId && !keysUnsupported) {
+    try {
+      result = await post(idempotencyKey(clientId));
+    } catch (error) {
+      if (!keyUnsupported((error as Error).message)) throw error;
+      keysUnsupported = true;
+      result = await postUnkeyed();
+    }
+  } else result = await postUnkeyed();
   publish([issueTopic(issueId)]);
-  return { id: created.id };
+  return result;
+
+  // Without a key, a retry first looks for what an earlier attempt may have posted.
+  async function postUnkeyed() {
+    if (retry) {
+      const [userId, comments] = await Promise.all([currentUserId(), runMultica(["issue", "comment", "list", issueId]) as Promise<RawComment[] | null>]);
+      const earlier = findEarlier(comments ?? [], { userId, parentId: parentId ?? null, content, since });
+      if (earlier) return { id: earlier.id, replayed: true };
+    }
+    return post(null);
+  }
 }
 
 // Pinned issues need their key and title: one `issue get` each (pins are few). A pinned issue that
@@ -431,7 +463,7 @@ export async function quickCreate({ agentId, prompt, projectId }: RpcInput<typeo
 export async function createIssue({ title, description, projectId, status }: RpcInput<typeof createIssueRpc>): Promise<RpcOutput<typeof createIssueRpc>> {
   const args = ["issue", "create", `--title=${title}`, ...(projectId ? [`--project=${projectId}`] : []), ...(status ? [`--status=${status}`] : [])];
   const issue = (
-    description.trim() ? await runMulticaWithStdin([...args, "--description-stdin"], description) : await runMultica(args)
+    description.trim() ? (await runMulticaWithStdin([...args, "--description-stdin"], description)).output : await runMultica(args)
   ) as { id: string; identifier: string };
   publish([TOPICS.issues]);
   return { id: issue.id, identifier: issue.identifier };

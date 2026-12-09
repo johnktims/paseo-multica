@@ -8,7 +8,9 @@ import { useState, type RefObject } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
 import { cancelRunRpc, runTranscriptRpc, type Comment, type RunEntry, type Thread } from "../shared/contracts";
 import { Composer } from "./ticket-composer";
-import { runOutcome, runRowModel, type TimelineItem, type TimelineLine } from "./ticket-timeline";
+import { commentRunHint, runOutcome, runRowModel, type TimelineItem, type TimelineLine } from "./ticket-timeline";
+import type { OutboxEntry } from "./outbox";
+import { PendingCard, PendingComment } from "./outbox-view";
 import { timeAgo } from "./format";
 import { Avatar } from "./avatar";
 
@@ -34,7 +36,14 @@ interface ActivityProps {
   theme: PluginTheme;
   compact: boolean;
   issueId: string;
+  identifier: string;
   items: TimelineItem[];
+  // Every run of the ticket, for what each comment started ("Queued · …").
+  runs: RunEntry[];
+  // Your comments on this ticket not yet among its comments (client/outbox.ts), and the whole outbox
+  // (an entry can wait behind a failed one).
+  pending: OutboxEntry[];
+  outbox: OutboxEntry[];
   agents: { id: string; name: string }[];
   now: number;
   highlightCommentId?: string;
@@ -48,15 +57,20 @@ interface ActivityProps {
 
 // The Activity section: event lines (grouped, older groups collapsed), comment cards with their own
 // reply box, and a live row for each run in flight.
-export function TicketActivity({ theme, compact, issueId, items, agents, now, highlightCommentId, onHighlightLayout, latestId, latestRef, onLatestLayout }: ActivityProps) {
+export function TicketActivity({ theme, compact, issueId, identifier, items, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, latestId, latestRef, onLatestLayout }: ActivityProps) {
   const { colors } = theme;
+  const threadIds = new Set(items.flatMap((item) => (item.kind === "thread" ? [item.thread.root.id] : [])));
+  // Replies wait in their thread's card; comments (and replies to a thread not shown) at the end.
+  const loose = pending.filter((entry) => !entry.parentId || !threadIds.has(entry.parentId));
+  // Your newest waiting comment is the newest thing on the page.
+  const latest = loose.length ? loose[loose.length - 1]!.id : latestId;
   return (
     <View style={{ gap: 14 }}>
       <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "600" }}>Activity</Text>
-      {items.length === 0 && <Text style={{ color: colors.foregroundMuted }}>No activity yet.</Text>}
+      {items.length === 0 && loose.length === 0 && <Text style={{ color: colors.foregroundMuted }}>No activity yet.</Text>}
       {items.map((item) => {
         const node = activityItem(item);
-        return item.id === latestId && latestRef ? (
+        return item.id === latest && latestRef ? (
           <View key={item.id} ref={latestRef} collapsable={false} onLayout={onLatestLayout}>
             {node}
           </View>
@@ -64,6 +78,15 @@ export function TicketActivity({ theme, compact, issueId, items, agents, now, hi
           node
         );
       })}
+      {loose.map((entry) =>
+        entry.id === latest && latestRef ? (
+          <View key={entry.id} ref={latestRef} collapsable={false} onLayout={onLatestLayout}>
+            <PendingCard theme={theme} entry={entry} all={outbox} />
+          </View>
+        ) : (
+          <PendingCard key={entry.id} theme={theme} entry={entry} all={outbox} />
+        ),
+      )}
     </View>
   );
 
@@ -75,7 +98,11 @@ export function TicketActivity({ theme, compact, issueId, items, agents, now, hi
             key={item.id}
             theme={theme}
             issueId={issueId}
+            identifier={identifier}
             thread={item.thread}
+            runs={runs}
+            pending={pending.filter((entry) => entry.parentId === item.thread.root.id)}
+            outbox={outbox}
             agents={agents}
             now={now}
             highlightCommentId={highlightCommentId}
@@ -141,7 +168,7 @@ function Line({ theme, issueId, line, now }: { theme: PluginTheme; issueId: stri
   );
 }
 
-function CommentView({ theme, comment, now, highlighted, small }: { theme: PluginTheme; comment: Comment; now: number; highlighted: boolean; small: boolean }) {
+function CommentView({ theme, comment, now, highlighted, small, hint }: { theme: PluginTheme; comment: Comment; now: number; highlighted: boolean; small: boolean; hint: string | null }) {
   const { colors } = theme;
   return (
     <View style={{ flexDirection: "row", gap: 10, padding: highlighted ? 6 : 0, margin: highlighted ? -6 : 0, borderRadius: 6, backgroundColor: highlighted ? colors.surface2 : "transparent" }}>
@@ -151,6 +178,13 @@ function CommentView({ theme, comment, now, highlighted, small }: { theme: Plugi
           <Text style={{ color: colors.foreground, fontWeight: "600" }}>{comment.authorName}</Text> · {timeAgo(comment.createdAt, { now, ago: true })}
         </Text>
         <Markdown>{comment.content}</Markdown>
+        {hint ? (
+          // What Multica did with the comment: the run it queued for an agent, as `issue runs` shows it.
+          <View accessibilityLabel={hint} style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
+            <Icon name={hint.startsWith("Queued") ? "Clock" : "Bot"} size={13} color={colors.foregroundMuted} />
+            <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>{hint}</Text>
+          </View>
+        ) : null}
       </View>
     </View>
   );
@@ -159,14 +193,18 @@ function CommentView({ theme, comment, now, highlighted, small }: { theme: Plugi
 interface CommentCardProps {
   theme: PluginTheme;
   issueId: string;
+  identifier: string;
   thread: Thread;
+  runs: RunEntry[];
+  pending: OutboxEntry[];
+  outbox: OutboxEntry[];
   agents: { id: string; name: string }[];
   now: number;
   highlightCommentId?: string;
   onHighlightLayout?(target: View): void;
 }
 
-function CommentCard({ theme, issueId, thread, agents, now, highlightCommentId, onHighlightLayout }: CommentCardProps) {
+function CommentCard({ theme, issueId, identifier, thread, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout }: CommentCardProps) {
   const { colors } = theme;
   const comments = [thread.root, ...thread.replies];
   return (
@@ -179,13 +217,19 @@ function CommentCard({ theme, issueId, thread, agents, now, highlightCommentId, 
             ref={highlighted ? (view) => void (view && onHighlightLayout?.(view)) : undefined}
             style={index > 0 ? { marginLeft: 12, paddingLeft: 12, borderLeftWidth: 2, borderLeftColor: colors.border } : undefined}
           >
-            <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} />
+            <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs)} />
           </View>
         );
       })}
+      {pending.map((entry) => (
+        <View key={entry.id} style={{ marginLeft: 12, paddingLeft: 12, borderLeftWidth: 2, borderLeftColor: colors.border }}>
+          <PendingComment theme={theme} entry={entry} all={outbox} small />
+        </View>
+      ))}
       <Composer
         theme={theme}
         issueId={issueId}
+        identifier={identifier}
         parentId={thread.root.id}
         agents={agents}
         placeholder="Leave a reply…"

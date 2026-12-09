@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ActivityEvent, RunEntry, Thread } from "../shared/contracts.ts";
-import { buildTimeline, formatElapsed, formatTokens, runDuration, runRowModel, workingLabel } from "./ticket-timeline.ts";
+import { buildTimeline, commentRunHint, formatElapsed, formatTokens, runDuration, runRowModel, workingLabel } from "./ticket-timeline.ts";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 12, minute)).toISOString();
 
@@ -70,4 +70,21 @@ test("durations, tokens and relative times", () => {
   assert.equal(formatTokens(950), "950 tokens");
   assert.equal(formatTokens(51_300), "51k tokens");
   assert.equal(formatTokens(1_500), "1.5k tokens");
+});
+
+test("what Multica did with a comment, from the run it queued", () => {
+  const run = (id: string, status: string, minute: number, trigger: string | null, agentName = "Builder"): RunEntry => ({
+    id, agentName, status, trigger: "Comment", createdAt: at(minute), startedAt: status === "queued" ? null : at(minute), completedAt: null, tokens: null, latestStep: null, triggerCommentId: trigger,
+  });
+  const runs = [run("r1", "running", 1, null), run("r2", "queued", 2, "c1"), run("r3", "queued", 3, "c2"), run("r4", "queued", 4, "c9", "Reviewer")];
+  assert.equal(commentRunHint("c1", runs), "Queued · Builder picks this up after the current run");
+  assert.equal(commentRunHint("c2", runs), "Queued · Builder picks this up after 2 runs ahead of it");
+  assert.equal(commentRunHint("c9", runs), "Queued · waiting for Reviewer");
+  assert.equal(commentRunHint("c1", [run("r2", "running", 2, "c1")]), "Builder is working on this");
+  assert.equal(commentRunHint("c1", [{ ...run("r2", "completed", 2, "c1") }]), null);
+  assert.equal(commentRunHint("nothing", runs), null);
+  // Same second: Multica's time-ordered ids decide.
+  const tied = [run("01a-1", "running", 1, null), run("01a-3", "queued", 1, "late"), run("01a-2", "queued", 1, "early")];
+  assert.equal(commentRunHint("early", tied), "Queued · Builder picks this up after the current run");
+  assert.equal(commentRunHint("late", tied), "Queued · Builder picks this up after 2 runs ahead of it");
 });

@@ -1,12 +1,16 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { sourceKey, useRpc, useKey, useSource } from "./source";
-import { readDraft, ticketDraftPrefix, writeDraft } from "./drafts";
-import { Loading, Markdown, useToast } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ticketDraftPrefix } from "./drafts";
+import { Loading, Markdown } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
+import { useDraft } from "./use-draft";
+import { entriesFor } from "./outbox";
+import { queueComment, useOutboxEntries } from "./outbox-store";
+import { PendingComment } from "./outbox-view";
 import { useRef, useState } from "react";
 import { Keyboard, Pressable, Text, View, type EmitterSubscription, type TextInput as NativeTextInput } from "react-native";
 import { TextInput } from "./keyboard";
-import { addCommentRpc, commentsRpc, type Comment } from "../shared/contracts";
+import { commentsRpc, type Comment } from "../shared/contracts";
 import { applyMention, mentionQuery, mentionSuggestions } from "./mention";
 import { newestCommentId } from "./newest";
 import { formatTime } from "./format";
@@ -19,16 +23,9 @@ const IDLE_REFRESH_MS = 30_000;
 // its conversation is open, keep a slower refetch. Otherwise `issue:<id>` and inbox topics refresh it.
 const LIVE_ACTIVE_REFRESH_MS = 10_000;
 
-export interface QueuedReply {
-  issueId: string;
-  content: string;
-  parentId: string | null;
-  parentAuthor: string | null;
-}
-
+// What the queue view does after a send: move on to the next ticket.
 export interface BackgroundSending {
-  send(reply: QueuedReply): void;
-  failed: (QueuedReply & { error: string }) | undefined;
+  sent(): void;
 }
 
 interface IssueChatProps {
@@ -43,20 +40,12 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
   const qk = useKey();
   const { colors } = theme;
   const getComments = useRpc(commentsRpc);
-  const postComment = useRpc(addCommentRpc);
-  const queryClient = useQueryClient();
-  const toast = useToast();
-  const failed = background?.failed;
+  const source = sourceKey(useSource());
   // The text survives leaving the ticket (drafts.ts).
-  const draftKey = ticketDraftPrefix(sourceKey(useSource()), issueId) + "chat";
-  const [draft, setDraftState] = useState(() => failed?.content ?? readDraft<string>(draftKey) ?? "");
-  const setDraft = (text: string) => {
-    writeDraft(draftKey, text);
-    setDraftState(text);
-  };
-  const [replyTarget, setReplyTarget] = useState<{ id: string; authorName: string } | null>(
-    failed?.parentId ? { id: failed.parentId, authorName: failed.parentAuthor ?? "thread" } : null,
-  );
+  const draftKey = ticketDraftPrefix(source, issueId) + "chat";
+  const { text: draft, setText: setDraft, latest } = useDraft(draftKey);
+  const [replyTarget, setReplyTarget] = useState<{ id: string; authorName: string } | null>(null);
+  const outbox = useOutboxEntries();
   const inputRef = useRef<NativeTextInput>(null);
   const keyboardShown = useRef<EmitterSubscription | null>(null);
   const newestRef = useRef<View>(null);
@@ -99,21 +88,15 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
       return working ? ACTIVE_REFRESH_MS : IDLE_REFRESH_MS;
     },
   });
-  const send = useMutation({
-    mutationFn: () => postComment({ issueId, content: draft, parentId: replyTarget?.id ?? null }),
-    onSuccess: () => {
-      setDraft("");
-      setReplyTarget(null);
-      void queryClient.invalidateQueries({ queryKey });
-    },
-    onError: (failure: Error) => toast.error(`Couldn't post the comment: ${failure.message}`),
-  });
-
+  // Through the device's outbox (client/outbox.ts): the box clears at once, the comment shows below
+  // as it goes out, and a failed one waits there with Retry.
   function submit() {
-    if (!background) return send.mutate();
-    background.send({ issueId, content: draft, parentId: replyTarget?.id ?? null, parentAuthor: replyTarget?.authorName ?? null });
+    const content = latest();
+    if (!content.trim()) return;
     setDraft("");
     setReplyTarget(null);
+    queueComment({ source, issueId, identifier: null, parentId: replyTarget?.id ?? null, content, draftKey });
+    background?.sent();
   }
 
   function CommentView({ comment, reply }: { comment: Comment; reply: boolean }) {
@@ -134,7 +117,9 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
 
   const data = comments.data;
   const newestId = data ? newestCommentId(data.threads) : null;
-  const canSend = draft.trim().length > 0 && !send.isPending;
+  const canSend = draft.trim().length > 0;
+  const knownIds = new Set((data?.threads ?? []).flatMap((thread) => [thread.root.id, ...thread.replies.map((reply) => reply.id)]));
+  const pending = entriesFor(outbox, source, issueId).filter((entry) => !knownIds.has(entry.commentId ?? ""));
   const query = mentionQuery(draft);
   const suggestions = query !== null && data ? mentionSuggestions(data.agents, query) : [];
 
@@ -160,11 +145,11 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
         <Text style={{ color: colors.statusSuccess }}>{data.workingAgents.join(", ")} working on this now</Text>
       )}
 
-      {failed && (
-        <Text style={{ color: colors.statusDanger }}>
-          Your reply didn't send ({failed.error}). It's back in the box below. Tap Send to retry.
-        </Text>
-      )}
+      {pending.map((entry) => (
+        <View key={entry.id} style={{ padding: 10, borderRadius: 8, borderWidth: 1, borderStyle: "dashed", borderColor: entry.status === "failed" ? colors.statusDanger : colors.border, backgroundColor: colors.surface1 }}>
+          <PendingComment theme={theme} entry={entry} all={outbox} small={false} />
+        </View>
+      ))}
 
       <View style={{ gap: 8, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.border }}>
         {replyTarget && (
@@ -228,7 +213,7 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
             onPress={submit}
             style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6, backgroundColor: canSend ? colors.accent : colors.surface2 }}
           >
-            <Text style={{ color: canSend ? colors.accentForeground : colors.foregroundMuted }}>{send.isPending ? "Sending..." : "Send"}</Text>
+            <Text style={{ color: canSend ? colors.accentForeground : colors.foregroundMuted }}>Send</Text>
           </Pressable>
         </View>
       </View>

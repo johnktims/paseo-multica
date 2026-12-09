@@ -24,6 +24,8 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // that setting off, so tickets open at the top as their shots expect).
 // --only search: Search across two hosts (needs --second-home, like hosts).
 // --only keys: keyboard shortcuts (needs a Paseo app after 0.19.2, so start the dev daemon with PASEO_DEV_BIN).
+// --only outbox: sending comments (issue #68) with the fake's latency and failures; checks order, exactly
+// once, Retry, a reload mid-send and the alert after moving on. A fresh daemon per size.
 const only = values.only ?? null;
 // --size desktop|phone: one size only. The inbox shots archive and snooze for real, so for a clean set run each size
 // against a freshly started dev daemon.
@@ -596,6 +598,132 @@ async function shootRapid(page, label, compact) {
   await navTo(page, compact, /^Inbox, \d+ unread$/);
   await row().waitFor({ timeout: 15_000 });
   console.log(`${label}: archived from the inbox, Undo brought it back`);
+}
+
+// The comment outbox (issue #68) against the fake's latency and failure switches (comment-control.json
+// beside its state): five fast comments arrive in order exactly once, a failed one keeps its text and
+// holds the next until Retry, a reload mid-send resumes without a second post, and a failure after
+// moving on shows on the next ticket with a way back. Needs a fresh daemon per size.
+function commentControl(value) {
+  const path = join(home, "fake-multica", "comment-control.json");
+  if (value) writeFileSync(path, JSON.stringify(value));
+  else rmSync(path, { force: true });
+}
+
+function fakeComments(identifier) {
+  const state = JSON.parse(readFileSync(join(home, "fake-multica", "state.json"), "utf8"));
+  const issue = state.issues.find((item) => item.identifier === identifier);
+  return state.comments.filter((comment) => comment.issue_id === issue.id).map((comment) => comment.content);
+}
+
+async function waitForComments(identifier, texts, ms = 30_000) {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const posted = fakeComments(identifier).filter((text) => texts.includes(text));
+    if (posted.length >= texts.length) {
+      await new Promise((done) => setTimeout(done, 1500));
+      const final = fakeComments(identifier).filter((text) => texts.includes(text));
+      if (JSON.stringify(final) !== JSON.stringify(texts)) throw new Error(`expected ${JSON.stringify(texts)} once each in order, got ${JSON.stringify(final)}`);
+      return;
+    }
+    if (Date.now() > deadline) throw new Error(`only ${JSON.stringify(posted)} of ${JSON.stringify(texts)} arrived`);
+    await new Promise((done) => setTimeout(done, 250));
+  }
+}
+
+async function toLatest(page) {
+  const jump = page.getByRole("button", { name: /^Jump to latest/ }).filter({ visible: true }).first();
+  if (await jump.isVisible().catch(() => false)) await jump.click();
+  await settle(page, 700);
+}
+
+async function shootOutbox(page, label, compact) {
+  const box = page.getByRole("textbox", { name: "Comment", exact: true });
+  const send = page.getByRole("button", { name: "Send comment", exact: true });
+  const say = async (text) => {
+    await box.fill(text);
+    await send.click();
+    if ((await box.inputValue()) !== "") throw new Error("the box kept the text after Send");
+  };
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  try {
+    // Five in a row while each send takes 1.5 s: the box is free at once, they go one by one.
+    commentControl({ delayMs: 1500 });
+    const five = [1, 2, 3, 4, 5].map((n) => `Outbox check ${n} of 5 (${label})`);
+    for (const text of five) await say(text);
+    await toLatest(page);
+    await page.getByText("Waiting to send", { exact: true }).first().waitFor({ timeout: 5_000 });
+    await shoot(page, `${label}-outbox-pending`);
+    await waitForComments("LUM-1", five);
+    commentControl(null);
+    await page.getByText("Queued · Builder picks this up after", { exact: false }).last().waitFor({ timeout: 20_000 });
+    await toLatest(page);
+    await shoot(page, `${label}-outbox-queued`);
+    console.log(`${label}: five fast comments arrived in order, once each`);
+
+    // Not sent: the text stays with Retry, Edit and Discard, and the next one waits behind it.
+    commentControl({ fail: "before" });
+    const failing = [`Outbox fails first (${label})`, `Outbox waits behind it (${label})`];
+    for (const text of failing) await say(text);
+    await page.getByRole("button", { name: "Retry sending" }).waitFor({ timeout: 15_000 });
+    await page.getByText("Waiting: the comment above wasn't sent", { exact: true }).waitFor({ timeout: 5_000 });
+    await toLatest(page);
+    await shoot(page, `${label}-outbox-failed`);
+    if (fakeComments("LUM-1").some((text) => failing.includes(text))) throw new Error("a failed comment was posted");
+    commentControl(null);
+    await page.getByRole("button", { name: "Retry sending" }).click();
+    await waitForComments("LUM-1", failing);
+    console.log(`${label}: a failed comment kept its text, held the next, and Retry sent both in order`);
+
+    // Posted, but the answer is lost: Retry gets the same comment back instead of a second one.
+    commentControl({ fail: "after", times: 1 });
+    const lost = `Outbox answer lost (${label})`;
+    await say(lost);
+    await page.getByRole("button", { name: "Retry sending" }).waitFor({ timeout: 15_000 });
+    await page.getByRole("button", { name: "Retry sending" }).click();
+    await page.getByRole("button", { name: "Retry sending" }).waitFor({ state: "hidden", timeout: 15_000 });
+    await waitForComments("LUM-1", [lost]);
+    console.log(`${label}: a send whose answer was lost was retried without a second post`);
+
+    // A reload in the middle of a 4 s send: the outbox comes back and finishes it, once.
+    commentControl({ delayMs: 4000 });
+    const reload = `Outbox survives a reload (${label})`;
+    await say(reload);
+    await page.waitForTimeout(800);
+    await page.reload();
+    await passOnboarding(page, compact);
+    await openMultica(page, compact).catch(() => {});
+    if (!(await box.isVisible().catch(() => false))) {
+      if (compact) await navTo(page, compact, /^Issues/);
+      await openTicket(page, TICKET, "Understood, timeouts only");
+    }
+    await waitForComments("LUM-1", [reload], 40_000);
+    commentControl(null);
+    await page.getByText(reload, { exact: true }).first().waitFor({ timeout: 20_000 });
+    console.log(`${label}: a reload mid-send resumed the send and posted it once`);
+
+    // Jump to next waits for Multica; a failure after moving on shows on the next ticket.
+    await page.getByRole("switch", { name: "Jump to next" }).first().click();
+    commentControl({ fail: "before" });
+    const moved = `Outbox before moving on (${label})`;
+    await say(moved);
+    await page.getByRole("button", { name: "Retry sending" }).waitFor({ timeout: 15_000 });
+    if (await page.getByLabel(/ Next: /).filter({ visible: true }).count()) throw new Error("jumped before the comment was sent");
+    await page.getByRole("button", { name: /^Next ticket needing you, / }).first().click();
+    const alert = page.getByLabel("Your comment on LUM-1 wasn't sent.", { exact: true }).filter({ visible: true }).first();
+    await alert.waitFor({ timeout: 15_000 });
+    await settle(page, 600);
+    await shoot(page, `${label}-outbox-alert`);
+    commentControl(null);
+    await page.getByRole("button", { name: "Open LUM-1" }).filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: "Retry sending" }).waitFor({ timeout: 15_000 });
+    await page.getByRole("button", { name: "Retry sending" }).click();
+    await waitForComments("LUM-1", [moved]);
+    await page.getByRole("switch", { name: "Jump to next" }).first().click();
+    console.log(`${label}: the failure showed on the next ticket, Open ticket went back, Retry sent it`);
+  } finally {
+    commentControl(null);
+  }
 }
 
 // Settings → Plugins → multica → Rapid review.
@@ -1315,6 +1443,11 @@ try {
     }
     if (only === "keys") {
       await shootKeys(page, label, compact);
+      await context.close();
+      continue;
+    }
+    if (only === "outbox") {
+      await shootOutbox(page, label, compact);
       await context.close();
       continue;
     }

@@ -23,7 +23,8 @@ import { CheckRow } from "./job-view";
 import { ManageSheet, MergeBox, RerunFailed, type ManageView } from "./pr-actions";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { DraftNotes, LineComposer, PendingBar } from "./pr-composer";
-import { PrConversation, QuickSend } from "./pr-conversation";
+import { PrConversation, PrOutbox, QuickSend } from "./pr-conversation";
+import { useDraft } from "./use-draft";
 import { PrFiles } from "./pr-files";
 import { INITIAL_REVIEW, pendingCount, reviewReducer, savingReview, type ReviewState } from "./pr-review-state";
 import { SubmitReviewSheet } from "./pr-submit";
@@ -160,6 +161,11 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   const threadOp = usePrOp(repo, number);
   const [manage, setManage] = useState<{ open: boolean; view: ManageView }>({ open: false, view: "menu" });
   const [quick, setQuick] = useState(false);
+  // A quick comment put back by the outbox's Edit reopens the box.
+  const quickDraft = useDraft(`${prDraftKey(sourceKey(source), repo, number)}:quick`);
+  useEffect(() => {
+    if (quickDraft.text) setQuick(true);
+  }, [Boolean(quickDraft.text)]);
   // Rapid review: "next" leaves the PR for the next ticket's page.
   const rapid = useRapid({
     currentId: issueId,
@@ -270,7 +276,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
           {!quick && <Button theme={theme} small label="Quick comment" accessibilityLabel="Quick comment to the PR and the agent" icon={<Icon name="MessageSquarePlus" size={13} color={colors.foreground} />} shortcut="pr.comment" onPress={() => setQuick(true)} />}
         </RapidBar>
       ) : null}
-      {quick ? (
+      {quick && issueId ? (
         <QuickSend
           theme={theme}
           page={data}
@@ -284,6 +290,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
         />
       ) : null}
       <RapidBanner theme={theme} rapid={rapid} compact={compact} />
+      <PrOutbox theme={theme} page={data} compact={compact} />
       {tab === "files" ? (
         <View style={{ flex: 1 }}>
           <PrFiles
