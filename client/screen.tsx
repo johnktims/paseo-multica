@@ -144,7 +144,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   function showTicket(next: OpenTicket) {
     setMovedNote(false);
     rememberTicket(next);
-    const ref = { scope: next.scope, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}) };
+    const ref = { scope: next.scope, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}), ...(layout.compact && next.title ? { title: next.title } : {}) };
     if (layout.compact) open(next.hostId, { screenId: "issue", params: { issueId: next.issueId, ...ref } });
     else if (next.hostId === here) setTicket(next);
     else open(next.hostId, { screenId: "board", params: { section, ticket: next.issueId, ...ref, at: String(Date.now()) } });

@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { IssueCard } from "../shared/contracts";
 import { useAssigneeFilter, useMe } from "./assignee-chips";
 import { buildNavigationQueue, wrapIndex } from "./queue";
-import { RapidBanner, RapidBar, useRapid, type RapidTarget } from "./rapid-view";
+import { RapidBanner, RapidBar, ticketNavigation, useRapid, type RapidTarget } from "./rapid-view";
 import { TicketPage } from "./ticket-page";
 import { sourceKey, sourceParams, useSource } from "./source";
 import { useOpener } from "./open-on";
@@ -65,12 +65,13 @@ export function TicketScreen({ theme, compact, scope, issueId, hostKey, issues, 
       hostKey={hostKey}
       onBack={onBack}
       {...(backLabel ? { backLabel } : {})}
-      navigation={index >= 0 && queue.length > 1 ? { onPrevious: () => move(-1), onNext: () => move(1) } : undefined}
+      navigation={ticketNavigation(rapid, index >= 0 && queue.length > 1 ? { previous: () => move(-1), next: () => move(1) } : null)}
+      menu={compact ? [{ label: "Jump to next", checked: rapid.on, onPress: () => rapid.setOn(!rapid.on) }] : undefined}
       onOpenPr={(repo, number) => opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId: current, ...sourceParams(source) } })}
       onOpenIssue={open}
       rapid={
         <>
-          <RapidBar theme={theme} rapid={rapid} compact={compact} />
+          {compact ? null : <RapidBar theme={theme} rapid={rapid} compact={compact} navigation={false} />}
           <RapidBanner theme={theme} rapid={rapid} compact={compact} />
         </>
       }

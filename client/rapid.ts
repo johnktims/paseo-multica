@@ -126,3 +126,33 @@ export function bannerReducer<T>(state: BannerState<T> | null, event: BannerEven
       return null;
   }
 }
+
+// The one previous / next pair a ticket shows. With Jump to next on it walks the tickets needing
+// you; off, the list the ticket was opened from (the inbox or the board), or nothing (search, a
+// link). `next.accent` draws › in the accent colour; `caughtUp` means Jump to next has nowhere to go.
+export interface NavStep {
+  label: string;
+  go(): void;
+}
+export interface TicketNav {
+  previous: NavStep | null;
+  next: (NavStep & { accent: boolean }) | null;
+  caughtUp: boolean;
+}
+export function pickNavigation(
+  jump: { on: boolean; next: { identifier: string } | null; goNext(): void; hasPrevious: boolean; goPrevious(): void },
+  list: { previous: (() => void) | null; next: (() => void) | null } | null,
+): TicketNav {
+  if (jump.on) {
+    return {
+      previous: jump.hasPrevious ? { label: "Previous ticket needing you", go: jump.goPrevious } : null,
+      next: jump.next ? { label: `Next: ${jump.next.identifier}`, go: jump.goNext, accent: true } : null,
+      caughtUp: !jump.next,
+    };
+  }
+  return {
+    previous: list?.previous ? { label: "Previous ticket", go: list.previous } : null,
+    next: list?.next ? { label: "Next ticket", go: list.next, accent: false } : null,
+    caughtUp: false,
+  };
+}

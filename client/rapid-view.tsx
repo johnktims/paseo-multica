@@ -17,7 +17,7 @@ import { buildNavigationQueue } from "./queue";
 import { useOptionalShownHosts } from "./hosts";
 import { HostPip } from "./host-tag";
 import { OutboxAlert } from "./outbox-view";
-import { bannerReducer, bannerText, nextTicket, previousTicket, rapidKey, rapidOrder, reviewTickets, splitRapidKey, stableOrder, visit, type RapidItem } from "./rapid";
+import { bannerReducer, bannerText, nextTicket, pickNavigation, previousTicket, rapidKey, rapidOrder, reviewTickets, splitRapidKey, stableOrder, visit, type RapidItem } from "./rapid";
 import { parseSourceKey, sourceKey, sourceOf, useKey, useRpc, useSource, type Source } from "./source";
 import { useViewPrefs } from "./view-prefs";
 
@@ -247,6 +247,12 @@ export function useRapid({ currentId, jump, openBoard }: { currentId: string | n
   };
 }
 
+// The single previous / next pair of a ticket (see pickNavigation): `list` is the order the ticket
+// was opened from, null when there is none.
+export function ticketNavigation(rapid: Rapid, list: { previous: (() => void) | null; next: (() => void) | null } | null) {
+  return pickNavigation({ on: rapid.on, next: rapid.next, goNext: rapid.goNext, hasPrevious: Boolean(rapid.previous), goPrevious: rapid.goPrevious }, list);
+}
+
 // On a phone (`compact`) at least 36pt tall, which with the 4pt slop makes a 44pt target.
 function SmallButton({ theme, compact, label, accessibilityLabel, icon, onPress, disabled, primary, tint }: { theme: PluginTheme; compact: boolean; label?: string; accessibilityLabel: string; icon?: string; onPress(): void; disabled?: boolean; primary?: boolean; tint?: string | null }) {
   const { colors } = theme;
@@ -283,7 +289,8 @@ function SmallButton({ theme, compact, label, accessibilityLabel, icon, onPress,
 
 // The switch and previous / next, as one slim row. Extra buttons (`children`) sit after the switch
 // on wide layouts; a phone gives them a row of their own, so the navigation never wraps.
-export function RapidBar({ theme, rapid, compact, children }: { theme: PluginTheme; rapid: Rapid; compact: boolean; children?: React.ReactNode }) {
+// `navigation={false}`: the screen's header holds previous / next, so the bar has just the switch.
+export function RapidBar({ theme, rapid, compact, children, navigation: withNavigation = true }: { theme: PluginTheme; rapid: Rapid; compact: boolean; children?: React.ReactNode; navigation?: boolean }) {
   const { colors } = theme;
   const hosts = useOptionalShownHosts();
   const navigation = (
@@ -330,7 +337,7 @@ export function RapidBar({ theme, rapid, compact, children }: { theme: PluginThe
         {toggle}
         {compact ? null : children}
         <View style={{ flex: 1 }} />
-        {navigation}
+        {withNavigation ? navigation : null}
       </View>
       {compact && children ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>{children}</View> : null}
     </View>

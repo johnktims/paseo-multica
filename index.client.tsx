@@ -54,7 +54,7 @@ export default function contribute(client: PluginClientContext) {
   });
   client.addScreen({
     id: "issue",
-    title: (params) => (isInboxScope(params.scope) && (!params.issueId || movedHere(params)) ? "Inbox" : params.issueId && movedHere(params) ? "Multica" : (params.identifier ?? "Ticket")),
+    title: (params) => (isInboxScope(params.scope) && (!params.issueId || movedHere(params)) ? "Inbox" : params.issueId && movedHere(params) ? "Multica" : params.identifier ? (params.title ? `${params.identifier} · ${params.title}` : params.identifier) : "Ticket"),
     Component: (props) => <IssueScreen {...props} openScreen={client.openScreen} />,
   });
   // A phone shows the title in its header bar, so it names the pull request ("checkout-web#101").

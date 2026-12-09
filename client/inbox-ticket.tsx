@@ -1,16 +1,15 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { INBOX_SNOOZES } from "../shared/contracts";
-import { useInboxActions, useInboxRows, type TicketRef, type Until } from "./inbox-data";
+import { showUndoToast, dismissUndoToast, useInboxActions, useInboxRows, useUndoToast, type TicketRef, type Until } from "./inbox-data";
 import { nextAfter, rowKey } from "./inbox-list";
 import { useShownHosts } from "./hosts";
-import { RapidBanner, RapidBar, useRapid } from "./rapid-view";
+import { RapidBanner, RapidBar, ticketNavigation, useRapid } from "./rapid-view";
 import { SourceProvider, sourceOf, sourceParams } from "./source";
 import { useOpener } from "./open-on";
-import { TicketPage } from "./ticket-page";
+import { HeaderButton, TicketPage } from "./ticket-page";
 import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
 
 interface InboxTicketProps {
@@ -40,7 +39,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
   const source = sourceOf(ticket);
   const { issueId } = ticket;
   const { colors } = theme;
-  const [panel, setPanel] = useState<"snooze" | "more" | null>(null);
+  const [panel, setPanel] = useState<"snooze" | null>(null);
   const hosts = useShownHosts();
   const opener = useOpener(openScreen);
   const { rows } = useInboxRows("inbox", hosts.shown);
@@ -49,7 +48,10 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
   const row = rows.find((candidate) => candidate.key === key);
   const rapid = useRapid({
     currentId: issueId,
-    jump: (target) => onSelect({ ...target.source, issueId: target.issueId, ...(target.identifier ? { identifier: target.identifier } : {}) }),
+    jump: (target) => {
+      const known = rows.find((candidate) => candidate.issueId === target.issueId);
+      onSelect({ ...target.source, issueId: target.issueId, ...(target.identifier ? { identifier: target.identifier } : {}), ...(known ? { title: known.title } : {}) });
+    },
     openBoard: opener.openBoard,
   });
 
@@ -63,10 +65,13 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
       return;
     }
     const next = nextAfter(rows, key, (candidate) => candidate.key);
+    const gone = row;
     act(row, change, until);
     if (next?.unread) act(next, "read");
     setPanel(null);
-    onSelect(next ? { ...sourceOf(next), issueId: next.issueId, identifier: next.identifier } : null);
+    // Ten seconds of Undo, above the composer of whatever shows next.
+    showUndoToast(change === "archive" ? `Archived ${gone.identifier}.` : `Snoozed ${gone.identifier}.`, () => act(gone, change === "archive" ? "unarchive" : "unsnooze"));
+    onSelect(next ? { ...sourceOf(next), issueId: next.issueId, identifier: next.identifier, title: next.title } : null);
   }
 
   // Keyboard: E archives, H opens the snooze times, U marks read or unread; Z first undoes what Jump
@@ -78,8 +83,11 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
     const next = at < 0 ? rows[0] : rows[at + by];
     if (!next) return false;
     if (next.unread) act(next, "read");
-    onSelect({ ...sourceOf(next), issueId: next.issueId, identifier: next.identifier });
+    onSelect({ ...sourceOf(next), issueId: next.issueId, identifier: next.identifier, title: next.title });
   };
+  // ‹ ›: the tickets needing you with Jump to next on, else the inbox's own order.
+  const at = rows.findIndex((candidate) => candidate.key === key);
+  const navigation = ticketNavigation(rapid, at < 0 && rows.length === 0 ? null : { previous: at > 0 ? () => moveTo(-1) : null, next: at < 0 || at < rows.length - 1 ? () => moveTo(1) : null });
   useShortcut("inbox.archive", () => (row ? leave("archive") : false), { scope });
   useShortcut("inbox.snooze", () => (row ? setPanel(panel === "snooze" ? null : "snooze") : false), { scope });
   useShortcut("inbox.unread", () => (row ? act(row, row.unread ? "read" : "unread", null, true) : false), { scope });
@@ -90,12 +98,13 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
       if (!compact) return false;
       const back = undo();
       if (!back) return false;
+      dismissUndoToast();
       onSelect({ ...sourceOf(back), issueId: back.issueId, identifier: back.identifier });
     },
     { scope },
   );
-  useShortcut("inbox.next", () => moveTo(1), { scope, enabled: compact });
-  useShortcut("inbox.previous", () => moveTo(-1), { scope, enabled: compact });
+  useShortcut("inbox.next", () => (navigation.next ? navigation.next.go() : false), { scope, enabled: compact });
+  useShortcut("inbox.previous", () => (navigation.previous ? navigation.previous.go() : false), { scope, enabled: compact });
 
   const button = (label: string, onPress: () => void, accessibilityLabel: string, active = false, shortcut?: string) => (
     <Pressable
@@ -114,38 +123,29 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
     </Pressable>
   );
 
-  // Snooze / Archive / … sit at the end of the ticket's own header bar; what they open goes under it.
+  // Archive / Snooze sit in the ticket's own header bar (icons on a phone); the snooze times open
+  // under it. "…" (the page's menu) holds Mark unread and, on a phone, Jump to next.
   const actions = row ? (
-    <>
-      {button("Snooze", () => setPanel(panel === "snooze" ? null : "snooze"), "Snooze this ticket", panel === "snooze", "inbox.snooze")}
-      {button("Archive", () => leave("archive"), "Archive this ticket", false, "inbox.archive")}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="More inbox actions"
-        accessibilityState={{ expanded: panel === "more" }}
-        onPress={() => setPanel(panel === "more" ? null : "more")}
-        hitSlop={6}
-        style={{ padding: 8, borderRadius: 6 }}
-      >
-        <Icon name="Ellipsis" size={18} color={colors.foregroundMuted} />
-      </Pressable>
-    </>
+    compact ? (
+      <>
+        <HeaderButton theme={theme} compact icon="Archive" label="Archive this ticket" onPress={() => leave("archive")} />
+        <HeaderButton theme={theme} compact icon="Clock" label="Snooze this ticket" active={panel === "snooze"} onPress={() => setPanel(panel === "snooze" ? null : "snooze")} />
+      </>
+    ) : (
+      <>
+        {button("Snooze", () => setPanel(panel === "snooze" ? null : "snooze"), "Snooze this ticket", panel === "snooze", "inbox.snooze")}
+        {button("Archive", () => leave("archive"), "Archive this ticket", false, "inbox.archive")}
+      </>
+    )
   ) : null;
+  const menu = [
+    ...(row ? [{ label: "Mark unread", accessibilityLabel: "Mark this ticket unread", onPress: () => act(row, "unread") }] : []),
+    ...(compact ? [{ label: "Jump to next", checked: rapid.on, onPress: () => rapid.setOn(!rapid.on) }] : []),
+  ];
   const actionsPanel =
     row && panel ? (
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "flex-end", paddingHorizontal: compact ? 12 : 16, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}>
-        {panel === "snooze"
-          ? INBOX_SNOOZES.map((option) => button(option.label, () => leave("snooze", option.until), `Snooze for ${option.label}`))
-          : button(
-              "Mark unread",
-              () => {
-                act(row, "unread");
-                setPanel(null);
-              },
-              "Mark this ticket unread",
-              false,
-              "inbox.unread",
-            )}
+        {INBOX_SNOOZES.map((option) => button(option.label, () => leave("snooze", option.until), `Snooze for ${option.label}`))}
       </View>
     ) : null;
 
@@ -160,9 +160,12 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
         highlightCommentId={row?.commentId ?? undefined}
         onOpenPr={(repo, number) => opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId, ...sourceParams(source) } })}
         onOpenIssue={(id, identifier) => opener.open(source.hostId, { screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source), ...(identifier ? { identifier } : {}) } })}
+        navigation={navigation}
+        menu={menu}
+        footer={<UndoToastRow theme={theme} compact={compact} />}
         rapid={
           <>
-            <RapidBar theme={theme} rapid={rapid} compact={compact} />
+            {compact ? null : <RapidBar theme={theme} rapid={rapid} compact={compact} navigation={false} />}
             <RapidBanner theme={theme} rapid={rapid} compact={compact} />
           </>
         }
@@ -170,6 +173,36 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
         actions={actions}
         actionsPanel={actionsPanel}
       />
+    </View>
+  );
+}
+
+// "Archived LUM-6." with Undo, above the composer, for ten seconds after leaving a ticket.
+function UndoToastRow({ theme, compact }: { theme: PluginTheme; compact: boolean }) {
+  const toast = useUndoToast();
+  const { colors } = theme;
+  if (!toast) return null;
+  return (
+    <View
+      accessibilityLabel={toast.text}
+      accessibilityLiveRegion="polite"
+      style={{ flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: compact ? 8 : 24, marginBottom: 6, paddingLeft: 12, paddingRight: 4, paddingVertical: 4, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface2 }}
+    >
+      <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontSize: 13 }}>
+        {toast.text}
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Undo"
+        hitSlop={6}
+        onPress={() => {
+          toast.undo();
+          dismissUndoToast();
+        }}
+        style={({ pressed }) => ({ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 6, backgroundColor: pressed ? colors.surface1 : "transparent" })}
+      >
+        <Text style={{ color: colors.accent, fontSize: 13, fontWeight: "600" }}>Undo</Text>
+      </Pressable>
     </View>
   );
 }
