@@ -69,7 +69,7 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
       selectedKey={compact || !selected ? null : rowKey(selected.hostId, selected.issueId, selected.connection)}
       onOpen={(row) =>
         compact
-          ? opener.open(row.hostId, { screenId: "issue", params: { issueId: row.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(row), ...(row.identifier ? { identifier: row.identifier } : {}) } })
+          ? opener.open(row.hostId, { screenId: "issue", params: { issueId: row.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(row), ...(row.identifier ? { identifier: row.identifier } : {}), ...(row.title ? { title: row.title } : {}) } })
           : setSelected({ ...sourceOf(row), issueId: row.issueId })
       }
     />

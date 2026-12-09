@@ -25,6 +25,7 @@ import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { StatusIcon } from "./status-icon";
 import { TicketPrs } from "./ticket-prs";
 import { buildTimeline, isActive, workingLabel } from "./ticket-timeline";
+import type { TicketNav } from "./rapid";
 import { useNow } from "./use-now";
 import { hostErrorMessage } from "./host-error";
 import { TicketSkeleton } from "./skeleton";
@@ -55,8 +56,12 @@ export interface TicketPageProps {
   // Shows a back button at the start of the header bar, labelled `backLabel` (default "Back to board").
   onBack?(): void;
   backLabel?: string;
-  // Shows two small previous / next buttons in the header bar.
-  navigation?: { onPrevious(): void; onNext(): void };
+  // The one previous / next pair (client/rapid.ts pickNavigation), as ‹ › in the header bar.
+  navigation?: TicketNav;
+  // The "…" menu at the end of the header bar: Mark unread, Jump to next (checkable) and the like.
+  menu?: TicketMenuItem[];
+  // Above the composer: an Undo toast after archiving or snoozing, say.
+  footer?: ReactNode;
   onOpenPr(repo: string, number: number): void;
   // Sub-issue taps; without it sub-issues are not tappable.
   onOpenIssue?(issueId: string, identifier?: string): void;
@@ -64,25 +69,34 @@ export interface TicketPageProps {
   // main composer has sent a comment to the agent.
   rapid?: ReactNode;
   onCommentSent?(): void;
-  // Extra buttons at the end of the header bar (the inbox's Snooze / Archive), and what they open
+  // Extra buttons at the end of the header bar (the inbox's Archive / Snooze), and what they open
   // under it.
   actions?: ReactNode;
   actionsPanel?: ReactNode;
 }
 
-function HeaderButton({ theme, compact, icon, label, onPress, active = false }: { theme: PluginTheme; compact?: boolean; icon: string; label: string; onPress(): void; active?: boolean }) {
+export interface TicketMenuItem {
+  label: string;
+  accessibilityLabel?: string;
+  onPress(): void;
+  // A checkable item (Jump to next): drawn with a tick when on.
+  checked?: boolean;
+}
+
+export function HeaderButton({ theme, compact, icon, label, onPress, active = false, disabled = false, tint }: { theme: PluginTheme; compact?: boolean; icon: string; label: string; onPress(): void; active?: boolean; disabled?: boolean; tint?: string }) {
   const { colors } = theme;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ selected: active }}
+      accessibilityState={{ selected: active, disabled }}
+      disabled={disabled}
       onPress={onPress}
-      // A phone gets a 44pt target: 16 + 2 × 8 padding + 2 × 6 slop.
+      // A phone gets a 44pt target: 16 + 2 × 8 padding (32 drawn) + 2 × 6 slop.
       hitSlop={6}
-      style={({ pressed }) => ({ padding: compact ? 8 : 6, borderRadius: 6, backgroundColor: pressed || active ? colors.surface2 : "transparent" })}
+      style={({ pressed }) => ({ padding: compact ? 8 : 6, borderRadius: 6, opacity: disabled ? 0.4 : 1, backgroundColor: pressed || active ? colors.surface2 : "transparent" })}
     >
-      <Icon name={icon} size={16} color={colors.foregroundMuted} />
+      <Icon name={icon} size={16} color={tint ?? colors.foregroundMuted} />
     </Pressable>
   );
 }
@@ -122,7 +136,7 @@ function JumpToLatest({ theme, compact, unseen, onPress }: { theme: PluginTheme;
 // The ticket as one page, like Multica's own: title and description first, then the Activity timeline
 // with a live row for each run in flight, a composer docked at the bottom, and the properties in a side
 // panel (wide) or a collapsible section (phone). Hosts: the ticket screen and the inbox's detail pane.
-export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, onBack, backLabel = "Back to board", navigation, onOpenPr, onOpenIssue, rapid, onCommentSent, actions, actionsPanel }: TicketPageProps) {
+export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, onBack, backLabel = "Back to board", navigation, menu, footer, onOpenPr, onOpenIssue, rapid, onCommentSent, actions, actionsPanel }: TicketPageProps) {
   const qk = useKey();
   const source = useSource();
   const hosts = useOptionalShownHosts();
@@ -138,6 +152,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const [panelChoice, setPanelOpen] = useState<boolean | null>(null);
   const panelOpen = panelChoice ?? (pageWidth === 0 || pageWidth >= PANEL_WIDTH + PANEL_MIN_COLUMN);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   // Keyboard: S, A, P, L, Shift+D and Shift+P open that property's editor (showing the properties
   // first), R focuses the comment box, J / K go to the next and previous ticket where the page has
   // them, Mod+I shows or hides the properties.
@@ -202,8 +217,8 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   useShortcut("ticket.project", () => editField("project"), { scope });
   useShortcut("ticket.reply", () => (data ? setReplyRequest(Date.now()) : false), { scope });
   useShortcut("ticket.command", () => (data ? setCommandRequest(Date.now()) : false), { scope });
-  useShortcut("ticket.next", () => (navigation ? navigation.onNext() : false), { scope });
-  useShortcut("ticket.previous", () => (navigation ? navigation.onPrevious() : false), { scope });
+  useShortcut("ticket.next", () => (navigation?.next ? navigation.next.go() : false), { scope });
+  useShortcut("ticket.previous", () => (navigation?.previous ? navigation.previous.go() : false), { scope });
   useShortcut("ticket.properties", () => (compact ? setPropertiesOpen(!propertiesOpen) : setPanelOpen(!panelOpen)), { scope });
   const items = comments.data && activity.data ? buildTimeline(comments.data.threads, activity.data.events, runs) : [];
   // Your comments on this ticket still in the outbox (client/outbox.ts). One the comments already
@@ -288,29 +303,107 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
 
   const hostShowsKey = compact && Boolean(hostKey) && data?.identifier === hostKey;
   // Whose ticket: whenever Paseo knows more than one host, or this screen's host (Paseo's header) is
-  // another. With a connection other than the host's default, the tag names it too.
-  const hostTagShown = Boolean(hosts && (hosts.buttons.length > 1 || hosts.multi || source.hostId !== hosts.screenHost));
+  // another. With a connection other than the host's default, the tag names it too. A phone leaves
+  // it out: Paseo's header names the host, and the row has no room for a long label.
+  const hostTagShown = !compact && Boolean(hosts && (hosts.buttons.length > 1 || hosts.multi || source.hostId !== hosts.screenHost));
+  const hasNav = Boolean(navigation && (navigation.previous || navigation.next || navigation.caughtUp));
   // On a phone whose host title already names the ticket, a bar with nothing to hold is dropped
   // until the title scrolls away; then it floats over the page, so nothing below moves.
-  const barEmpty = hostShowsKey && !onBack && !chip && !navigation && !actions && !hostTagShown;
+  const barEmpty = hostShowsKey && !onBack && !chip && !hasNav && !actions && !menu?.length && !hostTagShown;
   const barFloats = barEmpty && floating.bar;
   // The title sits in large type right under the bar; where the bar is short of room (a phone, or a
   // bar that also holds the inbox's buttons) it names just the key.
   const keyOnly = compact || Boolean(actions);
-  const bar = barEmpty && !barFloats ? null : (
+  const chipView = chip ? (
     <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        minHeight: 44,
-        paddingHorizontal: compact ? 12 : 16,
-        paddingVertical: 6,
-        borderBottomWidth: 1,
-        borderBottomColor: colors.border,
-        backgroundColor: colors.surface0,
-      }}
+      accessibilityLabel={chip}
+      style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: colors.surface2, flexShrink: compact ? 1 : 0, minWidth: 0 }}
     >
+      {chip.endsWith("queued") ? <Icon name="Clock" size={12} color={colors.foregroundMuted} /> : <ActivityIndicator size="small" color={colors.accent} style={{ transform: [{ scale: 0.6 }], width: 12, height: 12 }} />}
+      <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foreground, fontSize: 12 }}>
+        {chip}
+      </Text>
+    </View>
+  ) : null;
+  // ‹ ›: with Jump to next on, › is drawn in the accent colour and names the next ticket needing you.
+  const navButtons = navigation && hasNav ? (
+    <>
+      <HeaderButton theme={theme} compact={compact} icon="ChevronLeft" label={navigation.previous?.label ?? "Previous ticket"} disabled={!navigation.previous} onPress={() => navigation.previous?.go()} />
+      <HeaderButton
+        theme={theme}
+        compact={compact}
+        icon="ChevronRight"
+        label={navigation.next?.label ?? (navigation.caughtUp ? "All caught up" : "Next ticket")}
+        disabled={!navigation.next}
+        tint={navigation.next?.accent ? colors.accent : undefined}
+        onPress={() => navigation.next?.go()}
+      />
+    </>
+  ) : null;
+  const menuButton = menu?.length ? <HeaderButton theme={theme} compact={compact} icon="Ellipsis" label="More actions" active={menuOpen} onPress={() => setMenuOpen(!menuOpen)} /> : null;
+  const menuPanel =
+    menuOpen && menu?.length ? (
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "flex-end", paddingHorizontal: compact ? 12 : 16, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+        {menu.map((item) => (
+          <Pressable
+            key={item.label}
+            accessibilityRole={item.checked === undefined ? "button" : "checkbox"}
+            accessibilityLabel={item.accessibilityLabel ?? item.label}
+            accessibilityState={item.checked === undefined ? undefined : { checked: item.checked }}
+            onPress={() => {
+              item.onPress();
+              if (item.checked === undefined) setMenuOpen(false);
+            }}
+            hitSlop={4}
+            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact ? 36 : undefined, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: item.checked ? colors.accent : colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface1 })}
+          >
+            {item.checked === undefined ? null : <Icon name={item.checked ? "SquareCheck" : "Square"} size={14} color={item.checked ? colors.accent : colors.foregroundMuted} />}
+            <Text style={{ color: colors.foreground, fontSize: 13 }}>{item.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    ) : null;
+  const barStyle = {
+    flexDirection: "row" as const,
+    alignItems: "center" as const,
+    gap: 6,
+    minHeight: 44,
+    paddingHorizontal: compact ? 12 : 16,
+    paddingVertical: compact ? 2 : 6,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    backgroundColor: colors.surface0,
+  };
+  // A phone: one context row under Paseo's title (which names the ticket): status, what is running,
+  // then Archive / Snooze, ‹ › and "…" as 32pt icons.
+  const compactBar = (
+    <View style={barStyle}>
+      {onBack && <HeaderButton theme={theme} compact icon="ArrowLeft" label={backLabel} onPress={onBack} />}
+      {data ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${data.identifier}: ${data.title}, ${data.statusName}. Scroll to the top`}
+          onPress={() => scrollTo(0, true)}
+          hitSlop={8}
+          style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: hostShowsKey ? 0 : 1, minWidth: 0 }}
+        >
+          <StatusIcon theme={theme} category={data.statusCategory} label={data.statusName} size={14} />
+          {hostShowsKey ? null : (
+            <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foreground, fontSize: 13, fontWeight: "600" }}>
+              {data.identifier}
+            </Text>
+          )}
+        </Pressable>
+      ) : null}
+      {chipView ? <View style={{ marginLeft: 4, flexShrink: 1, minWidth: 0 }}>{chipView}</View> : null}
+      <View style={{ flex: 1 }} />
+      {actions}
+      {navButtons}
+      {menuButton}
+    </View>
+  );
+  const wideBar = (
+    <View style={barStyle}>
       {onBack && <HeaderButton theme={theme} compact={compact} icon="ArrowLeft" label={backLabel} onPress={onBack} />}
       {hosts && hostTagShown ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null}
       {data && floating.bar ? (
@@ -328,8 +421,6 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
             {data.title}
           </Text>
         </Pressable>
-      ) : hostShowsKey ? (
-        <View style={{ flex: 1 }} />
       ) : (
         <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13 }}>
           {data?.details.project && !keyOnly ? `${data.details.project}  ›  ` : ""}
@@ -337,30 +428,18 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           {data && !keyOnly ? <Text style={{ color: colors.foreground }}>{`  ${data.title}`}</Text> : null}
         </Text>
       )}
-      {chip && (
-        <View
-          accessibilityLabel={chip}
-          style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: colors.surface2, flexShrink: 0 }}
-        >
-          {chip.endsWith("queued") ? <Icon name="Clock" size={12} color={colors.foregroundMuted} /> : <ActivityIndicator size="small" color={colors.accent} style={{ transform: [{ scale: 0.6 }], width: 12, height: 12 }} />}
-          <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 12 }}>
-            {chip}
-          </Text>
-        </View>
-      )}
-      {navigation && (
-        <>
-          <HeaderButton theme={theme} compact={compact} icon="ChevronUp" label="Previous ticket" onPress={navigation.onPrevious} />
-          <HeaderButton theme={theme} compact={compact} icon="ChevronDown" label="Next ticket" onPress={navigation.onNext} />
-        </>
-      )}
+      {chipView}
+      {navButtons}
       {actions}
-      {!compact && <HeaderButton theme={theme} icon="PanelRight" label={panelOpen ? "Hide properties" : "Show properties"} active={panelOpen} onPress={() => setPanelOpen(!panelOpen)} />}
+      {menuButton}
+      <HeaderButton theme={theme} icon="PanelRight" label={panelOpen ? "Hide properties" : "Show properties"} active={panelOpen} onPress={() => setPanelOpen(!panelOpen)} />
     </View>
   );
+  const bar = barEmpty && !barFloats ? null : compact ? compactBar : wideBar;
   const header = (
     <>
       {barFloats ? null : bar}
+      {menuPanel}
       {actionsPanel}
     </>
   );
@@ -525,6 +604,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
             {barFloats ? <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}>{bar}</View> : null}
             {floating.offscreen ? <JumpToLatest theme={theme} compact={compact} unseen={floating.unseen} onPress={() => jumpToLatest(true)} /> : null}
           </View>
+          {footer}
           <View style={{ borderTopWidth: compact ? 1 : 0, borderTopColor: colors.border }}>{composer}</View>
         </View>
         {!compact && panelOpen && (

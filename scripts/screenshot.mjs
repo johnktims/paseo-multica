@@ -542,6 +542,41 @@ async function swipeLeft(page, locator, distance = 110) {
   await page.waitForTimeout(500);
 }
 
+// Jump to next: the rapid bar's switch on wide layouts; on a phone a checkable item in the ticket's "…".
+function jumpControl(page) {
+  return page.getByRole("switch", { name: "Jump to next" }).filter({ visible: true }).or(page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true })).first();
+}
+async function toggleJump(page) {
+  const toggle = page.getByRole("switch", { name: "Jump to next" }).filter({ visible: true });
+  if (await toggle.count()) return toggle.first().click();
+  const more = page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true }).first();
+  await more.click();
+  await page.getByRole("checkbox", { name: "Jump to next" }).filter({ visible: true }).first().click();
+  await more.click();
+}
+// Next with Jump to next on: the ticket header's › ("Next: LUM-3") or the PR screen's rapid bar.
+const NEXT_NEEDING_YOU = /^(Next ticket needing you, |Next: )/;
+
+// Where the content starts at 390x844 (`--only measure --size phone`): the top of the ticket title
+// opened from the inbox and from the board, and of the first file header on a PR's Files tab.
+async function measureChrome(page, compact) {
+  const top = async (locator) => Math.round((await locator.boundingBox()).y);
+  const title = (text) => page.getByText(text, { exact: true }).filter({ visible: true }).last();
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  const board = await top(title("Retry failed card payments once before showing an error"));
+  await page.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 101" }).click();
+  await page.getByText("Outdated, or outside the lines shown").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 1000);
+  // The diff starts under the Files tab's toolbar.
+  const toolbar = await page.getByRole("button", { name: "Show the file list" }).filter({ visible: true }).first().boundingBox();
+  const pr = Math.round(toolbar.y + toolbar.height);
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  const row = page.getByRole("button", { name: /^Add a latency chart to the status page.*, (un)?read$/ }).first();
+  await row.click();
+  const inbox = await top(title("Add a latency chart to the status page").or(page.getByText("Add a latency chart to the status page", { exact: true }).filter({ visible: true })).last());
+  console.log(JSON.stringify({ ticketFromBoard: board, ticketFromInbox: inbox, prFilesFirstFile: pr }));
+}
+
 // Settings → Plugins → multica: the phone push switches.
 // Rapid review (#21) against the fakes: the switch, the banner with Stay, next / previous, the PR
 // screen's quick comment jumping to the next ticket, archive from the inbox with Undo, and the setting.
@@ -550,9 +585,9 @@ async function shootRapid(page, label, compact) {
   const visible = (text) => page.getByText(text, { exact: false }).filter({ visible: true }).first();
   const banner = () => page.getByLabel(/ Next: | You're all caught up\.$/).filter({ visible: true }).first();
   await openTicket(page, TICKET, "Understood, timeouts only");
-  await page.getByRole("switch", { name: "Jump to next" }).first().waitFor({ timeout: 15_000 });
+  await jumpControl(page).waitFor({ timeout: 15_000 });
   await shoot(page, `${label}-rapid-ticket`);
-  await page.getByRole("switch", { name: "Jump to next" }).first().click();
+  await toggleJump(page);
   await settle(page, 600);
   // A comment to the agent: the banner names it and the next ticket; Stay keeps this one.
   await page.getByRole("textbox", { name: "Comment", exact: true }).fill("Looks good, please add the changelog entry.");
@@ -565,8 +600,8 @@ async function shootRapid(page, label, compact) {
   await visible("Understood, timeouts only").waitFor({ timeout: 5_000 });
   console.log(`${label}: sent to the agent, stayed`);
   // Explicit next, then previous.
-  const next = page.getByRole("button", { name: /^Next ticket needing you, / }).first();
-  const nextName = (await next.getAttribute("aria-label")).replace("Next ticket needing you, ", "");
+  const next = page.getByRole("button", { name: NEXT_NEEDING_YOU }).filter({ visible: true }).first();
+  const nextName = (await next.getAttribute("aria-label")).replace(NEXT_NEEDING_YOU, "");
   await next.click();
   await settle(page, 800);
   await button("Previous ticket needing you").first().click();
@@ -730,13 +765,13 @@ async function shootOutbox(page, label, compact) {
     console.log(`${label}: a reload mid-send resumed the send and posted it once`);
 
     // Jump to next waits for Multica; a failure after moving on shows on the next ticket.
-    await page.getByRole("switch", { name: "Jump to next" }).first().click();
+    await toggleJump(page);
     commentControl({ fail: "before" });
     const moved = `Outbox before moving on (${label})`;
     await say(moved);
     await page.getByRole("button", { name: "Retry sending" }).waitFor({ timeout: 15_000 });
     if (await page.getByLabel(/ Next: /).filter({ visible: true }).count()) throw new Error("jumped before the comment was sent");
-    await page.getByRole("button", { name: /^Next ticket needing you, / }).first().click();
+    await page.getByRole("button", { name: NEXT_NEEDING_YOU }).filter({ visible: true }).first().click();
     const alert = page.getByLabel("Your comment on LUM-1 wasn't sent.", { exact: true }).filter({ visible: true }).first();
     await alert.waitFor({ timeout: 15_000 });
     await settle(page, 600);
@@ -746,7 +781,7 @@ async function shootOutbox(page, label, compact) {
     await page.getByRole("button", { name: "Retry sending" }).waitFor({ timeout: 15_000 });
     await page.getByRole("button", { name: "Retry sending" }).click();
     await waitForComments("LUM-1", [moved]);
-    await page.getByRole("switch", { name: "Jump to next" }).first().click();
+    await toggleJump(page);
     console.log(`${label}: the failure showed on the next ticket, Open ticket went back, Retry sent it`);
   } finally {
     commentControl(null);
@@ -1460,6 +1495,11 @@ try {
     }
     if (only === "loading") {
       await shootLoading(page, label, compact);
+      await context.close();
+      continue;
+    }
+    if (only === "measure") {
+      await measureChrome(page, compact);
       await context.close();
       continue;
     }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bannerText, nextTicket, previousTicket, rapidKey, rapidOrder, reviewTickets, splitRapidKey, stableOrder, visit, bannerReducer } from "./rapid.ts";
+import { bannerText, nextTicket, pickNavigation, previousTicket, rapidKey, rapidOrder, reviewTickets, splitRapidKey, stableOrder, visit, bannerReducer } from "./rapid.ts";
 
 const item = (issueId: string, running = false) => ({ issueId, identifier: issueId.toUpperCase(), running });
 
@@ -156,4 +156,27 @@ test("several hosts: after Next moves to another host, that host's board queues 
   const order = stableOrder(walked, fresh, "build:b", (i) => i.issueId.startsWith("board"));
   assert.deepEqual(order.map(rapidKey), ["build:b", "laptop:c", "build:d", "build:board2"]);
   assert.equal(rapidKey(nextTicket(order, "build:b", new Set(["laptop:a", "build:b"]))!), "laptop:c");
+});
+
+test("one previous / next pair: Jump to next walks the tickets needing you, off the list it came from", () => {
+  const calls: string[] = [];
+  const jump = (on: boolean, next: { identifier: string } | null) => ({ on, next, goNext: () => calls.push("rapid-next"), hasPrevious: true, goPrevious: () => calls.push("rapid-prev") });
+  const list = { previous: () => calls.push("list-prev"), next: () => calls.push("list-next") };
+  const on = pickNavigation(jump(true, { identifier: "LUM-3" }), list);
+  assert.equal(on.next?.label, "Next: LUM-3");
+  assert.equal(on.next?.accent, true);
+  on.next?.go();
+  on.previous?.go();
+  const off = pickNavigation(jump(false, { identifier: "LUM-3" }), list);
+  assert.equal(off.next?.label, "Next ticket");
+  assert.equal(off.next?.accent, false);
+  off.next?.go();
+  off.previous?.go();
+  assert.deepEqual(calls, ["rapid-next", "rapid-prev", "list-next", "list-prev"]);
+  const caughtUp = pickNavigation(jump(true, null), list);
+  assert.equal(caughtUp.next, null);
+  assert.equal(caughtUp.caughtUp, true);
+  const fromSearch = pickNavigation(jump(false, null), null);
+  assert.equal(fromSearch.next, null);
+  assert.equal(fromSearch.previous, null);
 });

@@ -40,7 +40,7 @@ export function IssueScreen(props: PluginScreenProps & { openScreen(input: Plugi
   }
   const body =
     params.scope === INBOX_TICKET_SCOPE && params.issueId ? (
-      <InboxTicketScreen theme={theme} compact={layout.compact} first={{ ...source, issueId: params.issueId }} hostKey={params.identifier} openScreen={openScreen} />
+      <InboxTicketScreen key={`${params.issueId}:${params.host ?? ""}:${params.connection ?? ""}`} theme={theme} compact={layout.compact} first={{ ...source, issueId: params.issueId }} hostKey={params.identifier} openScreen={openScreen} />
     ) : (
       <TicketQueue theme={theme} compact={layout.compact} scope={params.scope} issueId={params.issueId} hostKey={params.identifier} openScreen={openScreen} backToBoard={!layout.compact} />
     );
@@ -60,9 +60,10 @@ function InboxTicketScreen({ theme, compact, first, hostKey, openScreen }: { the
   const [current, setCurrent] = useState<TicketRef | null>(first);
   const hosts = useShownHosts();
   const opener = useOpener(openScreen);
+  // On a phone the next ticket opens through Paseo too, so its title bar names it ("LUM-3 · …").
   const select = (next: TicketRef | null) => {
-    if (next && next.hostId !== hosts.screenHost) {
-      opener.open(next.hostId, { screenId: "issue", params: { issueId: next.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}) } });
+    if (next && (compact || next.hostId !== hosts.screenHost)) {
+      opener.open(next.hostId, { screenId: "issue", params: { issueId: next.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}), ...(next.title ? { title: next.title } : {}) } });
     } else setCurrent(next);
   };
   if (current) return <InboxTicket theme={theme} compact={compact} ticket={current} onSelect={select} openScreen={openScreen} hostKey={hostKey} />;

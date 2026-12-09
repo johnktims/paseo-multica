@@ -34,8 +34,9 @@ const REFRESH_INTERVAL_MS = 30_000;
 export interface DialogTarget {
   scope: string;
   issueId: string;
-  // The ticket key, for a phone screen title.
+  // The ticket key and title, for a phone screen title.
   identifier?: string;
+  title?: string;
 }
 
 interface BoardSectionProps {
@@ -133,9 +134,8 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
 
   function openIssue(issueId: string) {
     const card = issues.data?.find((issue) => issue.id === issueId);
-    const identifier = card?.identifier;
     if (card) rememberTicketHint(issueId, { identifier: card.identifier, title: card.title });
-    showTicket({ issueId, scope: selectionKey(selection), ...(identifier ? { identifier } : {}) });
+    showTicket({ issueId, scope: selectionKey(selection), ...(card ? { identifier: card.identifier, title: card.title } : {}) });
   }
 
   function select(next: Selection) {
