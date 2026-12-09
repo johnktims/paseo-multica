@@ -8,6 +8,11 @@
 //   TOOL: <command> a shell tool call shown before the reply (default: "git status")
 //   [hold]          the turn keeps running (with a running tool call) until it is stopped
 //   [fail]          the turn fails
+//
+// $FAKE_AGENT_CONTROL (dev-daemon.sh sets <home>/fake-agent/control.json) is read at the start of
+// every turn: {"delayMs": 8000} keeps each turn running that long (a running tool call) before it
+// answers, so comments sent meanwhile queue behind it; a missing file means no delay. Stop cancels a
+// delayed turn like a held one.
 import { readFileSync } from "node:fs";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 
@@ -18,6 +23,17 @@ interface Scripted {
   reply?: string;
   hold?: boolean;
   fail?: boolean;
+}
+
+function delayMs(): number {
+  const path = process.env.FAKE_AGENT_CONTROL;
+  if (!path) return 0;
+  try {
+    const value = (JSON.parse(readFileSync(path, "utf8")) as { delayMs?: unknown }).delayMs;
+    return typeof value === "number" && value > 0 ? Math.min(value, 120_000) : 0;
+  } catch {
+    return 0;
+  }
 }
 
 function script(): Scripted[] {
@@ -38,6 +54,7 @@ interface Session {
   model: string;
   turn: number;
   activeTurnId: string | null;
+  timer: ReturnType<typeof setTimeout> | null;
 }
 
 const MODELS = [
@@ -94,6 +111,19 @@ function connection(offered: readonly string[]) {
       emit({ type: "timeline.item", sessionId, item: { type: "tool_call", id: `tool-${n}`, callId: `call-${n}`, name: "shell", status: "running", error: null, detail: { type: "shell", command, cwd: session.cwd } } });
       return;
     }
+    const delay = delayMs();
+    if (delay > 0) {
+      emit({ type: "timeline.item", sessionId, item: { type: "tool_call", id: `tool-${n}`, callId: `call-${n}`, name: "shell", status: "running", error: null, detail: { type: "shell", command, cwd: session.cwd } } });
+      session.timer = setTimeout(() => {
+        session.timer = null;
+        if (session.activeTurnId === turnId) finish(sessionId, session, n, turnId, text, shown, scripted, command);
+      }, delay);
+      return;
+    }
+    finish(sessionId, session, n, turnId, text, shown, scripted, command);
+  }
+
+  function finish(sessionId: string, session: Session, n: number, turnId: string, text: string, shown: string, scripted: Scripted | undefined, command: string) {
     const failed = scripted?.fail ?? text.includes("[fail]");
     emit({
       type: "timeline.item",
@@ -121,7 +151,7 @@ function connection(offered: readonly string[]) {
         emit({ type: "sessions", requestId: input.requestId, sessions: [] });
         return;
       case "session.open": {
-        const session: Session = { cwd: input.config.cwd, model: input.config.model ?? "echo-1", turn: 0, activeTurnId: null };
+        const session: Session = { cwd: input.config.cwd, model: input.config.model ?? "echo-1", turn: 0, activeTurnId: null, timer: null };
         sessions.set(input.sessionId, session);
         const persistence: { version: number; data: Json } = input.persistence ?? { version: 1, data: { session: input.sessionId } };
         emit({ type: "session.opened", requestId: input.requestId, sessionId: input.sessionId, capabilities, restoration: "core", persistence, cwd: session.cwd });
@@ -141,6 +171,10 @@ function connection(offered: readonly string[]) {
       }
       case "session.interrupt": {
         const session = sessions.get(input.sessionId);
+        if (session?.timer) {
+          clearTimeout(session.timer);
+          session.timer = null;
+        }
         if (session?.activeTurnId) {
           emit({ type: "session.turn", sessionId: input.sessionId, turnId: session.activeTurnId, state: "canceled" });
           session.activeTurnId = null;

@@ -3,7 +3,7 @@
 // agent's conversation, a run is one agent turn. No Node or Paseo imports, so it's unit-tested
 // against invented records shaped like Paseo's (paseo-model.test.ts).
 import type { ActivityEvent, AgentSummary, Comment, IssueCard, Run, RunEntry, Thread, TranscriptEntry } from "../shared/contracts.ts";
-import type { LocalAgent, LocalProject, LocalWorkspace, TimelineEntry, TimelineItem } from "./paseo-api.ts";
+import type { LocalAgent, LocalProject, LocalWorkspace, QueueItem, TimelineEntry, TimelineItem } from "./paseo-api.ts";
 
 // The one workspace metadata key the plugin owns. Everything a ticket has and a workspace doesn't
 // lives under it: the key ("WEB-3"), and fields set by hand.
@@ -16,6 +16,40 @@ export interface TicketMeta {
   status?: string;
   dueDate?: string;
   startDate?: string;
+  // The agent the ticket is assigned to (its newest assignment), "none" once unassigned. Absent:
+  // the workspace's oldest agent.
+  assignee?: string;
+  // The draft this workspace was started from, so links to the draft's id still open it.
+  draftId?: string;
+}
+
+// The plugin's metadata object as stored, for writes that change one field and keep the rest.
+export function rawMeta(workspace: Pick<LocalWorkspace, "metadata">): Record<string, unknown> {
+  const raw = workspace.metadata?.[TICKET_META];
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : {};
+}
+
+// Notes: comments on a ticket that no agent reads (it has none), kept in its metadata.
+export interface NoteRecord {
+  id: string;
+  text: string;
+  at: string;
+  parentId: string | null;
+  // An agent that wrote it through the plugin's agent tools; absent: you.
+  author?: string;
+}
+
+export function notesOf(meta: Record<string, unknown>): NoteRecord[] {
+  const raw = meta.notes;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((note): note is NoteRecord => Boolean(note) && typeof note.id === "string" && typeof note.text === "string" && typeof note.at === "string").map((note) => ({ ...note, parentId: typeof note.parentId === "string" ? note.parentId : null, ...(typeof note.author === "string" ? { author: note.author } : {}) }));
+}
+
+// Notes as threads: each top-level note is a root, the notes replying to it its replies.
+export function noteThreads(notes: readonly NoteRecord[]): Thread[] {
+  const roots = notes.filter((note) => !note.parentId || !notes.some((other) => other.id === note.parentId));
+  const comment = (note: NoteRecord): Comment => ({ id: note.id, authorName: note.author ?? YOU, authorIsAgent: Boolean(note.author), content: note.text, createdAt: note.at });
+  return roots.map((root) => ({ root: comment(root), replies: notes.filter((note) => note.parentId === root.id).map(comment) }));
 }
 
 const PRIORITIES = new Set(["none", "urgent", "high", "medium", "low"]);
@@ -34,6 +68,8 @@ export function ticketMeta(workspace: Pick<LocalWorkspace, "metadata">): TicketM
     ...(status && STATUS_BY_KEY.has(status) ? { status } : {}),
     ...(text("dueDate") ? { dueDate: text("dueDate") } : {}),
     ...(text("startDate") ? { startDate: text("startDate") } : {}),
+    ...(text("assignee") ? { assignee: text("assignee") } : {}),
+    ...(text("draftId") ? { draftId: text("draftId") } : {}),
   };
 }
 
@@ -48,11 +84,21 @@ export function encodeId(raw: string): string {
 
 export const runId = (agentId: string, firstSeq: number) => `${encodeId(agentId)}-t${firstSeq}`;
 export const commentId = (agentId: string, seq: number) => `${encodeId(agentId)}-c${seq}`;
+// A message the plugin sent carries the outbox entry's key as its messageId ("paseo-…"): its comment
+// id comes from that, so it is the same while it waits in the queue and once the agent has it.
+export const MESSAGE_PREFIX = "paseo-";
+export const messageCommentId = (agentId: string, messageId: string) => `${encodeId(agentId)}-${encodeId(messageId)}`;
+export const queuedRunId = (agentId: string, seq: number) => `${encodeId(agentId)}-q${seq}`;
+
+export function userCommentId(agentId: string, entry: Pick<TimelineEntry, "seqStart" | "item">): string {
+  const messageId = entry.item.messageId;
+  return messageId?.startsWith(MESSAGE_PREFIX) ? messageCommentId(agentId, messageId) : commentId(agentId, entry.seqStart);
+}
 
 // The agent and first timeline seq a run id names.
-export function parseRunId(id: string): { agent: string; seq: number } | null {
-  const match = /^(.+)-t(\d+)$/.exec(id);
-  return match ? { agent: match[1]!, seq: Number(match[2]) } : null;
+export function parseRunId(id: string): { agent: string; seq: number; queued: boolean } | null {
+  const match = /^(.+)-([tq])(\d+)$/.exec(id);
+  return match ? { agent: match[1]!, seq: Number(match[3]), queued: match[2] === "q" } : null;
 }
 
 // ---- Keys ----
@@ -150,9 +196,12 @@ export function deriveStatus(workspace: Pick<LocalWorkspace, "metadata" | "archi
 
 // ---- Agents ----
 
-// The ticket's assignee: its oldest agent.
-export function mainAgent<T extends Pick<LocalAgent, "createdAt">>(agents: readonly T[]): T | null {
-  return [...agents].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0] ?? null;
+// The ticket's assignee: the agent it was last assigned to, else its oldest agent; none once
+// unassigned.
+export function mainAgent<T extends Pick<LocalAgent, "createdAt" | "id">>(agents: readonly T[], assignee?: string): T | null {
+  if (assignee === "none") return null;
+  const picked = assignee ? agents.find((agent) => agent.id === assignee) : undefined;
+  return picked ?? [...agents].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0] ?? null;
 }
 
 // Agents by workspace, oldest first; archived ones left out.
@@ -203,7 +252,7 @@ export function lastActivity(workspace: LocalWorkspace, agents: readonly LocalAg
 export function toCard(workspace: LocalWorkspace, context: CardContext): IssueCard {
   const meta = ticketMeta(workspace);
   const status = deriveStatus(workspace, context.agents);
-  const main = mainAgent(context.agents);
+  const main = mainAgent(context.agents, meta.assignee);
   const running = context.agents.filter(isRunning).at(-1);
   const project = context.projects.get(workspace.projectId);
   const activity = running ? { state: running.status === "initializing" ? ("queued" as const) : ("running" as const), agentId: running.provider, agentName: providerName(running.provider, context.providerLabels) } : null;
@@ -239,20 +288,26 @@ export interface Turn {
   entries: TimelineEntry[];
 }
 
-// Entries in seq order, split into turns: a user message starts one, and so does a new turn id.
-// Entries without a turn id (Paseo's own error notes) belong to the turn before them.
+// Entries in seq order, split into turns: a new turn id starts one, and so does a user message
+// that doesn't share the turn id of the turn before it. Messages queued behind a turn reach the
+// agent together, as several user messages in one turn. Entries without a turn id (Paseo's own
+// error notes) belong to the turn before them.
 export function splitTurns(entries: readonly TimelineEntry[]): Turn[] {
   const turns: Turn[] = [];
   let current: Turn | null = null;
   let currentId: string | undefined;
+  let answered = false;
   for (const entry of [...entries].sort((a, b) => a.seqStart - b.seqStart)) {
-    const startsTurn = entry.item.type === "user_message" || (entry.turnId !== undefined && currentId !== undefined && entry.turnId !== currentId);
+    const sameTurn = entry.turnId !== undefined && entry.turnId === currentId;
+    const startsTurn = (entry.item.type === "user_message" && (!sameTurn || answered)) || (entry.turnId !== undefined && currentId !== undefined && entry.turnId !== currentId);
     if (!current || startsTurn) {
       current = { firstSeq: entry.seqStart, entries: [] };
       turns.push(current);
       currentId = entry.turnId;
+      answered = false;
     }
     if (entry.turnId !== undefined) currentId = entry.turnId;
+    if (entry.item.type !== "user_message") answered = true;
     current.entries.push(entry);
   }
   return turns;
@@ -321,23 +376,51 @@ export const YOU = "You";
 
 // One thread per agent: its first prompt is the root; each later prompt and each turn's answer
 // are the replies, oldest first.
-export function toThread(agent: LocalAgent, turns: readonly Turn[], agentName: string): Thread | null {
+// Messages still waiting in the agent's queue follow, as your comments.
+export function toThread(agent: LocalAgent, turns: readonly Turn[], agentName: string, queued: readonly QueueItem[] = []): Thread | null {
   const comments: Comment[] = [];
   for (const turn of turns) {
-    const prompt = turn.entries.find((entry) => entry.item.type === "user_message");
-    if (prompt) comments.push({ id: commentId(agent.id, prompt.seqStart), authorName: YOU, authorIsAgent: false, content: prompt.item.text ?? "", createdAt: prompt.timestamp });
+    for (const prompt of turn.entries.filter((entry) => entry.item.type === "user_message")) {
+      comments.push({ id: userCommentId(agent.id, prompt), authorName: YOU, authorIsAgent: false, content: prompt.item.text ?? "", createdAt: prompt.timestamp });
+    }
     const answer = finalMessage(turn);
     if (answer) comments.push({ id: commentId(agent.id, answer.seqStart), authorName: agentName, authorIsAgent: true, content: (answer.item.text ?? "").replace(SYSTEM_ERROR, ""), createdAt: answer.timestamp });
+  }
+  const seen = new Set(comments.map((comment) => comment.id));
+  for (const item of queued) {
+    const id = queuedCommentId(agent.id, item);
+    if (!seen.has(id)) comments.push({ id, authorName: YOU, authorIsAgent: false, content: item.text, createdAt: item.enqueuedAt });
   }
   const [root, ...replies] = comments;
   return root ? { root, replies } : null;
 }
 
-// Every turn of one agent as a run, oldest first.
-export function toRunEntries(agent: LocalAgent, turns: readonly Turn[], agentName: string): RunEntry[] {
+export const queuedCommentId = (agentId: string, item: Pick<QueueItem, "id" | "seq">) => (item.id.startsWith(MESSAGE_PREFIX) ? messageCommentId(agentId, item.id) : `${encodeId(agentId)}-w${item.seq}`);
+
+// Every turn of one agent as a run, oldest first, then one queued run per message waiting in its
+// queue (each starts a turn once the current one ends, like a Multica comment's queued run).
+export function toRunEntries(agent: LocalAgent, turns: readonly Turn[], agentName: string, queued: readonly QueueItem[] = []): RunEntry[] {
+  const waiting: RunEntry[] = queued.map((item) => ({
+    id: queuedRunId(agent.id, item.seq),
+    agentName,
+    status: "queued",
+    trigger: `Comment by ${YOU}`,
+    createdAt: item.enqueuedAt,
+    startedAt: null,
+    completedAt: null,
+    tokens: null,
+    latestStep: null,
+    triggerCommentId: queuedCommentId(agent.id, item),
+  }));
+  return [...turnEntries(agent, turns, agentName), ...waiting];
+}
+
+function turnEntries(agent: LocalAgent, turns: readonly Turn[], agentName: string): RunEntry[] {
   return turns.map((turn, index) => {
     const status = turnStatus(turn, agent, index === turns.length - 1);
-    const prompt = turn.entries.find((entry) => entry.item.type === "user_message");
+    const prompts = turn.entries.filter((entry) => entry.item.type === "user_message");
+    // Several queued messages in one turn: the newest names the run, as Multica's merged replies do.
+    const prompt = prompts.at(-1);
     const first = turn.entries[0]!;
     const last = turn.entries.at(-1)!;
     const active = status === "running" || status === "queued";
@@ -351,7 +434,7 @@ export function toRunEntries(agent: LocalAgent, turns: readonly Turn[], agentNam
       completedAt: active ? null : last.timestamp,
       tokens: null,
       latestStep: active ? latestStep(turn) : null,
-      triggerCommentId: prompt ? commentId(agent.id, prompt.seqStart) : null,
+      triggerCommentId: prompt ? userCommentId(agent.id, prompt) : null,
     };
   });
 }
@@ -361,8 +444,10 @@ export function toRun(entry: RunEntry, issue: { id: string; identifier: string; 
   return { id: entry.id, agentName: entry.agentName, status: entry.status, issueId: issue.id, issueIdentifier: issue.identifier, issueTitle: issue.title, startedAt: entry.startedAt, summary: entry.trigger };
 }
 
-export function createdEvent(workspace: LocalWorkspace): ActivityEvent[] {
-  return workspace.createdAt ? [{ id: `created-${encodeId(workspace.id)}`, action: "created", actorName: YOU, actorIsAgent: false, at: workspace.createdAt, text: "created the workspace" }] : [];
+// A draft has no workspace yet, so it says "created the ticket".
+export function createdEvent(workspace: LocalWorkspace, draft = false): ActivityEvent[] {
+  const text = draft ? "created the ticket" : "created the workspace";
+  return workspace.createdAt ? [{ id: `created-${encodeId(workspace.id)}`, action: "created", actorName: YOU, actorIsAgent: false, at: workspace.createdAt, text }] : [];
 }
 
 // The agents view: one row per provider that has agents here or is available.

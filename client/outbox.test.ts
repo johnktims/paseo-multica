@@ -4,6 +4,8 @@ import {
   enqueue,
   entriesFor,
   failureText,
+  isHoldMessage,
+  markHeld,
   heldBy,
   markFailed,
   markPrDone,
@@ -181,4 +183,18 @@ test("failure text drops the wrapping", () => {
   assert.equal(failureText("Plugin RPC timed out: multica.multica.comment.add"), "Plugin RPC timed out: multica.multica.comment.add");
   assert.equal(failureText("Request failed: multica issue comment add failed: issue not found requestType=plugin.rpc.invoke.request code=handler_error"), "issue not found");
   assert.equal(failureText(""), "Unknown error");
+});
+
+test("a local agent that is still working holds the comment, with the reason, and it goes again later", () => {
+  let entries = queue(entry("a"), entry("b"));
+  entries = markSending(entries, "a");
+  const message = "Request failed: Waiting: Fake agent is still working; this goes once it finishes requestType=plugin.rpc.invoke.request code=handler_error";
+  assert.equal(isHoldMessage(message), true);
+  assert.equal(isHoldMessage("Request failed: boom"), false);
+  entries = markHeld(entries, "a", message);
+  const held = entries.find((item) => item.id === "a")!;
+  assert.equal(held.status, "queued");
+  assert.equal(statusLine(held, null, true), "Waiting: Fake agent is still working; this goes once it finishes");
+  // Still first in line: the next comment waits behind it.
+  assert.deepEqual(readyToSend(entries, new Set()).map((item) => item.id), ["a"]);
 });

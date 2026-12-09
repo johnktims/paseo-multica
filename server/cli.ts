@@ -1,10 +1,30 @@
 import { execCommand, spawnProcess } from "@getpaseo/plugin/server";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
+import { configPath } from "./api.ts";
 import { connectionArgs } from "./connection.ts";
 
 const HOMEBREW_MULTICA = "/opt/homebrew/bin/multica";
 // PASEO_MULTICA_BIN lets the dev harness point the plugin at its fake CLI.
 const multicaBinary = process.env.PASEO_MULTICA_BIN || (existsSync(HOMEBREW_MULTICA) ? HOMEBREW_MULTICA : "multica");
+
+function executable(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+// Whether this host has Multica set up for the plugin: the CLI (PASEO_MULTICA_BIN, Homebrew's, or
+// one on PATH) and its login config. Only whether the files exist is checked; the config isn't read.
+export function multicaInstalled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const bin = env.PASEO_MULTICA_BIN;
+  const found = bin
+    ? isAbsolute(bin) ? executable(bin) : false
+    : executable(HOMEBREW_MULTICA) || (env.PATH ?? "").split(delimiter).some((dir) => dir && (executable(join(dir, "multica")) || executable(join(dir, "multica.exe"))));
+  return found && existsSync(configPath(env));
+}
 
 // The command flags the plugin passes, and which of them take a value as the next argument.
 // Anything else that looks like a flag before "--" is refused, so a value that slipped past the

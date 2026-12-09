@@ -470,7 +470,8 @@ export async function createIssue({ title, description, projectId, status, assig
 }
 
 export async function updateIssue({ issueId, change }: RpcInput<typeof updateIssueRpc>): Promise<RpcOutput<typeof updateIssueRpc>> {
-  await runMultica(updateArgs(issueId, change));
+  if (change.kind === "description") await runMulticaWithStdin(updateArgs(issueId, change), change.value);
+  else await runMultica(updateArgs(issueId, change));
   publish([TOPICS.issues, issueTopic(issueId)]);
   return { ok: true };
 }

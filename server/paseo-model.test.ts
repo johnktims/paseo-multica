@@ -8,9 +8,13 @@ import {
   encodeId,
   labelOf,
   mainAgent,
+  messageCommentId,
+  noteThreads,
+  notesOf,
   matchTicket,
   parseRunId,
   prefixCandidates,
+  queuedRunId,
   runId,
   splitTurns,
   ticketMeta,
@@ -29,7 +33,7 @@ test("ids: Paseo ids become record ids, and a run id names its agent and turn", 
   assert.equal(encodeId("wks_0e2c92c63b390221"), "wks-0e2c92c63b390221");
   assert.equal(encodeId("_odd"), "x-odd");
   for (const id of [encodeId(retry.id), encodeId(PROJECTS[0]!.projectId), runId(finished.id, 4)]) assert.ok(recordId.safeParse(id).success, id);
-  assert.deepEqual(parseRunId(runId(finished.id, 4)), { agent: finished.id, seq: 4 });
+  assert.deepEqual(parseRunId(runId(finished.id, 4)), { agent: finished.id, seq: 4, queued: false });
   assert.equal(parseRunId("nope"), null);
 });
 
@@ -169,4 +173,67 @@ test("search: title, key or number, then description, then the conversation", ()
   assert.deepEqual(matchTicket(doc, "gives up"), { source: "description", snippet: "Checkout gives up after 5 s." });
   assert.equal(matchTicket(doc, "429")?.source, "comment");
   assert.equal(matchTicket(doc, "nothing like it"), null);
+});
+
+const at = (minute: number) => `2026-03-02T10:${String(minute).padStart(2, "0")}:00.000Z`;
+const line = (seq: number, turnId: string, item: TimelineEntry["item"]): TimelineEntry => ({ item, timestamp: at(seq), seqStart: seq, seqEnd: seq, turnId });
+
+test("queued comments: several delivered together are one run, and each keeps its own comment id", () => {
+  const entries = [
+    line(1, "turn-1", { type: "user_message", text: "Start" }),
+    line(2, "turn-1", { type: "assistant_message", text: "Started." }),
+    line(3, "turn-2", { type: "user_message", text: "One", messageId: "paseo-client-1" }),
+    line(4, "turn-2", { type: "user_message", text: "Two", messageId: "paseo-client-2" }),
+    line(5, "turn-2", { type: "assistant_message", text: "Did both." }),
+  ];
+  const turns = splitTurns(entries);
+  assert.equal(turns.length, 2);
+  const idle = { ...finished, status: "idle", activeTurn: null } as LocalAgent;
+  const thread = toThread(idle, turns, "Fake agent")!;
+  assert.deepEqual([thread.root.content, ...thread.replies.map((reply) => reply.content)], ["Start", "Started.", "One", "Two", "Did both."]);
+  assert.equal(thread.replies[1]!.id, messageCommentId(idle.id, "paseo-client-1"));
+  const runs = toRunEntries(idle, turns, "Fake agent");
+  assert.equal(runs.length, 2);
+  // The newest prompt names a merged run.
+  assert.equal(runs[1]!.triggerCommentId, messageCommentId(idle.id, "paseo-client-2"));
+});
+
+test("queued comments: still waiting, each is a queued run and a comment, once", () => {
+  const turns = splitTurns(TIMELINES[running.id]!);
+  const queued = [
+    { id: "paseo-client-a", seq: 1, enqueuedAt: at(5), text: "First" },
+    { id: "paseo-client-b", seq: 2, enqueuedAt: at(6), text: "Second" },
+  ];
+  const runs = toRunEntries(running, turns, "Fake agent", queued);
+  assert.deepEqual(runs.map((run) => run.status), ["running", "queued", "queued"]);
+  assert.equal(runs[1]!.id, queuedRunId(running.id, 1));
+  assert.deepEqual(parseRunId(runs[1]!.id), { agent: encodeId(running.id), seq: 1, queued: true });
+  const thread = toThread(running, turns, "Fake agent", queued)!;
+  assert.deepEqual(thread.replies.map((reply) => reply.content), ["First", "Second"]);
+  assert.equal(thread.replies[0]!.id, messageCommentId(running.id, "paseo-client-a"));
+});
+
+test("notes: kept in metadata, threaded by reply, by you or by an agent", () => {
+  const notes = notesOf({
+    notes: [
+      { id: "note-1", text: "Root", at: at(1), parentId: null },
+      { id: "note-2", text: "Reply", at: at(2), parentId: "note-1" },
+      { id: "note-3", text: "From the agent", at: at(3), parentId: null, author: "Fake agent" },
+      { id: 4, text: "broken" },
+    ],
+  });
+  assert.equal(notes.length, 3);
+  const threads = noteThreads(notes);
+  assert.deepEqual(threads.map((thread) => [thread.root.content, thread.root.authorName, thread.replies.length]), [
+    ["Root", "You", 1],
+    ["From the agent", "Fake agent", 0],
+  ]);
+  assert.equal(threads[1]!.root.authorIsAgent, true);
+  assert.deepEqual(notesOf({ notes: "x" }), []);
+});
+
+test("the assignee picks the ticket's agent; none means none", () => {
+  const second = { ...finished, id: "33333333-3333-4333-8333-333333333333", createdAt: "2026-03-03T09:00:00.000Z" };
+  assert.equal(mainAgent([finished, second], second.id), second);
+  assert.equal(mainAgent([finished, second], "none"), null);
 });

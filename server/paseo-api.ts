@@ -65,6 +65,8 @@ export interface TimelineItem {
   detail?: ToolDetail;
   error?: unknown;
   message?: string;
+  // A user message's id: the messageId it was sent with.
+  messageId?: string;
 }
 
 export interface TimelineEntry {
@@ -86,22 +88,66 @@ interface PageInfo {
   hasMore: boolean;
 }
 
+// A message waiting in an agent's queue (Paseo 0.20+): sent with activeTurnBehavior "queue" while a
+// turn ran. Its id is the messageId it was sent with.
+export interface QueueItem {
+  id: string;
+  seq: number;
+  enqueuedAt: string;
+  text: string;
+  held?: boolean;
+  state?: string;
+}
+
+export interface AgentQueue {
+  list(): Promise<{ held?: boolean; items: QueueItem[] }>;
+  withdraw(messageId: string): Promise<unknown>;
+  promote(messageId: string, activeTurnBehavior: "interrupt" | "steer"): Promise<unknown>;
+}
+
+export interface AgentCreateOptions {
+  config: { provider: string };
+  prompt?: string;
+  title?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface WorkspaceHandle {
+  setMetadata(patch: Record<string, unknown>): Promise<void>;
+  // The writes below are feature-detected (writeSupport()); the read side never calls them.
+  setTitle?(title: string | null): Promise<unknown>;
+  setLabel?(name: string, options: { assigned: boolean }): Promise<{ labels: string[] }>;
+  archive?(): Promise<{ archivedAt: string | null; error: string | null }>;
+  agents?: { create(options: AgentCreateOptions): Promise<{ id: string }> };
+}
+
+export interface AgentHandle {
+  timeline: {
+    refetch(options: { direction: "tail" | "before"; cursor?: { epoch: string; seq: number }; limit: number }): Promise<TimelinePage>;
+  };
+  send?(text: string, options?: { messageId?: string; activeTurnBehavior?: "queue" | "interrupt" | "steer" }): Promise<void>;
+  // Paseo 0.20+ only.
+  queue?: AgentQueue;
+}
+
 export interface LocalPaseo {
   workspaces: {
     list(options?: { page?: { limit: number; cursor?: string } }): Promise<{ entries: LocalWorkspace[]; pageInfo: PageInfo }>;
-    ref(id: string): { setMetadata(patch: Record<string, unknown>): Promise<void> };
+    ref(id: string): WorkspaceHandle;
+    create?(options: {
+      source: { kind: "worktree"; cwd?: string; projectId?: string; action?: "branch-off"; branchName?: string; worktreeSlug?: string } | { kind: "directory"; path: string; projectId?: string };
+      title?: string;
+      metadata?: Record<string, unknown>;
+    }): Promise<{ id: string }>;
   };
   projects: { list(): Promise<{ projects: LocalProject[] }> };
   agents: {
     list(options?: { page?: { limit: number; cursor?: string } }): Promise<{ entries: { agent: LocalAgent }[]; pageInfo: PageInfo }>;
-    ref(id: string): {
-      timeline: {
-        refetch(options: { direction: "tail" | "before"; cursor?: { epoch: string; seq: number }; limit: number }): Promise<TimelinePage>;
-      };
-    };
+    ref(id: string): AgentHandle;
   };
   providers: {
-    snapshot(): Promise<{ entries: { provider: string; label: string; enabled?: boolean; status?: string }[] }>;
+    snapshot(): Promise<{ entries: { provider: string; label: string; enabled?: boolean; status?: string; models?: { id: string; isDefault?: boolean }[] }[] }>;
+    listModels?(provider: string): Promise<{ models?: { id: string; isDefault?: boolean }[] }>;
   };
 }
 
@@ -115,5 +161,21 @@ export function localPaseo(paseo: unknown): LocalPaseo | null {
   const ok = fn(api.workspaces?.list) && fn(api.workspaces?.ref) && fn(api.projects?.list) && fn(api.agents?.list) && fn(api.agents?.ref) && fn(api.providers?.snapshot);
   return ok ? (api as unknown as LocalPaseo) : null;
 }
+
+// Whether this host's Paseo lets the plugin write: create workspaces and agents, send to agents,
+// set titles, labels and metadata, archive. A read-only answer says what is missing.
+export function writeSupport(paseo: LocalPaseo): { ok: true } | { ok: false; reason: string } {
+  const api = paseo as unknown as { workspaces: Record<string, unknown>; agents: Record<string, unknown> };
+  if (!fn(api.workspaces.create)) return { ok: false, reason: NO_LOCAL_WRITES };
+  return { ok: true };
+}
+
+// The queue handle of an agent, on a Paseo that has one (0.20+).
+export function queueOf(handle: AgentHandle): AgentQueue | null {
+  const queue = handle.queue as Partial<AgentQueue> | undefined;
+  return queue && fn(queue.list) && fn(queue.withdraw) && fn(queue.promote) ? (queue as AgentQueue) : null;
+}
+
+export const NO_LOCAL_WRITES = "This host's Paseo doesn't let plugins create workspaces; update Paseo to change tickets on a local connection";
 
 export const NO_LOCAL_API = "This host's Paseo doesn't let plugins read its workspaces and agents; update Paseo to use a local connection";

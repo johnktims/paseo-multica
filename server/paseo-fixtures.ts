@@ -1,7 +1,7 @@
 // Invented Paseo records in the shapes a 0.20 daemon sends them (workspaces.list, agents.list,
 // projects.list, providers.snapshot and agent timelines), for the local backend's tests, and a
 // stub of the SDK calls the backend makes. Nothing here comes from a real host.
-import type { LocalAgent, LocalPaseo, LocalProject, LocalWorkspace, TimelineEntry } from "./paseo-api.ts";
+import type { AgentCreateOptions, LocalAgent, LocalPaseo, LocalProject, LocalWorkspace, QueueItem, TimelineEntry } from "./paseo-api.ts";
 
 export const PROJECTS: LocalProject[] = [
   { projectId: "prj_0a1b2c3d4e5f6071", projectDisplayName: "lumen-web", projectRootPath: "/srv/code/lumen-web" },
@@ -100,29 +100,133 @@ export const PROVIDERS = [
 export interface StubPaseo extends LocalPaseo {
   metadataWrites: { id: string; patch: Record<string, unknown> }[];
   timelineReads: string[];
+  // Writes, in order: every send as Paseo got it, workspaces and agents created, archives, stops.
+  sends: { agentId: string; text: string; messageId?: string; activeTurnBehavior?: string; delivered: "turn" | "queued" | "duplicate" | "interrupted" }[];
+  created: { workspaces: { id: string; options: unknown }[]; agents: { id: string; workspaceId: string; options: AgentCreateOptions }[] };
+  archived: string[];
+  stops: string[];
+  // What a running agent does when its turn ends: the queued messages go together as one turn.
+  finishTurn(agentId: string): void;
+  queueOf(agentId: string): { held: boolean; items: QueueItem[] };
+}
+
+interface StubOptions {
+  workspaces?: LocalWorkspace[];
+  agents?: LocalAgent[];
+  metadataFails?: boolean;
+  metadataDelayMs?: number;
+  newestFirst?: boolean;
+  // A Paseo before the write calls (0.19): no workspaces.create, no send queue.
+  readOnly?: boolean;
+  // A Paseo that sends but has no queue (activeTurnBehavior "queue" unknown).
+  noQueue?: boolean;
+  // An SDK whose agent handle has its own stop.
+  sdkStop?: boolean;
+  archiveError?: string;
 }
 
 // The SDK calls the local backend makes, answered from copies of the records above.
-export function stubPaseo(options: { workspaces?: LocalWorkspace[]; agents?: LocalAgent[]; metadataFails?: boolean; metadataDelayMs?: number; newestFirst?: boolean } = {}): StubPaseo {
+export function stubPaseo(options: StubOptions = {}): StubPaseo {
   const workspaces: LocalWorkspace[] = structuredClone(options.workspaces ?? WORKSPACES);
   const agents: LocalAgent[] = structuredClone(options.agents ?? AGENTS);
+  const timelines: Record<string, TimelineEntry[]> = structuredClone(TIMELINES);
+  const queues = new Map<string, { held: boolean; items: QueueItem[] }>();
+  let made = 0;
+  const now = () => new Date().toISOString();
+  const queueFor = (id: string) => {
+    let queue = queues.get(id);
+    if (!queue) queues.set(id, (queue = { held: false, items: [] }));
+    return queue;
+  };
+  const lastSeq = (id: string) => (timelines[id] ?? []).at(-1)?.seqStart ?? 0;
+  const turnCount = (id: string) => new Set((timelines[id] ?? []).map((item) => item.turnId)).size;
+  const startTurn = (id: string, messages: { text: string; messageId?: string }[]) => {
+    const target = agents.find((item) => item.id === id)!;
+    const turnId = `turn-${turnCount(id) + 1}`;
+    const at = now();
+    for (const message of messages) (timelines[id] ??= []).push(entry(lastSeq(id) + 1, at, turnId, { type: "user_message", text: message.text, ...(message.messageId ? { messageId: message.messageId } : {}) }));
+    target.status = "running";
+    target.activeTurn = { turnId, startedAt: at };
+  };
+  const seen = (id: string, messageId?: string) =>
+    Boolean(messageId) && ((timelines[id] ?? []).some((item) => item.item.messageId === messageId) || queueFor(id).items.some((item) => item.id === messageId));
+
   const stub: StubPaseo = {
     metadataWrites: [],
     timelineReads: [],
+    sends: [],
+    created: { workspaces: [], agents: [] },
+    archived: [],
+    stops: [],
+    finishTurn(agentId) {
+      const target = agents.find((item) => item.id === agentId)!;
+      (timelines[agentId] ??= []).push(entry(lastSeq(agentId) + 1, now(), target.activeTurn?.turnId, { type: "assistant_message", text: "Done." }));
+      target.status = "idle";
+      target.activeTurn = null;
+      const queue = queueFor(agentId);
+      if (queue.held || queue.items.length === 0) return;
+      const waiting = queue.items.splice(0);
+      startTurn(
+        agentId,
+        waiting.map((item) => ({ text: item.text, messageId: item.id })),
+      );
+    },
+    queueOf: (agentId) => structuredClone(queueFor(agentId)),
     workspaces: {
       async list() {
         const entries = structuredClone(workspaces);
         return { entries: options.newestFirst ? entries.reverse() : entries, pageInfo: { nextCursor: null, hasMore: false } };
       },
+      ...(options.readOnly
+        ? {}
+        : {
+            async create(createOptions: { source: { projectId?: string }; title?: string; metadata?: Record<string, unknown> }) {
+              const project = PROJECTS.find((item) => item.projectId === createOptions.source.projectId)!;
+              const id = `wks_new0000000000${++made}`;
+              workspaces.push(workspace(id, project, createOptions.title ?? "", { metadata: structuredClone(createOptions.metadata ?? {}), createdAt: now(), status: "idle" }));
+              stub.created.workspaces.push({ id, options: structuredClone(createOptions) });
+              return { id };
+            },
+          }),
       ref(id) {
+        const target = () => workspaces.find((item) => item.id === id)!;
         return {
           async setMetadata(patch) {
             if (options.metadataDelayMs) await new Promise((done) => setTimeout(done, options.metadataDelayMs));
             if (options.metadataFails) throw new Error("this host has no entityMetadata");
             stub.metadataWrites.push({ id, patch });
-            const target = workspaces.find((item) => item.id === id)!;
-            target.metadata = { ...target.metadata, ...patch };
+            target().metadata = { ...target().metadata, ...structuredClone(patch) };
           },
+          ...(options.readOnly
+            ? {}
+            : {
+                async setTitle(title: string | null) {
+                  target().title = title;
+                  return {};
+                },
+                async setLabel(name: string, { assigned }: { assigned: boolean }) {
+                  const labels = new Set(target().labels ?? []);
+                  if (assigned) labels.add(name);
+                  else labels.delete(name);
+                  target().labels = [...labels];
+                  return { labels: [...labels] };
+                },
+                async archive() {
+                  if (options.archiveError) return { archivedAt: null, error: options.archiveError };
+                  workspaces.splice(workspaces.indexOf(target()), 1);
+                  stub.archived.push(id);
+                  return { archivedAt: now(), error: null };
+                },
+                agents: {
+                  async create(createOptions: AgentCreateOptions) {
+                    const agentId = `33333333-3333-4333-8333-${String(++made).padStart(12, "0")}`;
+                    agents.push(agent(agentId, id, { createdAt: now(), updatedAt: now() }));
+                    stub.created.agents.push({ id: agentId, workspaceId: id, options: structuredClone(createOptions) });
+                    if (createOptions.prompt) startTurn(agentId, [{ text: createOptions.prompt }]);
+                    return { id: agentId };
+                  },
+                },
+              }),
         };
       },
     },
@@ -136,14 +240,68 @@ export function stubPaseo(options: { workspaces?: LocalWorkspace[]; agents?: Loc
         return { entries: agents.map((item) => ({ agent: structuredClone(item) })), pageInfo: { nextCursor: null, hasMore: false } };
       },
       ref(id) {
+        const target = () => agents.find((item) => item.id === id)!;
         return {
           timeline: {
             async refetch() {
               stub.timelineReads.push(id);
-              const entries = structuredClone(TIMELINES[id] ?? []);
+              const entries = structuredClone(timelines[id] ?? []);
               return { entries, hasOlder: false, startCursor: entries.length ? { epoch: "e1", seq: entries[0]!.seqStart } : null };
             },
           },
+          ...(options.readOnly
+            ? {}
+            : {
+                async send(text: string, sendOptions: { messageId?: string; activeTurnBehavior?: "queue" | "interrupt" | "steer" } = {}) {
+                  const record = { agentId: id, text, ...sendOptions };
+                  // Paseo keeps one message per messageId, queued or delivered.
+                  if (seen(id, sendOptions.messageId)) return void stub.sends.push({ ...record, delivered: "duplicate" });
+                  const busy = target().status === "running" || Boolean(target().activeTurn);
+                  if (busy && sendOptions.activeTurnBehavior === "queue" && !options.noQueue) {
+                    const queue = queueFor(id);
+                    queue.items.push({ id: sendOptions.messageId ?? `m${queue.items.length}`, seq: queue.items.length + 1, enqueuedAt: now(), text });
+                    return void stub.sends.push({ ...record, delivered: "queued" });
+                  }
+                  stub.sends.push({ ...record, delivered: busy ? "interrupted" : "turn" });
+                  startTurn(id, [{ text, messageId: sendOptions.messageId }]);
+                },
+              }),
+          ...(options.readOnly || options.noQueue
+            ? {}
+            : {
+                queue: {
+                  async list() {
+                    return structuredClone(queueFor(id));
+                  },
+                  async withdraw(messageId: string) {
+                    const queue = queueFor(id);
+                    queue.items = queue.items.filter((item) => item.id !== messageId);
+                    return {};
+                  },
+                  async promote(messageId: string) {
+                    const queue = queueFor(id);
+                    const item = queue.items.find((entry) => entry.id === messageId);
+                    queue.held = false;
+                    if (item && !target().activeTurn) {
+                      queue.items = queue.items.filter((entry) => entry !== item);
+                      startTurn(id, [{ text: item.text, messageId: item.id }]);
+                    }
+                    return {};
+                  },
+                },
+              }),
+          ...(options.sdkStop
+            ? {
+                async stop() {
+                  stub.stops.push(id);
+                  // A stopped turn just ends, without an answer.
+                  const current = target();
+                  current.status = "idle";
+                  current.activeTurn = null;
+                  queueFor(id).held = queueFor(id).items.length > 0;
+                },
+              }
+            : {}),
         };
       },
     },

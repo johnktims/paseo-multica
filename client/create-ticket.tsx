@@ -15,6 +15,7 @@ import { StatusIcon } from "./status-icon";
 import { statusForColumn } from "./statuses";
 import { Option, Options, PRIORITY_LABELS, ProjectOptions, useProjects } from "./field-editors";
 import { ValueDropdown } from "./value-dropdown";
+import { useIsLocal } from "./local";
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 
 type Mode = "agent" | "manual";
@@ -63,8 +64,11 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
   const savedAgentId = useViewPrefs().prefs.quickCreateAgentId;
   const listAgents = useRpc(usableAgentsRpc);
   const agents = useQuery({ queryKey: qk("usable-agents"), queryFn: () => listAgents({}), staleTime: 5 * 60_000 }).data ?? [];
-  // Quick Create can't take a status, so a column's + starts on "Write it myself".
-  const [mode, setMode] = useState<Mode>(statusCategory ? "manual" : "agent");
+  // Quick Create can't take a status, so a column's + starts on "Write it myself". A local
+  // connection has no Quick Create: you write the ticket, and picking an agent starts it.
+  const local = useIsLocal();
+  const [pickedMode, setMode] = useState<Mode>(statusCategory ? "manual" : "agent");
+  const mode: Mode = local ? "manual" : pickedMode;
   const [pickedAgentId, setPickedAgentId] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
   const [title, setTitle] = useState("");
@@ -131,7 +135,9 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
     },
     onError: (failure: Error) => toast.error(`Couldn't create the ticket: ${failure.message}`),
   });
-  const ready = mode === "manual" ? title.trim().length > 0 : Boolean(agent) && prompt.trim().length > 0;
+  // A local ticket is a workspace in one of the host's projects, so it needs one.
+  const needsProject = local && !projectId;
+  const ready = mode === "manual" ? title.trim().length > 0 && !needsProject : Boolean(agent) && prompt.trim().length > 0;
   const canSubmit = ready && !send.isPending;
 
   const inputStyle = {
@@ -166,10 +172,12 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
 
   const fields = (
     <>
-      <View style={{ flexDirection: "row", gap: 6 }}>
-        <Chip label="Agent writes it" selected={mode === "agent"} onPress={() => setMode("agent")} />
-        <Chip label="Write it myself" selected={mode === "manual"} onPress={() => setMode("manual")} />
-      </View>
+      {!local && (
+        <View style={{ flexDirection: "row", gap: 6 }}>
+          <Chip label="Agent writes it" selected={mode === "agent"} onPress={() => setMode("agent")} />
+          <Chip label="Write it myself" selected={mode === "manual"} onPress={() => setMode("manual")} />
+        </View>
+      )}
       <View style={{ flexDirection: "row" }}>
         <ValueDropdown
           theme={theme}
@@ -180,6 +188,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
           onPress={() => setChoosingProject(!choosingProject)}
         />
       </View>
+      {needsProject && !choosingProject && <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Pick a project: the ticket gets a workspace in it.</Text>}
       {choosingProject && (
         <ProjectOptions
           theme={theme}
@@ -316,7 +325,9 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
         style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6, backgroundColor: canSubmit ? colors.accent : colors.surface2 }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Text style={{ color: canSubmit ? colors.accentForeground : colors.foregroundMuted }}>{send.isPending ? "Creating..." : "Create"}</Text>
+          <Text style={{ color: canSubmit ? colors.accentForeground : colors.foregroundMuted }}>
+            {send.isPending ? (local && assigneeId && statusCategory !== "backlog" ? "Starting..." : "Creating...") : local && assigneeId && statusCategory !== "backlog" ? "Start now" : "Create"}
+          </Text>
           <KeyHint action="send" />
         </View>
       </Pressable>

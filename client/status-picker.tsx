@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pressable, Text, View } from "react-native";
 import { setStatusRpc, statusesRpc } from "../shared/contracts";
 import { orderStatuses } from "./statuses";
+import { useIsLocal } from "./local";
 
 interface StatusOptionsProps {
   theme: PluginTheme;
@@ -21,6 +22,8 @@ export function StatusOptions({ theme, issueId, currentKey, projectId, onDone }:
   const setStatus = useRpc(setStatusRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
+  // A local ticket's status follows its agent unless set by hand; "Automatic" goes back to that.
+  const local = useIsLocal();
   const statuses = useQuery({
     queryKey: qk("statuses", projectId),
     queryFn: () => listStatuses({ projectId }),
@@ -37,9 +40,22 @@ export function StatusOptions({ theme, issueId, currentKey, projectId, onDone }:
 
   return (
     <View style={{ gap: 8 }}>
-      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Moving a ticket out of Backlog can start its assigned agent.</Text>
+      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+        {local ? "Set by hand, the status stays until you pick Automatic, which follows the agent again." : "Moving a ticket out of Backlog can start its assigned agent."}
+      </Text>
       {statuses.error && <Text style={{ color: colors.statusDanger }}>{statuses.error.message}</Text>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        {local && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Set status Automatic"
+            disabled={mutation.isPending}
+            onPress={() => mutation.mutate("auto")}
+            style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}
+          >
+            <Text style={{ color: colors.foreground }}>Automatic</Text>
+          </Pressable>
+        )}
         {orderStatuses(statuses.data ?? []).map((status) => {
           const current = status.key === currentKey;
           return (

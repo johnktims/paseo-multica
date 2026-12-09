@@ -134,7 +134,11 @@ test("mutations persist", async () => {
   await handlers.updateIssue({ issueId: created.id, change: { kind: "priority", value: "high" } });
   await handlers.updateIssue({ issueId: created.id, change: { kind: "addBlocker", issueId: "LUM-5" } });
   await handlers.updateIssue({ issueId: created.id, change: { kind: "dueDate", value: "2030-01-01" } });
+  await handlers.updateIssue({ issueId: created.id, change: { kind: "title", value: "Harness ticket, renamed" } });
+  await handlers.updateIssue({ issueId: created.id, change: { kind: "description", value: "--not a flag\nsecond line" } });
   const issue = await handlers.getIssue({ id: created.id });
+  assert.equal(issue.title, "Harness ticket, renamed");
+  assert.equal(issue.description, "--not a flag\nsecond line");
   assert.equal(issue.statusCategory, "in_review");
   assert.equal(issue.priority, "high");
   assert.equal(issue.details.labels.length, 1);
@@ -142,7 +146,7 @@ test("mutations persist", async () => {
   assert.equal(issue.details.dueDate, "2030-01-01");
   const comments = await handlers.getComments({ issueId: created.id });
   assert.equal(comments.threads[0]?.root.content, "First!");
-  const found = await handlers.searchIssues({ query: "Harness ticket" });
+  const found = await handlers.searchIssues({ query: "Harness ticket, renamed" });
   assert.equal(found[0]?.id, created.id);
   await handlers.quickCreate({ agentId: agents[0]!.id, prompt: "Write a ticket about flaky tests", projectId: null });
 });

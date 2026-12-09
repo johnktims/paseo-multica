@@ -27,6 +27,8 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // --only local: the "Local (Paseo)" connection (issue #88): adds it in the settings, then the board and a
 // ticket read from the host's own Paseo workspaces and agents. Run `scripts/dev-daemon.sh seed-local`
 // on a fresh dev daemon first.
+// --only local-write: the writes on a local connection (issue #89) on a host without Multica: start the
+// dev daemon with PASEO_DEV_NO_MULTICA=1 and run `seed-local` first; a fresh daemon per size.
 // --only hop: archiving an inbox ticket whose next one is on the other host keeps Undo (needs
 // --second-home), then measures the small controls' tap areas.
 // --only keys: keyboard shortcuts (needs a Paseo app after 0.19.2, so start the dev daemon with PASEO_DEV_BIN).
@@ -1496,6 +1498,141 @@ async function shootLocal(context, label, compact) {
   await page.close();
 }
 
+// Writes on a local connection (issue #89), on a host without Multica (start the dev daemon with
+// PASEO_DEV_NO_MULTICA=1, then `seed-local`): the default connection is the local one with no setup.
+// Creates a draft, assigns it (a worktree workspace and an agent start), sends three comments while
+// the agent's turn runs (they queue, in order, once each), stops the turn, edits the fields and
+// archives the ticket. A fresh daemon per size.
+function agentControl(value) {
+  const path = join(home, "fake-agent", "control.json");
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(value ?? {}));
+}
+
+async function propertiesShown(page, compact) {
+  if (!compact) return;
+  const show = page.getByRole("button", { name: "Show properties", exact: true });
+  if (await show.isVisible().catch(() => false)) await show.click();
+  await settle(page, 300);
+}
+
+async function shootLocalWrite(context, label, compact) {
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await page.goto(`${url}settings`);
+  await page.getByText("Plugins", { exact: true }).first().click();
+  await page.getByText("multica", { exact: true }).first().click();
+  await page.getByTestId("plugin-settings-tab-connections").click();
+  await page.getByText("Default · Local (Paseo)", { exact: true }).waitFor({ timeout: 30_000 });
+  if ((await page.getByTestId("multica-connection-local").count()) !== 0) throw new Error("offered to add a local connection while the default is local");
+  await settle(page, 500);
+  await shoot(page, `${label}-local-default-settings`);
+  await page.goto(url);
+  await passOnboarding(page, compact);
+  await openMultica(page, compact);
+  if (compact) await navTo(page, compact, /^Issues/);
+  await page.getByText("LW-", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 1000);
+
+  // A draft: written by hand in a project, no agent yet.
+  if (compact) await page.getByRole("tab", { name: /^Todo, \d+$/ }).first().click();
+  await page.getByRole("button", { name: "New ticket in Todo" }).first().click();
+  await page.getByLabel("Title", { exact: true }).waitFor({ timeout: 5000 });
+  if ((await page.getByText("Agent writes it", { exact: true }).count()) !== 0) throw new Error("Quick Create showed on a local connection");
+  await page.getByLabel("Title", { exact: true }).fill("Speed up the product page");
+  await page.getByLabel("Description", { exact: true }).fill("The product page takes 3 s to render on a phone. Render the first screen on the server.");
+  await page.getByRole("button", { name: "Choose project", exact: true }).click();
+  await page.getByRole("button", { name: "lumen-web", exact: true }).last().click();
+  await page.getByRole("button", { name: "Choose priority" }).click();
+  await page.getByRole("button", { name: "High", exact: true }).click();
+  await settle(page, 300);
+  await shoot(page, `${label}-local-create`);
+  await page.getByRole("button", { name: /^Create(?! another)/ }).click();
+  await page.getByText("None yet: assign an agent to start it", { exact: false }).first().waitFor({ timeout: 20_000 }).catch(async () => {
+    await propertiesShown(page, compact);
+    await page.getByText("None yet: assign an agent to start it", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+  await settle(page, 800);
+  await shoot(page, `${label}-local-draft`);
+
+  // Assign: the workspace and its agent start; each turn runs 30 s so comments queue behind it.
+  agentControl({ delayMs: 30_000 });
+  await propertiesShown(page, compact);
+  await page.getByRole("button", { name: "Change assignee" }).first().click();
+  await page.getByRole("button", { name: "Fake agent", exact: true }).first().click();
+  await page.getByLabel("Fake agent is working").first().waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  const box = page.getByRole("textbox", { name: "Comment", exact: true });
+  const send = page.getByRole("button", { name: "Send comment", exact: true });
+  const texts = [1, 2, 3].map((n) => `Also check the image sizes (${n} of 3)`);
+  const started = Date.now();
+  for (const text of texts) {
+    await box.fill(text);
+    await send.click();
+  }
+  await page.getByText("Queued · Fake agent picks this up after", { exact: false }).first().waitFor({ timeout: 20_000 });
+  await toLatest(page);
+  await settle(page, 800);
+  const order = await page.getByText(/^Also check the image sizes \(\d of 3\)$/).allTextContents();
+  console.log(`${label}: three comments during a running turn, queued after ${Date.now() - started} ms, shown in order: ${JSON.stringify(order)}`);
+  if (JSON.stringify(order) !== JSON.stringify(texts)) throw new Error(`queued comments out of order or repeated: ${JSON.stringify(order)}`);
+  if ((await page.getByLabel("Fake agent is working").count()) === 0) throw new Error("a comment interrupted the running turn");
+  await shoot(page, `${label}-local-queued`);
+
+  // Stop: the turn ends as stopped, and the queued comments go on (as Multica's queued runs do).
+  agentControl({});
+  await page.getByRole("button", { name: "Stop run", exact: true }).first().click();
+  await page.getByRole("button", { name: "Confirm stop run" }).click();
+  await page.getByText("Stopped Fake agent's run.", { exact: false }).first().waitFor({ timeout: 20_000 });
+  await page.getByText("Done: Also check the image sizes", { exact: false }).first().waitFor({ timeout: 40_000 });
+  await settle(page, 1500);
+  await page.getByText(/run stopped|stopped/i).first().evaluate((el) => el.scrollIntoView({ block: "center" })).catch(() => {});
+  await settle(page, 500);
+  await shoot(page, `${label}-local-stopped`);
+
+  // Fields: priority, a label, Blocked by hand and back to Automatic, then the title.
+  await propertiesShown(page, compact);
+  await page.getByRole("button", { name: "Change priority" }).first().click();
+  await page.getByRole("button", { name: "Low", exact: true }).first().click();
+  await settle(page, 600);
+  await page.getByRole("button", { name: "Change labels" }).first().click();
+  await page.getByRole("button", { name: "design", exact: true }).first().click();
+  await settle(page, 600);
+  await page.getByRole("button", { name: /^Close labels editor/ }).first().click().catch(() => {});
+  await page.getByRole("button", { name: "Change status" }).first().click();
+  await page.getByRole("button", { name: "Set status Blocked" }).first().click();
+  await page.getByText("Blocked", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+  await page.getByRole("button", { name: "Change status" }).first().click();
+  await page.getByRole("button", { name: "Set status Automatic" }).first().click();
+  await page.getByRole("button", { name: "Edit title and description" }).first().click();
+  await page.getByLabel("Ticket title", { exact: true }).fill("Speed up the product page with server rendering");
+  await page.getByRole("button", { name: "Save title and description" }).click();
+  const renamed = page.getByText("Speed up the product page with server rendering", { exact: true }).filter({ visible: true }).first();
+  await renamed.waitFor({ timeout: 15_000 });
+  await renamed.scrollIntoViewIfNeeded();
+  await settle(page, 1200);
+  await shoot(page, `${label}-local-edited`);
+
+  // Archive: the workspace goes, the ticket stays on the board as Done.
+  await propertiesShown(page, compact);
+  await page.getByRole("button", { name: "Archive workspace", exact: true }).first().click();
+  await page.getByRole("button", { name: "Confirm archive workspace" }).click();
+  await page.getByText("Archived", { exact: true }).first().waitFor({ timeout: 20_000 }).catch(() => {});
+  await settle(page, 800);
+  await closeTicket(page, compact);
+  if (compact) await page.getByRole("tab", { name: /^Done, \d+$/ }).first().click();
+  else {
+    const done = page.getByLabel("Show done issues");
+    if (!(await done.isChecked().catch(() => true))) await done.check();
+  }
+  const card = page.getByText("Speed up the product page with server rendering", { exact: false }).filter({ visible: true }).first();
+  await card.waitFor({ timeout: 20_000 });
+  await card.scrollIntoViewIfNeeded().catch(() => {});
+  await settle(page, 1200);
+  await shoot(page, `${label}-local-archived`);
+  await page.close();
+}
+
 // The navigation's Paseo section (issue #63), with a second host: run `scripts/dev-daemon.sh
 // seed-paseo` on both dev daemons first. The rail (wide) or the home (phone) lists both hosts'
 // workspaces with their terminals; a terminal row opens it; "+" on a workspace opens a new terminal
@@ -1746,6 +1883,17 @@ try {
       await context.close();
     }
   }
+  if (only === "local-write") {
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      await shootLocalWrite(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `local-write-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
+      await context.close();
+    }
+  }
   if (only === "search") {
     if (!secondHome) throw new Error("--only search needs --second-home");
     for (const label of sizes) {
@@ -1810,7 +1958,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "search" || only === "paseo" || only === "command" ? [] : sizes) {
+  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "search" || only === "paseo" || only === "command" ? [] : sizes) {
     const viewport = SIZES[label];
     const compact = label === "phone";
     const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });

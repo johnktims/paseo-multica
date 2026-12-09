@@ -13,7 +13,8 @@ import { localPaseo, NO_LOCAL_API } from "./paseo-api.ts";
 import { commandHandlers } from "./command-handlers.ts";
 import { startLive } from "./watch/live.ts";
 import { pushHook } from "./watch/notify.ts";
-import { connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import { registerAgentTools } from "./agent-tools.ts";
+import { archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 
 // Everything the plugin's server entry registers (index.server.ts), importable by the tests.
 export function contribute(server: PluginServerContext) {
@@ -22,15 +23,15 @@ export function contribute(server: PluginServerContext) {
   // makes go to that Multica instance.
   type Handler<I extends ZodType, O extends ZodType> = Parameters<typeof server.handle<I, O>>[1];
   const handle = <I extends ZodType, O extends ZodType>(contract: PluginRpcContract<I, O>, handler: Handler<I, O>) =>
-    server.handle(contract, async (input, context) => withConnection(await all.resolve((input as { connection?: string | null }).connection), () => handler(input, context)));
+    server.handle(contract, async (input, context) => withConnection(await all.resolve((input as { connection?: string | null }).connection, context.paseo), () => handler(input, context)));
   // Ticket RPCs go to the connection's backend: the multica CLI, or this host's Paseo for a local
   // connection (server/backend.ts).
   const route = <I extends ZodType, O extends ZodType>(contract: PluginRpcContract<I, O>, call: (backend: Backend, input: ZodOutput<I>) => ReturnType<Handler<I, O>>) =>
     server.handle(contract, async (input, context) => {
-      const connection = await all.resolve((input as { connection?: string | null }).connection);
+      const connection = await all.resolve((input as { connection?: string | null }).connection, context.paseo);
       return withConnection(connection, () => call(backendFor(connection, context.paseo), input));
     });
-  server.handle(connectionsRpc, async () => (await all.list()).map(({ id, label }) => ({ id, label })));
+  server.handle(connectionsRpc, async (_input, context) => (await all.list(context.paseo)).map(({ id, label, type }) => ({ id, label, local: type === "paseo" })));
   server.handle(localSupportRpc, async (_input, context) => {
     const api = localPaseo(context.paseo);
     if (!api) return { available: false, reason: NO_LOCAL_API };
@@ -55,7 +56,7 @@ export function contribute(server: PluginServerContext) {
   route(statusesRpc, (backend, input) => backend.statuses(input));
   route(setStatusRpc, (backend, input) => backend.setStatus(input));
   route(ticketPrsRpc, (backend, input) => backend.ticketPrs(input));
-  const commands = commandHandlers(server, { resolve: (id) => all.resolve(id), backendFor });
+  const commands = commandHandlers(server, { resolve: (id, paseo) => all.resolve(id, paseo), backendFor });
   route(ticketWorkDirRpc, async (backend, input) => ({ ...(await backend.ticketWorkDir(input)), commands: await commands.allowed() }));
   route(runWorkDirsRpc, (backend, input) => backend.runWorkDirs(input));
   handle(prPageRpc, getPrPage);
@@ -79,9 +80,12 @@ export function contribute(server: PluginServerContext) {
   route(ticketActivityRpc, (backend, input) => backend.ticketActivity(input));
   route(runTranscriptRpc, (backend, input) => backend.runTranscript(input));
   route(cancelRunRpc, (backend, input) => backend.cancelRun(input));
+  route(archiveIssueRpc, (backend, input) => backend.archiveIssue(input));
+  const stopTools = registerAgentTools(server, all);
   const stopLive = startLive(server, all, [pushHook(server)]);
   return () => {
     stopLive();
+    stopTools();
     commands.stop();
   };
 }

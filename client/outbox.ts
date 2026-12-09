@@ -141,6 +141,18 @@ export function markWaiting(entries: OutboxEntry[], id: string): OutboxEntry[] {
   return change(entries, id, (entry) => (entry.status === "sending" ? { ...entry, status: "queued" } : entry));
 }
 
+// The host can't take it yet but will (a local agent busy on a Paseo without a queue, which must not
+// be interrupted): back to waiting, with the host's reason shown, to be sent again later.
+export const WAITING_PREFIX = "Waiting: ";
+
+export function isHoldMessage(message: string): boolean {
+  return failureText(message).startsWith(WAITING_PREFIX);
+}
+
+export function markHeld(entries: OutboxEntry[], id: string, message: string): OutboxEntry[] {
+  return change(entries, id, (entry) => (entry.status === "sending" ? { ...entry, status: "queued", error: failureText(message) } : entry));
+}
+
 export function retry(entries: OutboxEntry[], id: string): OutboxEntry[] {
   return change(entries, id, (entry) => (entry.status === "failed" ? { ...entry, status: "queued", error: null, failedStep: null } : entry));
 }
@@ -188,6 +200,7 @@ export function statusLine(entry: OutboxEntry, held: OutboxEntry | null, hostRea
     return entry.error ? `${where} · ${entry.error}` : where;
   }
   if (held) return "Waiting: the comment above wasn't sent";
+  if (entry.status === "queued" && entry.error?.startsWith(WAITING_PREFIX)) return entry.error;
   if (!hostReachable) return "Waiting for the host to connect";
   if (entry.status === "sending") return entry.pr && !entry.pr.done ? "Posting on the pull request…" : "Sending…";
   return "Waiting to send";
