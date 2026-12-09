@@ -28,6 +28,8 @@ interface PrFilesProps {
   onResolve(thread: ReviewThread, resolved: boolean): void;
   onDeletePending(commentId: string): void;
   footer?: React.ReactNode;
+  // Scrolls away above the first file (a phone's PR title).
+  header?: React.ReactNode;
 }
 
 function shiftHeld(event: GestureResponderEvent): boolean {
@@ -36,7 +38,7 @@ function shiftHeld(event: GestureResponderEvent): boolean {
 
 const STATUS_LABEL: Record<PatchFile["status"], string | null> = { added: "added", deleted: "deleted", renamed: "renamed", modified: null };
 
-export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads, onResolve, onDeletePending }: PrFilesProps) {
+export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads, onResolve, onDeletePending, header }: PrFilesProps) {
   const { colors } = theme;
   const prefs = usePrPrefs();
   const getLines = useRpc(prFileLinesRpc);
@@ -188,6 +190,7 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
         setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, animated: false }), 100);
       }}
       style={wrap ? { flex: 1 } : { width: contentWidth, height: size.height }}
+      ListHeaderComponent={header ? <>{header}</> : undefined}
       ListEmptyComponent={<Text style={{ padding: 16, color: colors.foregroundMuted }}>No file changes.</Text>}
       ListFooterComponent={page.truncated ? <Text style={{ padding: 12, color: colors.foregroundMuted, fontSize: 12 }}>This diff is very long. Some files are only on GitHub.</Text> : <View style={{ height: 24 }} />}
     />

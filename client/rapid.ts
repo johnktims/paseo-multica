@@ -156,3 +156,11 @@ export function pickNavigation(
     caughtUp: false,
   };
 }
+
+// What handing a ticket back shows. The ticket is marked handled either way (so "next" skips it).
+// With Jump to next on and somewhere to go: the banner. Otherwise a toast saying what was done,
+// unless `quiet` (a sent comment, whose own "Sent" line is the confirmation): nothing.
+export function handBackOutcome(on: boolean, hasNext: boolean, quiet: boolean): "banner" | "toast" | "none" {
+  if (on && hasNext) return "banner";
+  return quiet ? "none" : "toast";
+}

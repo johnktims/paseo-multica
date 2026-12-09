@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bannerText, nextTicket, pickNavigation, previousTicket, rapidKey, rapidOrder, reviewTickets, splitRapidKey, stableOrder, visit, bannerReducer } from "./rapid.ts";
+import { bannerText, handBackOutcome, nextTicket, pickNavigation, previousTicket, rapidKey, rapidOrder, reviewTickets, splitRapidKey, stableOrder, visit, bannerReducer } from "./rapid.ts";
 
 const item = (issueId: string, running = false) => ({ issueId, identifier: issueId.toUpperCase(), running });
 
@@ -179,4 +179,15 @@ test("one previous / next pair: Jump to next walks the tickets needing you, off 
   const fromSearch = pickNavigation(jump(false, null), null);
   assert.equal(fromSearch.next, null);
   assert.equal(fromSearch.previous, null);
+});
+
+test("handing back: banner only with Jump to next on and a next ticket; a sent comment is quiet otherwise", () => {
+  assert.equal(handBackOutcome(true, true, true), "banner");
+  assert.equal(handBackOutcome(true, true, false), "banner");
+  // Jump to next on, nowhere to go: the in-place "Sent" is the confirmation.
+  assert.equal(handBackOutcome(true, false, true), "none");
+  assert.equal(handBackOutcome(true, false, false), "toast");
+  // Jump to next off: still marked handled, no toast for a comment.
+  assert.equal(handBackOutcome(false, true, true), "none");
+  assert.equal(handBackOutcome(false, false, false), "toast");
 });

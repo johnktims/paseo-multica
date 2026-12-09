@@ -7,7 +7,12 @@ import { prDraftKey, readDraft, writeDraft } from "./drafts";
 import { MovedScreen } from "./moved";
 import { useOpener } from "./open-on";
 import { movedByPicker } from "./routing";
-import { RapidBanner, RapidBar, useRapid } from "./rapid-view";
+import { RapidBanner, RapidBar, ticketNavigation, useRapid } from "./rapid-view";
+import { useInboxActions, useInboxRows } from "./inbox-data";
+import { INBOX_TICKET_SCOPE } from "./ticket-queue";
+import { HeaderButton } from "./ticket-page";
+import type { TicketNav } from "./rapid";
+import type { Source } from "./source";
 import { ScreenRoot } from "./screen-root";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
@@ -20,7 +25,7 @@ import { useOptionalShownHosts } from "./hosts";
 import { availability, isStaleHead } from "../shared/pr-rules";
 import { headChange, shortSha, type HeadChange } from "./pr-head";
 import { CheckRow } from "./job-view";
-import { ManageSheet, MergeBox, RerunFailed, type ManageView } from "./pr-actions";
+import { ManageSheet, MergeBox, RerunFailed, type ManageMenuItem, type ManageView } from "./pr-actions";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { DraftNotes, LineComposer, PendingBar } from "./pr-composer";
 import { PrConversation, PrOutbox, QuickSend } from "./pr-conversation";
@@ -45,7 +50,8 @@ const DECISION: Record<string, string> = { APPROVED: "Approved", CHANGES_REQUEST
 
 // The PR's header stays put while the tabs scroll, so it is also the context row (issue #57): the
 // state, repository and number, the ticket it belongs to, and the host it lives on.
-export function PrTitle({ theme, page, compact, ticketKey, hostTag }: { theme: PluginTheme; page: PrPage; compact: boolean; ticketKey?: string | null; hostTag?: ReactNode }) {
+// `nav`: a phone's ‹ › (opened from the inbox or with Jump to next on), at the end of the first row.
+export function PrTitle({ theme, page, compact, ticketKey, hostTag, nav }: { theme: PluginTheme; page: PrPage; compact: boolean; ticketKey?: string | null; hostTag?: ReactNode; nav?: ReactNode }) {
   const { colors } = theme;
   const { pr } = page;
   const look = stateLook(pr, colors);
@@ -63,6 +69,7 @@ export function PrTitle({ theme, page, compact, ticketKey, hostTag }: { theme: P
           <Text style={{ color: colors.accent, fontSize: 12 }}>GitHub</Text>
           <Icon name="ExternalLink" size={12} color={colors.accent} />
         </Pressable>
+        {nav}
       </View>
       <Text numberOfLines={compact ? 2 : 3} style={{ color: colors.foreground, fontSize: compact ? 16 : 20, fontWeight: "700" }}>
         {pr.title}
@@ -70,6 +77,26 @@ export function PrTitle({ theme, page, compact, ticketKey, hostTag }: { theme: P
     </View>
   );
 }
+
+// ‹ › on a phone's PR title row, as on the ticket header: › in the accent colour with Jump to next on.
+function NavButtons({ theme, navigation }: { theme: PluginTheme; navigation: TicketNav }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", marginVertical: -6 }}>
+      <HeaderButton theme={theme} compact icon="ChevronLeft" label={navigation.previous?.label ?? "Previous ticket"} disabled={!navigation.previous} onPress={() => navigation.previous?.go()} />
+      <HeaderButton
+        theme={theme}
+        compact
+        icon="ChevronRight"
+        label={navigation.next?.label ?? (navigation.caughtUp ? "All caught up" : "Next ticket")}
+        disabled={!navigation.next}
+        tint={navigation.next?.accent ? theme.colors.accent : undefined}
+        onPress={() => navigation.next?.go()}
+      />
+    </View>
+  );
+}
+
+const NO_SOURCES: Source[] = [];
 
 export function PrDetails({ theme, page }: { theme: PluginTheme; page: PrPage }) {
   const { colors } = theme;
@@ -172,6 +199,24 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
     jump: (target) => opener.open(target.source.hostId, { screenId: "issue", params: { issueId: target.issueId, scope: "all", ...sourceParams(target.source), ...(target.identifier ? { identifier: target.identifier } : {}) } }),
     openBoard: opener.openBoard,
   });
+  // A phone has no rapid bar: ‹ › sit on the title row, only for a PR opened from the inbox (its
+  // order, or the tickets needing you with Jump to next on) or with Jump to next on. Opened from the
+  // board or a ticket otherwise, there is no previous / next.
+  const fromInbox = params.from === "inbox";
+  const inbox = useInboxRows("inbox", compact && fromInbox && hosts ? hosts.shown : NO_SOURCES);
+  const { act } = useInboxActions();
+  const inboxAt = inbox.rows.findIndex((row) => row.issueId === issueId && row.hostId === source.hostId);
+  const openRow = (by: number) => {
+    const row = inbox.rows[inboxAt + by];
+    if (!row) return;
+    if (row.unread) act(row, "read");
+    opener.open(row.hostId, { screenId: "issue", params: { issueId: row.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(row), identifier: row.identifier, title: row.title } });
+  };
+  const navigation =
+    compact && issueId && (fromInbox || rapid.on)
+      ? ticketNavigation(rapid, fromInbox && inboxAt >= 0 ? { previous: inboxAt > 0 ? () => openRow(-1) : null, next: inboxAt < inbox.rows.length - 1 ? () => openRow(1) : null } : null)
+      : null;
+  const navShown = navigation && (navigation.previous || navigation.next || navigation.caughtUp) ? navigation : null;
   // The page the user has looked at. When a reload brings a new head commit (a push, or an op
   // refused because the branch moved), a notice says what changed until they acknowledge it.
   const [seen, setSeen] = useState<PrPage | null>(null);
@@ -242,10 +287,19 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   // needs no second look, so only a changed diff shows the notice.
   const change = seen ? headChange(seen, data) : null;
   const unseen = change && change.files.length > 0 ? change : null;
+  const title = <PrTitle theme={theme} page={data} compact={compact} ticketKey={ticket.data?.identifier ?? null} hostTag={hostTagShown && hosts ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null} nav={navShown ? <NavButtons theme={theme} navigation={navShown} /> : null} />;
+  // A phone pins only the tabs (and the Files toolbar): the title scrolls away with the content.
+  // Quick comment and Jump to next move into "…".
+  const menuItems: ManageMenuItem[] | undefined = compact
+    ? [
+        ...(issueId && !quick ? [{ label: "Quick comment", accessibilityLabel: "Quick comment to the PR and the agent", icon: "MessageSquarePlus", onPress: () => setQuick(true) }] : []),
+        ...(issueId ? [{ label: "Jump to next", icon: "SkipForward", checked: rapid.on, onPress: () => rapid.setOn(!rapid.on) }] : []),
+      ]
+    : undefined;
   return (
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
-      <View style={{ gap: 8, paddingHorizontal: pad, paddingTop: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}>
-        <PrTitle theme={theme} page={data} compact={compact} ticketKey={ticket.data?.identifier ?? null} hostTag={hostTagShown && hosts ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null} />
+      <View style={{ gap: 8, paddingHorizontal: pad, paddingTop: compact ? 0 : 10, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+        {compact ? null : title}
         {!compact && <PrDetails theme={theme} page={data} />}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <View accessibilityRole="tablist" style={{ flexDirection: "row", flex: 1 }}>
@@ -271,7 +325,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
         </View>
       </View>
       {unseen ? <HeadChangedNotice theme={theme} change={unseen} pad={pad} compact={compact} onFiles={() => setTab("files")} onDismiss={() => setSeen(data)} /> : null}
-      {issueId ? (
+      {issueId && !compact ? (
         <RapidBar theme={theme} rapid={rapid} compact={compact}>
           {!quick && <Button theme={theme} small label="Quick comment" accessibilityLabel="Quick comment to the PR and the agent" icon={<Icon name="MessageSquarePlus" size={13} color={colors.foreground} />} shortcut="pr.comment" onPress={() => setQuick(true)} />}
         </RapidBar>
@@ -302,6 +356,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
             busyThreads={threadOp.isPending}
             onResolve={(thread, resolved) => threadOp.mutate({ kind: "resolve", threadId: thread.id, resolved })}
             onDeletePending={(commentId) => threadOp.mutate({ kind: "delete_pending_comment", commentId })}
+            header={compact ? <View style={{ paddingHorizontal: pad, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}>{title}</View> : undefined}
           />
           <DraftNotes theme={theme} drafts={review.drafts} dispatch={dispatch} />
           {review.composer ? (
@@ -325,6 +380,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
           style={{ flex: 1 }}
           contentContainerStyle={{ padding: pad, gap: 12 }}
         >
+          {compact ? title : null}
           {tab === "conversation" ? (
             <>
               {compact && <PrDetails theme={theme} page={data} />}
@@ -349,7 +405,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
         </KeyboardAwareScrollView>
       )}
       <SubmitReviewSheet theme={theme} page={data} pendingCount={pending} open={review.sheet} onOpenChange={(open) => dispatch({ type: "sheet", open })} onSubmitted={(event) => rapid.handedBack(event === "APPROVE" ? "Approved." : event === "REQUEST_CHANGES" ? "Requested changes." : "Review submitted.")} />
-      <ManageSheet theme={theme} page={data} issueId={issueId} onMerged={() => rapid.handedBack("Merged.")} view={manage.view} onView={(view) => setManage({ open: true, view })} open={manage.open} onOpenChange={(open) => setManage((m) => ({ ...m, open }))} />
+      <ManageSheet theme={theme} page={data} issueId={issueId} onMerged={() => rapid.handedBack("Merged.")} view={manage.view} onView={(view) => setManage({ open: true, view })} open={manage.open} onOpenChange={(open) => setManage((m) => ({ ...m, open }))} items={menuItems} />
     </KeyboardAwareView>
   );
 }

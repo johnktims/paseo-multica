@@ -17,7 +17,7 @@ import { buildNavigationQueue } from "./queue";
 import { useOptionalShownHosts } from "./hosts";
 import { HostPip } from "./host-tag";
 import { OutboxAlert } from "./outbox-view";
-import { bannerReducer, bannerText, nextTicket, pickNavigation, previousTicket, rapidKey, rapidOrder, reviewTickets, splitRapidKey, stableOrder, visit, type RapidItem } from "./rapid";
+import { bannerReducer, bannerText, handBackOutcome, nextTicket, pickNavigation, previousTicket, rapidKey, rapidOrder, reviewTickets, splitRapidKey, stableOrder, visit, type RapidItem } from "./rapid";
 import { parseSourceKey, sourceKey, sourceOf, useKey, useRpc, useSource, type Source } from "./source";
 import { useViewPrefs } from "./view-prefs";
 
@@ -133,7 +133,8 @@ export interface Rapid {
   // Opens a ticket on its own host and connection (the outbox alert's "Open ticket").
   open(target: RapidTarget): void;
   // Call after an action that hands the ticket back. Off: a toast. On: the banner, then the jump.
-  handedBack(done: string, undo?: () => void): void;
+  // `quiet`: no toast when there is no banner to show (see handBackOutcome).
+  handedBack(done: string, undo?: () => void, options?: { quiet?: boolean }): void;
   banner: Banner | null;
   stay(): void;
   undo(): void;
@@ -213,14 +214,16 @@ export function useRapid({ currentId, jump, openBoard }: { currentId: string | n
       setBanner(null);
       jump(target);
     },
-    handedBack(done, undo) {
+    handedBack(done, undo, options) {
       if (currentKey) handled = new Set(handled).add(currentKey);
       const next = bannerReducer<RapidItem>(null, { type: "handed", actedOn: currentId, shown: shown.current, done, target: setting.on ? nextTicket(order, currentKey, handled) : null });
-      if (!setting.on || !next) {
-        toast.show(done);
-        return;
+      const outcome = handBackOutcome(setting.on, Boolean(next), Boolean(options?.quiet));
+      if (outcome === "banner" && next) setBanner({ ...next, undo });
+      else {
+        if (outcome === "toast") toast.show(done);
+        // "next" now skips this ticket.
+        rerender((n) => n + 1);
       }
-      setBanner({ ...next, undo });
     },
     banner,
     stay: () => {

@@ -158,7 +158,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
         issueId={issueId}
         hostKey={hostKey}
         highlightCommentId={row?.commentId ?? undefined}
-        onOpenPr={(repo, number) => opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId, ...sourceParams(source) } })}
+        onOpenPr={(repo, number) => opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId, from: "inbox", ...sourceParams(source) } })}
         onOpenIssue={(id, identifier) => opener.open(source.hostId, { screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source), ...(identifier ? { identifier } : {}) } })}
         navigation={navigation}
         menu={menu}
@@ -169,8 +169,8 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
             <RapidBanner theme={theme} rapid={rapid} compact={compact} />
           </>
         }
-        // With Jump to next off there is no toast: the comment's own line ("Queued · …", a brief "Sent") says it went.
-        onCommentSent={() => (rapid.on ? rapid.handedBack("Sent to the agent.") : undefined)}
+        // Marks the ticket handled; no toast (the comment's own "Queued · …", then a brief "Sent", says it went). With Jump to next on and a next ticket, the banner.
+        onCommentSent={() => rapid.handedBack("Sent to the agent.", undefined, { quiet: true })}
         actions={actions}
         actionsPanel={actionsPanel}
       />
