@@ -119,6 +119,10 @@ test("ticket, comments, runs and agents", async () => {
 });
 
 test("mutations persist", async () => {
+  const withFields = await handlers.createIssue({ title: "Fields ticket", description: "", projectId: null, assigneeId: (await handlers.getUsableAgents({}))[0]!.id, priority: "high" });
+  const fielded = await handlers.getIssue({ id: withFields.id });
+  assert.equal(fielded.priority, "high");
+  assert.ok(fielded.assigneeName);
   const created = await handlers.createIssue({ title: "Harness ticket", description: "From the test", projectId: null });
   await handlers.addComment({ issueId: created.id, content: "First!", parentId: null });
   await handlers.setStatus({ issueId: created.id, status: "in_review" });

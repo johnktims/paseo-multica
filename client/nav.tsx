@@ -11,6 +11,7 @@ import { DEFAULT_CONNECTION_ID, inboxCountRpc, inboxListRpc, issuesRpc, pinsRpc,
 import { HostPip, HostTag } from "./host-tag";
 import type { HostButton } from "./host-selection";
 import { useShownHosts, type ShownHosts } from "./hosts";
+import { blurAfterPointerPress } from "./pointer-focus";
 import { useUnreadCounts, type TicketRef } from "./inbox-data";
 import { selectionKey } from "./picker";
 import { callOn, keyFor, type Source, sourceKey } from "./source";
@@ -219,7 +220,10 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
       accessibilityRole="button"
       accessibilityLabel={a11y}
       accessibilityState={{ selected: active }}
-      onPress={onPress}
+      onPress={(event) => {
+        blurAfterPointerPress(event);
+        onPress();
+      }}
       style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: rowHeight, paddingLeft: pad + indent, paddingRight: pad, marginHorizontal: 6, borderRadius: 6, backgroundColor: active ? colors.surface2 : "transparent" }}
     >
       <Icon name={icon} size={compact ? 18 : 15} color={active ? colors.foreground : colors.foregroundMuted} />
@@ -323,7 +327,10 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="New issue"
-            onPress={onNewIssue}
+            onPress={(event) => {
+              blurAfterPointerPress(event);
+              onNewIssue();
+            }}
             style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, height: compact ? 40 : 32, borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface0 }}
           >
             <Icon name="Plus" size={15} color={colors.foreground} />

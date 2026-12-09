@@ -48,7 +48,7 @@ function rankByName<T>(items: T[], query: string, name: (item: T) => string): T[
     .map((entry) => entry.item);
 }
 
-function Option({
+export function Option({
   theme,
   label,
   selected,
@@ -116,7 +116,7 @@ function FilterInput({ theme, value, onChange, placeholder }: { theme: PluginThe
   );
 }
 
-function Options({ children }: { children: ReactNode }) {
+export function Options({ children }: { children: ReactNode }) {
   return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{children}</View>;
 }
 

@@ -1485,6 +1485,21 @@ try {
     await page.getByLabel("Title", { exact: true }).waitFor({ timeout: 5000 });
     await settle(page, 500);
     await shoot(page, `${label}-new-in-column`);
+    // Write it myself: assignee and priority pills, and Create another keeping the dialog open.
+    await page.getByRole("button", { name: "Choose assignee" }).click();
+    await settle(page, 300);
+    await shoot(page, `${label}-create-assignee`);
+    await page.getByRole("button", { name: "Builder", exact: true }).click();
+    await page.getByRole("button", { name: "Choose priority" }).click();
+    await page.getByRole("button", { name: "High", exact: true }).click();
+    await page.getByLabel("Create another").check();
+    await page.getByLabel("Title", { exact: true }).fill("Retry the webhook on a 502");
+    await settle(page, 300);
+    await shoot(page, `${label}-create-another`);
+    await page.getByRole("button", { name: /^Create(?! another)/ }).click();
+    await page.getByRole("button", { name: /^Open LUM-\d+$/ }).waitFor({ timeout: 10_000 });
+    await settle(page, 400);
+    await shoot(page, `${label}-create-another-done`);
     await page.keyboard.press("Escape");
     await settle(page, 300);
 

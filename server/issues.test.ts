@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assignArgs, groupInbox, inboxActionArgs, inboxBulkArgs, inboxListArgs, listIssues, searchArgs, updateArgs, withSeverity } from "./issues.ts";
+import { assignArgs, createArgs, groupInbox, inboxActionArgs, inboxBulkArgs, inboxListArgs, listIssues, searchArgs, updateArgs, withSeverity } from "./issues.ts";
 
 test("pages until has_more is false", async () => {
   const calls: string[][] = [];
@@ -101,4 +101,12 @@ test("severity comes from the API rows, matched by notification id", () => {
   const joined = withSeverity(rows, [{ id: "a", severity: "action_required" }, { id: "z", severity: "info" }]);
   assert.deepEqual(joined.map((row) => row.severity), ["action_required", undefined]);
   assert.equal(withSeverity(rows, null), rows);
+});
+
+test("create passes the project, status, assignee and priority only when set", () => {
+  assert.deepEqual(createArgs({ title: "T", projectId: null }), ["issue", "create", "--title=T"]);
+  assert.deepEqual(createArgs({ title: "T", projectId: "p1", status: "in_review", assigneeId: "a1", priority: "high" }), [
+    "issue", "create", "--title=T", "--project=p1", "--status=in_review", "--assignee-id=a1", "--priority=high",
+  ]);
+  assert.deepEqual(createArgs({ title: "T", projectId: null, assigneeId: null, priority: "none" }), ["issue", "create", "--title=T"]);
 });

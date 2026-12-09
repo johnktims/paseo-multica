@@ -11,7 +11,7 @@ const multicaBinary = process.env.PASEO_MULTICA_BIN || (existsSync(HOMEBREW_MULT
 // contracts (an id such as "--workspace-id=x") can never be read as one. The connection's global
 // flags are added in front afterwards, never by a command.
 const VALUE_FLAGS = new Set([
-  "output", "limit", "offset", "fields", "project", "to-id", "issue", "until", "parent", "title", "status", "priority",
+  "output", "limit", "offset", "fields", "project", "to-id", "assignee-id", "issue", "until", "parent", "title", "status", "priority",
   "due-date", "start-date", "blocked-by", "remove-blocked-by", "updated-since", "updated-until", "idempotency-key",
 ]);
 const SWITCHES = new Set([
