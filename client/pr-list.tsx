@@ -3,9 +3,11 @@
 import { usePullRefresh } from "./pull-refresh";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { callOn, keyFor, useKey, useRpc, type Source } from "./source";
-import { Icon, Loading } from "@getpaseo/plugin/client/ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { useShownHosts } from "./hosts";
+import { ListSkeleton } from "./skeleton";
 import { ListEmpty, ListError } from "./list-state";
 import { prListRpc, type PrListRow } from "../shared/contracts";
 import { groupPrs, needsReviewCount, reviewState, type ReviewTone } from "../shared/pr-rules";
@@ -123,13 +125,14 @@ export function PrListView({ theme, compact, onOpenPr, onOpenTicket }: { theme: 
   const list = useRpc(prListRpc);
   const queryClient = useQueryClient();
   const query = usePrList();
+  const hosts = useShownHosts();
   const refresh = async () => {
     const fresh = await list({ refresh: true });
     queryClient.setQueryData(qk("pr-list"), fresh);
   };
   const pull = usePullRefresh(refresh);
   if (!query.data) {
-    return <View style={{ flex: 1, paddingVertical: 8 }}>{query.error ? <ListError theme={theme} message={query.error.message} onRetry={() => void query.refetch()} /> : <Loading />}</View>;
+    return <View style={{ flex: 1, paddingVertical: 8 }}>{query.error ? <ListError theme={theme} host={hosts.label(hosts.screenHost)} message={query.error.message} onRetry={() => void query.refetch()} /> : <ListSkeleton theme={theme} />}</View>;
   }
   const groups = groupPrs(query.data.rows);
   return (

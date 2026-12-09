@@ -2,10 +2,13 @@ import { usePullRefresh } from "./pull-refresh";
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useKey, useRpc, useSource } from "./source";
-import { Icon, Loading, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, RefreshControl, Switch, Text, View, type ScrollView } from "react-native";
+import { isOfflineError } from "./host-error";
+import { ListSkeleton } from "./skeleton";
+import { rememberTicketHint } from "./ticket-hint";
 import { ListError } from "./list-state";
 import { type BoardViewName, type IssueCard, setStatusRpc as setIssueStatusRpc, statusesRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts";
 import { AssigneeFilterButton, useAssigneeFilter, useMe } from "./assignee-chips";
@@ -129,7 +132,9 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
   }
 
   function openIssue(issueId: string) {
-    const identifier = issues.data?.find((issue) => issue.id === issueId)?.identifier;
+    const card = issues.data?.find((issue) => issue.id === issueId);
+    const identifier = card?.identifier;
+    if (card) rememberTicketHint(issueId, { identifier: card.identifier, title: card.title });
     showTicket({ issueId, scope: selectionKey(selection), ...(identifier ? { identifier } : {}) });
   }
 
@@ -269,7 +274,8 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
       {error ? (
         <ListError
           theme={theme}
-          message={`Refresh failed: ${error.message}${active.dataUpdatedAt ? `. Showing data from ${formatTime(active.dataUpdatedAt)}.` : ""}`}
+          host={hosts.label(source.hostId)}
+          message={isOfflineError(error.message) ? error.message : `Refresh failed: ${error.message}${active.dataUpdatedAt ? `. Showing data from ${formatTime(active.dataUpdatedAt)}.` : ""}`}
           onRetry={() => {
             void tree.refetch();
             void active.refetch();
@@ -310,7 +316,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
             }
           />
         ) : (
-          !error && <Loading />
+          !error && <ListSkeleton theme={theme} />
         )}
       </View>
       <CreateTicketDialog

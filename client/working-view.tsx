@@ -1,7 +1,8 @@
 import { usePullRefresh } from "./pull-refresh";
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Loading } from "@getpaseo/plugin/client/ui";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { ListSkeleton } from "./skeleton";
+import { rememberTicketHint } from "./ticket-hint";
 import { ListEmpty, ListError } from "./list-state";
 import { ActivityBadge } from "./activity-badge";
 import { activityOf } from "./activity";
@@ -25,9 +26,9 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
       refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.foregroundMuted} />}
     >
       {working.errors.map((error) => (
-        <ListError key={error.hostId} theme={theme} where={hosts.multi ? hosts.label(error.hostId) : null} message={error.message} onRetry={working.refetch} />
+        <ListError key={error.hostId} theme={theme} where={hosts.multi ? hosts.label(error.hostId) : null} host={hosts.label(error.hostId)} message={error.message} onRetry={working.refetch} />
       ))}
-      {working.loading && working.tickets.length === 0 && <Loading />}
+      {working.loading && working.tickets.length === 0 && <ListSkeleton theme={theme} />}
       {!working.loading && working.tickets.length === 0 && working.errors.length < Math.max(1, hosts.shown.length) && (
         <ListEmpty theme={theme} title="No agent is working" hint="Tickets show here while an agent is queued or running on them." />
       )}
@@ -38,7 +39,7 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
             key={`${hostId}/${connection ?? ""}:${item.id}`}
             accessibilityRole="button"
             accessibilityLabel={`${item.identifier}: ${item.title}`}
-            onPress={() => onOpen({ hostId, connection, issueId: item.id, identifier: item.identifier })}
+            onPress={() => (rememberTicketHint(item.id, { identifier: item.identifier, title: item.title }), onOpen({ hostId, connection, issueId: item.id, identifier: item.identifier, title: item.title }))}
             style={{ gap: 4, paddingHorizontal: compact ? 12 : 16, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}
           >
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

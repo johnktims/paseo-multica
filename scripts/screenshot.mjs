@@ -22,6 +22,7 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // connection and switching to it (run against a fresh dev daemon: the connection is saved on the host).
 // --only latest: a ticket opened at its latest update, Jump to latest and the setting (every other set turns
 // that setting off, so tickets open at the top as their shots expect).
+// --only loading: the ticket and the inbox while a slow host is still answering (skeletons).
 // --only search: Search across two hosts (needs --second-home, like hosts).
 // --only keys: keyboard shortcuts (needs a Paseo app after 0.19.2, so start the dev daemon with PASEO_DEV_BIN).
 // --only outbox: sending comments (issue #68) with the fake's latency and failures; checks order, exactly
@@ -139,6 +140,32 @@ async function openTicket(page, name, waitForText) {
   await page.getByRole("button", { name }).first().click();
   await page.getByText(waitForText, { exact: false }).first().waitFor({ timeout: 30_000 });
   await settle(page);
+}
+
+// Slow loads (issue on loading states): the fake answers reads 2.5 s late, so the ticket and the inbox
+// are shot while they show their skeletons (and, on the ticket, the key and title the board knew).
+async function shootLoading(page, label, compact) {
+  const control = join(home, "fake-multica", "comment-control.json");
+  writeFileSync(control, JSON.stringify({ readDelayMs: 2500 }));
+  try {
+    await page.getByRole("button", { name: TICKET }).first().click();
+    await page.getByRole("button", { name: "Loading ticket" }).or(page.getByLabel("Loading ticket")).first().waitFor({ timeout: 10_000 });
+    await shoot(page, `${label}-loading-ticket`);
+    await page.getByText("Understood, timeouts only", { exact: false }).first().waitFor({ timeout: 30_000 });
+    await closeTicket(page, compact);
+    // A reload empties the client's cache, so the inbox has to be asked for again.
+    await page.reload();
+    await passOnboarding(page, compact);
+    await navTo(page, compact, /^Inbox/);
+    await page.getByLabel("Loading", { exact: true }).first().waitFor({ timeout: 10_000 }).catch(async () => {
+      await shoot(page, `${label}-loading-debug`);
+      throw new Error("the inbox skeleton never showed");
+    });
+    await shoot(page, `${label}-loading-inbox`);
+    console.log(`${label}: shot the slow ticket and inbox`);
+  } finally {
+    rmSync(control, { force: true });
+  }
 }
 
 // Opening at the latest update (issue #57), on by default: LUM-1 opens at its live run with the
@@ -1428,6 +1455,11 @@ try {
     await openBoard(page, compact);
     if (only === "latest") {
       await shootLatest(page, label, compact);
+      await context.close();
+      continue;
+    }
+    if (only === "loading") {
+      await shootLoading(page, label, compact);
       await context.close();
       continue;
     }

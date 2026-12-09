@@ -1,8 +1,9 @@
 // The states every list shares, so they look and read the same everywhere: a friendly empty
-// message, and an error with Retry. Loading is the host's own <Loading /> spinner.
+// message, and an error with Retry. Loading is a skeleton (client/skeleton.tsx).
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text, View } from "react-native";
+import { hostErrorMessage, isOfflineError } from "./host-error";
 
 export function ListEmpty({ theme, title, hint }: { theme: PluginTheme; title: string; hint?: string }) {
   const { colors } = theme;
@@ -15,8 +16,12 @@ export function ListEmpty({ theme, title, hint }: { theme: PluginTheme; title: s
 }
 
 // `where` names the host (or connection) that failed when several are on show.
-export function ListError({ theme, message, where, onRetry }: { theme: PluginTheme; message: string; where?: string | null; onRetry?(): void }) {
+// `host` is the host's label, used to word an unreachable host ("Can't reach <host>...").
+export function ListError({ theme, message: raw, where: rawWhere, host, onRetry }: { theme: PluginTheme; message: string; where?: string | null; host?: string | null; onRetry?(): void }) {
   const { colors } = theme;
+  const offline = isOfflineError(raw);
+  const message = hostErrorMessage(raw, host ?? rawWhere);
+  const where = offline ? null : rawWhere;
   return (
     <View
       accessibilityLabel={`${where ? `${where}: ` : ""}${message}`}
@@ -30,7 +35,7 @@ export function ListError({ theme, message, where, onRetry }: { theme: PluginThe
       {onRetry ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={where ? `Retry ${where}` : "Retry"}
+          accessibilityLabel={rawWhere ? `Retry ${rawWhere}` : "Retry"}
           onPress={onRetry}
           hitSlop={10}
           style={({ pressed }) => ({ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface0 })}

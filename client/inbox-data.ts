@@ -14,6 +14,8 @@ export interface TicketRef extends Source {
   issueId: string;
   // The ticket key, when the opener knows it (a phone's screen title).
   identifier?: string;
+  // And its title, to draw the header before the ticket loads.
+  title?: string;
 }
 
 const listKey = (source: Source, filter: InboxFilter) => keyFor(source, "inbox-list", filter);
