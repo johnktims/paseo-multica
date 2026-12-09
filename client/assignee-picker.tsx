@@ -3,14 +3,34 @@ import { useRpc, useKey } from "./source";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Pressable, Text, View } from "react-native";
-import { assignRpc } from "../shared/contracts";
+import { assignRpc, type AgentChoice } from "../shared/contracts";
+import { useIsLocal } from "./local";
+import { useUpdateViewPrefs } from "./view-prefs";
+
+// Choices in their provider's group (local connections list each model; Multica's agents have no
+// group), in the order given.
+export function groupChoices<T extends AgentChoice>(agents: readonly T[]): { group: string | null; items: T[] }[] {
+  const groups: { group: string | null; items: T[] }[] = [];
+  for (const agent of agents) {
+    const group = agent.group ?? null;
+    const last = groups.at(-1);
+    if (last && last.group === group) last.items.push(agent);
+    else groups.push({ group, items: [agent] });
+  }
+  return groups;
+}
+
+// "Claude · Opus" where the choice is a model of a provider, else the agent's name.
+export function choiceLabel(agent: AgentChoice): string {
+  return agent.group ? `${agent.group} · ${agent.name}` : agent.name;
+}
 
 interface AssigneeOptionsProps {
   theme: PluginTheme;
   issueId: string;
   statusCategory: string;
   assigneeId: string | null;
-  agents: { id: string; name: string }[];
+  agents: AgentChoice[];
   onDone(): void;
 }
 
@@ -20,20 +40,25 @@ export function AssigneeOptions({ theme, issueId, statusCategory, assigneeId, ag
   const assign = useRpc(assignRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
+  const local = useIsLocal();
+  const updateViewPrefs = useUpdateViewPrefs();
   const mutation = useMutation({
     mutationFn: (agentId: string | null) => assign({ issueId, agentId }),
-    onSuccess: () => {
+    onSuccess: (_result, agentId) => {
+      // The agent and model picked last are the next new ticket's assignee (local connections).
+      if (local && agentId) updateViewPrefs({ quickCreateAgentId: agentId });
       onDone();
       void queryClient.invalidateQueries({ queryKey: qk() });
     },
     onError: (failure: Error) => toast.error(`Couldn't change the assignee: ${failure.message}`),
   });
 
-  function Option({ label, agentId }: { label: string; agentId: string | null }) {
+  function Option({ label, agentId, a11y }: { label: string; agentId: string | null; a11y?: string }) {
     const current = agentId === assigneeId;
     return (
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={a11y ?? label}
         accessibilityState={{ selected: current, disabled: mutation.isPending }}
         disabled={mutation.isPending || current}
         onPress={() => mutation.mutate(agentId)}
@@ -56,14 +81,25 @@ export function AssigneeOptions({ theme, issueId, statusCategory, assigneeId, ag
       <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
         {statusCategory === "backlog"
           ? "This ticket is in Backlog, so the agent starts when it leaves Backlog."
-          : "The agent starts working as soon as you assign it."}
+          : local
+            ? "A new agent starts in this ticket's workspace as soon as you pick it."
+            : "The agent starts working as soon as you assign it."}
       </Text>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-        {agents.map((agent) => (
-          <Option key={agent.id} label={agent.name} agentId={agent.id} />
-        ))}
-        {assigneeId && <Option label="Unassign" agentId={null} />}
-      </View>
+      {groupChoices(agents).map(({ group, items }) => (
+        <View key={group ?? ""} style={{ gap: 4 }}>
+          {group && <Text style={{ color: colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{group}</Text>}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            {items.map((agent) => (
+              <Option key={agent.id} label={agent.name} a11y={choiceLabel(agent)} agentId={agent.id} />
+            ))}
+          </View>
+        </View>
+      ))}
+      {assigneeId && (
+        <View style={{ flexDirection: "row" }}>
+          <Option label="Unassign" agentId={null} />
+        </View>
+      )}
       {mutation.isPending && <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Saving…</Text>}
     </View>
   );

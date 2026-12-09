@@ -28,7 +28,7 @@ export function findConnection(all: Connection[], id: string | null | undefined,
   // A device that picked the saved "Local" connection keeps it while the default is the local one.
   if (id === LOCAL_CONNECTION_ID && isLocalConnection(fallback) && !all.some((item) => item.id === id)) return fallback;
   const found = all.find((item) => item.id === id);
-  if (!found) throw new Error(`Multica connection "${id}" isn't set up on this host any more`);
+  if (!found) throw new Error(`Connection "${id}" isn't set up on this host any more`);
   return found;
 }
 

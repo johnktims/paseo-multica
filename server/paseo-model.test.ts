@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AGENTS, PROJECTS, TIMELINES, WORKSPACES } from "./paseo-fixtures.ts";
 import type { LocalAgent, LocalWorkspace, TimelineEntry } from "./paseo-api.ts";
+import * as model from "./paseo-model.ts";
 import {
   assignKeys,
   deriveStatus,
@@ -236,4 +237,24 @@ test("the assignee picks the ticket's agent; none means none", () => {
   const second = { ...finished, id: "33333333-3333-4333-8333-333333333333", createdAt: "2026-03-03T09:00:00.000Z" };
   assert.equal(mainAgent([finished, second], second.id), second);
   assert.equal(mainAgent([finished, second], "none"), null);
+});
+
+test("assignee choices: each model of each available provider, grouped, default first; ids split back", () => {
+  const providers = [
+    { provider: "zeta", label: "Zeta", available: true, models: [] },
+    { provider: "claude", label: "Claude", available: true, models: [{ id: "haiku", label: "Haiku" }, { id: "opus", label: "Opus", isDefault: true }] },
+    { provider: "off", label: "Off", available: false, models: [{ id: "x" }] },
+    { provider: "router", label: "Router", available: true, models: [{ id: "vendor/model-a" }] },
+  ];
+  assert.deepEqual(model.agentChoices(providers), [
+    { id: "claude/opus", name: "Opus", group: "Claude" },
+    { id: "claude/haiku", name: "Haiku", group: "Claude" },
+    { id: "router/vendor/model-a", name: "vendor/model-a", group: "Router" },
+    { id: "zeta", name: "Zeta" },
+  ]);
+  assert.deepEqual(model.splitChoice("router/vendor/model-a", providers), { provider: "router", model: "vendor/model-a" });
+  assert.deepEqual(model.splitChoice("claude", providers), { provider: "claude", model: null });
+  assert.equal(model.providerName("claude/opus", new Map([["claude", "Claude"]])), "Claude");
+  assert.equal(model.assigneeIdOf({ provider: "claude", model: "opus" }), "claude/opus");
+  assert.equal(model.assigneeIdOf({ provider: "claude", model: null }), "claude");
 });

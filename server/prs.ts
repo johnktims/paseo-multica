@@ -43,7 +43,7 @@ function rawChecks(pr: RawPr): RawCheck[] {
   return pr.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [];
 }
 
-function toSummary(pr: RawPr): PrSummary {
+export function toSummary(pr: RawPr): PrSummary {
   const { passed, skipped, failed, pending } = summarizeChecks(rawChecks(pr));
   return {
     repo: pr.repository.nameWithOwner,

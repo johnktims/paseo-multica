@@ -2,6 +2,7 @@
 // so the fake stays in step with every command and route the plugin uses.
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
+import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -24,6 +25,8 @@ before(async () => {
   process.env.FAKE_GH_STATE = join(dir, "gh-state.json");
   process.env.FAKE_GH_LOG = join(dir, "gh-calls.log");
   process.env.FAKE_MULTICA_WORKDIRS = join(dir, "runs");
+  // The local backend's drafts and notes (the fake agent test below), never a real Paseo home.
+  process.env.PASEO_MULTICA_DATA = join(dir, "local-data");
   server = spawn(process.execPath, [join(fake, "api-server.mjs"), "--config", config], { stdio: "ignore", env: process.env });
   for (let i = 0; i < 100 && !existsSync(config); i++) await new Promise((done) => setTimeout(done, 50));
   handlers = await import("./handlers.ts");
@@ -871,4 +874,69 @@ test("a comment for the ticket's agent queues a run behind its current one, link
   const created = await handlers.createIssue({ title: "Unassigned", description: "", projectId: null });
   const plain = await handlers.addComment({ issueId: created.id, content: "Just a note", parentId: null });
   assert.ok(!(await handlers.getTicketActivity({ issueId: created.id })).runs.some((run) => run.triggerCommentId === plain.id));
+});
+
+// The fake agent provider (scripts/fake-agent) calls the plugin's agent tools the way a real agent
+// does: over the MCP server Paseo hands its session. Here a stand-in for that server runs the real
+// tools (server/agent-tools.ts) against a stand-in Paseo, and a scripted turn's CALL lines must
+// land on the ticket: the note as a comment from the agent, the status by hand.
+test("fake agent: a scripted turn calls the plugin's agent tools over MCP; its note and status land on the ticket", async () => {
+  const { localTools } = await import("./agent-tools.ts");
+  const { stubPaseo } = await import("./paseo-fixtures.ts");
+  const { paseoBackend } = await import("./paseo-backend.ts");
+  const { withConnection } = await import("./connection.ts");
+  const local = { id: "paseo", label: "Local", profile: null, workspaceId: null, type: "paseo" as const };
+  const paseo = stubPaseo();
+  const tools = localTools(paseo, local, { id: "33333333-3333-4333-8333-333333333333", workspaceId: "wks_aaaa000000000003", provider: "fake-agent" });
+  const seen: string[] = [];
+  const mcp = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    const message = JSON.parse(body) as { id?: number; method: string; params?: { name: string; arguments: unknown } };
+    seen.push(`${request.headers.authorization} ${message.method}${message.params?.name ? ` ${message.params.name}` : ""}`);
+    if (message.id === undefined) return void response.writeHead(202).end();
+    let result: unknown = { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "stand-in", version: "1" } };
+    if (message.method === "tools/call") {
+      const tool = tools.find((item) => item.name === message.params!.name)!;
+      const answer = (await tool.execute(message.params!.arguments, {} as never)) as { text: string; isError?: boolean };
+      result = { content: [{ type: "text", text: answer.text }], isError: answer.isError === true };
+    }
+    response.writeHead(200, { "content-type": "text/event-stream", "mcp-session-id": "s-1" }).end(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: message.id, result })}\n\n`);
+  });
+  await new Promise<void>((done) => mcp.listen(0, "127.0.0.1", done));
+  const port = (mcp.address() as { port: number }).port;
+  try {
+    let provider: { connect(request: unknown): Promise<{ send(input: unknown): Promise<void>; onEvent(listener: (event: Record<string, any>) => void): () => void; close(): Promise<void> }> } | undefined;
+    const { default: contribute } = await import("../scripts/fake-agent/index.server.ts");
+    contribute({ registerProvider: (definition: never) => void (provider = definition) } as never);
+    const connection = await provider!.connect({ versions: [1], capabilities: ["prompt.message", "session.configure", "session.persistence", "permission"] });
+    const events: Record<string, any>[] = [];
+    connection.onEvent((event) => events.push(event));
+    await connection.send({ type: "session.open", requestId: "r-1", sessionId: "s-1", config: { cwd: dir, model: "echo-1", env: {}, settings: {}, mcpServers: { paseo: { type: "http", url: `http://127.0.0.1:${port}/mcp/agents`, headers: { Authorization: "Bearer test-token" } } } } });
+    const text = ["Check the router docs", 'CALL: multica_add_note {"text":"The router docs still describe version 5."}', 'CALL: multica_set_status {"status":"blocked"}', "REPLY: Noted the stale docs and marked the ticket Blocked."].join("\n");
+    await connection.send({ type: "session.prompt", sessionId: "s-1", prompt: { clientMessageId: "m-1", input: { type: "message", content: [{ type: "text", text }] } } });
+    for (let i = 0; i < 200 && !events.some((event) => event.type === "session.turn" && event.state === "completed"); i++) await new Promise((done) => setTimeout(done, 10));
+    await connection.close();
+    const calls = events.filter((event) => event.type === "timeline.item" && event.item.type === "tool_call" && event.item.status !== "running").map((event) => [event.item.name, event.item.status, event.item.detail.text]);
+    assert.deepEqual(calls.slice(0, 2), [
+      ["multica_add_note", "completed", "Added the note to the ticket."],
+      ["multica_set_status", "completed", "Set the ticket to Blocked."],
+    ]);
+    assert.ok(seen.every((line) => line.startsWith("Bearer test-token ")));
+    assert.ok(seen.some((line) => line.endsWith("tools/call multica_set_status")));
+    // On the ticket: the note as a comment from the agent, and the status set by hand.
+    const backend = paseoBackend(paseo);
+    await withConnection(local, async () => {
+      const ticket = await backend.issue({ id: "LW-3" });
+      assert.equal(ticket.statusKey, "blocked");
+      const { threads } = await backend.comments({ issueId: "LW-3" });
+      const note = threads.find((thread) => thread.root.content === "The router docs still describe version 5.");
+      assert.equal(note?.root.authorName, "Fake agent");
+      assert.equal(note?.root.authorIsAgent, true);
+    });
+    const reply = events.find((event) => event.type === "timeline.item" && event.item.type === "assistant_message");
+    assert.equal(reply?.item.text, "Noted the stale docs and marked the ticket Blocked.");
+  } finally {
+    mcp.close();
+  }
 });

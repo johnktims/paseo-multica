@@ -8,12 +8,22 @@ import { StaleContext, unreachableMessage } from "./host-down";
 import { hostErrorMessage, isOfflineError } from "./host-error";
 import { useOptionalShownHosts } from "./hosts";
 
-export function ListEmpty({ theme, title, hint }: { theme: PluginTheme; title: string; hint?: string }) {
+export function ListEmpty({ theme, title, hint, action }: { theme: PluginTheme; title: string; hint?: string; action?: { label: string; onPress(): void } }) {
   const { colors } = theme;
   return (
     <View accessibilityLabel={hint ? `${title} ${hint}` : title} style={{ alignItems: "center", gap: 6, paddingVertical: 48, paddingHorizontal: 24 }}>
       <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "600", textAlign: "center" }}>{title}</Text>
-      {hint ? <Text style={{ color: colors.foregroundMuted, fontSize: 13, textAlign: "center" }}>{hint}</Text> : null}
+      {hint ? <Text style={{ color: colors.foregroundMuted, fontSize: 13, textAlign: "center", maxWidth: 460 }}>{hint}</Text> : null}
+      {action ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={action.label}
+          onPress={action.onPress}
+          style={{ marginTop: 10, minHeight: 36, paddingHorizontal: 14, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: colors.accent }}
+        >
+          <Text style={{ color: colors.accentForeground, fontWeight: "600" }}>{action.label}</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }

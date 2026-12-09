@@ -11,6 +11,8 @@
 # Env: PASEO_DEV_PORT (default: first free port from 6800), KEEP_STATE=1 to keep fixture edits,
 # PASEO_DEV_BIN (default: `paseo` on PATH) to run another Paseo release's CLI, daemon and web UI,
 # PASEO_DEV_NO_MULTICA=1 for a host without Multica (the plugin's default connection is then local).
+# PASEO_DEV_SNOOZE_SECONDS=n makes every local-connection inbox snooze last n seconds (the
+# --only local-check browser check watches a snoozed row come back).
 #
 # Opt-ins for verifying against real services, both off by default. Only for the throwaway testbed:
 #   PASEO_DEV_REAL_GH=1       the plugin runs your logged-in `gh`, so its review and merge actions
@@ -49,6 +51,7 @@ export FAKE_AGENT_CONTROL="$home/fake-agent/control.json"
 # Where the fake's agent runs "worked" (fixtures.mjs): the existing ones are created on seeding.
 export FAKE_MULTICA_WORKDIRS="$home/multica-runs"
 no_multica=${PASEO_DEV_NO_MULTICA:-}
+if [ -n "${PASEO_DEV_SNOOZE_SECONDS:-}" ]; then export PASEO_MULTICA_SNOOZE_SECONDS="$PASEO_DEV_SNOOZE_SECONDS"; else unset PASEO_MULTICA_SNOOZE_SECONDS; fi
 if [ "$real_multica" = 1 ]; then
   unset PASEO_MULTICA_BIN PASEO_MULTICA_CONFIG
 elif [ "$no_multica" = 1 ]; then

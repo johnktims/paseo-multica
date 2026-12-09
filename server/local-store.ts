@@ -108,6 +108,13 @@ export function parseStore(text: string): StoreData {
 }
 
 let chain: Promise<unknown> = Promise.resolve();
+const listeners = new Set<() => void>();
+
+// Told after every saved change (the live updates look again: a snooze sets when its row comes back).
+export function onStoreChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
 let cache: { path: string; data: StoreData } | null = null;
 
 async function load(path: string): Promise<StoreData> {
@@ -140,6 +147,7 @@ export function updateStore<T>(change: (data: StoreData) => T | Promise<T>): Pro
     await writeFile(temp, `${JSON.stringify(data, null, 2)}\n`);
     await rename(temp, path);
     cache = { path, data };
+    for (const listener of listeners) listener();
     return result;
   });
   chain = run.catch(() => {});

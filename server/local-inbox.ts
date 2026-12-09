@@ -184,6 +184,22 @@ export const isRead = (eventId: string, mark: InboxMark | undefined) => mark?.re
 
 const SNOOZE_MS: Record<string, number> = { "1h": 3_600_000, "3h": 3 * 3_600_000, "1d": 86_400_000, "3d": 3 * 86_400_000, "1w": 7 * 86_400_000 };
 
+// PASEO_MULTICA_SNOOZE_SECONDS (set only by the dev harness, scripts/dev-daemon.sh) makes every
+// snooze that many seconds, so a browser check can watch a snoozed row come back.
+function snoozeMs(until: string): number | undefined {
+  const ms = SNOOZE_MS[until];
+  const short = Number(process.env.PASEO_MULTICA_SNOOZE_SECONDS);
+  return ms && Number.isFinite(short) && short > 0 ? short * 1000 : ms;
+}
+
+// The first snooze still running out after `now` (ms), for the live updates' timer.
+export function nextSnoozeEnd(marks: Record<string, { snoozed?: { until: string } }>, now: number): number | null {
+  const ends = Object.values(marks)
+    .map((mark) => (mark.snoozed ? Date.parse(mark.snoozed.until) : NaN))
+    .filter((at) => Number.isFinite(at) && at > now);
+  return ends.length ? Math.min(...ends) : null;
+}
+
 export type InboxAction = "read" | "unread" | "done" | "unarchive" | "snooze" | "unsnooze";
 
 // The mark after one row action on event `eventId`. Each has an exact reverse: unread after read,
@@ -205,7 +221,7 @@ export function applyAction(mark: InboxMark | undefined, eventId: string, action
       if (next.archived === eventId) delete next.archived;
       break;
     case "snooze": {
-      const ms = until ? SNOOZE_MS[until] : undefined;
+      const ms = until ? snoozeMs(until) : undefined;
       if (!ms) throw new Error("Snooze needs a time");
       next.snoozed = { event: eventId, until: new Date(now + ms).toISOString() };
       break;

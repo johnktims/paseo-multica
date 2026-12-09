@@ -26,7 +26,7 @@ interface ListTicket {
   updated_at: string;
 }
 
-interface RawListPr {
+export interface RawListPr {
   number: number;
   title: string;
   url: string;

@@ -14,9 +14,9 @@ import { withConnection } from "../connection.ts";
 import type { Connections } from "../connections.ts";
 import { isRead, permissionEvent, placeOf, pushKindOf, type LocalEvent, type PermissionRequest } from "../local-inbox.ts";
 import { localPaseo } from "../paseo-api.ts";
-import { paseoBackend, type TicketEventView } from "../paseo-backend.ts";
+import { paseoBackend, ticketTopics, type TicketEventView } from "../paseo-backend.ts";
 import { encodeId } from "../paseo-model.ts";
-import { issueTopic, TOPICS } from "./diff.ts";
+import { TOPICS } from "./diff.ts";
 import { publish } from "./hub.ts";
 import type { PushSender } from "./notify.ts";
 import { localPushMessage, type PushFrom } from "./push.ts";
@@ -112,7 +112,7 @@ export function localPushHooks(server: Partial<Pick<PluginServerContext, "addHoo
           }
           return null;
         } finally {
-          publish([TOPICS.inbox, TOPICS.runs, issueTopic(encodeId(workspaceId))]);
+          publish([TOPICS.inbox, TOPICS.runs, ...ticketTopics(encodeId(workspaceId))]);
         }
       }),
     );

@@ -8,7 +8,7 @@ export const DEFAULT_CONNECTION_ID = "default";
 
 // What reaches the CLI as a positional argument or a file path is checked here. A Multica id (a
 // UUID, or a key like LUM-12) or a status key can't start with "-", so it is never read as a flag.
-export const recordId = z.string().max(100).regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "Not a Multica id");
+export const recordId = z.string().max(100).regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "Not a valid id");
 const statusKey = z.string().max(100).regex(/^[A-Za-z0-9][\w-]*$/, "Not a status key");
 // A CLI profile name becomes a directory under ~/.multica/profiles: no separators, no "." or "..".
 export const profileName = z.string().max(64).regex(/^\w[\w.-]*$/, "Not a profile name");
@@ -73,6 +73,15 @@ const projectSummary = z.object({
   issueCount: z.number(),
   lastActivityAt: z.string().nullable(),
 });
+
+// An assignee picked from those: a Multica agent's id, or on a local connection "provider/model"
+// (model ids may carry dots, colons, slashes or an @).
+const agentChoiceId = z.string().max(200).regex(/^[A-Za-z0-9][A-Za-z0-9._:/@-]*$/, "Not a valid agent");
+
+// An agent the assignee pickers offer. On a local connection each provider's models are separate
+// choices ("provider/model" ids) and `group` is the provider they are listed under.
+const agentChoice = z.object({ id: z.string(), name: z.string(), group: z.string().optional() });
+export type AgentChoice = z.infer<typeof agentChoice>;
 
 const tree = z.object({
   folders: z.array(
@@ -162,7 +171,7 @@ export const issueRpc = defineRpc({
   output: issueCard.extend({
     description: z.string(),
     runs: z.array(run),
-    agents: z.array(z.object({ id: z.string(), name: z.string() })),
+    agents: z.array(agentChoice),
     details: z.object({
       labels: z.array(z.object({ id: z.string(), name: z.string(), color: z.string() })),
       project: z.string().nullable(),
@@ -251,7 +260,7 @@ export const setPinRpc = defineRpc({
 
 export const assignRpc = defineRpc({
   name: "multica.issue.assign",
-  input: z.object({ issueId: recordId, agentId: recordId.nullable() }),
+  input: z.object({ issueId: recordId, agentId: agentChoiceId.nullable() }),
   output: z.object({ assigneeName: z.string().nullable() }),
 });
 
@@ -965,7 +974,7 @@ export type InboxListEntry = z.infer<typeof inboxListRpc.output>[number];
 export const usableAgentsRpc = defineRpc({
   name: "multica.agents.usable",
   input: z.object({}),
-  output: z.array(z.object({ id: z.string(), name: z.string() })),
+  output: z.array(agentChoice),
 });
 
 export const quickCreateRpc = defineRpc({
@@ -983,7 +992,7 @@ export const createIssueRpc = defineRpc({
     // A workflow status key; the board's per-column + presets it. Omitted means Multica's default.
     status: statusKey.nullable().optional(),
     // An agent to assign at creation, and a priority; both omitted means Multica's defaults.
-    assigneeId: recordId.nullable().optional(),
+    assigneeId: agentChoiceId.nullable().optional(),
     priority: z.enum(["none", "urgent", "high", "medium", "low"]).nullable().optional(),
   }),
   output: z.object({ id: z.string(), identifier: z.string() }),

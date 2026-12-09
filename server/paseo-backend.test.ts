@@ -4,7 +4,7 @@
 // same check Paseo makes before the client sees it. The multica CLI and config are pointed at paths
 // that don't exist, so nothing here can reach a real Multica.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
@@ -18,6 +18,10 @@ process.env.PASEO_MULTICA_BIN = join(dir, "no-multica");
 process.env.PASEO_MULTICA_CONFIG = join(dir, "no-config.json");
 // Drafts, archived tickets and pins go here, never into a real Paseo home.
 process.env.PASEO_MULTICA_DATA = join(dir, "data");
+// Pull requests come from the harness's fake gh (scripts/fake-gh), never GitHub.
+process.env.PASEO_GH_BIN = join(import.meta.dirname, "../scripts/fake-gh/gh");
+process.env.FAKE_GH_STATE = join(dir, "gh-state.json");
+process.env.FAKE_GH_LOG = join(dir, "gh-calls.log");
 
 type Handler = (input: unknown, context: unknown) => Promise<unknown>;
 const handlers = new Map<string, { output?: ZodType; handler: Handler }>();
@@ -123,7 +127,9 @@ test("ticket: by key or id, with runs, the agents to talk to, and its details", 
   assert.equal(byKey.description, "Checkout gives up after 5 s.");
   assert.equal(byKey.priority, "high");
   assert.deepEqual(byKey.runs.map((run: any) => run.summary), ["Comment by You", "Initial run"]);
-  assert.deepEqual(byKey.agents, [{ id: "fake-agent", name: "Fake agent" }]);
+  // Each model of each available provider, grouped under the provider, its default model first.
+  assert.deepEqual(byKey.agents, [{ id: "fake-agent/echo-1", name: "Echo 1", group: "Fake agent" }, { id: "fake-agent/echo-mini", name: "Echo mini", group: "Fake agent" }]);
+  assert.equal(byKey.assigneeId, "fake-agent/echo-1");
   assert.deepEqual(byKey.details.properties, [{ name: "Branch", value: "retry-timeouts-on-checkout" }]);
   await assert.rejects(call("multica.issue", { id: "LW-99" }, paseo), /No workspace/);
 });
@@ -158,8 +164,8 @@ test("navigation: projects, pins, labels, statuses, agents, search, the inbox", 
   assert.deepEqual(pins.issues.map((issue: any) => issue.identifier), ["SA-1"]);
   assert.deepEqual((await call("multica.labels", {}, paseo)).map((label: any) => label.name), ["bug", "design", "feature", "tech debt"]);
   assert.equal((await call("multica.statuses", { projectId: null }, paseo)).length, 7);
-  assert.deepEqual(await call("multica.agents.usable", {}, paseo), [{ id: "fake-agent", name: "Fake agent" }]);
-  assert.deepEqual(await call("multica.whoami", {}, paseo), { userId: "local", agentIds: ["fake-agent"] });
+  assert.deepEqual(await call("multica.agents.usable", {}, paseo), [{ id: "fake-agent/echo-1", name: "Echo 1", group: "Fake agent" }, { id: "fake-agent/echo-mini", name: "Echo mini", group: "Fake agent" }]);
+  assert.deepEqual(await call("multica.whoami", {}, paseo), { userId: "local", agentIds: ["fake-agent", "fake-agent/echo-1", "fake-agent/echo-mini"] });
   const agents = await call("multica.agents", {}, paseo);
   assert.equal(agents[0].working, true);
   assert.equal(agents[0].activeRuns[0].issueIdentifier, "LW-2");
@@ -353,8 +359,12 @@ test("edits: title, description, priority, labels, status by hand and back to au
 
 test("reassigning starts a new agent in the same workspace, a thread of its own", async () => {
   const paseo = stubPaseo();
-  await call("multica.issue.assign", { issueId: "LW-1", agentId: "fake-agent" }, paseo);
+  // A choice names its model, which the new agent runs; a bare provider runs its default model.
+  assert.deepEqual(await call("multica.issue.assign", { issueId: "LW-1", agentId: "fake-agent/echo-mini" }, paseo), { assigneeName: "Fake agent" });
   assert.equal(paseo.created.agents[0]!.workspaceId, "wks_aaaa000000000001");
+  assert.deepEqual((paseo.created.agents[0]!.options as { config: unknown }).config, { provider: "fake-agent/echo-mini" });
+  await call("multica.issue.assign", { issueId: "LW-1", agentId: "fake-agent" }, paseo);
+  assert.deepEqual((paseo.created.agents[1]!.options as { config: unknown }).config, { provider: "fake-agent/echo-1" });
   assert.equal(paseo.created.workspaces.length, 0);
   const { threads } = await call("multica.comments", { issueId: "LW-1" }, paseo);
   assert.ok(threads.length >= 2);
@@ -662,4 +672,67 @@ test("live: the subscription stays open until the subscriber goes (the SDK close
   abort.abort();
   await running;
   assert.equal(settled, true);
+});
+
+test("pull requests: the list and the inbox learn the workspaces' PRs on their own, at most once a minute", async () => {
+  const { WORKSPACES } = await import("./paseo-fixtures.ts");
+  const workspaces = structuredClone(WORKSPACES);
+  const pr = (url: string) => ({ pullRequest: { url, state: "open", isMerged: false } });
+  workspaces[0]!.githubRuntime = pr("https://github.com/lumen-demo/checkout-web/pull/101");
+  workspaces[1]!.githubRuntime = pr("https://github.com/lumen-demo/status-page/pull/7");
+  const paseo = stubPaseo({ workspaces });
+  const calls = () => (existsSync(process.env.FAKE_GH_LOG!) ? readFileSync(process.env.FAKE_GH_LOG!, "utf8").trim().split("\n").length : 0);
+  // The inbox starts a read in the background; no ticket page has been opened.
+  await call("multica.inbox.list", { filter: "inbox" }, paseo);
+  for (let i = 0; i < 100 && calls() === 0; i++) await new Promise((done) => setTimeout(done, 20));
+  const list = await call("multica.pr.list", {}, paseo);
+  assert.deepEqual(list.rows.map((row: any) => [row.identifier, `${row.repo}#${row.number}`]).sort(), [["LW-1", "lumen-demo/checkout-web#101"], ["LW-2", "lumen-demo/status-page#7"]]);
+  const rows = await call("multica.inbox.list", { filter: "inbox" }, paseo);
+  const lw1 = rows.find((row: any) => row.identifier === "LW-1");
+  assert.equal(lw1.kind, "pr_checks_failed");
+  assert.match(lw1.preview, /failing check/);
+  // Cached for a minute: one GitHub request so far, however often the list and inbox are read.
+  const before = calls();
+  await call("multica.pr.list", {}, paseo);
+  await call("multica.inbox.count", {}, paseo);
+  assert.equal(calls(), before);
+  await call("multica.pr.list", { refresh: true }, paseo);
+  assert.equal(calls(), before + 1);
+});
+
+test("live: a snoozed row comes back when its snooze runs out, not at the next poll", async () => {
+  const { watchLocal } = await import("./watch/local-live.ts");
+  const paseo = inboxPaseo({ streaming: true });
+  process.env.PASEO_MULTICA_SNOOZE_SECONDS = "1";
+  try {
+    const events: { topics: string[]; at: number }[] = [];
+    const abort = new AbortController();
+    watchLocal(paseo, (event) => void events.push({ ...event, at: Date.now() }), abort.signal, { pollMs: 60_000, fallbackPollMs: 60_000, settleMs: 20 });
+    await until(() => (paseo.streams === 2 ? true : undefined));
+    const [row] = await inbox(paseo);
+    const snoozedAt = Date.now();
+    await call("multica.inbox.action", { issueId: row.issueId, notificationId: row.notificationId, action: "snooze", until: "1h" }, paseo);
+    assert.equal((await inbox(paseo)).some((item: any) => item.issueId === row.issueId), false);
+    const back = await until(() => events.find((event) => event.topics.includes("inbox") && event.at - snoozedAt >= 1000), 4_000);
+    assert.ok(back.at - snoozedAt < 2_000, `came back after ${back.at - snoozedAt} ms`);
+    assert.equal((await inbox(paseo)).some((item: any) => item.issueId === row.issueId), true);
+    abort.abort();
+  } finally {
+    delete process.env.PASEO_MULTICA_SNOOZE_SECONDS;
+  }
+});
+
+test("live: a page opened on a draft hears its ticket after it starts (topics under the draft's id too)", async () => {
+  const { localFingerprints, changedTopics } = await import("./watch/local-live.ts");
+  const paseo = stubPaseo();
+  const created = await draft(paseo);
+  await call("multica.issue.assign", { issueId: created.identifier, agentId: "fake-agent" }, paseo);
+  const [made] = paseo.created.workspaces;
+  const before = await localFingerprints(paseo);
+  const agent = paseo.created.agents[0]!;
+  paseo.agent(agent.id).updatedAt = new Date(Date.now() + 1000).toISOString();
+  const topics = changedTopics(before, await localFingerprints(paseo));
+  assert.ok(topics.includes(`issue:${contracts.recordId.parse(made!.id.replace(/_/g, "-"))}`), JSON.stringify(topics));
+  assert.ok(topics.includes(`issue:${created.id}`), JSON.stringify(topics));
+  assert.deepEqual(backend.ticketTopics(made!.id.replace(/_/g, "-")), [`issue:${made!.id.replace(/_/g, "-")}`, `issue:${created.id}`]);
 });

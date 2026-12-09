@@ -3,6 +3,7 @@
 // checks the directory and that the run ran on this host), and any on a linked PR's head branch.
 // The terminal opens in that workspace, in the run directory or the workspace's own. Without a
 // match there is nothing to show; the plugin never creates a workspace.
+import { useIsLocal } from "./local";
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { WorkspaceRef } from "@getpaseo/plugin/client";
 import { useRpc, useWorkspaces } from "@getpaseo/plugin/client";
@@ -80,6 +81,8 @@ function MatchRow({ theme, compact, match, identifier, tag }: { theme: PluginThe
   const { colors } = theme;
   const nav = usePaseoNav();
   const hosts = useShownHosts();
+  // On a local connection the ticket is the workspace, not a run that happened to work in it.
+  const local = useIsLocal();
   if (!nav) return null;
   const name = match.title;
   const button = (label: string, icon: string, a11y: string, onPress: () => void) => (
@@ -103,7 +106,7 @@ function MatchRow({ theme, compact, match, identifier, tag }: { theme: PluginThe
         {tag ? <HostTag theme={theme} label={hosts.label(tag)} hostId={tag} /> : null}
       </View>
       <Text numberOfLines={2} style={{ color: colors.foregroundMuted, fontSize: 12 }}>
-        {match.why === "run" ? `The agent's run directory${match.cwd ? `: ${match.cwd}` : ""}` : "On the pull request's branch"}
+        {match.why === "run" ? `${local ? "This ticket's workspace" : "The agent's run directory"}${match.cwd ? `: ${match.cwd}` : ""}` : "On the pull request's branch"}
       </Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {nav.openWorkspace ? button("Open workspace", "Layers", `Open workspace ${name}`, () => nav.openWorkspace?.(match.ref)) : null}

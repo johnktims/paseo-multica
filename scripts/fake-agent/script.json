@@ -9,5 +9,6 @@
   {"match": "Suggest searches as the user types", "tool": "npm test -- search", "reply": "Suggestions now come from the 200 most common searches, after two letters. Should they also include out-of-stock products?", "output": "  search\n    ✓ suggests after two letters\n\n  6 passing (1 s)"},
   {"match": "Rotate the staging API keys", "tool": "./scripts/rotate-keys --env staging", "ask": "Run ./scripts/rotate-keys --env staging", "reply": "Rotated the staging keys; the old ones stop working in 24 h.", "output": "rotated 3 keys"},
   {"match": "Also send an ETag", "tool": "curl -sI localhost:8080/status", "reply": "/status sends an ETag now, so repeat requests get a 304.", "output": "HTTP/1.1 304 Not Modified\nETag: \"5f2c\""},
-  {"match": "Check the uptime badge", "tool": "curl -s localhost:8080/badge", "reply": "The badge failed to render: the font file is missing", "fail": true, "output": "Error: ENOENT fonts/inter.woff2"}
+  {"match": "Check the uptime badge", "tool": "curl -s localhost:8080/badge", "reply": "The badge failed to render: the font file is missing", "fail": true, "output": "Error: ENOENT fonts/inter.woff2"},
+  {"match": "Check the router docs before the upgrade", "calls": [{"name": "multica_add_note", "input": {"text": "The router docs still describe version 5; I listed the pages to update."}}, {"name": "multica_set_status", "input": {"status": "blocked"}}], "reply": "Noted the stale docs and marked the ticket Blocked until they are updated."}
 ]

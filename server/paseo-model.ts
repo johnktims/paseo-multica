@@ -214,9 +214,47 @@ export function agentsByWorkspace(agents: readonly LocalAgent[]): Map<string, Lo
   return byWorkspace;
 }
 
-// "Claude" for claude; the provider id when Paseo doesn't know a label.
+// "Claude" for claude; the provider id when Paseo doesn't know a label. Takes an assignee choice
+// ("provider/model") too, and names its provider.
 export function providerName(provider: string, labels: ReadonlyMap<string, string>): string {
-  return labels.get(provider) ?? provider;
+  if (labels.has(provider)) return labels.get(provider)!;
+  const slash = provider.indexOf("/");
+  return slash > 0 && labels.has(provider.slice(0, slash)) ? labels.get(provider.slice(0, slash))! : provider;
+}
+
+interface ProviderModels {
+  provider: string;
+  label: string;
+  available: boolean;
+  models: readonly { id: string; label?: string; isDefault?: boolean }[];
+}
+
+// The assignee pickers' choices on a local connection: one per available provider and model, grouped
+// by provider (its label), the provider's default model first. A provider that lists no models is
+// one choice, the bare provider, which starts its default model.
+export function agentChoices(providers: readonly ProviderModels[]): { id: string; name: string; group?: string }[] {
+  return providers
+    .filter((provider) => provider.available)
+    .sort((a, b) => a.label.localeCompare(b.label))
+    .flatMap((provider) => {
+      if (provider.models.length === 0) return [{ id: provider.provider, name: provider.label }];
+      const models = [...provider.models].sort((a, b) => Number(Boolean(b.isDefault)) - Number(Boolean(a.isDefault)));
+      return models.map((model) => ({ id: `${provider.provider}/${model.id}`, name: model.label?.trim() || model.id, group: provider.label }));
+    });
+}
+
+// A choice back into its provider and model: "claude/opus" → claude, opus. Model ids may hold a
+// slash themselves, so the provider is the longest known prefix.
+export function splitChoice(choice: string, providers: readonly Pick<ProviderModels, "provider">[]): { provider: string; model: string | null } {
+  const known = providers.map((item) => item.provider).filter((id) => choice === id || choice.startsWith(`${id}/`)).sort((a, b) => b.length - a.length)[0];
+  if (known) return { provider: known, model: choice.length > known.length ? choice.slice(known.length + 1) : null };
+  const slash = choice.indexOf("/");
+  return slash > 0 ? { provider: choice.slice(0, slash), model: choice.slice(slash + 1) } : { provider: choice, model: null };
+}
+
+// The assignee id a ticket's agent goes by: the choice it was started from, so the picker shows it.
+export function assigneeIdOf(agent: Pick<LocalAgent, "provider" | "model">): string {
+  return agent.model ? `${agent.provider}/${agent.model}` : agent.provider;
 }
 
 // ---- Labels ----
@@ -266,7 +304,7 @@ export function toCard(workspace: LocalWorkspace, context: CardContext): IssueCa
     statusKey: status.key,
     priority: meta.priority ?? "none",
     assigneeName: main ? providerName(main.provider, context.providerLabels) : null,
-    assigneeId: main ? main.provider : null,
+    assigneeId: main ? assigneeIdOf(main) : null,
     assigneeType: main ? "agent" : null,
     creatorId: null,
     blockedCount: 0,
