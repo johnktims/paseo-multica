@@ -55,7 +55,7 @@ function PulsingDot({ theme }: { theme: PluginTheme }) {
 }
 
 // Agent avatar plus "Working" (with a pulsing dot) or a muted, static "Queued". Renders nothing when idle.
-export function ActivityBadge({ theme, activity, showName = false }: { theme: PluginTheme; activity: Activity | null | undefined; showName?: boolean }) {
+export function ActivityBadge({ theme, activity, showName = false, compact = false }: { theme: PluginTheme; activity: Activity | null | undefined; showName?: boolean; compact?: boolean }) {
   const { colors } = theme;
   if (!activity) return null;
   const running = activity.state === "running";
@@ -66,16 +66,22 @@ export function ActivityBadge({ theme, activity, showName = false }: { theme: Pl
       accessibilityLabel={running ? `${who}working` : `${who}queued`}
       style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}
     >
-      {activity.agentName && <Avatar theme={theme} name={activity.agentName} emoji={activity.agentEmoji} size={16} dim={!running} />}
+      {activity.agentName && compact && running ? (
+        <View testID="activity-ring" style={{ padding: 1, borderRadius: 999, borderWidth: 1, borderColor: colors.accent }}>
+          <Avatar theme={theme} name={activity.agentName} emoji={activity.agentEmoji} size={14} />
+        </View>
+      ) : (
+        activity.agentName && <Avatar theme={theme} name={activity.agentName} emoji={activity.agentEmoji} size={16} dim={!running} />
+      )}
       {showName && activity.agentName && (
         <Text numberOfLines={1} style={{ color: running ? colors.foreground : colors.foregroundMuted, fontSize: 12, maxWidth: 120 }}>
           {activity.agentName}
         </Text>
       )}
-      {running && <PulsingDot theme={theme} />}
-      <Text style={{ color: running ? colors.accent : colors.foregroundMuted, fontSize: 12, fontWeight: running ? "600" : "400" }}>
+      {running && !compact && <PulsingDot theme={theme} />}
+      {!compact && <Text style={{ color: running ? colors.accent : colors.foregroundMuted, fontSize: 12, fontWeight: running ? "600" : "400" }}>
         {running ? "Working" : "Queued"}
-      </Text>
+      </Text>}
     </View>
   );
 }

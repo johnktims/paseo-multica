@@ -2,6 +2,7 @@ import { PrChips, usePrsFor } from "./pr-list";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, ScrollView as HostScrollView } from "@getpaseo/plugin/client/ui";
 import { useRef, useState, type ReactNode } from "react";
+import type { ScrollView as NativeScrollView } from "react-native";
 import { Animated, PanResponder, Pressable, Text, View } from "react-native";
 import type { IssueCard } from "../shared/contracts";
 import { activityOf } from "./activity";
@@ -14,6 +15,20 @@ import { timeAgo } from "./format";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 
 const DESKTOP_COLUMN_WIDTH = 280;
+const NARROW_COLUMN_WIDTH = 240;
+const COLUMN_GAP = 12;
+
+// Four columns at the wide width (plus their gaps) is what a board needs before 280 px is worth it.
+export function columnWidthFor(boardWidth: number): number {
+  return boardWidth > 0 && boardWidth < 4.2 * (DESKTOP_COLUMN_WIDTH + COLUMN_GAP - 4) ? NARROW_COLUMN_WIDTH : DESKTOP_COLUMN_WIDTH;
+}
+
+// How many columns are cut off or out of sight to the right of the visible part.
+export function columnsToRight(scrollX: number, viewWidth: number, contentWidth: number, columnWidth: number): number {
+  if (viewWidth <= 0 || contentWidth <= 0) return 0;
+  const hidden = contentWidth - (scrollX + viewWidth);
+  return hidden > 4 ? Math.ceil((hidden - 4) / (columnWidth + COLUMN_GAP)) : 0;
+}
 const PREFERRED_PHONE_COLUMN = "in_progress";
 
 interface BoardViewProps {
@@ -24,7 +39,7 @@ interface BoardViewProps {
   onOpenIssue(id: string): void;
   onMoveToColumn?(issue: IssueCard, category: string): void;
   onCreateInColumn?(category: string): void;
-  // Shown at the right of the phone's status switcher (the filter button and working chip).
+  // Shown at the right of the phone's active-column row, so the status tabs get the full width (the filter button and working chip).
   switcherAccessory?: ReactNode;
 }
 
@@ -244,7 +259,7 @@ function ColumnPill({ theme, column, selected, onPress }: { theme: PluginTheme; 
       }}
     >
       <StatusIcon theme={theme} category={column.category} size={13} />
-      {selected && <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: "600" }}>{label}</Text>}
+      <Text style={{ color: selected ? colors.foreground : colors.foregroundMuted, fontSize: selected ? 13 : 12, fontWeight: selected ? "600" : "400" }}>{label}</Text>
       <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{column.issues.length}</Text>
     </Pressable>
   );
@@ -289,13 +304,13 @@ export function BoardView({ theme, compact, issues, showDone, onOpenIssue, onMov
             </HostScrollView>
             <EdgeFade color={theme.colors.surface0} />
           </View>
-          {switcherAccessory}
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 28, paddingHorizontal: 2 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 28, paddingHorizontal: 2, zIndex: 20 }}>
           <StatusIcon theme={theme} category={active.category} />
           <Text style={{ color: theme.colors.foreground, fontWeight: "600", fontSize: 13 }}>{COLUMN_LABELS[active.category] ?? active.category}</Text>
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{active.issues.length}</Text>
           <View style={{ flex: 1 }} />
+          {switcherAccessory}
           {onCreateInColumn && (
             <Pressable
               accessibilityRole="button"
@@ -335,6 +350,10 @@ function DesktopBoard({
 }) {
   const { colors } = theme;
   const columnRefs = useRef(new Map<string, View>());
+  const scroller = useRef<NativeScrollView>(null);
+  const [view, setView] = useState({ width: 0, content: 0, x: 0 });
+  const columnWidth = columnWidthFor(view.width);
+  const more = columnsToRight(view.x, view.width, view.content, columnWidth);
   const [hover, setHover] = useState<string | null>(null);
   // Keyboard: J / K walk the cards column by column, O opens the one they rest on. (Arrow keys and
   // Enter are left out: Paseo would hand them to the board while you type in a field.)
@@ -359,7 +378,16 @@ function DesktopBoard({
   }
 
   return (
-    <HostScrollView horizontal contentContainerStyle={{ gap: 12, alignItems: "flex-start" }}>
+    <View>
+    <HostScrollView
+      ref={scroller}
+      horizontal
+      scrollEventThrottle={32}
+      onLayout={(event) => setView((current) => ({ ...current, width: event.nativeEvent.layout.width }))}
+      onContentSizeChange={(width) => setView((current) => ({ ...current, content: width }))}
+      onScroll={(event) => setView((current) => ({ ...current, x: event.nativeEvent.contentOffset.x }))}
+      contentContainerStyle={{ gap: COLUMN_GAP, alignItems: "flex-start" }}
+    >
       {columns.map((column) => (
         <View
           key={column.category}
@@ -368,7 +396,7 @@ function DesktopBoard({
             else columnRefs.current.delete(column.category);
           }}
           style={{
-            width: DESKTOP_COLUMN_WIDTH,
+            width: columnWidth,
             minHeight: 120,
             borderRadius: 8,
             padding: 4,
@@ -415,5 +443,7 @@ function DesktopBoard({
         </View>
       ))}
     </HostScrollView>
+    {more > 0 && <EdgeFade color={colors.surface0} />}
+    </View>
   );
 }

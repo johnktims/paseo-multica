@@ -77,7 +77,7 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
   if (compact) return <View style={{ flex: 1 }}>{list}</View>;
   return (
     <View style={{ flex: 1, flexDirection: "row", borderTopWidth: 1, borderTopColor: colors.border }}>
-      <View style={{ width: LIST_WIDTH, borderRightWidth: 1, borderRightColor: colors.border }}>{list}</View>
+      <View style={{ width: selected ? LIST_WIDTH : "45%", borderRightWidth: 1, borderRightColor: colors.border }}>{list}</View>
       <View style={{ flex: 1 }}>
         {selected ? (
           <InboxTicket

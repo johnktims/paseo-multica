@@ -180,6 +180,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
             row={row}
             hostTag={hosts.multi ? hosts.label(row.hostId) : null}
             hostTagId={row.hostId}
+            compact={compact}
             selected={selectedKey === row.key}
             swipeable={compact && filter === "inbox"}
             swipeOpen={swiped === row.key}
