@@ -6,6 +6,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { DEFAULT_CONNECTION_ID, type Connection } from "../shared/contracts.ts";
 
 export const DEFAULT_CONNECTION: Connection = { id: DEFAULT_CONNECTION_ID, label: "Default", profile: null, workspaceId: null };
+// The default connection on a host without Multica: the host's own Paseo (issue #89).
+export const DEFAULT_LOCAL_CONNECTION: Connection = { id: DEFAULT_CONNECTION_ID, label: "Local", profile: null, workspaceId: null, type: "paseo" };
 
 const store = new AsyncLocalStorage<Connection>();
 
@@ -26,7 +28,7 @@ export function connectionArgs(connection: Connection = currentConnection()): st
 
 // Identifies what a connection points at, so editing one never reuses the old instance's caches.
 export function connectionKey(connection: Connection = currentConnection()): string {
-  return [connection.id, connection.profile ?? "", connection.workspaceId ?? ""].join("|");
+  return [connection.id, connection.profile ?? "", connection.workspaceId ?? "", ...(connection.type === "paseo" ? ["paseo"] : [])].join("|");
 }
 
 // A value kept per connection (a cache, an in-flight request), so one instance never answers for

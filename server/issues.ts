@@ -95,6 +95,11 @@ export function updateArgs(issueId: string, change: IssueChange): string[] {
       return ["issue", "label", "add", issueId, change.labelId];
     case "removeLabel":
       return ["issue", "label", "remove", issueId, change.labelId];
+    case "title":
+      return update("title", change.value);
+    // The text goes on stdin (updateIssue), so it is taken verbatim and never read as a flag.
+    case "description":
+      return ["issue", "update", issueId, "--no-start", "--description-stdin"];
   }
 }
 

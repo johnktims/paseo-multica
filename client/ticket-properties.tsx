@@ -9,6 +9,8 @@ import { StatusOptions } from "./status-picker";
 import { Avatar } from "./avatar";
 import { StatusIcon } from "./status-icon";
 import { TicketDetails, type FieldRequest } from "./ticket-details";
+import { ArchiveWorkspace } from "./ticket-heading";
+import { useIsLocal } from "./local";
 import { formatTokens, isActive, runDuration } from "./ticket-timeline";
 
 type Issue = (typeof issueRpc)["output"]["_output"];
@@ -46,7 +48,7 @@ function Row({ theme, label, open, onPress, children }: { theme: PluginTheme; la
 
 // Status, assignee and the ticket's fields, then the execution log and who created it. The ticket
 // page shows it as a side panel on wide layouts and as a collapsible section on phones.
-export function TicketProperties({ theme, issue, runs, now, request }: { theme: PluginTheme; issue: Issue; runs: RunEntry[]; now: number; request?: FieldRequest | null }) {
+export function TicketProperties({ theme, compact = false, issue, runs, now, request }: { theme: PluginTheme; compact?: boolean; issue: Issue; runs: RunEntry[]; now: number; request?: FieldRequest | null }) {
   const { colors } = theme;
   const [open, setOpen] = useState<"status" | "assignee" | null>(null);
   // S and A open the status and assignee pickers; the other fields' shortcuts go to TicketDetails.
@@ -55,6 +57,10 @@ export function TicketProperties({ theme, issue, runs, now, request }: { theme: 
   }, [request?.at]);
   const toggle = (picker: "status" | "assignee") => setOpen(open === picker ? null : picker);
   const newestFirst = [...runs].reverse();
+  const local = useIsLocal();
+  const workspace = issue.details.properties.find((property) => property.name === "Workspace")?.value;
+  const archived = workspace === "Archived";
+  const draft = workspace?.startsWith("None yet") ?? false;
   return (
     <View style={{ gap: 12 }}>
       <Row theme={theme} label="Status" open={open === "status"} onPress={() => toggle("status")}>
@@ -121,6 +127,7 @@ export function TicketProperties({ theme, issue, runs, now, request }: { theme: 
         {formatTime(issue.details.createdAt)}
       </Text>
       <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Updated {formatTime(issue.details.updatedAt)}</Text>
+      {local && !archived && <ArchiveWorkspace theme={theme} compact={compact} issueId={issue.id} identifier={issue.identifier} draft={draft} />}
     </View>
   );
 }

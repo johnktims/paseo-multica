@@ -21,6 +21,8 @@ import {
   markSending,
   markSent,
   markWaiting,
+  markHeld,
+  isHoldMessage,
   merge,
   newOutboxId,
   prune,
@@ -36,6 +38,8 @@ import {
 // than the server's own 20 s limit, shorter than the app's 60 s wait for a connection.
 const SEND_TIMEOUT_MS = 45_000;
 const TICK_MS = 5_000;
+// A comment the host asked to hold (its local agent is busy and can't queue) is tried again after this.
+const HOLD_RETRY_MS = 5_000;
 
 interface Shared {
   entries: OutboxEntry[];
@@ -55,6 +59,8 @@ interface Shared {
   shownVersion: number;
   timer: ReturnType<typeof setInterval> | null;
   linksWatched: boolean;
+  // Entries held by their host, until when (missing from a copy made by an older version).
+  holdUntil?: Map<string, number>;
 }
 
 const KEY = Symbol.for("paseo-plugin-multica.outbox.v1");
@@ -167,7 +173,10 @@ async function send(entry: OutboxEntry) {
     done?.();
   } catch (error) {
     if (error instanceof HostUnavailableError) update((entries) => markWaiting(entries, entry.id));
-    else update((entries) => markFailed(entries, entry.id, (error as Error).message || "Unknown error", step));
+    else if (isHoldMessage((error as Error).message ?? "")) {
+      update((entries) => markHeld(entries, entry.id, (error as Error).message));
+      (state.holdUntil ??= new Map()).set(entry.id, Date.now() + HOLD_RETRY_MS);
+    } else update((entries) => markFailed(entries, entry.id, (error as Error).message || "Unknown error", step));
     if (step === "ticket" && current()?.pr?.done) refresh(entry);
   } finally {
     state.inFlight.delete(entry.id);
@@ -181,6 +190,9 @@ export function pump() {
   for (const entry of readyToSend(state.entries, state.inFlight)) {
     // A waiting entry for a host that isn't connected stays put until the host comes.
     if (!transportFor(parseSourceKey(entry.source).hostId)) continue;
+    // One the host asked to hold goes again a little later.
+    if ((state.holdUntil?.get(entry.id) ?? 0) > Date.now()) continue;
+    state.holdUntil?.delete(entry.id);
     void send(entry);
   }
 }

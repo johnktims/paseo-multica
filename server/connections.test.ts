@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { connectionArgs, connectionKey, DEFAULT_CONNECTION, currentConnection, logOnce, withConnection } from "./connection.ts";
-import { findConnection, withDefault } from "./connections.ts";
+import { defaultConnection, findConnection, resetDefaultConnection, withDefault } from "./connections.ts";
+import { stubPaseo } from "./paseo-fixtures.ts";
 
 const ops = { id: "ops", label: "Operations", profile: "ops", workspaceId: null };
 const staging = { id: "staging", label: "Staging", profile: null, workspaceId: "ws-2" };
@@ -43,4 +44,28 @@ test("a failure is logged once per connection, naming it, even while another con
   withConnection(ops, () => report.ok());
   withConnection(ops, () => report.fail("502 Bad Gateway"));
   assert.deepEqual(lines.slice(1), ["[multica] task snapshot unavailable: timeout", "[multica] task snapshot unavailable (Operations): 502 Bad Gateway"]);
+});
+
+test("a host without Multica gets the local connection as its default, where its Paseo can serve it", () => {
+  const paseo = stubPaseo();
+  let checks = 0;
+  const missing = () => (checks++, false);
+  resetDefaultConnection();
+  const local = defaultConnection(paseo, missing, 0);
+  assert.equal(local.type, "paseo");
+  assert.equal(local.label, "Local");
+  // Checked once per 30 s, then again.
+  defaultConnection(paseo, missing, 10_000);
+  assert.equal(checks, 1);
+  assert.equal(defaultConnection(paseo, () => true, 40_000), DEFAULT_CONNECTION);
+  resetDefaultConnection();
+  // A Paseo that can't list its workspaces keeps the Multica default (and its setup message).
+  assert.equal(defaultConnection({}, missing, 0), DEFAULT_CONNECTION);
+  resetDefaultConnection();
+  // A saved "Local" is the default then: not listed twice, and a device that picked it keeps it.
+  const saved = { id: "paseo", label: "Local", profile: null, workspaceId: null, type: "paseo" as const };
+  assert.deepEqual(withDefault([saved, ops], local).map((item) => item.id), ["default", "ops"]);
+  assert.equal(findConnection(withDefault([saved], local), "paseo", local), local);
+  // With Multica installed, a saved Local connection is its own entry.
+  assert.deepEqual(withDefault([saved], DEFAULT_CONNECTION).map((item) => item.id), ["default", "paseo"]);
 });

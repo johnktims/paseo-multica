@@ -16,7 +16,8 @@ import { contextBarShown, followOffset, initialScroll, latestItem, latestOffscre
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { useLiveUpdates } from "./live";
 import { scrollToView } from "./scroll";
-import { TicketActivity } from "./ticket-activity";
+import { StopUnavailable, TicketActivity } from "./ticket-activity";
+import { TicketHeading } from "./ticket-heading";
 import { Composer } from "./ticket-composer";
 import { TicketProperties } from "./ticket-properties";
 import { TicketWorkspaces } from "./ticket-workspaces";
@@ -535,25 +536,23 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     );
   }
 
-  const properties = <TicketProperties theme={theme} issue={data} runs={runs} now={now} request={fieldRequest} />;
+  const properties = <TicketProperties theme={theme} compact={compact} issue={data} runs={runs} now={now} request={fieldRequest} />;
   const children = activity.data?.children ?? [];
 
   const column: ReactNode = (
     <View ref={contentRef} style={{ gap: 20 }}>
-      <View style={{ gap: 10 }}>
-        <Text
-          selectable
-          onLayout={(event) => {
-            const { y, height } = event.nativeEvent.layout;
-            geometry.current.titleBottom = padTop + y + height;
-            update();
-          }}
-          style={{ color: colors.foreground, fontSize: compact ? 21 : 26, fontWeight: "700", lineHeight: compact ? 28 : 34 }}
-        >
-          {data.title}
-        </Text>
-        {data.description ? <Markdown>{data.description}</Markdown> : <Text style={{ color: colors.foregroundMuted }}>No description.</Text>}
-      </View>
+      <TicketHeading
+        theme={theme}
+        compact={compact}
+        issueId={data.id}
+        title={data.title}
+        description={data.description}
+        onTitleLayout={(event) => {
+          const { y, height } = event.nativeEvent.layout;
+          geometry.current.titleBottom = padTop + y + height;
+          update();
+        }}
+      />
 
       {compact && (
         <View style={{ borderRadius: 10, borderWidth: 1, borderColor: colors.border }}>
@@ -617,6 +616,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       {comments.error && <Text style={{ color: colors.statusDanger }}>{comments.error.message}</Text>}
       {activity.error && <Text style={{ color: colors.statusDanger }}>{activity.error.message}</Text>}
       {comments.data && activity.data && (
+        <StopUnavailable.Provider value={activity.data.stop && !activity.data.stop.available ? activity.data.stop.reason : null}>
         <TicketActivity
           theme={theme}
           compact={compact}
@@ -640,6 +640,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           liveRowRef={liveRowRef}
           onLiveLayout={measureLive}
         />
+        </StopUnavailable.Provider>
       )}
     </View>
   );

@@ -5,7 +5,7 @@ import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, SettingsSelect, type SettingsInputHandle } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { Text } from "react-native";
-import { connectionsSettings, localSupportRpc, workspacesRpc, type Connection } from "../shared/contracts";
+import { connectionsRpc, connectionsSettings, DEFAULT_CONNECTION_ID, localSupportRpc, workspacesRpc, type Connection } from "../shared/contracts";
 import { connectionsEdited } from "./connection-edits";
 import { connectionHint, localConnection, newConnection, PROFILE_DEFAULT } from "./connection-model";
 
@@ -18,6 +18,9 @@ export function ConnectionSettings() {
   // Whether this host's Paseo lets the plugin read its workspaces and agents; the local option is
   // offered only then.
   const [localAvailable, setLocalAvailable] = useState(false);
+  // On a host without Multica the default connection is already the local one.
+  const listConnections = useRpc(connectionsRpc);
+  const [defaultLocal, setDefaultLocal] = useState(false);
   const [label, setLabel] = useState("");
   const [profile, setProfile] = useState("");
   const [workspace, setWorkspace] = useState(PROFILE_DEFAULT);
@@ -50,6 +53,9 @@ export function ConnectionSettings() {
     localSupport({})
       .then((support) => current && setLocalAvailable(support.available))
       .catch(() => current && setLocalAvailable(false));
+    listConnections({})
+      .then((list) => current && setDefaultLocal(list.some((item) => item.id === DEFAULT_CONNECTION_ID && item.local === true)))
+      .catch(() => {});
     return () => {
       current = false;
     };
@@ -79,13 +85,25 @@ export function ConnectionSettings() {
 
   const local = localConnection(saved);
   const canAdd = Boolean(ready && !settings.saving && newConnection(label, profile, workspace, saved));
-  const workspaceOptions = [{ label: profile.trim() ? "The profile's default" : "The default workspace", value: PROFILE_DEFAULT }, ...(workspaces ?? []).map((item) => ({ label: item.name, value: item.id }))];
+  const workspaceOptions = [
+    {
+      label: profile.trim() ? "The profile's default" : "The default workspace",
+      value: PROFILE_DEFAULT,
+    },
+    ...(workspaces ?? []).map((item) => ({ label: item.name, value: item.id })),
+  ];
 
   return (
     <>
-      <SettingsSection title="Connections" info="Each connection shows another Multica instance in the navigation: a CLI profile (multica --profile, logged in with multica login --profile <name>) and/or one of its workspaces. Hosts with more than one connection get a switcher under the host buttons; the choice is remembered per device.">
+      <SettingsSection
+        title="Connections"
+        info="Each connection shows another Multica instance in the navigation: a CLI profile (multica --profile, logged in with multica login --profile <name>) and/or one of its workspaces. Hosts with more than one connection get a switcher under the host buttons; the choice is remembered per device."
+      >
         <SettingsCard testID="multica-connections">
-          <SettingsRow label="Default" hint="The multica CLI's own login and default workspace." />
+          <SettingsRow
+            label={defaultLocal ? "Default · Local (Paseo)" : "Default"}
+            hint={defaultLocal ? "Multica isn't set up on this host, so the default connection shows this host's own Paseo workspaces as tickets." : "The multica CLI's own login and default workspace."}
+          />
           {saved.map((connection) => (
             <SettingsAction
               key={connection.id}
@@ -99,13 +117,13 @@ export function ConnectionSettings() {
           ))}
         </SettingsCard>
       </SettingsSection>
-      {localAvailable && local ? (
+      {localAvailable && local && !defaultLocal ? (
         <SettingsSection title="Without Multica">
           <SettingsCard>
             <SettingsAction
               testID="multica-connection-local"
               label="Local (Paseo)"
-              hint="This host's own Paseo workspaces as tickets and its agents as their conversations and runs. Read only for now."
+              hint="This host's own Paseo workspaces as tickets and its agents as their conversations and runs."
               actionLabel="Add"
               disabled={!ready || settings.saving}
               onPress={() => save([...saved, local])}
@@ -113,30 +131,33 @@ export function ConnectionSettings() {
           </SettingsCard>
         </SettingsSection>
       ) : null}
-      <SettingsSection title="Add a connection">
-        <SettingsCard>
-          <SettingsInput ref={labelInput} testID="multica-connection-label" label="Name" hint="How the switcher labels it." placeholder="Operations" onChangeText={setLabel} />
-          <SettingsInput ref={profileInput} testID="multica-connection-profile" label="Profile" hint="A multica CLI profile; empty for the default login." placeholder="ops" onChangeText={setProfile} />
-          <SettingsSelect
-            testID="multica-connection-workspace"
-            label="Workspace"
-            hint={lookupError ?? (workspaces ? undefined : "Looking up the workspaces…")}
-            error={lookupError}
-            value={workspace}
-            options={workspaceOptions}
-            onValueChange={setWorkspace}
-          />
-          <SettingsAction
-            testID="multica-connection-add"
-            label="Add connection"
-            hint="Needs a name, and a profile or a workspace."
-            error={settings.saveError ?? (settings.status === "invalid" ? settings.error : undefined)}
-            actionLabel="Add"
-            disabled={!canAdd}
-            onPress={add}
-          />
-        </SettingsCard>
-      </SettingsSection>
+      {/* Without the multica CLI there is no Multica instance to add, only lookup errors. */}
+      {defaultLocal ? null : (
+        <SettingsSection title="Add a connection">
+          <SettingsCard>
+            <SettingsInput ref={labelInput} testID="multica-connection-label" label="Name" hint="How the switcher labels it." placeholder="Operations" onChangeText={setLabel} />
+            <SettingsInput ref={profileInput} testID="multica-connection-profile" label="Profile" hint="A multica CLI profile; empty for the default login." placeholder="ops" onChangeText={setProfile} />
+            <SettingsSelect
+              testID="multica-connection-workspace"
+              label="Workspace"
+              hint={lookupError || workspaces ? undefined : "Looking up the workspaces…"}
+              error={lookupError}
+              value={workspace}
+              options={workspaceOptions}
+              onValueChange={setWorkspace}
+            />
+            <SettingsAction
+              testID="multica-connection-add"
+              label="Add connection"
+              hint="Needs a name, and a profile or a workspace."
+              error={settings.saveError ?? (settings.status === "invalid" ? settings.error : undefined)}
+              actionLabel="Add"
+              disabled={!canAdd}
+              onPress={add}
+            />
+          </SettingsCard>
+        </SettingsSection>
+      )}
     </>
   );
 }

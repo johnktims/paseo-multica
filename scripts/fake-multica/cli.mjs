@@ -434,6 +434,11 @@ function run(argv) {
           issue.priority = flags.priority || "none";
         }
         if ("project" in flags) issue.project_id = value("project");
+        if (typeof flags.title === "string") {
+          if (!flags.title.trim()) throw new Error("--title can't be empty");
+          issue.title = flags.title;
+        }
+        if (flags["description-stdin"]) issue.description = readStdin();
         if ("parent" in flags) issue.parent_issue_id = value("parent") ? findIssue(draft, flags.parent).id : null;
         if ("due-date" in flags) issue.due_date = value("due-date");
         if ("start-date" in flags) issue.start_date = value("start-date");

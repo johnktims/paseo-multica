@@ -1,0 +1,138 @@
+// What a local (Paseo) connection keeps outside Paseo (issue #89), in one small JSON file in the
+// plugin's data directory:
+//   - drafts: tickets with no workspace yet (created without an agent). Assigning one creates its
+//     workspace and moves its fields into the workspace's metadata, keeping its key.
+//   - pinnedProjects: favorite projects.
+//   - archived: tickets whose workspace the plugin archived. Paseo can't list archived workspaces,
+//     so their fields are remembered here to keep them on the board (Done) and in search.
+// The SDK gives plugins no data directory, so it lives under the daemon's home, beside the plugins
+// Paseo keeps there: $PASEO_HOME/plugin-data/multica/local.json (PASEO_MULTICA_DATA overrides the
+// directory, for tests). Writes go one at a time and replace the file atomically.
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join } from "node:path";
+
+export interface Note {
+  id: string;
+  text: string;
+  at: string;
+  parentId: string | null;
+}
+
+export interface Draft {
+  id: string;
+  key: string;
+  projectId: string;
+  title: string;
+  description?: string;
+  priority?: string;
+  status?: string;
+  dueDate?: string;
+  startDate?: string;
+  labels: string[];
+  // An agent picked while the draft is in Backlog: it starts when the draft leaves Backlog.
+  assignee?: string | null;
+  notes: Note[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ArchivedTicket {
+  workspaceId: string;
+  projectId: string;
+  projectDisplayName: string;
+  projectRootPath: string;
+  title: string;
+  labels: string[];
+  // The workspace's metadata under the plugin's key when it was archived (key, fields, notes).
+  meta: Record<string, unknown>;
+  assigneeName: string | null;
+  assigneeId: string | null;
+  createdAt: string | null;
+  archivedAt: string;
+}
+
+export interface StoreData {
+  version: 1;
+  drafts: Draft[];
+  archived: ArchivedTicket[];
+  // Favorite projects (their encoded ids), like Multica's project pins.
+  pinnedProjects: string[];
+}
+
+const EMPTY: StoreData = { version: 1, drafts: [], archived: [], pinnedProjects: [] };
+
+export function dataDir(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.PASEO_MULTICA_DATA && isAbsolute(env.PASEO_MULTICA_DATA)) return env.PASEO_MULTICA_DATA;
+  const home = env.PASEO_HOME && isAbsolute(env.PASEO_HOME) ? env.PASEO_HOME : join(homedir(), ".paseo");
+  return join(home, "plugin-data", "multica");
+}
+
+export const storePath = (env: NodeJS.ProcessEnv = process.env) => join(dataDir(env), "local.json");
+
+// Keeps what parses: a damaged entry is dropped rather than failing every read.
+export function parseStore(text: string): StoreData {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return structuredClone(EMPTY);
+  }
+  const value = raw as Partial<StoreData> | null;
+  const drafts = Array.isArray(value?.drafts) ? value.drafts.filter((draft) => draft && typeof draft.id === "string" && typeof draft.key === "string" && typeof draft.title === "string" && typeof draft.projectId === "string") : [];
+  const archived = Array.isArray(value?.archived) ? value.archived.filter((ticket) => ticket && typeof ticket.workspaceId === "string" && typeof ticket.title === "string") : [];
+  const pinned = Array.isArray(value?.pinnedProjects) ? value.pinnedProjects.filter((id): id is string => typeof id === "string") : [];
+  return { version: 1, drafts: drafts.map((draft) => ({ ...draft, labels: draft.labels ?? [], notes: draft.notes ?? [] })), archived, pinnedProjects: pinned };
+}
+
+let chain: Promise<unknown> = Promise.resolve();
+let cache: { path: string; data: StoreData } | null = null;
+
+async function load(path: string): Promise<StoreData> {
+  if (cache?.path === path) return cache.data;
+  let data: StoreData;
+  try {
+    data = parseStore(await readFile(path, "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    data = structuredClone(EMPTY);
+  }
+  cache = { path, data };
+  return data;
+}
+
+export async function readStore(): Promise<StoreData> {
+  await chain.catch(() => {});
+  return structuredClone(await load(storePath()));
+}
+
+// Runs `change` on a copy of the data and saves the result, one change at a time. What `change`
+// returns is passed back.
+export function updateStore<T>(change: (data: StoreData) => T | Promise<T>): Promise<T> {
+  const run = chain.then(async () => {
+    const path = storePath();
+    const data = structuredClone(await load(path));
+    const result = await change(data);
+    await mkdir(dirname(path), { recursive: true });
+    const temp = `${path}.${process.pid}.tmp`;
+    await writeFile(temp, `${JSON.stringify(data, null, 2)}\n`);
+    await rename(temp, path);
+    cache = { path, data };
+    return result;
+  });
+  chain = run.catch(() => {});
+  return run;
+}
+
+// Forgets the cached copy (tests point PASEO_MULTICA_DATA somewhere new).
+export function resetStoreCache(): void {
+  cache = null;
+}
+
+const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+export function newDraftId(random: () => number = Math.random): string {
+  let tail = "";
+  for (let i = 0; i < 12; i++) tail += ALPHABET[Math.floor(random() * ALPHABET.length)];
+  return `draft-${tail}`;
+}

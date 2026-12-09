@@ -10,6 +10,7 @@ import type { PluginRpcContract, RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type {
   addCommentRpc,
   agentsRpc,
+  archiveIssueRpc,
   assignRpc,
   cancelRunRpc,
   commentsRpc,
@@ -77,6 +78,8 @@ export interface Backend {
   cancelRun: Method<typeof cancelRunRpc>;
   inboxAction: Method<typeof inboxActionRpc>;
   inboxBulk: Method<typeof inboxBulkRpc>;
+  // Local connections only: archiving the ticket's workspace.
+  archiveIssue: Method<typeof archiveIssueRpc>;
 }
 
 export class NotSupportedError extends Error {}

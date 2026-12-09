@@ -11,7 +11,7 @@ import type { getTicketWorkDir } from "./workdirs.ts";
 export const COMMANDS_OFF = "Running commands from tickets is turned off on this host";
 
 interface Deps {
-  resolve(connection: string | null | undefined): Promise<Connection>;
+  resolve(connection: string | null | undefined, paseo?: unknown): Promise<Connection>;
   runner?: CommandRunner;
   workDir?: typeof getTicketWorkDir;
   // The backend a connection reads its tickets from (default: the multica CLI's).
@@ -33,7 +33,7 @@ export function commandHandlers(server: Pick<PluginServerContext, "registerSetti
 
   server.handle(commandRunSubscription, async (input, { push, signal, paseo }) => {
     if (!(await allowed())) throw new Error(COMMANDS_OFF);
-    const connection = await deps.resolve(input.connection);
+    const connection = await deps.resolve(input.connection, paseo);
     const key = keyOf(connection, input.issueId);
     if (!runner.reserve(key)) throw new Error("A command is already running on this ticket");
     let cwd: string;
@@ -53,8 +53,8 @@ export function commandHandlers(server: Pick<PluginServerContext, "registerSetti
     await runner.run({ key, label: input.identifier ?? input.issueId, cwd, command: input.command, emit: (event) => push(event), signal });
   });
 
-  server.handle(commandStopRpc, async (input) => ({ ok: runner.stop(keyOf(await deps.resolve(input.connection), input.issueId)) }));
-  server.handle(commandExtendRpc, async (input) => runner.extend(keyOf(await deps.resolve(input.connection), input.issueId)));
+  server.handle(commandStopRpc, async (input, { paseo }) => ({ ok: runner.stop(keyOf(await deps.resolve(input.connection, paseo), input.issueId)) }));
+  server.handle(commandExtendRpc, async (input, { paseo }) => runner.extend(keyOf(await deps.resolve(input.connection, paseo), input.issueId)));
 
   const killAll = () => runner.stopAll();
   process.once("exit", killAll);

@@ -55,7 +55,9 @@ export const localSupportRpc = defineRpc({
 export const connectionsRpc = defineRpc({
   name: "multica.connections",
   input: z.object({}),
-  output: z.array(z.object({ id: z.string(), label: z.string() })),
+  // `local`: the connection reads this host's Paseo (a "Local (Paseo)" connection, or the default
+  // one on a host without Multica). Missing from older servers.
+  output: z.array(z.object({ id: z.string(), label: z.string(), local: z.boolean().optional() })),
 });
 
 // The workspaces a profile (null: the default login) can open, to pick one in the settings.
@@ -990,6 +992,8 @@ const issueChange = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("removeLabel"), labelId: recordId }),
   z.object({ kind: z.literal("addBlocker"), issueId: recordId }),
   z.object({ kind: z.literal("removeBlocker"), issueId: recordId }),
+  z.object({ kind: z.literal("title"), value: z.string().trim().min(1).max(500) }),
+  z.object({ kind: z.literal("description"), value: z.string().max(20000) }),
 ]);
 
 export type IssueChange = z.infer<typeof issueChange>;
@@ -997,6 +1001,14 @@ export type IssueChange = z.infer<typeof issueChange>;
 export const updateIssueRpc = defineRpc({
   name: "multica.issue.update",
   input: z.object({ issueId: recordId, change: issueChange }),
+  output: z.object({ ok: z.boolean() }),
+});
+
+// Closes a local ticket by archiving its workspace (a local connection only; Paseo keeps a worktree
+// with uncommitted changes). The ticket stays on the board as Done.
+export const archiveIssueRpc = defineRpc({
+  name: "multica.issue.archive",
+  input: z.object({ issueId: recordId }),
   output: z.object({ ok: z.boolean() }),
 });
 
@@ -1050,6 +1062,8 @@ export const ticketActivityRpc = defineRpc({
     events: z.array(activityEvent),
     runs: z.array(runEntry),
     children: z.array(z.object({ id: z.string(), identifier: z.string(), title: z.string(), statusCategory: z.string(), statusName: z.string() })),
+    // Whether Stop can work here, and why not. Missing (older servers, Multica): it can.
+    stop: z.object({ available: z.boolean(), reason: z.string().nullable() }).optional(),
   }),
 });
 

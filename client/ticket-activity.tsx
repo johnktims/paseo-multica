@@ -4,7 +4,7 @@ import { ConfirmButtons } from "./pr-ui";
 import { Icon, Loading, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useState, type ReactNode, type RefObject } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
 import { cancelRunRpc, runTranscriptRpc, type Comment, type RunEntry, type Thread } from "../shared/contracts";
 import { Composer } from "./ticket-composer";
@@ -32,6 +32,10 @@ const EVENT_ICONS: Record<string, string> = {
 };
 
 const RUN_ICONS: Record<string, string> = { completed: "CircleCheck", failed: "CircleX", cancelled: "CircleSlash" };
+
+// Why Stop can't work on this ticket's host (a local connection whose daemon the plugin can't
+// identify), or null. The ticket page provides it from the activity answer.
+export const StopUnavailable = createContext<string | null>(null);
 
 interface ActivityProps {
   theme: PluginTheme;
@@ -297,6 +301,10 @@ function LiveRunRow({ theme, compact, issueId, run, now }: { theme: PluginTheme;
   const model = runRowModel(run, now);
   const [transcript, setTranscript] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const stopUnavailable = useContext(StopUnavailable);
+  const toast = useToast();
+  // A queued local comment is taken back out of the agent's queue, which needs no daemon.
+  const cantStop = model.state === "queued" ? null : stopUnavailable;
   // Wrapped in a View: a one-line Text that is itself the flex child collapses to zero height on web.
   const step = (
     <View style={{ flex: compact ? undefined : 1, minWidth: 0 }}>
@@ -337,8 +345,15 @@ function LiveRunRow({ theme, compact, issueId, run, now }: { theme: PluginTheme;
         >
           <Icon name="ScrollText" size={16} color={colors.foregroundMuted} />
         </TapTarget>
-        <TapTarget size={26} label="Stop run" onPress={() => setConfirming(true)} style={{ marginLeft: 18 - 9 }} face={(pressed) => ({ borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
-          <Icon name="Square" size={15} color={colors.statusDanger} />
+        <TapTarget
+          size={26}
+          label={cantStop ? "Stop run (not available)" : "Stop run"}
+          state={cantStop ? { disabled: true } : undefined}
+          onPress={() => (cantStop ? toast.show(cantStop) : setConfirming(true))}
+          style={{ marginLeft: 18 - 9 }}
+          face={(pressed) => ({ borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent", opacity: cantStop ? 0.4 : 1 })}
+        >
+          <Icon name="Square" size={15} color={cantStop ? colors.foregroundMuted : colors.statusDanger} />
         </TapTarget>
       </View>
       {compact && step}

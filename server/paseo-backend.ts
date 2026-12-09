@@ -1,11 +1,21 @@
-// The local backend (issue #88): the host's own Paseo as the ticket store, read through the SDK the
+// The local backend (issues #88, #89): the host's own Paseo as the ticket store, through the SDK the
 // plugin server is handed (`context.paseo`). Tickets are workspaces, threads are agents'
-// conversations, runs are agent turns; see paseo-model.ts for the mapping. Read side only: every
-// write answers NotSupportedError until the later phases of #87.
-import type { RpcOutput } from "@getpaseo/plugin";
-import type { IssueCard, RunEntry, issueRpc } from "../shared/contracts.ts";
+// conversations, runs are agent turns; see paseo-model.ts for the mapping. Tickets with no
+// workspace yet (drafts) and archived ones live in the plugin's own store (local-store.ts).
+//
+// Writes: creating a ticket with an agent creates a worktree workspace and an agent prompted with the
+// ticket; without one it is a draft until it is assigned. Fields go into the workspace's metadata
+// (title and labels are Paseo's own). A comment to an agent is `send` with activeTurnBehavior
+// "queue" (behind a running turn, never interrupting it) and the outbox entry's key as its
+// messageId, which Paseo keeps once. A comment on a ticket no agent reads is a note in its metadata.
+// Stop is local-stop.ts. Archiving archives the workspace and keeps the ticket's fields.
+import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
+import type { IssueCard, RunEntry, Thread, issueRpc, IssueChange, createIssueRpc } from "../shared/contracts.ts";
 import { NotSupportedError, type Backend } from "./backend.ts";
-import type { LocalAgent, LocalPaseo, LocalProject, LocalWorkspace, TimelineEntry } from "./paseo-api.ts";
+import { COMMENT_LIMIT, idempotencyKey } from "./comment-add.ts";
+import { newDraftId, readStore, updateStore, type ArchivedTicket, type Draft, type StoreData } from "./local-store.ts";
+import { stopAgent, stopSupport } from "./local-stop.ts";
+import { queueOf, writeSupport, type LocalAgent, type LocalPaseo, type LocalProject, type LocalWorkspace, type QueueItem, type TimelineEntry } from "./paseo-api.ts";
 import {
   agentsByWorkspace,
   agentSummaries,
@@ -14,9 +24,14 @@ import {
   encodeId,
   labelOf,
   lastActivity,
+  mainAgent,
   matchTicket,
+  messageCommentId,
+  noteThreads,
+  notesOf,
   parseRunId,
   providerName,
+  rawMeta,
   splitTurns,
   STATUSES,
   ticketMeta,
@@ -26,28 +41,37 @@ import {
   toRunEntries,
   toThread,
   toTranscript,
+  type NoteRecord,
   type Turn,
 } from "./paseo-model.ts";
 import { extractPrRefs } from "./pr-refs.ts";
 import { prSummaries } from "./prs.ts";
 import { checkDir } from "./workdirs.ts";
 import { buildTree } from "./tree.ts";
-
-export const LOCAL_READ_ONLY = "Not available on a local connection yet";
+import { publish } from "./watch/hub.ts";
+import { issueTopic, TOPICS } from "./watch/diff.ts";
 
 const PAGE = 200;
 const TIMELINE_PAGE = 200;
 const TIMELINE_PAGES = 5;
 const RECENT_RUNS = 5;
 
+export const NOT_ON_LOCAL = "Not available on a local connection";
+export const ARCHIVED_TICKET = "This ticket's workspace is archived";
+
 interface Provider {
   provider: string;
   label: string;
   available: boolean;
+  models: { id: string; isDefault?: boolean }[];
 }
 
+type Extra = { kind: "draft"; draft: Draft } | { kind: "archived"; archived: ArchivedTicket };
+
 interface State {
+  // Live workspaces, then drafts and archived tickets as workspace-shaped records.
   workspaces: LocalWorkspace[];
+  extras: Map<string, Extra>;
   agents: LocalAgent[];
   byWorkspace: Map<string, LocalAgent[]>;
   projects: Map<string, LocalProject>;
@@ -58,7 +82,7 @@ interface State {
 
 // Keys this process gave out, so they stay put for as long as the plugin runs even on a host whose
 // workspaces take no metadata. And one key assignment at a time, so two boards loading together
-// can't hand out the same number twice.
+// can't hand out the same number twice (creating a ticket takes its key the same way).
 const givenKeys = new Map<string, string>();
 let assigning: Promise<unknown> = Promise.resolve();
 
@@ -78,14 +102,75 @@ async function listAll<T>(list: (options: { page: { limit: number; cursor?: stri
 }
 
 function notSupported(): never {
-  throw new NotSupportedError(LOCAL_READ_ONLY);
+  throw new NotSupportedError(NOT_ON_LOCAL);
 }
 
-export function paseoBackend(paseo: LocalPaseo): Backend {
+// A draft or archived ticket as the workspace-shaped record the mapping reads.
+function draftRecord(draft: Draft, project: LocalProject | undefined): LocalWorkspace {
+  const meta: Record<string, unknown> = { key: draft.key, notes: draft.notes };
+  for (const field of ["description", "priority", "status", "dueDate", "startDate"] as const) if (draft[field]) meta[field] = draft[field];
+  return {
+    id: draft.id,
+    projectId: draft.projectId,
+    projectDisplayName: project?.projectDisplayName ?? "",
+    projectRootPath: project?.projectRootPath ?? "",
+    name: draft.title,
+    title: draft.title,
+    labels: draft.labels,
+    metadata: { [TICKET_META]: meta },
+    status: "",
+    createdAt: draft.createdAt,
+    activityAt: draft.updatedAt,
+  };
+}
+
+function archivedRecord(ticket: ArchivedTicket): LocalWorkspace {
+  return {
+    id: ticket.workspaceId,
+    projectId: ticket.projectId,
+    projectDisplayName: ticket.projectDisplayName,
+    projectRootPath: ticket.projectRootPath,
+    name: ticket.title,
+    title: ticket.title,
+    labels: ticket.labels,
+    metadata: { [TICKET_META]: ticket.meta },
+    status: "",
+    ...(ticket.createdAt ? { createdAt: ticket.createdAt } : {}),
+    activityAt: ticket.archivedAt,
+    archivingAt: ticket.archivedAt,
+  };
+}
+
+const slug = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40)
+    .replace(/-+$/, "");
+
+// The branch (and worktree folder) a new ticket's workspace gets: "lw-4-retry-timeouts".
+export function branchFor(key: string, title: string): string {
+  return [key.toLowerCase(), slug(title)].filter(Boolean).join("-");
+}
+
+// What the agent is asked: the ticket's title, then its description.
+export function promptFor(title: string, description: string | undefined): string {
+  return description?.trim() ? `${title.trim()}\n\n${description.trim()}` : title.trim();
+}
+
+export class WaitingError extends Error {}
+
+export type LocalBackend = Backend & {
+  // A note on the ticket a workspace is, written by an agent (the plugin's agent tools).
+  addNoteFrom(workspaceId: string, text: string, author: string): Promise<{ id: string; replayed: boolean }>;
+};
+
+export function paseoBackend(paseo: LocalPaseo): LocalBackend {
   async function loadProviders(): Promise<Provider[]> {
     try {
       const snapshot = await paseo.providers.snapshot();
-      return snapshot.entries.map((entry) => ({ provider: entry.provider, label: entry.label, available: entry.enabled !== false && entry.status !== "unavailable" }));
+      return snapshot.entries.map((entry) => ({ provider: entry.provider, label: entry.label, available: entry.enabled !== false && entry.status !== "unavailable", models: entry.models ?? [] }));
     } catch {
       return [];
     }
@@ -95,62 +180,115 @@ export function paseoBackend(paseo: LocalPaseo): Backend {
 
   // Gives keys to the workspaces that have none and saves them in their metadata (everything else
   // under the plugin's key stays). One assignment at a time, from a list read inside it: a load that
-  // listed the workspaces while another was saving keys must not number them again.
-  async function ensureKeys(workspaces: LocalWorkspace[]): Promise<Map<string, string>> {
+  // listed the workspaces while another was saving keys must not number them again. Drafts and
+  // archived tickets always have keys; they are counted so no number is given twice.
+  async function ensureKeys(workspaces: LocalWorkspace[], keyed: LocalWorkspace[]): Promise<Map<string, string>> {
     if (workspaces.some((workspace) => !keyOf(workspace))) {
       const run = assigning.then(async () => {
         const current = await listAll((options) => paseo.workspaces.list(options));
         const known = current.map((workspace) => {
           const given = givenKeys.get(workspace.id);
-          return given && !ticketMeta(workspace).key ? { ...workspace, metadata: { ...workspace.metadata, [TICKET_META]: { ...(workspace.metadata?.[TICKET_META] as object), key: given } } } : workspace;
+          return given && !ticketMeta(workspace).key ? { ...workspace, metadata: { ...workspace.metadata, [TICKET_META]: { ...rawMeta(workspace), key: given } } } : workspace;
         });
-        const fresh = assignKeys(known);
+        const fresh = assignKeys([...known, ...keyed, ...reservedRecords()]);
         for (const [id, key] of fresh) givenKeys.set(id, key);
         for (const workspace of known) {
           const key = fresh.get(workspace.id);
           if (!key) continue;
-          const meta = workspace.metadata?.[TICKET_META];
           // A host that can't store metadata keeps the key in memory (givenKeys).
           await paseo.workspaces
             .ref(workspace.id)
-            .setMetadata({ [TICKET_META]: { ...(meta && typeof meta === "object" ? meta : {}), key } })
+            .setMetadata({ [TICKET_META]: { ...rawMeta(workspace), key } })
             .catch(() => {});
         }
       });
       assigning = run.catch(() => {});
       await run;
     }
-    return new Map(workspaces.map((workspace) => [workspace.id, keyOf(workspace) ?? `${encodeId(workspace.projectId).slice(0, 3).toUpperCase()}-0`]));
+    return new Map([...workspaces, ...keyed].map((workspace) => [workspace.id, keyOf(workspace) ?? `${encodeId(workspace.projectId).slice(0, 3).toUpperCase()}-0`]));
+  }
+
+  // The next key in a project, taken inside the key lock so a board load can't hand it out too.
+  async function nextKey(projectId: string, projectName: string): Promise<string> {
+    let key = "";
+    const run = assigning.then(async () => {
+      const [current, store] = await Promise.all([listAll((options) => paseo.workspaces.list(options)), readStore()]);
+      const known = current.map((workspace) => {
+        const given = givenKeys.get(workspace.id);
+        return given && !ticketMeta(workspace).key ? { ...workspace, metadata: { [TICKET_META]: { key: given } } } : workspace;
+      });
+      const extras = [...store.drafts.map((draft) => draftRecord(draft, undefined)), ...store.archived.map(archivedRecord), ...reservedRecords()];
+      const probe: LocalWorkspace = { id: "￿new", projectId, projectDisplayName: projectName, projectRootPath: "", name: "", status: "", activityAt: null, createdAt: "￿" };
+      const fresh = assignKeys([...known, ...extras, probe]);
+      key = fresh.get(probe.id)!;
+      // Held until the ticket is saved with it, so neither another create nor a board load gives it out.
+      reserved.set(key, projectId);
+    });
+    assigning = run.catch(() => {});
+    await run;
+    return key;
   }
 
   async function load(): Promise<State> {
-    const [workspaces, agentEntries, projects, providers] = await Promise.all([
+    const [workspaces, agentEntries, projects, providers, store] = await Promise.all([
       listAll((options) => paseo.workspaces.list(options)),
       listAll((options) => paseo.agents.list(options)),
       paseo.projects.list().then((result) => result.projects, () => [] as LocalProject[]),
       loadProviders(),
+      readStore().catch(() => ({ version: 1, drafts: [], archived: [], pinnedProjects: [] }) as StoreData),
     ]);
     const agents = agentEntries.map((entry) => entry.agent);
+    const projectMap = new Map(projects.map((project) => [project.projectId, project]));
+    const live = new Set(workspaces.map((workspace) => workspace.id));
+    const extras = new Map<string, Extra>();
+    const extraRecords: LocalWorkspace[] = [];
+    for (const draft of store.drafts) {
+      extras.set(draft.id, { kind: "draft", draft });
+      extraRecords.push(draftRecord(draft, projectMap.get(draft.projectId)));
+    }
+    for (const ticket of store.archived) {
+      // Still listed: the archive didn't go through, so the live workspace wins.
+      if (live.has(ticket.workspaceId)) continue;
+      extras.set(ticket.workspaceId, { kind: "archived", archived: ticket });
+      extraRecords.push(archivedRecord(ticket));
+    }
     return {
-      workspaces,
+      workspaces: [...workspaces, ...extraRecords],
+      extras,
       agents,
       byWorkspace: agentsByWorkspace(agents),
-      projects: new Map(projects.map((project) => [project.projectId, project])),
+      projects: projectMap,
       providers,
       labels: new Map(providers.map((provider) => [provider.provider, provider.label])),
-      keys: await ensureKeys(workspaces),
+      keys: await ensureKeys(workspaces, extraRecords),
     };
   }
 
   const agentsOf = (state: State, workspace: LocalWorkspace) => state.byWorkspace.get(workspace.id) ?? [];
-  const cardOf = (state: State, workspace: LocalWorkspace): IssueCard =>
-    toCard(workspace, { key: state.keys.get(workspace.id)!, agents: agentsOf(state, workspace), providerLabels: state.labels, projects: state.projects });
+  function cardOf(state: State, workspace: LocalWorkspace): IssueCard {
+    const card = toCard(workspace, { key: state.keys.get(workspace.id)!, agents: agentsOf(state, workspace), providerLabels: state.labels, projects: state.projects });
+    const extra = state.extras.get(workspace.id);
+    if (extra?.kind === "draft" && extra.draft.assignee) {
+      return { ...card, assigneeId: extra.draft.assignee, assigneeName: providerName(extra.draft.assignee, state.labels), assigneeType: "agent" };
+    }
+    if (extra?.kind === "archived") {
+      const manual = ticketMeta(workspace).status;
+      const status = STATUSES.find((item) => item.key === (manual === "cancelled" ? "cancelled" : "done"))!;
+      return { ...card, statusCategory: status.category, statusName: status.name, statusKey: status.key, assigneeId: extra.archived.assigneeId, assigneeName: extra.archived.assigneeName, assigneeType: extra.archived.assigneeId ? "agent" : null };
+    }
+    return card;
+  }
   const nameOf = (state: State, agent: LocalAgent) => providerName(agent.provider, state.labels);
 
-  // A ticket by its id (the encoded workspace id) or its key.
+  // A ticket by its id (the encoded workspace or draft id), its key, or the draft it started as.
   function find(state: State, id: string): LocalWorkspace {
     const upper = id.toUpperCase();
-    const workspace = state.workspaces.find((item) => encodeId(item.id) === id || state.keys.get(item.id) === upper);
+    const workspace =
+      state.workspaces.find((item) => encodeId(item.id) === id || state.keys.get(item.id) === upper) ??
+      state.workspaces.find((item) => {
+        const draftId = ticketMeta(item).draftId;
+        return draftId !== undefined && encodeId(draftId) === id;
+      });
     if (!workspace) throw new Error(`No workspace on this host is ticket ${id}`);
     return workspace;
   }
@@ -173,9 +311,20 @@ export function paseoBackend(paseo: LocalPaseo): Backend {
   // A failed read costs that agent's thread and runs, not the page.
   const turnsOf = (agent: LocalAgent): Promise<Turn[]> => timeline(agent).then(splitTurns, () => []);
 
+  // Messages waiting behind the agent's running turn (Paseo 0.20+; none on older hosts).
+  async function queuedOf(agent: LocalAgent): Promise<QueueItem[]> {
+    const queue = queueOf(paseo.agents.ref(agent.id));
+    if (!queue) return [];
+    try {
+      return (await queue.list()).items ?? [];
+    } catch {
+      return [];
+    }
+  }
+
   async function runsOf(state: State, workspace: LocalWorkspace): Promise<RunEntry[]> {
     const agents = agentsOf(state, workspace);
-    const perAgent = await Promise.all(agents.map(async (agent) => toRunEntries(agent, await turnsOf(agent), nameOf(state, agent))));
+    const perAgent = await Promise.all(agents.map(async (agent) => toRunEntries(agent, await turnsOf(agent), nameOf(state, agent), await queuedOf(agent))));
     return perAgent.flat().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
@@ -185,7 +334,140 @@ export function paseoBackend(paseo: LocalPaseo): Backend {
       .map((provider) => ({ id: provider.provider, name: provider.label }))
       .sort((a, b) => a.name.localeCompare(b.name));
 
-  const backend: Backend = {
+  // ---- Writes ----
+
+  function canWrite(): void {
+    const support = writeSupport(paseo);
+    if (!support.ok) throw new Error(support.reason);
+  }
+
+  function projectOf(state: State, encoded: string | null): LocalProject {
+    const project = encoded ? [...state.projects.values()].find((item) => encodeId(item.projectId) === encoded) : undefined;
+    if (!project) throw new Error("Pick a project: a local ticket is a workspace in one of this host's projects");
+    return project;
+  }
+
+  // "provider/model": Paseo refuses a bare provider id. The provider's default model, else its first.
+  async function agentConfig(state: State, provider: string): Promise<string> {
+    const known = state.providers.find((item) => item.provider === provider);
+    if (!known) throw new Error(`No agent "${provider}" on this host`);
+    if (!known.available) throw new Error(`${known.label} isn't available on this host`);
+    let models = known.models;
+    if (models.length === 0 && typeof paseo.providers.listModels === "function") models = (await paseo.providers.listModels(provider).catch(() => ({ models: [] }))).models ?? [];
+    const model = models.find((item) => item.isDefault) ?? models[0];
+    return model ? `${provider}/${model.id}` : provider;
+  }
+
+  async function setMeta(workspace: LocalWorkspace, change: (meta: Record<string, unknown>) => void): Promise<void> {
+    const meta = rawMeta(workspace);
+    change(meta);
+    await paseo.workspaces.ref(workspace.id).setMetadata({ [TICKET_META]: meta });
+    if (workspace.metadata) workspace.metadata[TICKET_META] = meta;
+  }
+
+  async function changeDraft(id: string, change: (draft: Draft) => void): Promise<Draft> {
+    return updateStore((data) => {
+      const draft = data.drafts.find((item) => item.id === id);
+      if (!draft) throw new Error("This draft was started or removed meanwhile; reload the ticket");
+      change(draft);
+      draft.updatedAt = new Date().toISOString();
+      return structuredClone(draft);
+    });
+  }
+
+  async function changeArchived(workspaceId: string, change: (ticket: ArchivedTicket) => void): Promise<void> {
+    await updateStore((data) => {
+      const ticket = data.archived.find((item) => item.workspaceId === workspaceId);
+      if (!ticket) throw new Error(ARCHIVED_TICKET);
+      change(ticket);
+    });
+  }
+
+  // Creates the ticket's worktree workspace and its agent, prompted with the ticket. Returns the
+  // workspace id.
+  async function startTicket(state: State, fields: { key: string; title: string; description?: string; priority?: string; dueDate?: string; startDate?: string; labels: string[]; notes?: NoteRecord[]; draftId?: string; status?: string }, project: LocalProject, provider: string): Promise<string> {
+    const create = paseo.workspaces.create!;
+    const config = await agentConfig(state, provider);
+    const meta: Record<string, unknown> = { key: fields.key };
+    for (const field of ["description", "priority", "dueDate", "startDate", "draftId"] as const) if (fields[field]) meta[field] = fields[field];
+    // A status set by hand that the agent can't change by working (Blocked, Done, Cancelled) stays.
+    if (fields.status && ["blocked", "done", "cancelled"].includes(fields.status)) meta.status = fields.status;
+    if (fields.notes?.length) meta.notes = fields.notes;
+    const branch = branchFor(fields.key, fields.title);
+    let workspace: { id: string };
+    try {
+      workspace = await create({
+        source: { kind: "worktree", cwd: project.projectRootPath, projectId: project.projectId, action: "branch-off", branchName: branch, worktreeSlug: branch },
+        title: fields.title,
+        metadata: { [TICKET_META]: meta },
+      });
+    } catch (error) {
+      throw new Error(`Couldn't create a worktree in ${project.projectDisplayName}: ${(error as Error).message}`);
+    }
+    reserved.delete(fields.key);
+    const handle = paseo.workspaces.ref(workspace.id);
+    for (const label of fields.labels) await handle.setLabel?.(label, { assigned: true }).catch(() => {});
+    const agent = await handle.agents!.create({ config: { provider: config }, prompt: promptFor(fields.title, fields.description), title: fields.title });
+    await handle.setMetadata({ [TICKET_META]: { ...meta, assignee: agent.id } }).catch(() => {});
+    publish([TOPICS.issues, TOPICS.runs, issueTopic(encodeId(workspace.id))]);
+    return workspace.id;
+  }
+
+  async function startDraft(state: State, draft: Draft, provider: string): Promise<string> {
+    const project = state.projects.get(draft.projectId);
+    if (!project) throw new Error("This draft's project is gone from this host");
+    const id = await startTicket(state, { ...draft, draftId: draft.id }, project, provider);
+    await updateStore((data) => {
+      data.drafts = data.drafts.filter((item) => item.id !== draft.id);
+    });
+    publish([issueTopic(encodeId(draft.id))]);
+    return id;
+  }
+
+  // The label names a label id (labelOf(name).id) stands for, from every ticket on the host.
+  function labelName(state: State, labelId: string): string {
+    for (const workspace of state.workspaces) for (const name of workspace.labels ?? []) if (labelOf(name).id === labelId) return name;
+    throw new Error("That label isn't on this host any more");
+  }
+
+  async function addNote(state: State, workspace: LocalWorkspace, note: NoteRecord): Promise<{ id: string; replayed: boolean }> {
+    const extra = state.extras.get(workspace.id);
+    if (extra?.kind === "archived") throw new Error(ARCHIVED_TICKET);
+    let replayed = false;
+    const add = (notes: NoteRecord[]) => {
+      if (notes.some((item) => item.id === note.id)) replayed = true;
+      else notes.push(note);
+    };
+    if (extra?.kind === "draft") await changeDraft(extra.draft.id, (draft) => add(draft.notes));
+    else
+      await setMeta(workspace, (meta) => {
+        const notes = notesOf(meta);
+        add(notes);
+        meta.notes = notes;
+      });
+    publish([issueTopic(encodeId(workspace.id))]);
+    return { id: note.id, replayed };
+  }
+
+  // The agent a comment goes to: the one whose thread it replies in, else the ticket's assignee.
+  function recipient(state: State, workspace: LocalWorkspace, parentId: string | null): LocalAgent | null {
+    const agents = agentsOf(state, workspace);
+    if (parentId) {
+      const owner = agents.find((agent) => parentId.startsWith(`${encodeId(agent.id)}-`));
+      if (owner) return owner;
+    }
+    return mainAgent(agents, ticketMeta(workspace).assignee);
+  }
+
+  async function alreadySent(agent: LocalAgent, messageId: string): Promise<boolean> {
+    const queued = await queuedOf(agent);
+    if (queued.some((item) => item.id === messageId)) return true;
+    timelines.delete(agent.id);
+    const entries = await timeline(agent).catch(() => [] as TimelineEntry[]);
+    return entries.some((entry) => entry.item.type === "user_message" && entry.item.messageId === messageId);
+  }
+
+  const backend: LocalBackend = {
     async tree() {
       const state = await load();
       const projects = [...state.projects.values()].map((project) => {
@@ -199,7 +481,9 @@ export function paseoBackend(paseo: LocalPaseo): Backend {
     async pins() {
       const state = await load();
       const pinned = state.workspaces.filter((workspace) => workspace.pinnedAt);
-      return { projectIds: [], issues: pinned.map((workspace) => ({ id: encodeId(workspace.id), identifier: state.keys.get(workspace.id)!, title: workspace.title?.trim() || workspace.name })) };
+      const store = await readStore().catch(() => null);
+      const projects = new Set([...state.projects.keys()].map(encodeId));
+      return { projectIds: (store?.pinnedProjects ?? []).filter((id) => projects.has(id)), issues: pinned.map((workspace) => ({ id: encodeId(workspace.id), identifier: state.keys.get(workspace.id)!, title: workspace.title?.trim() || workspace.name })) };
     },
 
     async agents() {
@@ -251,6 +535,12 @@ export function paseoBackend(paseo: LocalPaseo): Backend {
       const meta = ticketMeta(workspace);
       const runs = await runsOf(state, workspace);
       const branch = workspace.gitRuntime?.currentBranch;
+      const extra = state.extras.get(workspace.id);
+      const properties = [
+        ...(branch ? [{ name: "Branch", value: branch }] : []),
+        ...(extra?.kind === "draft" ? [{ name: "Workspace", value: "None yet: assign an agent to start it" }] : []),
+        ...(extra?.kind === "archived" ? [{ name: "Workspace", value: "Archived" }] : []),
+      ];
       const details: RpcOutput<typeof issueRpc>["details"] = {
         labels: card.labels ?? [],
         project: card.projectName ?? null,
@@ -264,7 +554,7 @@ export function paseoBackend(paseo: LocalPaseo): Backend {
         createdBy: null,
         createdAt: workspace.createdAt ?? card.lastActivityAt ?? new Date(0).toISOString(),
         updatedAt: card.updatedAt ?? workspace.createdAt ?? new Date(0).toISOString(),
-        properties: branch ? [{ name: "Branch", value: branch }] : [],
+        properties,
       };
       return {
         ...card,
@@ -281,7 +571,8 @@ export function paseoBackend(paseo: LocalPaseo): Backend {
         state.workspaces.map(async (workspace) => {
           const agents = agentsOf(state, workspace);
           const threads = await Promise.all(agents.map(async (agent) => toThread(agent, await turnsOf(agent), nameOf(state, agent))));
-          const comments = threads.flatMap((thread) => (thread ? [thread.root, ...thread.replies].map((comment) => comment.content) : []));
+          const notes = notesOf(rawMeta(workspace)).map((note) => note.text);
+          const comments = [...threads.flatMap((thread) => (thread ? [thread.root, ...thread.replies].map((comment) => comment.content) : [])), ...notes];
           return { workspace, key: state.keys.get(workspace.id)!, comments };
         }),
       );
@@ -316,9 +607,10 @@ export function paseoBackend(paseo: LocalPaseo): Backend {
       const state = await load();
       const workspace = find(state, issueId);
       const agents = agentsOf(state, workspace);
-      const threads = await Promise.all(agents.map(async (agent) => toThread(agent, await turnsOf(agent), nameOf(state, agent))));
+      const threads = await Promise.all(agents.map(async (agent) => toThread(agent, await turnsOf(agent), nameOf(state, agent), await queuedOf(agent))));
+      const all: Thread[] = [...threads.filter((thread) => thread !== null), ...noteThreads(notesOf(rawMeta(workspace)))];
       return {
-        threads: threads.filter((thread) => thread !== null).sort((a, b) => a.root.createdAt.localeCompare(b.root.createdAt)),
+        threads: all.sort((a, b) => a.root.createdAt.localeCompare(b.root.createdAt)),
         workingAgents: [...new Set(agents.filter((agent) => agent.status === "running" || agent.activeTurn).map((agent) => nameOf(state, agent)))],
         agents: usable(state),
       };
@@ -327,7 +619,8 @@ export function paseoBackend(paseo: LocalPaseo): Backend {
     async ticketActivity({ issueId }) {
       const state = await load();
       const workspace = find(state, issueId);
-      return { events: createdEvent(workspace), runs: await runsOf(state, workspace), children: [] };
+      const agents = agentsOf(state, workspace);
+      return { events: createdEvent(workspace, state.extras.get(workspace.id)?.kind === "draft"), runs: await runsOf(state, workspace), children: [], stop: stopSupport(agents[0] ? paseo.agents.ref(agents[0].id) : null) };
     },
 
     async runTranscript({ issueId, runId }) {
@@ -336,6 +629,7 @@ export function paseoBackend(paseo: LocalPaseo): Backend {
       const parsed = parseRunId(runId);
       const agent = parsed ? agentsOf(state, workspace).find((item) => encodeId(item.id) === parsed.agent) : undefined;
       if (!parsed || !agent) throw new Error(`No run ${runId} on this ticket`);
+      if (parsed.queued) return [];
       const turn = (await turnsOf(agent)).find((item) => item.firstSeq === parsed.seq);
       if (!turn) throw new Error(`No run ${runId} on this ticket`);
       return toTranscript(turn);
@@ -354,6 +648,8 @@ export function paseoBackend(paseo: LocalPaseo): Backend {
     async ticketWorkDir({ issueId }) {
       const state = await load();
       const workspace = find(state, issueId);
+      const extra = state.extras.get(workspace.id);
+      if (extra) return { path: null, rawPath: null, runId: null, active: false, reason: extra.kind === "draft" ? "This ticket has no workspace yet" : ARCHIVED_TICKET };
       const raw = workspace.workspaceDirectory ?? workspace.projectRootPath;
       const active = agentsOf(state, workspace).some((agent) => agent.status === "running");
       const checked = await checkDir(raw);
@@ -364,11 +660,13 @@ export function paseoBackend(paseo: LocalPaseo): Backend {
     async runWorkDirs() {
       const state = await load();
       const rows = await Promise.all(
-        state.workspaces.map(async (workspace) => {
-          const raw = workspace.workspaceDirectory ?? workspace.projectRootPath;
-          const checked = await checkDir(raw);
-          return checked.ok ? [{ issueId: encodeId(workspace.id), path: checked.path, rawPath: raw, active: agentsOf(state, workspace).some((agent) => agent.status === "running") }] : [];
-        }),
+        state.workspaces
+          .filter((workspace) => !state.extras.has(workspace.id))
+          .map(async (workspace) => {
+            const raw = workspace.workspaceDirectory ?? workspace.projectRootPath;
+            const checked = await checkDir(raw);
+            return checked.ok ? [{ issueId: encodeId(workspace.id), path: checked.path, rawPath: raw, active: agentsOf(state, workspace).some((agent) => agent.status === "running") }] : [];
+          }),
       );
       return rows.flat();
     },
@@ -381,23 +679,295 @@ export function paseoBackend(paseo: LocalPaseo): Backend {
       return { unread: 0 };
     },
 
-    addComment: async () => notSupported(),
-    setPin: async () => notSupported(),
-    assign: async () => notSupported(),
-    setStatus: async () => notSupported(),
+    async addComment({ issueId, content, parentId, clientId, retry }) {
+      if (!content.trim()) throw new Error("A comment needs some text.");
+      if (content.length > COMMENT_LIMIT) throw new Error(`A comment holds at most ${COMMENT_LIMIT.toLocaleString("en-US")} characters; this one has ${content.length.toLocaleString("en-US")}.`);
+      const state = await load();
+      const workspace = find(state, issueId);
+      const key = clientId ? idempotencyKey(clientId) : `paseo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      const isNote = parentId?.startsWith("note-") ?? false;
+      const agent = isNote || state.extras.has(workspace.id) ? null : recipient(state, workspace, parentId);
+      if (!agent) {
+        const parent = parentId && isNote ? parentId : null;
+        return addNote(state, workspace, { id: `note-${encodeId(key)}`, text: content, at: new Date().toISOString(), parentId: parent });
+      }
+      canWrite();
+      const handle = paseo.agents.ref(agent.id);
+      if (typeof handle.send !== "function") throw new Error("This host's Paseo doesn't let plugins send to agents");
+      const id = messageCommentId(agent.id, key);
+      // Paseo keeps one message per messageId, so a retry can't post twice; the check only tells the
+      // outbox that an earlier attempt had already got through.
+      const replayed = retry ? await alreadySent(agent, key) : false;
+      if (!replayed) {
+        if (queueOf(handle)) await handle.send(content, { activeTurnBehavior: "queue", messageId: key });
+        else {
+          // No queue on this Paseo: sending now would interrupt the running turn, so wait for it.
+          if (agent.status === "running" || agent.activeTurn) throw new WaitingError(`Waiting: ${nameOf(state, agent)} is still working; this goes once it finishes`);
+          await handle.send(content, { messageId: key });
+        }
+      }
+      timelines.delete(agent.id);
+      publish([issueTopic(encodeId(workspace.id)), TOPICS.runs]);
+      return { id, replayed };
+    },
+
+    async setPin({ projectId, pinned }) {
+      await updateStore((data) => {
+        data.pinnedProjects = pinned ? [...new Set([...data.pinnedProjects, projectId])] : data.pinnedProjects.filter((id) => id !== projectId);
+      });
+      return backend.pins({});
+    },
+
+    async assign({ issueId, agentId }) {
+      canWrite();
+      const state = await load();
+      const workspace = find(state, issueId);
+      const extra = state.extras.get(workspace.id);
+      if (extra?.kind === "archived") throw new Error(ARCHIVED_TICKET);
+      if (extra?.kind === "draft") {
+        const draft = extra.draft;
+        if (!agentId || draft.status === "backlog") {
+          await changeDraft(draft.id, (item) => void (item.assignee = agentId));
+          publish([TOPICS.issues, issueTopic(encodeId(draft.id))]);
+          return { assigneeName: agentId ? providerName(agentId, state.labels) : null };
+        }
+        await startDraft(state, draft, agentId);
+        return { assigneeName: providerName(agentId, state.labels) };
+      }
+      if (!agentId) {
+        await setMeta(workspace, (meta) => void (meta.assignee = "none"));
+        publish([TOPICS.issues, issueTopic(encodeId(workspace.id))]);
+        return { assigneeName: null };
+      }
+      // A new agent in the same workspace: a thread of its own, prompted with the ticket.
+      const config = await agentConfig(state, agentId);
+      const meta = ticketMeta(workspace);
+      const handle = paseo.workspaces.ref(workspace.id);
+      if (!handle.agents) throw new Error("This host's Paseo doesn't let plugins start agents");
+      const title = workspace.title?.trim() || workspace.name;
+      const agent = await handle.agents.create({ config: { provider: config }, prompt: promptFor(title, meta.description), title });
+      await setMeta(workspace, (raw) => void (raw.assignee = agent.id));
+      publish([TOPICS.issues, TOPICS.runs, issueTopic(encodeId(workspace.id))]);
+      return { assigneeName: providerName(agentId, state.labels) };
+    },
+
+    async setStatus({ issueId, status }) {
+      const automatic = status === "auto";
+      if (!automatic && !STATUSES.some((item) => item.key === status)) throw new Error(`"${status}" isn't a status`);
+      const state = await load();
+      const workspace = find(state, issueId);
+      const extra = state.extras.get(workspace.id);
+      if (extra?.kind === "draft") {
+        const draft = await changeDraft(extra.draft.id, (item) => void (item.status = automatic ? "todo" : status));
+        // Leaving Backlog starts the agent it was assigned to there, as on Multica.
+        if (extra.draft.status === "backlog" && draft.status !== "backlog" && draft.assignee) await startDraft(state, draft, draft.assignee);
+      } else if (extra?.kind === "archived") {
+        await changeArchived(workspace.id, (ticket) => {
+          if (automatic) delete ticket.meta.status;
+          else ticket.meta.status = status;
+        });
+      } else {
+        canWrite();
+        await setMeta(workspace, (meta) => {
+          if (automatic) delete meta.status;
+          else meta.status = status;
+        });
+      }
+      publish([TOPICS.issues, issueTopic(encodeId(workspace.id))]);
+      return { ok: true };
+    },
+
     quickCreate: async () => notSupported(),
-    createIssue: async () => notSupported(),
-    updateIssue: async () => notSupported(),
-    cancelRun: async () => notSupported(),
+
+    async createIssue(input: RpcInput<typeof createIssueRpc>) {
+      canWrite();
+      const state = await load();
+      const project = projectOf(state, input.projectId);
+      const key = await nextKey(project.projectId, project.projectDisplayName);
+      const status = input.status && STATUSES.some((item) => item.key === input.status) ? input.status : "todo";
+      const priority = input.priority && input.priority !== "none" ? input.priority : undefined;
+      const description = input.description.trim() ? input.description : undefined;
+      try {
+        if (input.assigneeId && status !== "backlog") {
+          const id = await startTicket(state, { key, title: input.title, description, priority, labels: [], status }, project, input.assigneeId);
+          return { id: encodeId(id), identifier: key };
+        }
+        const now = new Date().toISOString();
+        const draft: Draft = { id: newDraftId(), key, projectId: project.projectId, title: input.title, labels: [], notes: [], createdAt: now, updatedAt: now, status, ...(description ? { description } : {}), ...(priority ? { priority } : {}), ...(input.assigneeId ? { assignee: input.assigneeId } : {}) };
+        await updateStore((data) => void data.drafts.push(draft));
+        publish([TOPICS.issues]);
+        return { id: encodeId(draft.id), identifier: key };
+      } finally {
+        reserved.delete(key);
+      }
+    },
+
+    async updateIssue({ issueId, change }) {
+      const state = await load();
+      const workspace = find(state, issueId);
+      const extra = state.extras.get(workspace.id);
+      if (extra?.kind === "archived") throw new Error(ARCHIVED_TICKET);
+      if (["project", "parent", "addBlocker", "removeBlocker"].includes(change.kind)) notSupported();
+      if (extra?.kind === "draft") await changeDraft(extra.draft.id, (draft) => applyToDraft(state, draft, change));
+      else {
+        canWrite();
+        const handle = paseo.workspaces.ref(workspace.id);
+        switch (change.kind) {
+          case "title":
+            if (typeof handle.setTitle !== "function") throw new Error("This host's Paseo doesn't let plugins rename workspaces");
+            await handle.setTitle(change.value);
+            break;
+          case "addLabel":
+          case "removeLabel":
+            if (typeof handle.setLabel !== "function") throw new Error("This host's Paseo doesn't let plugins label workspaces");
+            await handle.setLabel(labelName(state, change.labelId), { assigned: change.kind === "addLabel" });
+            break;
+          default:
+            await setMeta(workspace, (meta) => applyToMeta(meta, change));
+        }
+      }
+      publish([TOPICS.issues, issueTopic(encodeId(workspace.id))]);
+      return { ok: true };
+    },
+
+    async cancelRun({ issueId, runId }) {
+      const state = await load();
+      const workspace = find(state, issueId);
+      const parsed = parseRunId(runId);
+      const agent = parsed ? agentsOf(state, workspace).find((item) => encodeId(item.id) === parsed.agent) : undefined;
+      if (!parsed || !agent) throw new Error(`No run ${runId} on this ticket`);
+      const handle = paseo.agents.ref(agent.id);
+      const queue = queueOf(handle);
+      if (parsed.queued) {
+        // A comment still waiting: take it back out of the queue.
+        const item = queue ? (await queue.list()).items.find((entry) => entry.seq === parsed.seq) : undefined;
+        if (!queue || !item) throw new Error("That comment has already reached the agent");
+        await queue.withdraw(item.id);
+      } else {
+        await stopAgent(handle, agent.id);
+        // Paseo holds the queue after a stop; Multica runs the comments queued behind a stopped run,
+        // so they go on.
+        if (queue) {
+          const waiting = await queue.list().catch(() => ({ held: false, items: [] as QueueItem[] }));
+          if (waiting.held && waiting.items[0]) await queue.promote(waiting.items[0].id, "steer").catch(() => {});
+        }
+      }
+      timelines.delete(agent.id);
+      publish([TOPICS.runs, TOPICS.issues, issueTopic(encodeId(workspace.id))]);
+      return { ok: true };
+    },
+
     inboxAction: async () => notSupported(),
     inboxBulk: async () => notSupported(),
+
+    async archiveIssue({ issueId }) {
+      const state = await load();
+      const workspace = find(state, issueId);
+      const extra = state.extras.get(workspace.id);
+      if (extra?.kind === "archived") return { ok: true };
+      const card = cardOf(state, workspace);
+      const meta = rawMeta(workspace);
+      if (meta.status !== "cancelled") meta.status = "done";
+      const snapshot: ArchivedTicket = {
+        workspaceId: workspace.id,
+        projectId: workspace.projectId,
+        projectDisplayName: card.projectName ?? workspace.projectDisplayName,
+        projectRootPath: workspace.projectRootPath,
+        title: card.title,
+        labels: workspace.labels ?? [],
+        meta: { ...meta, key: card.identifier },
+        assigneeName: card.assigneeName,
+        assigneeId: card.assigneeId,
+        createdAt: workspace.createdAt ?? null,
+        archivedAt: new Date().toISOString(),
+      };
+      if (extra?.kind === "draft") {
+        await updateStore((data) => {
+          data.drafts = data.drafts.filter((item) => item.id !== extra.draft.id);
+          data.archived.push(snapshot);
+        });
+      } else {
+        canWrite();
+        const handle = paseo.workspaces.ref(workspace.id);
+        if (typeof handle.archive !== "function") throw new Error("This host's Paseo doesn't let plugins archive workspaces");
+        // Remembered first, so the ticket never drops off the board; forgotten again if Paseo refuses.
+        await updateStore((data) => {
+          data.archived = [...data.archived.filter((item) => item.workspaceId !== workspace.id), snapshot];
+        });
+        const result = await handle.archive().catch((error: Error) => ({ archivedAt: null, error: error.message }));
+        if (result.error) {
+          await updateStore((data) => {
+            data.archived = data.archived.filter((item) => item.workspaceId !== workspace.id);
+          });
+          throw new Error(`Paseo didn't archive the workspace: ${result.error}`);
+        }
+      }
+      publish([TOPICS.issues, TOPICS.runs, issueTopic(encodeId(workspace.id))]);
+      return { ok: true };
+    },
+
+    async addNoteFrom(workspaceId, text, author) {
+      const state = await load();
+      const workspace = find(state, encodeId(workspaceId));
+      return addNote(state, workspace, { id: `note-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, text, at: new Date().toISOString(), parentId: null, author });
+    },
   };
   return backend;
+}
+
+// Keys handed to tickets being created right now (not yet saved anywhere), with their project.
+const reserved = new Map<string, string>();
+
+function reservedRecords(): LocalWorkspace[] {
+  return [...reserved].map(([key, projectId]) => ({ id: `reserved:${key}`, projectId, projectDisplayName: "", projectRootPath: "", name: "", status: "", activityAt: null, metadata: { [TICKET_META]: { key } } }));
+}
+
+function applyToMeta(meta: Record<string, unknown>, change: IssueChange): void {
+  switch (change.kind) {
+    case "priority":
+      if (change.value === "none") delete meta.priority;
+      else meta.priority = change.value;
+      return;
+    case "dueDate":
+    case "startDate":
+      if (change.value) meta[change.kind] = change.value;
+      else delete meta[change.kind];
+      return;
+    case "description":
+      if (change.value.trim()) meta.description = change.value;
+      else delete meta.description;
+      return;
+  }
+}
+
+function applyToDraft(state: { workspaces: LocalWorkspace[] }, draft: Draft, change: IssueChange): void {
+  switch (change.kind) {
+    case "title":
+      draft.title = change.value;
+      return;
+    case "addLabel":
+    case "removeLabel": {
+      const name = state.workspaces.flatMap((workspace) => workspace.labels ?? []).find((label) => labelOf(label).id === change.labelId);
+      if (!name) throw new Error("That label isn't on this host any more");
+      draft.labels = change.kind === "addLabel" ? [...new Set([...draft.labels, name])] : draft.labels.filter((label) => label !== name);
+      return;
+    }
+    default: {
+      const meta: Record<string, unknown> = { priority: draft.priority, dueDate: draft.dueDate, startDate: draft.startDate, description: draft.description };
+      applyToMeta(meta, change);
+      for (const field of ["priority", "dueDate", "startDate", "description"] as const) {
+        const value = meta[field];
+        if (typeof value === "string" && value) draft[field] = value;
+        else delete draft[field];
+      }
+    }
+  }
 }
 
 // Forgets cached timelines and unsaved keys (tests).
 export function resetPaseoBackend(): void {
   timelines.clear();
   givenKeys.clear();
+  reserved.clear();
   assigning = Promise.resolve();
 }

@@ -1,6 +1,6 @@
 // The Multica backend: today's handlers, which run the `multica` CLI and call Multica's HTTP routes
 // for the connection the request runs in (see connection.ts). Nothing here changes what they do.
-import type { Backend } from "./backend.ts";
+import { NotSupportedError, type Backend } from "./backend.ts";
 import { addComment, assignIssue, cancelRun, createIssue, getAgents, getComments, getInboxCount, getInboxList, getIssue, getIssues, getPins, getRunTranscript, getTicketActivity, getTree, getUsableAgents, listLabels, listStatuses, quickCreate, runInboxAction, runInboxBulk, searchIssues, setPin, setStatus, updateIssue, whoami } from "./handlers.ts";
 import { getPrList } from "./pr-list.ts";
 import { getTicketPrs } from "./prs.ts";
@@ -36,4 +36,7 @@ export const multicaBackend: Backend = {
   cancelRun,
   inboxAction: runInboxAction,
   inboxBulk: runInboxBulk,
+  archiveIssue: async () => {
+    throw new NotSupportedError("Multica tickets are closed by their status");
+  },
 };

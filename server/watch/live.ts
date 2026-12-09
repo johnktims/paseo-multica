@@ -86,7 +86,7 @@ export function startLive(server: PluginServerContext, all: Connections, hooks: 
     const deliver = (event: { topics: string[]; error?: string | null }) => void push(event).catch(() => {});
     let connection: Connection;
     try {
-      connection = await all.resolve(input.connection);
+      connection = await all.resolve(input.connection, paseo);
     } catch (error) {
       deliver({ topics: [], error: (error as Error).message });
       return;
@@ -96,6 +96,9 @@ export function startLive(server: PluginServerContext, all: Connections, hooks: 
       const api = localPaseo(paseo);
       if (api) watchLocal(api, deliver, signal);
       else deliver({ topics: [], error: NO_LOCAL_API });
+      // What the plugin itself changes (drafts, notes, archiving, agent tools) is announced at once.
+      const stopLocal = listen(connectionKey(connection), deliver);
+      signal.addEventListener("abort", stopLocal, { once: true });
       return;
     }
     const watcher = watcherFor(connection);

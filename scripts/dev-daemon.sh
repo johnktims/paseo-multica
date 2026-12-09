@@ -9,7 +9,8 @@
 # Everything lives in $PASEO_DEV_HOME (default: $TMPDIR/paseo-multica-dev). It never touches
 # ~/.paseo, the daemon on 6767, ~/.multica, a real Multica server or GitHub.
 # Env: PASEO_DEV_PORT (default: first free port from 6800), KEEP_STATE=1 to keep fixture edits,
-# PASEO_DEV_BIN (default: `paseo` on PATH) to run another Paseo release's CLI, daemon and web UI.
+# PASEO_DEV_BIN (default: `paseo` on PATH) to run another Paseo release's CLI, daemon and web UI,
+# PASEO_DEV_NO_MULTICA=1 for a host without Multica (the plugin's default connection is then local).
 #
 # Opt-ins for verifying against real services, both off by default. Only for the throwaway testbed:
 #   PASEO_DEV_REAL_GH=1       the plugin runs your logged-in `gh`, so its review and merge actions
@@ -43,10 +44,18 @@ export FAKE_GH_STATE="$home/fake-gh/state.json"
 export FAKE_GH_LOG="$home/fake-gh/calls.log"
 # The fake agent provider's scripted turns (seed-local installs the provider).
 export FAKE_AGENT_SCRIPT="$repo/scripts/fake-agent/script.json"
+# Its turn length: {"delayMs": n} in this file makes every turn run n ms (read per turn).
+export FAKE_AGENT_CONTROL="$home/fake-agent/control.json"
 # Where the fake's agent runs "worked" (fixtures.mjs): the existing ones are created on seeding.
 export FAKE_MULTICA_WORKDIRS="$home/multica-runs"
+no_multica=${PASEO_DEV_NO_MULTICA:-}
 if [ "$real_multica" = 1 ]; then
   unset PASEO_MULTICA_BIN PASEO_MULTICA_CONFIG
+elif [ "$no_multica" = 1 ]; then
+  # A host without Multica: the plugin's CLI and config point at paths that don't exist, so its
+  # default connection is the local (Paseo) one. No fake API server either.
+  export PASEO_MULTICA_BIN="$home/no-multica/multica"
+  export PASEO_MULTICA_CONFIG="$home/no-multica/config.json"
 else
   export PASEO_MULTICA_BIN="$fake/multica"
   export PASEO_MULTICA_CONFIG="$home/fake-multica/config.json"
@@ -88,8 +97,8 @@ start() {
     echo "already running: $(url)"
     exit 0
   fi
-  mkdir -p "$home/fake-multica" "$home/fake-gh"
-  if [ "${KEEP_STATE:-}" != 1 ]; then rm -rf "$FAKE_MULTICA_STATE" "${FAKE_MULTICA_STATE%.json}"-*.json "$FAKE_MULTICA_LOG" "$FAKE_GH_STATE" "$FAKE_GH_LOG" "$FAKE_MULTICA_WORKDIRS" "$home/code"; fi
+  mkdir -p "$home/fake-multica" "$home/fake-gh" "$home/fake-agent"
+  if [ "${KEEP_STATE:-}" != 1 ]; then rm -rf "$FAKE_AGENT_CONTROL" "$FAKE_MULTICA_STATE" "${FAKE_MULTICA_STATE%.json}"-*.json "$FAKE_MULTICA_LOG" "$FAKE_GH_STATE" "$FAKE_GH_LOG" "$FAKE_MULTICA_WORKDIRS" "$home/code"; fi
   [ "$real_gh" = 1 ] && echo "PASEO_DEV_REAL_GH=1: the plugin will run your real gh; its actions change GitHub" >&2
   [ "$real_multica" = 1 ] && echo "PASEO_DEV_REAL_MULTICA=1: the plugin will use your real multica CLI and its server" >&2
 
@@ -122,7 +131,7 @@ start() {
 }
 JSON
 
-  if [ "$real_multica" != 1 ]; then
+  if [ "$real_multica" != 1 ] && [ "$no_multica" != 1 ]; then
     rm -f "$PASEO_MULTICA_CONFIG"
     nohup node "$fake/api-server.mjs" --config "$PASEO_MULTICA_CONFIG" >"$home/fake-multica/api.log" 2>&1 &
     echo $! >"$home/api.pid"

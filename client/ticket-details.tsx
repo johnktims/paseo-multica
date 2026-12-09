@@ -4,6 +4,7 @@ import { Pressable, Text, View } from "react-native";
 import type { issueRpc } from "../shared/contracts";
 import { COLUMN_LABELS } from "./board";
 import { formatTime } from "./format";
+import { useIsLocal } from "./local";
 import {
   BlockedByEditor,
   DateEditor,
@@ -55,8 +56,10 @@ export function TicketDetails({ theme, issue, wide, panel = false, request }: { 
   const { colors } = theme;
   const [width, setWidth] = useState(0);
   const [editing, setEditing] = useState<EditableField | null>(null);
+  // A local ticket can't move between projects, and has no parents or blockers.
+  const local = useIsLocal();
   useEffect(() => {
-    if (request && DETAIL_FIELDS.has(request.field)) setEditing(request.field as EditableField);
+    if (request && DETAIL_FIELDS.has(request.field) && !(local && request.field === "project")) setEditing(request.field as EditableField);
   }, [request?.at]);
   const { details } = issue;
   const twoColumns = wide && !panel && width > 520;
@@ -77,10 +80,11 @@ export function TicketDetails({ theme, issue, wide, panel = false, request }: { 
     details.labels.length ? chips(details.labels.map((label) => ({ label: label.name, color: label.color }))) : empty("Add labels"),
     "labels",
   ]);
-  rows.push(["Project", details.project ? text(details.project) : empty("No project"), "project"]);
-  rows.push(["Parent", details.parent ? text(`${details.parent.identifier} ${details.parent.title}`) : empty("No parent"), "parent"]);
+  rows.push(["Project", details.project ? text(details.project) : empty("No project"), local ? undefined : "project"]);
+  if (!local) rows.push(["Parent", details.parent ? text(`${details.parent.identifier} ${details.parent.title}`) : empty("No parent"), "parent"]);
   if (details.subIssues > 0) rows.push(["Sub-issues", text(String(details.subIssues))]);
-  rows.push([
+  if (!local)
+    rows.push([
     "Blocked by",
     details.blockedBy.length
       ? chips(details.blockedBy.map((item) => ({ label: `${item.identifier} · ${STATUS_LABELS[item.status] ?? item.status}` })))
