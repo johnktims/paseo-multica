@@ -1,3 +1,4 @@
+import { usePullRefresh } from "./pull-refresh";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
@@ -34,6 +35,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
   const [swiped, setSwiped] = useState<string | null>(null);
   const hosts = useShownHosts();
   const list = useInboxRows(filter, hosts.shown);
+  const pull = usePullRefresh(list.refetch);
   const { rows } = list;
   const counts = useUnreadCounts(hosts.shown);
   const unread = filter === "inbox" ? unreadCount(rows) : counts.total;
@@ -162,11 +164,11 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
       <ScrollView
         style={{ flex: 1 }}
         keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refetch} tintColor={colors.foregroundMuted} />}
+        refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.foregroundMuted} />}
         contentContainerStyle={{ paddingBottom: 24 }}
       >
         {list.errors.map((error) => (
-          <ListError key={error.hostId} theme={theme} where={hosts.multi ? hosts.label(error.hostId) : null} message={error.message} onRetry={list.refetch} />
+          <ListError key={error.hostId} theme={theme} where={hosts.multi ? hosts.label(error.hostId) : null} message={error.message} onRetry={() => void list.refetch()} />
         ))}
         {list.loading && rows.length === 0 && <Loading />}
         {!list.loading && rows.length === 0 && list.errors.length < Math.max(1, hosts.shown.length) && <ListEmpty theme={theme} title={empty.title} hint={empty.hint} />}

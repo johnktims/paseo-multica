@@ -1,5 +1,6 @@
 // The Pull requests list (open PRs linked to Multica tickets, grouped), its header count, and the
 // small PR chips on board cards and inbox rows. All read one cached `multica.pr.list` result.
+import { usePullRefresh } from "./pull-refresh";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { callOn, keyFor, useKey, useRpc, type Source } from "./source";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
@@ -126,12 +127,13 @@ export function PrListView({ theme, compact, onOpenPr, onOpenTicket }: { theme: 
     const fresh = await list({ refresh: true });
     queryClient.setQueryData(qk("pr-list"), fresh);
   };
+  const pull = usePullRefresh(refresh);
   if (!query.data) {
     return <View style={{ flex: 1, paddingVertical: 8 }}>{query.error ? <ListError theme={theme} message={query.error.message} onRetry={() => void query.refetch()} /> : <Loading />}</View>;
   }
   const groups = groupPrs(query.data.rows);
   return (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 24 }} refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => void refresh()} tintColor={colors.foregroundMuted} />}>
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 24 }} refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.foregroundMuted} />}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: compact ? 12 : 16, paddingVertical: 6 }}>
         <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>
           {query.data.rows.length} open, linked to Multica tickets · updated {timeAgo(query.data.fetchedAt, { ago: true })}
