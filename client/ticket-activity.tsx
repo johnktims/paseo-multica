@@ -100,6 +100,8 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
             issueId={issueId}
             identifier={identifier}
             thread={item.thread}
+            live={item.live}
+            compact={compact}
             runs={runs}
             pending={pending.filter((entry) => entry.parentId === item.thread.root.id)}
             outbox={outbox}
@@ -191,6 +193,8 @@ function CommentView({ theme, comment, now, highlighted, small, hint }: { theme:
 }
 
 interface CommentCardProps {
+  live: RunEntry[];
+  compact: boolean;
   theme: PluginTheme;
   issueId: string;
   identifier: string;
@@ -204,7 +208,7 @@ interface CommentCardProps {
   onHighlightLayout?(target: View): void;
 }
 
-function CommentCard({ theme, issueId, identifier, thread, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout }: CommentCardProps) {
+function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout }: CommentCardProps) {
   const { colors } = theme;
   const comments = [thread.root, ...thread.replies];
   return (
@@ -218,6 +222,13 @@ function CommentCard({ theme, issueId, identifier, thread, runs, pending, outbox
             style={index > 0 ? { marginLeft: 12, paddingLeft: 12, borderLeftWidth: 2, borderLeftColor: colors.border } : undefined}
           >
             <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs)} />
+            {live
+              .filter((run) => run.triggerCommentId === comment.id)
+              .map((run) => (
+                <View key={run.id} style={{ marginTop: 8 }}>
+                  <LiveRunRow theme={theme} compact={compact} issueId={issueId} run={run} now={now} />
+                </View>
+              ))}
           </View>
         );
       })}

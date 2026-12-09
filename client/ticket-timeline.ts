@@ -14,7 +14,9 @@ export type TimelineLine =
   | { kind: "run"; id: string; at: string; run: RunEntry };
 
 export type TimelineItem =
-  | { kind: "thread"; id: string; at: string; thread: Thread }
+  // `live`: runs in flight that a comment in this thread started. They show right under that
+  // comment, as Multica does, not at the end of the page.
+  | { kind: "thread"; id: string; at: string; thread: Thread; live: RunEntry[] }
   | { kind: "live"; id: string; at: string; run: RunEntry }
   | { kind: "lines"; id: string; lines: TimelineLine[]; collapsed: boolean };
 
@@ -24,9 +26,19 @@ export const COLLAPSE_MIN = 2;
 export function buildTimeline(threads: Thread[], events: ActivityEvent[], runs: RunEntry[]): TimelineItem[] {
   type Entry = { at: string; order: number; item: Exclude<TimelineItem, { kind: "lines" }> | TimelineLine };
   const entries: Entry[] = [];
-  for (const thread of threads) entries.push({ at: thread.root.createdAt, order: 1, item: { kind: "thread", id: thread.root.id, at: thread.root.createdAt, thread } });
+  const threadOf = new Map<string, string>();
+  for (const thread of threads) for (const comment of [thread.root, ...thread.replies]) threadOf.set(comment.id, thread.root.id);
+  const liveIn = new Map<string, RunEntry[]>();
+  for (const run of runs) {
+    const home = isActive(run) && run.triggerCommentId ? threadOf.get(run.triggerCommentId) : undefined;
+    if (home) liveIn.set(home, [...(liveIn.get(home) ?? []), run]);
+  }
+  for (const thread of threads) {
+    entries.push({ at: thread.root.createdAt, order: 1, item: { kind: "thread", id: thread.root.id, at: thread.root.createdAt, thread, live: liveIn.get(thread.root.id) ?? [] } });
+  }
   for (const event of events) entries.push({ at: event.at, order: 0, item: { kind: "event", id: event.id, at: event.at, event } });
   for (const run of runs) {
+    if (isActive(run) && run.triggerCommentId && threadOf.has(run.triggerCommentId)) continue;
     if (isActive(run)) entries.push({ at: run.createdAt, order: 2, item: { kind: "live", id: run.id, at: run.createdAt, run } });
     else if (run.status !== "queued") {
       const at = run.completedAt ?? run.startedAt ?? run.createdAt;

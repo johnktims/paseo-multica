@@ -6,6 +6,7 @@ import type { TimelineItem } from "./ticket-timeline.ts";
 const comment = (id: string, createdAt: string) => ({ id, createdAt }) as never;
 const thread = (id: string, at: string, replies: string[] = []): TimelineItem => ({
   kind: "thread",
+  live: [],
   id,
   at,
   thread: { root: comment(id, at), replies: replies.map((reply, index) => comment(`${id}-r${index}`, reply)) } as never,
@@ -18,8 +19,11 @@ test("the newest activity: a live run, else the thread with the newest comment, 
   const threads = [thread("t1", "2026-01-01T00:00:00Z", ["2026-01-03T00:00:00Z"]), thread("t2", "2026-01-02T00:00:00Z"), lines("b")];
   // A reply in the older thread is newer than the second thread.
   assert.deepEqual(latestItem(threads), { id: "t1", key: "comment:t1-r0" });
-  const live: TimelineItem = { kind: "live", id: "run1", at: "2026-01-01T00:00:00Z", run: {} as never };
+  const live: TimelineItem = { kind: "live", id: "run1", at: "2026-01-01T00:00:00Z", run: { id: "run1" } as never };
   assert.deepEqual(latestItem([...threads, live]), { id: "run1", key: "live:run1" });
+  // A run started by a comment in a thread shows in that thread's card.
+  const withRun = { ...threads[1]!, live: [{ id: "run2" } as never] } as TimelineItem;
+  assert.deepEqual(latestItem([threads[0]!, withRun]), { id: "t2", key: "live:run2" });
 });
 
 test("a ticket opens at a highlighted comment first, then the newest activity when the setting is on", () => {
