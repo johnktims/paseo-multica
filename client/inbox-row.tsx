@@ -1,11 +1,12 @@
-import { PrChips } from "./pr-list";
+import { PrChips, usePrsFor } from "./pr-list";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef } from "react";
 import { Animated, PanResponder, Pressable, Text, View } from "react-native";
 import { ActivityBadge } from "./activity-badge";
 import { isHorizontalDrag, rowPressHandlers, settleSwipe, SWIPE_REVEAL, swipeOffset, type InboxRow } from "./inbox-list";
-import { HostTag } from "./host-tag";
+import { HostPip, HostTag } from "./host-tag";
+import { useOptionalShownHosts } from "./hosts";
 import { StatusIcon } from "./status-icon";
 import { Avatar } from "./avatar";
 
@@ -23,10 +24,15 @@ interface InboxRowViewProps {
   hostTag?: string | null;
   // Which host the tag names, for its colour.
   hostTagId?: string;
+  // Phone layout: no status icon or "…" button (swipe and long-press do those), a host dot for the host tag.
+  compact?: boolean;
 }
 
-export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen, onOpen, onMenu, onArchive, hostTag, hostTagId }: InboxRowViewProps) {
+export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen, onOpen, onMenu, onArchive, hostTag, hostTagId, compact = false }: InboxRowViewProps) {
   const { colors } = theme;
+  const hosts = useOptionalShownHosts();
+  const hasPrs = usePrsFor(row.issueId).length > 0;
+  const hostTint = hostTagId && hosts ? hosts.tint(hostTagId, theme) : null;
   const x = useRef(new Animated.Value(0)).current;
   const at = useRef(0);
   const start = useRef(0);
@@ -83,7 +89,7 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
       )}
       <Animated.View
         {...(swipeable ? pan.panHandlers : {})}
-        style={{ transform: [{ translateX: x }], backgroundColor: selected ? colors.surface2 : colors.surface0, flexDirection: "row", alignItems: "flex-start", paddingLeft: 12, paddingRight: 4 }}
+        style={{ transform: [{ translateX: x }], backgroundColor: selected ? colors.surface2 : colors.surface0, flexDirection: "row", alignItems: "flex-start", paddingLeft: 12, paddingRight: compact ? 12 : 4 }}
       >
         <Pressable
           accessibilityRole="button"
@@ -92,26 +98,37 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
           {...rowPressHandlers({ swiped: () => swiped.current, swipeOpen, onOpen, onMenu, onSwipeOpen })}
           style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10 }}
         >
-          <Avatar theme={theme} name={row.actorName} emoji={row.emoji} size={36} />
+          <Avatar theme={theme} name={row.actorName} emoji={row.emoji} size={32} />
           <View style={{ flex: 1, gap: 3 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               {row.unread && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.accent }} />}
               <Text numberOfLines={1} style={{ flex: 1, color: titleColor, fontSize: 15, fontWeight: row.unread ? "600" : "400" }}>
                 {row.title}
               </Text>
-              <ActivityBadge theme={theme} activity={row.activity} />
+              <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{row.age}</Text>
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <ActivityBadge theme={theme} activity={row.activity} compact />
               <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13 }}>
                 {row.preview}
               </Text>
-              <PrChips theme={theme} issueId={row.issueId} max={1} />
-              {hostTag ? <HostTag theme={theme} label={hostTag} hostId={hostTagId} /> : null}
-              {row.status && <StatusIcon theme={theme} category={row.status.category} label={row.status.name} />}
-              <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{row.age}</Text>
+              {!compact && <PrChips theme={theme} issueId={row.issueId} max={1} />}
+              {hostTag && !compact ? <HostTag theme={theme} label={hostTag} hostId={hostTagId} /> : null}
+              {hostTag && compact ? (
+                <View accessible accessibilityLabel={`On ${hostTag}`}>
+                  <HostPip color={hostTint ?? colors.foregroundMuted} size={8} />
+                </View>
+              ) : null}
+              {row.status && <StatusIcon theme={theme} category={row.status.category} label={row.status.name} size={compact ? 12 : undefined} />}
             </View>
+            {compact && hasPrs && (
+              <View style={{ flexDirection: "row" }}>
+                <PrChips theme={theme} issueId={row.issueId} max={1} />
+              </View>
+            )}
           </View>
         </Pressable>
+        {!compact && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Actions for ${row.title}`}
@@ -120,6 +137,7 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
         >
           <Icon name="Ellipsis" size={18} color={colors.foregroundMuted} />
         </Pressable>
+        )}
       </Animated.View>
     </View>
   );

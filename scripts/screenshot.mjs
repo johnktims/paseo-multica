@@ -1535,7 +1535,17 @@ try {
       await page.getByRole("tab", { name: "Show Archived" }).waitFor({ timeout: 30_000 });
     }
     await settle(page, 800);
-    await page.getByRole("button", { name: /^Actions for / }).nth(1).click();
+    if (compact) {
+      // The phone's rows have no "…" button: a long press opens the menu.
+      const row = page.getByRole("button", { name: /, (read|unread)$/ }).nth(1);
+      const box = await row.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(800);
+      await page.mouse.up();
+    } else {
+      await page.getByRole("button", { name: /^Actions for / }).nth(1).click();
+    }
     await settle(page, 500);
     await shoot(page, `${label}-inbox-menu`);
     await page.getByRole("button", { name: "Snooze", exact: true }).click();

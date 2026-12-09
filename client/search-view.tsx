@@ -25,6 +25,9 @@ import { StatusIcon } from "./status-icon";
 const HOST_TIMEOUT_MS = 15_000;
 // Wide layouts: the input and the list in one readable column.
 const WIDE_WIDTH = 920;
+// On the web the browser draws its own focus outline inside the container, which draws one of its
+// own; react-native-web reads this style, native ignores it.
+const NO_OUTLINE = (Platform.OS === "web" ? { outlineStyle: "none", outlineWidth: 0 } : {}) as object;
 
 export interface SearchOpen {
   ticket(source: Source, ticket: { issueId: string; identifier: string }): void;
@@ -465,7 +468,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
         {nothing && (
           <View style={{ alignItems: "center", gap: 6, paddingVertical: 40, paddingHorizontal: 24 }}>
             <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "600", textAlign: "center" }}>Nothing matches “{term}”</Text>
-            <Text style={{ color: colors.foregroundMuted, fontSize: 13, textAlign: "center" }}>{includeClosed ? "Closed tickets were searched too." : "Turn on Closed to search done and cancelled tickets too."}</Text>
+            <Text style={{ color: colors.foregroundMuted, fontSize: 13, textAlign: "center" }}>{includeClosed ? "Closed tickets were searched too." : "Turn on Include closed to search done and cancelled tickets too."}</Text>
           </View>
         )}
       </>
@@ -476,7 +479,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
       <View style={{ paddingHorizontal: pad, paddingTop: compact ? 10 : 16, paddingBottom: 8, gap: 8, borderBottomWidth: 1, borderBottomColor: colors.border, ...(compact ? {} : { maxWidth: WIDE_WIDTH, width: "100%", alignSelf: "center" as const }) }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}>
+          <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: inputFocused ? colors.accent : colors.border, backgroundColor: colors.surface1 }}>
             <Icon name="Search" size={16} color={colors.foregroundMuted} />
             <TextInput
               ref={input}
@@ -497,7 +500,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
               onKeyPress={onKeyPress}
               onFocus={() => setInputFocused(true)}
               onBlur={() => setInputFocused(false)}
-              style={{ flex: 1, paddingVertical: compact ? 11 : 9, color: colors.foreground, fontSize: compact ? 16 : 14 }}
+              style={{ flex: 1, paddingVertical: compact ? 11 : 9, color: colors.foreground, fontSize: compact ? 16 : 14, ...NO_OUTLINE }}
             />
             {anyFetching && term !== null ? <Loading /> : null}
             {text.length > 0 && (
@@ -509,7 +512,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Switch accessibilityLabel="Include closed tickets" value={includeClosed} onValueChange={setIncludeClosed} />
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Closed</Text>
+          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Include closed</Text>
           <View style={{ flex: 1 }} />
           {!compact && (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
