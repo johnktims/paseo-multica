@@ -75,8 +75,8 @@ export function TicketScreen({ theme, compact, scope, issueId, hostKey, issues, 
           <RapidBanner theme={theme} rapid={rapid} compact={compact} />
         </>
       }
-      // With Jump to next off there is no toast: the comment's own line ("Queued · …", a brief "Sent") says it went.
-      onCommentSent={() => (rapid.on ? rapid.handedBack("Sent to the agent.") : undefined)}
+      // Marks the ticket handled; no toast (the comment's own "Queued · …", then a brief "Sent", says it went). With Jump to next on and a next ticket, the banner.
+      onCommentSent={() => rapid.handedBack("Sent to the agent.", undefined, { quiet: true })}
     />
   );
 }

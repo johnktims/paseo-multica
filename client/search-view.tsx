@@ -32,7 +32,7 @@ const WIDE_WIDTH = 920;
 const NO_OUTLINE = (Platform.OS === "web" ? { outlineStyle: "none", outlineWidth: 0 } : {}) as object;
 
 export interface SearchOpen {
-  ticket(source: Source, ticket: { issueId: string; identifier: string }): void;
+  ticket(source: Source, ticket: { issueId: string; identifier: string; title?: string }): void;
   pr(source: Source, row: PrListRow): void;
   project(source: Source, projectId: string): void;
   agent(source: Source, agent: AgentSummary): void;
@@ -169,13 +169,13 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
   function openTicket(row: { source: string; issueId: string; identifier: string; title?: string }) {
     rememberQuery(text);
     rememberTicketHint(row.issueId, { identifier: row.identifier, title: row.title });
-    open.ticket(parseSourceKey(row.source), { issueId: row.issueId, identifier: row.identifier });
+    open.ticket(parseSourceKey(row.source), { issueId: row.issueId, identifier: row.identifier, ...(row.title ? { title: row.title } : {}) });
   }
 
   const ticketRow = (row: MergedHit): Row => ({ key: `t:${row.source}:${row.hit.id}`, open: () => openTicket({ source: row.source, issueId: row.hit.id, identifier: row.hit.identifier, title: row.hit.title }) });
   const rows: Row[] =
     term === null
-      ? settings.tickets.map((ticket) => ({ key: `r:${ticket.source}:${ticket.issueId}`, open: () => open.ticket(parseSourceKey(ticket.source), { issueId: ticket.issueId, identifier: ticket.identifier }) }))
+      ? settings.tickets.map((ticket) => ({ key: `r:${ticket.source}:${ticket.issueId}`, open: () => open.ticket(parseSourceKey(ticket.source), { issueId: ticket.issueId, identifier: ticket.identifier, title: ticket.title }) }))
       : [
           ...exact.map(ticketRow),
           ...local.projects.map((project) => ({ key: `p:${project.source}:${project.id}`, open: () => (rememberQuery(text), open.project(parseSourceKey(project.source), project.id)) })),
@@ -408,7 +408,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
             null,
             hosts.multi ? ticket.source : null,
             `Recently opened ${ticket.identifier}: ${ticket.title}`,
-            () => open.ticket(parseSourceKey(ticket.source), { issueId: ticket.issueId, identifier: ticket.identifier }),
+            () => open.ticket(parseSourceKey(ticket.source), { issueId: ticket.issueId, identifier: ticket.identifier, title: ticket.title }),
             ticket.identifier,
           ),
         )}

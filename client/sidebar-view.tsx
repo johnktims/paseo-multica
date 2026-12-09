@@ -35,7 +35,7 @@ function SidebarNav({ theme, layout, dismiss, openScreen }: PluginSidebarViewPro
   function navigate(target: NavTarget) {
     if (target.section === "ticket") {
       rememberTicket({ ...target.ticket, scope: "all" });
-      opener.open(target.ticket.hostId, { screenId: "issue", params: { issueId: target.ticket.issueId, scope: "all", ...sourceParams(target.ticket), ...(target.ticket.identifier ? { identifier: target.ticket.identifier } : {}) } });
+      opener.open(target.ticket.hostId, { screenId: "issue", params: { issueId: target.ticket.issueId, scope: "all", ...sourceParams(target.ticket), ...(target.ticket.identifier ? { identifier: target.ticket.identifier } : {}), ...(layout.compact && target.ticket.title ? { title: target.ticket.title } : {}) } });
     } else {
       const board = target.section === "board" ? (target.hostId ?? hosts.board.hostId) : hosts.board.hostId;
       const section = applyNavTarget(target, hosts);

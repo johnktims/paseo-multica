@@ -295,6 +295,8 @@ async function shootPr(page, label, compact) {
   await button("Added 10 of src/payments/retry.ts").click();
   if (compact) {
     await button("Added 9 of src/payments/retry.ts").click({ delay: 800 });
+    // Let the long press land before the tap that ends the range.
+    await settle(page, 500);
     await button("Added 11 of src/payments/retry.ts").click();
   } else await button("Added 11 of src/payments/retry.ts").click({ modifiers: ["Shift"] });
   await page.getByText(compact ? "retry.ts:9–11" : "retry.ts:10–11").filter({ visible: true }).first().waitFor({ timeout: 10_000 });
@@ -561,7 +563,8 @@ async function toggleJump(page) {
 const NEXT_NEEDING_YOU = /^(Next ticket needing you, |Next: )/;
 
 // Where the content starts at 390x844 (`--only measure --size phone`): the top of the ticket title
-// opened from the inbox and from the board, and of the first file header on a PR's Files tab.
+// opened from the inbox and from the board, and on a PR's Files tab the bottom of the pinned toolbar
+// and the first file header.
 async function measureChrome(page, compact) {
   const top = async (locator) => Math.round((await locator.boundingBox()).y);
   const title = (text) => page.getByText(text, { exact: true }).filter({ visible: true }).last();
@@ -573,11 +576,36 @@ async function measureChrome(page, compact) {
   // The diff starts under the Files tab's toolbar.
   const toolbar = await page.getByRole("button", { name: "Show the file list" }).filter({ visible: true }).first().boundingBox();
   const pr = Math.round(toolbar.y + toolbar.height);
+  // On a phone the PR title scrolls with the diff, so the first file header sits under it.
+  const prFirstFileHeader = await top(page.getByRole("button", { name: /^(Collapse|Expand) / }).filter({ visible: true }).first());
   await navTo(page, compact, /^Inbox, \d+ unread$/);
   const row = page.getByRole("button", { name: /^Add a latency chart to the status page.*, (un)?read$/ }).first();
   await row.click();
   const inbox = await top(title("Add a latency chart to the status page").or(page.getByText("Add a latency chart to the status page", { exact: true }).filter({ visible: true })).last());
-  console.log(JSON.stringify({ ticketFromBoard: board, ticketFromInbox: inbox, prFilesFirstFile: pr }));
+  console.log(JSON.stringify({ ticketFromBoard: board, ticketFromInbox: inbox, prFilesToolbarBottom: pr, prFirstFileHeader }));
+}
+
+// Back after archiving on a phone (`--only back --size phone`): open the inbox's first ticket,
+// archive three in a row, press Back once and report where it lands. Archives for real.
+async function checkBack(page, compact) {
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  const rows = page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true });
+  await rows.first().click();
+  const archive = page.getByRole("button", { name: "Archive this ticket", exact: true }).filter({ visible: true }).first();
+  await archive.waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  const urls = [page.url()];
+  for (let i = 0; i < 3; i++) {
+    await archive.click();
+    await settle(page, 1500);
+    await archive.waitFor({ timeout: 30_000 });
+    urls.push(page.url());
+  }
+  await page.goBack();
+  await settle(page, 1500);
+  const onList = await rows.first().isVisible().catch(() => false);
+  const onTicket = await archive.isVisible().catch(() => false);
+  console.log(JSON.stringify({ urls: urls.map((url) => decodeURIComponent(new URL(url).pathname + new URL(url).search)), afterBack: decodeURIComponent(new URL(page.url()).pathname + new URL(page.url()).search), onList, onTicket }));
 }
 
 // Settings → Plugins → multica: the phone push switches.
@@ -633,6 +661,8 @@ async function shootRapid(page, label, compact) {
   await settle(page, 300);
   await button("Stay on this ticket").first().click();
   console.log(`${label}: merged, banner, stayed`);
+  // A phone has it in the "…" menu.
+  if (compact) await button("More pull request actions").click();
   await button("Quick comment to the PR and the agent").first().click();
   await page.getByRole("textbox", { name: "Quick comment" }).fill("Please cover the decline path in a test.");
   await settle(page, 400);
@@ -1582,6 +1612,11 @@ try {
     }
     if (only === "loading") {
       await shootLoading(page, label, compact);
+      await context.close();
+      continue;
+    }
+    if (only === "back") {
+      await checkBack(page, compact);
       await context.close();
       continue;
     }

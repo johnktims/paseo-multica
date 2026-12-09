@@ -350,7 +350,17 @@ export type ManageView = "menu" | "merge" | "edit" | "people" | "close";
 
 const VIEW_TITLE: Record<ManageView, string> = { menu: "Manage pull request", merge: "Merge", edit: "Title and description", people: "Assignees, reviewers and labels", close: "Close pull request" };
 
-export function ManageSheet({ theme, page, issueId, onMerged, view, onView, open, onOpenChange }: { theme: PluginTheme; page: PrPage; issueId: string | null; onMerged?(): void; view: ManageView; onView(view: ManageView): void; open: boolean; onOpenChange(open: boolean): void }) {
+// A phone's own entries at the top of the menu: Quick comment, Jump to next (checkable) and the like.
+export interface ManageMenuItem {
+  label: string;
+  accessibilityLabel?: string;
+  icon: string;
+  // Present: a checkbox that leaves the sheet open; absent, a button that closes it.
+  checked?: boolean;
+  onPress(): void;
+}
+
+export function ManageSheet({ theme, page, issueId, onMerged, view, onView, open, onOpenChange, items }: { theme: PluginTheme; page: PrPage; issueId: string | null; onMerged?(): void; view: ManageView; onView(view: ManageView): void; open: boolean; onOpenChange(open: boolean): void; items?: ManageMenuItem[] }) {
   const { colors } = theme;
   const { pr } = page;
   const verdicts = availability(page);
@@ -385,6 +395,27 @@ export function ManageSheet({ theme, page, issueId, onMerged, view, onView, open
             ) : null}
             {view === "menu" ? (
               <View>
+                {items?.length ? (
+                  <View style={{ paddingBottom: 6, marginBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+                    {items.map((item) => (
+                      <Pressable
+                        key={item.label}
+                        accessibilityRole={item.checked === undefined ? "button" : "checkbox"}
+                        accessibilityLabel={item.accessibilityLabel ?? item.label}
+                        accessibilityState={item.checked === undefined ? undefined : { checked: item.checked }}
+                        onPress={() => {
+                          item.onPress();
+                          if (item.checked === undefined) onOpenChange(false);
+                        }}
+                        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10, paddingHorizontal: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+                      >
+                        <Icon name={item.icon} size={16} color={colors.foreground} />
+                        <Text style={{ flex: 1, color: colors.foreground }}>{item.label}</Text>
+                        {item.checked === undefined ? null : <Icon name={item.checked ? "SquareCheck" : "Square"} size={16} color={item.checked ? colors.accent : colors.foregroundMuted} />}
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : null}
                 <Item to="merge" icon="GitMerge" label="Merge…" reason={pr.state === "OPEN" ? null : pr.state === "MERGED" ? "It is already merged" : "It is closed"} />
                 <Item to="people" icon="Users" label="Assignees, reviewers and labels…" reason={verdicts.assignees.ok || verdicts.reviewers.ok || verdicts.labels.ok ? null : verdicts.labels.reason} />
                 <Item to="edit" icon="Pencil" label="Edit title and description…" reason={verdicts.edit.reason} />

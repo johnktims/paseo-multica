@@ -60,9 +60,12 @@ function InboxTicketScreen({ theme, compact, first, hostKey, openScreen }: { the
   const [current, setCurrent] = useState<TicketRef | null>(first);
   const hosts = useShownHosts();
   const opener = useOpener(openScreen);
-  // On a phone the next ticket opens through Paseo too, so its title bar names it ("LUM-3 · …").
+  // Not a new screen per ticket, even on a phone: Paseo's openScreen always pushes (it has no replace),
+  // so Back would walk through every archived ticket. The cost: Paseo's title bar keeps the first
+  // ticket's "KEY · title" (a screen's title comes only from the params it was opened with), and
+  // the page's own bar names the ticket shown (TicketPage, when `hostKey` no longer matches).
   const select = (next: TicketRef | null) => {
-    if (next && (compact || next.hostId !== hosts.screenHost)) {
+    if (next && next.hostId !== hosts.screenHost) {
       opener.open(next.hostId, { screenId: "issue", params: { issueId: next.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}), ...(next.title ? { title: next.title } : {}) } });
     } else setCurrent(next);
   };
