@@ -2,6 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Pressable, Text, View } from "react-native";
 import type { AgentSummary, Run } from "../shared/contracts";
 import { formatTime } from "./format";
+import { font, radii, space, weight } from "./tokens";
 
 interface AgentsViewProps {
   theme: PluginTheme;
@@ -18,12 +19,12 @@ function RunRow({ theme, run, onOpenIssue }: { theme: PluginTheme; run: Run; onO
       accessibilityRole="button"
       disabled={!run.issueId}
       onPress={() => run.issueId && onOpenIssue(run.issueId)}
-      style={{ paddingVertical: 4 }}
+      style={{ paddingVertical: space[1] }}
     >
-      <Text numberOfLines={1} style={{ color: run.issueId ? colors.accent : colors.foreground }}>
+      <Text numberOfLines={1} style={{ ...font.body, color: run.issueId ? colors.accent : colors.foreground }}>
         {label}
       </Text>
-      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{meta}</Text>
+      <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{meta}</Text>
     </Pressable>
   );
 }
@@ -32,22 +33,22 @@ function AgentCard({ theme, agent, onOpenIssue }: { theme: PluginTheme; agent: A
   const { colors } = theme;
   const state = agent.waiting ? "waiting on you" : agent.working ? `working (${agent.activeRuns.length})` : "idle";
   return (
-    <View style={{ padding: 10, borderRadius: 8, borderWidth: 1, borderColor: agent.waiting ? colors.statusWarning : colors.border, backgroundColor: colors.surface1, gap: 4 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Text style={{ flex: 1, color: colors.foreground, fontWeight: "600" }}>{agent.name}</Text>
-        {!agent.runtimeOnline && <Text style={{ color: colors.statusDanger, fontSize: 12 }}>offline</Text>}
-        <Text style={{ color: agent.waiting ? colors.statusWarning : agent.working ? colors.statusSuccess : colors.foregroundMuted, fontSize: 12, fontWeight: agent.waiting ? "600" : "400" }}>{state}</Text>
+    <View style={{ padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: agent.waiting ? colors.statusWarning : colors.border, backgroundColor: colors.surface1, gap: space[1] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <Text style={{ ...font.body, flex: 1, color: colors.foreground, fontWeight: weight.semibold }}>{agent.name}</Text>
+        {!agent.runtimeOnline && <Text style={{ color: colors.statusDanger, ...font.caption }}>offline</Text>}
+        <Text style={{ color: agent.waiting ? colors.statusWarning : agent.working ? colors.statusSuccess : colors.foregroundMuted, ...font.caption, fontWeight: agent.waiting ? weight.semibold : weight.regular }}>{state}</Text>
       </View>
       {agent.activeRuns.map((run) => (
         <RunRow key={run.id} theme={theme} run={run} onOpenIssue={onOpenIssue} />
       ))}
       {!agent.working && agent.lastRun && (
         <>
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Last run</Text>
+          <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Last run</Text>
           <RunRow theme={theme} run={agent.lastRun} onOpenIssue={onOpenIssue} />
         </>
       )}
-      {!agent.working && !agent.lastRun && <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>No runs yet.</Text>}
+      {!agent.working && !agent.lastRun && <Text style={{ color: colors.foregroundMuted, ...font.caption }}>No runs yet.</Text>}
     </View>
   );
 }
@@ -62,10 +63,10 @@ export function AgentsView({ theme, agents, onOpenIssue }: AgentsViewProps) {
   if (grouped) {
     const groups = [...new Set(agents.map((agent) => agent.group ?? agent.name))];
     return (
-      <View style={{ gap: 12 }}>
+      <View style={{ gap: space[3] }}>
         {groups.map((group) => (
-          <View key={group} style={{ gap: 8 }}>
-            <Text accessibilityRole="header" style={{ color: colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
+          <View key={group} style={{ gap: space[2] }}>
+            <Text accessibilityRole="header" style={{ color: colors.foregroundMuted, ...font.caption, fontWeight: weight.semibold }}>
               {group}
             </Text>
             {agents
@@ -80,7 +81,7 @@ export function AgentsView({ theme, agents, onOpenIssue }: AgentsViewProps) {
   }
   const sorted = [...agents].sort((a, b) => busy(b) - busy(a) || Number(b.runtimeOnline) - Number(a.runtimeOnline) || a.name.localeCompare(b.name));
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: space[2] }}>
       {sorted.map((agent) => (
         <AgentCard key={agent.id} theme={theme} agent={agent} onOpenIssue={onOpenIssue} />
       ))}

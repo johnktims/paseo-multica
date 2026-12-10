@@ -35,6 +35,7 @@ import { selectionKey } from "./picker";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 import { ChatHome } from "./chat-view";
 import { useChatHost } from "./chat-panel";
+import { font, space, weight } from "./tokens";
 
 const RAIL_WIDTH = 240;
 
@@ -219,11 +220,11 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
                 setChoosingHost(false);
                 setCreating(source);
               }}
-              style={{ paddingVertical: 12, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: colors.border }}
+              style={{ paddingVertical: space[3], paddingHorizontal: space[1], borderBottomWidth: 1, borderBottomColor: colors.border }}
             >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
                 <HostPip color={hosts.tint(source.hostId, theme)} size={8} />
-                <Text style={{ color: colors.foreground, fontSize: 15 }}>{hosts.label(source.hostId)}</Text>
+                <Text style={{ color: colors.foreground, ...font.body }}>{hosts.label(source.hostId)}</Text>
               </View>
             </Pressable>
           ))}
@@ -354,7 +355,7 @@ function PrsSection({ theme, compact, sources, onOpenPr, onOpenTicket }: { theme
     <View style={{ flex: 1 }}>
       {sources.map((source) => (
         <SourceProvider key={sourceKey(source)} source={source}>
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600", paddingHorizontal: compact ? 12 : 16, paddingTop: 12 }}>{hosts.label(source.hostId).toUpperCase()}</Text>
+          <Text style={{ color: theme.colors.foregroundMuted, ...font.caption, fontWeight: weight.semibold, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[3] }}>{hosts.label(source.hostId).toUpperCase()}</Text>
           <PrListView theme={theme} compact={compact} onOpenPr={(row) => onOpenPr(source, row)} onOpenTicket={(row) => onOpenTicket(source, row)} />
         </SourceProvider>
       ))}
@@ -365,10 +366,10 @@ function PrsSection({ theme, compact, sources, onOpenPr, onOpenTicket }: { theme
 function AgentsSection({ theme, compact, sources, onOpen }: { theme: PluginTheme; compact: boolean; sources: Source[]; onOpen(ticket: TicketRef): void }) {
   const hosts = useShownHosts();
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: compact ? 12 : 24, gap: 16 }}>
+    <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: compact ? space[3] : space[6], gap: space[4] }}>
       {sources.map((source) => (
         <SourceProvider key={sourceKey(source)} source={source}>
-          {hosts.multi && <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{hosts.label(source.hostId).toUpperCase()}</Text>}
+          {hosts.multi && <Text style={{ color: theme.colors.foregroundMuted, ...font.caption, fontWeight: weight.semibold }}>{hosts.label(source.hostId).toUpperCase()}</Text>}
           <HostAgents theme={theme} onOpen={(issueId) => onOpen({ ...source, issueId })} />
         </SourceProvider>
       ))}

@@ -4,6 +4,7 @@ import { AccessibilityInfo, Animated, Easing, Platform, Text, View } from "react
 import { activityText, type Activity } from "./activity";
 import { Avatar } from "./avatar";
 import { useStale } from "./host-down";
+import { font, radii, space, weight } from "./tokens";
 
 // Multica's mobile app pulses a dot beside "Working": opacity 0.3 to 1.0 and back over 2 s.
 export const DOT_LOW = 0.3;
@@ -50,7 +51,7 @@ function PulsingDot({ theme }: { theme: PluginTheme }) {
   return (
     <Animated.View
       testID="activity-dot"
-      style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: theme.colors.accent, opacity }}
+      style={{ width: 6, height: 6, borderRadius: radii.xs, backgroundColor: theme.colors.accent, opacity }}
     />
   );
 }
@@ -87,22 +88,22 @@ export function ActivityBadge({ theme, activity, showName = false, compact = fal
     <View
       accessible
       accessibilityLabel={`${who}${text.toLowerCase()}`}
-      style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space[1], flexShrink: 0 }}
     >
       {activity.agentName && compact && look.ring ? (
-        <View testID="activity-ring" style={{ padding: 1, borderRadius: 999, borderWidth: 1, borderColor: look.ring }}>
+        <View testID="activity-ring" style={{ padding: 1, borderRadius: radii.full, borderWidth: 1, borderColor: look.ring }}>
           <Avatar theme={theme} name={activity.agentName} emoji={activity.agentEmoji} size={14} />
         </View>
       ) : (
         activity.agentName && <Avatar theme={theme} name={activity.agentName} emoji={activity.agentEmoji} size={16} dim={!look.strong} />
       )}
       {showName && activity.agentName && (
-        <Text numberOfLines={1} style={{ color: look.strong ? colors.foreground : colors.foregroundMuted, fontSize: 12, maxWidth: 120 }}>
+        <Text numberOfLines={1} style={{ color: look.strong ? colors.foreground : colors.foregroundMuted, ...font.caption, maxWidth: 120 }}>
           {activity.agentName}
         </Text>
       )}
       {running && !compact && <PulsingDot theme={theme} />}
-      {showText && <Text style={{ color: look.color, fontSize: 12, fontWeight: look.strong ? "600" : "400" }}>
+      {showText && <Text style={{ color: look.color, ...font.caption, fontWeight: look.strong ? weight.semibold : weight.regular }}>
         {text}
       </Text>}
     </View>

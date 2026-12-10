@@ -18,6 +18,7 @@ import { TextInput } from "./keyboard";
 import { MONO } from "./pr-ui";
 import { useKey, useRpc, useSource } from "./source";
 import { useNow } from "./use-now";
+import { font, iconSize, mono, radii, space, weight } from "./tokens";
 
 // What the server calls "no run has a directory": nothing to say then.
 const NO_RUN = "No run of this ticket has a working directory";
@@ -35,7 +36,7 @@ export function TicketCommand({ theme, compact, issueId, identifier, focusReques
   if (!data.path) {
     if (!data.reason || data.reason === NO_RUN) return null;
     return (
-      <Text accessibilityLabel="Commands unavailable" style={{ color: colors.foregroundMuted, fontSize: 13 }}>
+      <Text accessibilityLabel="Commands unavailable" style={{ color: colors.foregroundMuted, ...font.label }}>
         Run a command: {data.reason.charAt(0).toLowerCase() + data.reason.slice(1)}.
       </Text>
     );
@@ -87,30 +88,30 @@ function Prompt({ theme, compact, issueId, identifier, dir, focusRequest }: { th
   };
 
   return (
-    <View style={{ borderRadius: 10, borderWidth: 1, borderColor: colors.border }}>
+    <View style={{ borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border }}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={open ? "Hide Run a command" : "Show Run a command"}
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen(!open)}
-        style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12 }}
+        style={{ flexDirection: "row", alignItems: "center", gap: space[2], padding: space[3] }}
       >
-        <Icon name="SquareTerminal" size={15} color={colors.foreground} />
-        <Text style={{ color: colors.foreground, fontWeight: "600" }}>Run a command</Text>
-        <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontFamily: MONO, fontSize: 12 }}>
+        <Icon name="SquareTerminal" size={iconSize.md} color={colors.foreground} />
+        <Text style={{ ...font.body, color: colors.foreground, fontWeight: weight.semibold }}>Run a command</Text>
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontFamily: MONO, ...mono.base }}>
           in {shortDir(dir)}
         </Text>
-        {running && !open ? <Text style={{ color: colors.statusWarning, fontSize: 12 }}>Running</Text> : null}
-        <Icon name={open ? "ChevronUp" : "ChevronDown"} size={16} color={colors.foregroundMuted} />
+        {running && !open ? <Text style={{ color: colors.statusWarning, ...font.caption }}>Running</Text> : null}
+        <Icon name={open ? "ChevronUp" : "ChevronDown"} size={iconSize.md} color={colors.foregroundMuted} />
       </Pressable>
       {open && (
-        <View style={{ paddingHorizontal: 12, paddingBottom: 12, gap: 8 }}>
-          <Text selectable style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+        <View style={{ paddingHorizontal: space[3], paddingBottom: space[3], gap: space[2] }}>
+          <Text selectable style={{ color: colors.foregroundMuted, ...font.caption }}>
             Runs on this ticket's host as the Paseo daemon's user, in <Text style={{ fontFamily: MONO }}>{dir}</Text>. Not interactive: no input, stops after 2 minutes unless you keep it running.
           </Text>
-          <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-            <View style={{ flex: 1, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 8, backgroundColor: colors.surface1 }}>
-              <Text style={{ color: colors.foregroundMuted, fontFamily: MONO, fontSize: 13 }}>$ </Text>
+          <View style={{ flexDirection: "row", gap: space[2], alignItems: "center" }}>
+            <View style={{ flex: 1, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, paddingHorizontal: space[2], backgroundColor: colors.surface1 }}>
+              <Text style={{ color: colors.foregroundMuted, fontFamily: MONO, ...mono.base }}>$ </Text>
               <TextInput
                 ref={inputRef}
                 accessibilityLabel="Command"
@@ -129,13 +130,13 @@ function Prompt({ theme, compact, issueId, identifier, dir, focusRequest }: { th
                 returnKeyType="go"
                 placeholder="git status"
                 placeholderTextColor={colors.foregroundMuted}
-                style={{ flex: 1, minWidth: 0, color: colors.foreground, fontFamily: MONO, fontSize: 13, paddingVertical: compact ? 10 : 7 }}
+                style={{ flex: 1, minWidth: 0, color: colors.foreground, fontFamily: MONO, ...mono.base, paddingVertical: compact ? space[2.5] : space[1.5] }}
               />
             </View>
             <Button theme={theme} label="Run" accessibilityLabel="Run command" primary disabled={running || !text.trim()} onPress={run} />
           </View>
           {prefs.chips.length > 0 && (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }} keyboardShouldPersistTaps="handled">
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space[1.5] }} keyboardShouldPersistTaps="handled">
               {prefs.chips.map((chip) => (
                 <Pressable
                   key={chip}
@@ -145,9 +146,9 @@ function Prompt({ theme, compact, issueId, identifier, dir, focusRequest }: { th
                     setText(chip);
                     inputRef.current?.focus();
                   }}
-                  style={({ pressed }) => ({ borderRadius: 12, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 8, paddingVertical: 3, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+                  style={({ pressed }) => ({ borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, paddingHorizontal: space[2], paddingVertical: space[0.5], backgroundColor: pressed ? colors.surface2 : "transparent" })}
                 >
-                  <Text style={{ color: colors.foreground, fontFamily: MONO, fontSize: 12 }}>{chip}</Text>
+                  <Text style={{ color: colors.foreground, fontFamily: MONO, ...mono.base }}>{chip}</Text>
                 </Pressable>
               ))}
             </ScrollView>
@@ -171,8 +172,8 @@ function Prompt({ theme, compact, issueId, identifier, dir, focusRequest }: { th
             />
           )}
           {runs.length > 1 && (
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-              <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Earlier:</Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5], alignItems: "center" }}>
+              <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Earlier:</Text>
               {runs
                 .slice(0, -1)
                 .reverse()
@@ -182,9 +183,9 @@ function Prompt({ theme, compact, issueId, identifier, dir, focusRequest }: { th
                     accessibilityRole="button"
                     accessibilityLabel={`Show output of ${item.command}`}
                     onPress={() => setShownId(item.id === shownId ? null : item.id)}
-                    style={{ borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, backgroundColor: item.id === shown?.id ? colors.surface2 : "transparent" }}
+                    style={{ borderRadius: radii.md, paddingHorizontal: space[1.5], paddingVertical: space[0.5], backgroundColor: item.id === shown?.id ? colors.surface2 : "transparent" }}
                   >
-                    <Text numberOfLines={1} style={{ color: colors.foreground, fontFamily: MONO, fontSize: 12, maxWidth: 200 }}>
+                    <Text numberOfLines={1} style={{ color: colors.foreground, fontFamily: MONO, ...mono.base, maxWidth: 200 }}>
                       {item.command}
                     </Text>
                   </Pressable>
@@ -208,30 +209,30 @@ function RunView({ theme, compact, run, live, onStop, onKeep, onCopy }: { theme:
   const canKeep = run.deadlineAt !== null && run.limitAt !== null && run.limitAt - run.deadlineAt > 1000;
   const failed = run.status === "failed" || (run.status === "done" && (run.code !== 0 || run.signal !== null));
   return (
-    <View style={{ gap: 6 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foreground, fontFamily: MONO, fontSize: 12 }}>
+    <View style={{ gap: space[1.5] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], flexWrap: "wrap" }}>
+        <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foreground, fontFamily: MONO, ...mono.base }}>
           $ {run.command}
         </Text>
         <View style={{ flex: 1 }} />
         {live ? (
           <>
-            <Text accessibilityLabel="Time left" style={{ color: colors.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"] }}>
+            <Text accessibilityLabel="Time left" style={{ color: colors.foregroundMuted, ...font.caption, fontVariant: ["tabular-nums"] }}>
               {run.status === "starting" ? "Starting…" : remaining !== null ? `Stops in ${formatCountdown(remaining)}` : "Running"}
             </Text>
             {canKeep && <Button theme={theme} label="Keep running" accessibilityLabel="Keep running" onPress={onKeep} />}
             <Button theme={theme} label="Stop" accessibilityLabel="Stop command" danger onPress={onStop} />
           </>
         ) : (
-          <Text accessibilityLabel="Command result" style={{ color: failed ? colors.statusDanger : colors.statusSuccess, fontSize: 12 }}>
+          <Text accessibilityLabel="Command result" style={{ color: failed ? colors.statusDanger : colors.statusSuccess, ...font.caption }}>
             {exitSummary(run)}
           </Text>
         )}
         {onCopy && run.output ? <Button theme={theme} label="Copy output" accessibilityLabel="Copy output" onPress={onCopy} /> : null}
       </View>
-      {run.truncated && <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Showing the last 200 KB of output.</Text>}
+      {run.truncated && <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Showing the last 200 KB of output.</Text>}
       {(run.output || live) && (
-        <View style={{ height, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, overflow: "hidden" }}>
+        <View style={{ height, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, overflow: "hidden" }}>
           <ScrollView horizontal nestedScrollEnabled contentContainerStyle={{ minWidth: "100%" }}>
             <FlatList
               ref={listRef}
@@ -242,7 +243,7 @@ function RunView({ theme, compact, run, live, onStop, onKeep, onCopy }: { theme:
               getItemLayout={(_, index) => ({ length: LINE_HEIGHT, offset: LINE_HEIGHT * index + 8, index })}
               initialNumToRender={40}
               windowSize={7}
-              contentContainerStyle={{ paddingVertical: 8, paddingHorizontal: 10 }}
+              contentContainerStyle={{ paddingVertical: space[2], paddingHorizontal: space[2.5] }}
               scrollEventThrottle={50}
               onScroll={(event) => {
                 const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
@@ -252,7 +253,7 @@ function RunView({ theme, compact, run, live, onStop, onKeep, onCopy }: { theme:
                 if (follow.current) listRef.current?.scrollToEnd({ animated: false });
               }}
               renderItem={({ item }) => (
-                <Text selectable style={{ height: LINE_HEIGHT, lineHeight: LINE_HEIGHT, color: colors.foreground, fontFamily: MONO, fontSize: 12 }}>
+                <Text selectable style={{ ...mono.base, height: LINE_HEIGHT, lineHeight: LINE_HEIGHT, color: colors.foreground, fontFamily: MONO }}>
                   {item || " "}
                 </Text>
               )}
@@ -274,16 +275,16 @@ function Button({ theme, label, accessibilityLabel, onPress, disabled = false, p
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => ({
-        borderRadius: 6,
+        borderRadius: radii.md,
         borderWidth: primary ? 0 : 1,
         borderColor: colors.border,
-        paddingHorizontal: 10,
-        paddingVertical: 6,
+        paddingHorizontal: space[2.5],
+        paddingVertical: space[1.5],
         opacity: disabled ? 0.5 : 1,
         backgroundColor: primary ? colors.accent : pressed ? colors.surface2 : "transparent",
       })}
     >
-      <Text style={{ color: primary ? colors.accentForeground : danger ? colors.statusDanger : colors.foreground, fontSize: 13, fontWeight: "500" }}>{label}</Text>
+      <Text style={{ color: primary ? colors.accentForeground : danger ? colors.statusDanger : colors.foreground, ...font.label, fontWeight: weight.medium }}>{label}</Text>
     </Pressable>
   );
 }

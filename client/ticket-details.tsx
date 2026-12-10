@@ -15,6 +15,7 @@ import {
   ProjectEditor,
   type EditableField,
 } from "./field-editors";
+import { font, heights, panels, radii, space, weight } from "./tokens";
 
 type Issue = (typeof issueRpc)["output"]["_output"];
 
@@ -27,17 +28,17 @@ function Chip({ theme, label, color }: { theme: PluginTheme; label: string; colo
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 5,
-        paddingHorizontal: 8,
-        paddingVertical: 2,
-        borderRadius: 999,
+        gap: space[1],
+        paddingHorizontal: space[2],
+        paddingVertical: space[0.5],
+        borderRadius: radii.full,
         borderWidth: 1,
         borderColor: colors.border,
         backgroundColor: colors.surface1,
       }}
     >
-      {color && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} />}
-      <Text style={{ color: colors.foreground, fontSize: 12 }}>{label}</Text>
+      {color && <View style={{ width: 8, height: 8, borderRadius: radii.sm, backgroundColor: color }} />}
+      <Text style={{ color: colors.foreground, ...font.caption }}>{label}</Text>
     </View>
   );
 }
@@ -64,10 +65,10 @@ export function TicketDetails({ theme, issue, wide, panel = false, request }: { 
   const { details } = issue;
   const twoColumns = wide && !panel && width > 520;
   const rows: [string, ReactNode, EditableField?][] = [];
-  const text = (value: string) => <Text style={{ color: colors.foreground, fontSize: 13 }}>{value}</Text>;
-  const empty = (value: string) => <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>{value}</Text>;
+  const text = (value: string) => <Text style={{ color: colors.foreground, ...font.label }}>{value}</Text>;
+  const empty = (value: string) => <Text style={{ color: colors.foregroundMuted, ...font.label }}>{value}</Text>;
   const chips = (items: { label: string; color?: string }[]) => (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1] }}>
       {items.map((item) => (
         <Chip key={item.label} theme={theme} label={item.label} color={item.color} />
       ))}
@@ -107,14 +108,15 @@ export function TicketDetails({ theme, issue, wide, panel = false, request }: { 
   const editorLabel = rows.find(([, , field]) => field === editing)?.[0];
 
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: space[2] }}>
       <View
         onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
-        style={{ flexDirection: "row", flexWrap: "wrap", rowGap: panel ? 12 : 8, columnGap: 16, padding: panel ? 0 : 10, borderRadius: 8, borderWidth: panel ? 0 : 1, borderColor: colors.border }}
+        style={{ flexDirection: "row", flexWrap: "wrap", rowGap: panel ? space[1] : space[2], columnGap: space[4], padding: panel ? 0 : space[2.5], borderRadius: radii.lg, borderWidth: panel ? 0 : 1, borderColor: colors.border }}
       >
         {rows.map(([label, value, field]) => (
-          <View key={label} style={{ width: twoColumns ? "47%" : "100%", flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-            <Text style={{ width: 84, color: colors.foregroundMuted, fontSize: 13 }}>{label}</Text>
+          // Multica's property rows: 32 high, the label in a column of its own.
+          <View key={label} style={{ width: twoColumns ? "47%" : "100%", minHeight: panel ? heights.row : undefined, flexDirection: "row", alignItems: panel ? "center" : "flex-start", gap: space[2] }}>
+            <Text style={{ width: panels.propertyLabel, color: colors.foregroundMuted, ...font.label }}>{label}</Text>
             {field ? (
               <Pressable
                 accessibilityRole="button"
@@ -122,7 +124,7 @@ export function TicketDetails({ theme, issue, wide, panel = false, request }: { 
                 accessibilityState={{ expanded: editing === field }}
                 onPress={() => setEditing(editing === field ? null : field)}
                 hitSlop={4}
-                style={({ pressed }) => ({ flex: 1, borderRadius: 4, backgroundColor: editing === field || pressed ? colors.surface2 : "transparent" })}
+                style={({ pressed }) => ({ flex: 1, borderRadius: radii.sm, backgroundColor: editing === field || pressed ? colors.surface2 : "transparent" })}
               >
                 {value}
               </Pressable>
@@ -133,11 +135,11 @@ export function TicketDetails({ theme, issue, wide, panel = false, request }: { 
         ))}
       </View>
       {editing && (
-        <View style={{ gap: 8, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.accent }}>
+        <View style={{ gap: space[2], padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.accent }}>
           <View style={{ flexDirection: "row", alignItems: "center" }}>
-            <Text style={{ flex: 1, color: colors.foreground, fontWeight: "600" }}>{editorLabel}</Text>
+            <Text style={{ ...font.body, flex: 1, color: colors.foreground, fontWeight: weight.semibold }}>{editorLabel}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel={`Close ${editorLabel?.toLowerCase()} editor`} onPress={() => setEditing(null)} hitSlop={8}>
-              <Text style={{ color: colors.accent }}>Done</Text>
+              <Text style={{ ...font.body, color: colors.accent }}>Done</Text>
             </Pressable>
           </View>
           {editing === "priority" && <PriorityEditor {...editorProps} />}

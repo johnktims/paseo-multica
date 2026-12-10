@@ -27,6 +27,7 @@ import { HostTag } from "./host-tag";
 import { useShownHosts } from "./hosts";
 import { parseSelection, Picker, projectIdsFor, selectionKey, selectionLabel, type Selection } from "./picker";
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
+import { font, heights, iconSize, radii, space } from "./tokens";
 
 // Polling only when the host can't stream live updates (see client/live.ts).
 const REFRESH_INTERVAL_MS = 30_000;
@@ -159,9 +160,9 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
       accessibilityLabel="New ticket"
       onPress={() => setCreating({ category: null })}
       hitSlop={4}
-      style={{ height: 32, width: 32, alignItems: "center", justifyContent: "center", borderRadius: 6 }}
+      style={{ height: heights.button, width: heights.button, alignItems: "center", justifyContent: "center", borderRadius: radii.md }}
     >
-      <Icon name="Plus" size={18} color={colors.foregroundMuted} />
+      <Icon name="Plus" size={iconSize.lg} color={colors.foregroundMuted} />
     </Pressable>
   );
   const workingChip = (
@@ -176,7 +177,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
   );
   const favorites =
     pinnedIds.size > 0 && tree.data ? (
-      <HostScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingHorizontal: layout.compact ? 8 : 0, paddingVertical: layout.compact ? 4 : 0 }}>
+      <HostScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space[1.5], paddingHorizontal: layout.compact ? space[2] : 0, paddingVertical: layout.compact ? space[1] : 0 }}>
         {[...pinnedIds].map((projectId) => {
           const selected = selection.kind === "project" && selection.id === projectId;
           const name = selectionLabel(tree.data, { kind: "project", id: projectId });
@@ -190,17 +191,17 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
               style={{
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 4,
-                paddingHorizontal: 10,
-                paddingVertical: 5,
-                borderRadius: 999,
+                gap: space[1],
+                paddingHorizontal: space[2.5],
+                height: heights.chip,
+                borderRadius: radii.full,
                 borderWidth: 1,
                 borderColor: selected ? colors.accent : colors.border,
                 backgroundColor: selected ? colors.surface2 : colors.surface1,
               }}
             >
               <StarIcon filled size={12} color={colors.statusWarning} />
-              <Text numberOfLines={1} style={{ color: colors.foreground, maxWidth: 220, fontSize: 13 }}>
+              <Text numberOfLines={1} style={{ color: colors.foreground, maxWidth: 220, ...font.label }}>
                 {name}
               </Text>
             </Pressable>
@@ -216,10 +217,10 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
     <KeyboardAwareScrollView
       ref={scrollRef}
       style={{ flex: 1 }}
-      contentContainerStyle={{ padding: layout.compact ? 12 : 24, gap: 12 }}
+      contentContainerStyle={{ padding: layout.compact ? space[3] : space[4], gap: space[2] }}
       refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.foregroundMuted} />}
     >
-      <View style={{ gap: layout.compact ? 10 : 12 }}>
+      <View style={{ gap: space[2] }}>
       {layout.compact ? (
         <View style={{ zIndex: 20 }}>
           <Picker
@@ -242,7 +243,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
         </View>
       ) : (
         <>
-          <View style={{ flexDirection: "row", gap: 12, alignItems: "flex-start" }}>
+          <View style={{ flexDirection: "row", gap: space[3], alignItems: "flex-start" }}>
             <View style={{ flexDirection: "row", alignItems: "center", flex: 1, maxWidth: 470 }}>
               <View style={{ flex: 1 }}>
                 <Picker
@@ -260,18 +261,18 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
                   accessibilityRole="button"
                   accessibilityLabel={pinnedIds.has(selection.id) ? "Unfavorite this project" : "Favorite this project"}
                   onPress={() => togglePin.mutate(selection.id)}
-                  style={{ padding: 10 }}
+                  style={{ padding: space[1.5] }}
                 >
                   <StarIcon filled={pinnedIds.has(selection.id)} size={18} color={pinnedIds.has(selection.id) ? colors.statusWarning : colors.foregroundMuted} />
                 </Pressable>
               )}
             </View>
             <View style={{ flex: 1 }} />
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4, height: 36 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], height: heights.row }}>
               {hostTag}
               {newButton}
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginLeft: 8 }}>
-                <Text style={{ color: colors.foregroundMuted }}>Done</Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], marginLeft: space[2] }}>
+                <Text style={{ ...font.body, color: colors.foregroundMuted }}>Done</Text>
                 <Switch accessibilityLabel="Show done issues" value={showDone} onValueChange={setShowDone} />
               </View>
             </View>
@@ -300,16 +301,16 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
         />
       ) : (
         liveUpdates.error && (
-          <Text style={{ color: colors.statusWarning, fontSize: 12 }}>Live updates paused: {liveUpdates.error}</Text>
+          <Text style={{ color: colors.statusWarning, ...font.caption }}>Live updates paused: {liveUpdates.error}</Text>
         )
       )}
 
       {!layout.compact && issues.data && me && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, zIndex: 20 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], zIndex: 20 }}>
           <ViewSwitcher theme={theme} view={view} onChange={setView} />
           <AssigneeFilterButton theme={theme} issues={issues.data} me={me} />
           {active.dataUpdatedAt > 0 && !error && (
-            <Text style={{ color: colors.foregroundMuted, fontSize: 12, marginLeft: 4 }}>Updated {formatTime(active.dataUpdatedAt)}</Text>
+            <Text style={{ color: colors.foregroundMuted, ...font.caption, marginLeft: space[1] }}>Updated {formatTime(active.dataUpdatedAt)}</Text>
           )}
           <View style={{ flex: 1 }} />
           {workingChip}

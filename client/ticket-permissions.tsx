@@ -8,11 +8,12 @@ import { Text, View } from "react-native";
 import { permissionRespondRpc, type PermissionRequestView } from "../shared/contracts";
 import { ConfirmButtons } from "./pr-ui";
 import { useKey, useRpc } from "./source";
+import { font, iconSize, radii, space, weight } from "./tokens";
 
 export function TicketPermissions({ theme, compact, issueId, permissions }: { theme: PluginTheme; compact: boolean; issueId: string; permissions: readonly PermissionRequestView[] }) {
   if (permissions.length === 0) return null;
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: space[2] }}>
       {permissions.map((request) => (
         <PermissionCard key={`${request.agentId}:${request.requestId}`} theme={theme} compact={compact} issueId={issueId} request={request} />
       ))}
@@ -37,16 +38,16 @@ function PermissionCard({ theme, compact, issueId, request }: { theme: PluginThe
   return (
     <View
       accessibilityLabel={`${request.agentName} is waiting for permission`}
-      style={{ gap: 8, padding: 12, borderRadius: 8, borderWidth: 1, borderColor: colors.statusWarning, backgroundColor: colors.surface1 }}
+      style={{ gap: space[2], padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.statusWarning, backgroundColor: colors.surface1 }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Icon name="ShieldAlert" size={16} color={colors.statusWarning} />
-        <Text style={{ flex: 1, color: colors.foreground, fontSize: 13, fontWeight: "600" }} numberOfLines={2}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <Icon name="ShieldAlert" size={iconSize.md} color={colors.statusWarning} />
+        <Text style={{ flex: 1, color: colors.foreground, ...font.label, fontWeight: weight.semibold }} numberOfLines={2}>
           {request.agentName} is waiting for permission: {request.title}
         </Text>
       </View>
       {request.description ? (
-        <Text style={{ color: colors.foregroundMuted, fontSize: 13 }} numberOfLines={4}>
+        <Text style={{ color: colors.foregroundMuted, ...font.label }} numberOfLines={4}>
           {request.description}
         </Text>
       ) : null}

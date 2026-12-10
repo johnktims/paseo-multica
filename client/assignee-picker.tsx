@@ -6,6 +6,7 @@ import { Pressable, Text, View } from "react-native";
 import { assignRpc, type AgentChoice } from "../shared/contracts";
 import { useIsLocal } from "./local";
 import { useUpdateViewPrefs } from "./view-prefs";
+import { font, radii, space, weight } from "./tokens";
 
 // Choices in their provider's group (local connections list each model; Multica's agents have no
 // group), in the order given.
@@ -63,22 +64,22 @@ export function AssigneeOptions({ theme, issueId, statusCategory, assigneeId, ag
         disabled={mutation.isPending || current}
         onPress={() => mutation.mutate(agentId)}
         style={{
-          paddingHorizontal: 10,
-          paddingVertical: 6,
-          borderRadius: 999,
+          paddingHorizontal: space[2.5],
+          paddingVertical: space[1.5],
+          borderRadius: radii.full,
           borderWidth: 1,
           borderColor: current ? colors.accent : colors.border,
           backgroundColor: current ? colors.surface2 : colors.surface1,
         }}
       >
-        <Text style={{ color: colors.foreground }}>{label}</Text>
+        <Text style={{ ...font.body, color: colors.foreground }}>{label}</Text>
       </Pressable>
     );
   }
 
   return (
-    <View style={{ gap: 8 }}>
-      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+    <View style={{ gap: space[2] }}>
+      <Text style={{ color: colors.foregroundMuted, ...font.caption }}>
         {statusCategory === "backlog"
           ? "This ticket is in Backlog, so the agent starts when it leaves Backlog."
           : local
@@ -86,9 +87,9 @@ export function AssigneeOptions({ theme, issueId, statusCategory, assigneeId, ag
             : "The agent starts working as soon as you assign it."}
       </Text>
       {groupChoices(agents).map(({ group, items }) => (
-        <View key={group ?? ""} style={{ gap: 4 }}>
-          {group && <Text style={{ color: colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{group}</Text>}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        <View key={group ?? ""} style={{ gap: space[1] }}>
+          {group && <Text style={{ color: colors.foregroundMuted, ...font.caption, fontWeight: weight.semibold }}>{group}</Text>}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>
             {items.map((agent) => (
               <Option key={agent.id} label={agent.name} a11y={choiceLabel(agent)} agentId={agent.id} />
             ))}
@@ -100,7 +101,7 @@ export function AssigneeOptions({ theme, issueId, statusCategory, assigneeId, ag
           <Option label="Unassign" agentId={null} />
         </View>
       )}
-      {mutation.isPending && <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Saving…</Text>}
+      {mutation.isPending && <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Saving…</Text>}
     </View>
   );
 }

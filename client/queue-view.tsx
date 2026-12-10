@@ -14,6 +14,7 @@ import { AssigneeChips, useAssigneeFilter, useMe } from "./assignee-chips";
 import { useOutboxEntries } from "./outbox-store";
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 import { useKey } from "./source";
+import { buttonBox, buttonLabel, font, iconSize, radii, space, weight } from "./tokens";
 
 interface QueueViewProps {
   theme: PluginTheme;
@@ -107,9 +108,9 @@ export function QueueView({ theme, issues, initialIssueId, scope, compact, onRef
   function Preview({ slot }: { slot: number }) {
     const issue = queue[slot];
     return (
-      <View style={{ padding: 12, borderRadius: 8, backgroundColor: colors.surface1, gap: 4 }}>
-        <Text style={{ color: colors.foregroundMuted }}>{issue?.identifier}</Text>
-        <Text style={{ color: colors.foreground, fontSize: 18, fontWeight: "600" }}>{issue?.title}</Text>
+      <View style={{ padding: space[3], borderRadius: radii.lg, backgroundColor: colors.surface1, gap: space[1] }}>
+        <Text style={{ ...font.body, color: colors.foregroundMuted }}>{issue?.identifier}</Text>
+        <Text style={{ color: colors.foreground, ...font.title, fontWeight: weight.semibold }}>{issue?.title}</Text>
       </View>
     );
   }
@@ -123,9 +124,9 @@ export function QueueView({ theme, issues, initialIssueId, scope, compact, onRef
         accessibilityState={{ disabled }}
         disabled={disabled}
         onPress={() => moveTo(index + direction)}
-        style={{ padding: 8, borderRadius: 999, backgroundColor: colors.surface2, opacity: disabled ? 0.4 : 1 }}
+        style={{ padding: space[2], borderRadius: radii.full, backgroundColor: colors.surface2, opacity: disabled ? 0.4 : 1 }}
       >
-        <Icon name={direction < 0 ? "ChevronLeft" : "ChevronRight"} size={20} color={colors.foreground} />
+        <Icon name={direction < 0 ? "ChevronLeft" : "ChevronRight"} size={iconSize.xl} color={colors.foreground} />
       </Pressable>
     );
   }
@@ -134,17 +135,17 @@ export function QueueView({ theme, issues, initialIssueId, scope, compact, onRef
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
       <View
         style={{
-          gap: 8,
-          paddingHorizontal: compact ? 12 : 24,
-          paddingVertical: 10,
+          gap: space[2],
+          paddingHorizontal: compact ? space[3] : space[6],
+          paddingVertical: space[2.5],
           borderBottomWidth: 1,
           borderBottomColor: colors.border,
           backgroundColor: colors.surface0,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2.5] }}>
           <Arrow direction={-1} />
-          <Text style={{ flex: 1, textAlign: "center", color: colors.foreground }}>
+          <Text style={{ ...font.body, flex: 1, textAlign: "center", color: colors.foreground }}>
             {queue.length === 0 ? "No tickets" : `${index + 1} of ${queue.length}`}
             {pendingSends > 0 ? <Text style={{ color: colors.foregroundMuted }}>{`  ·  Sending ${pendingSends}…`}</Text> : null}
           </Text>
@@ -156,12 +157,12 @@ export function QueueView({ theme, issues, initialIssueId, scope, compact, onRef
         ref={scrollRef}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshCurrent} tintColor={colors.foregroundMuted} />}
         style={{ flex: 1 }}
-        contentContainerStyle={{ padding: compact ? 12 : 24 }}
+        contentContainerStyle={{ padding: compact ? space[3] : space[6] }}
       >
-        <View ref={contentRef} style={{ gap: 12 }}>
+        <View ref={contentRef} style={{ gap: space[3] }}>
           {me && <AssigneeChips theme={theme} issues={issues} me={me} onToggle={() => restart()} />}
           {(
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>
             {QUEUE_ORDER.map((category) => {
               const selected = categories.includes(category);
               return (
@@ -171,15 +172,15 @@ export function QueueView({ theme, issues, initialIssueId, scope, compact, onRef
                   accessibilityState={{ checked: selected }}
                   onPress={() => toggleCategory(category)}
                   style={{
-                    paddingHorizontal: 10,
-                    paddingVertical: 6,
-                    borderRadius: 999,
+                    paddingHorizontal: space[2.5],
+                    paddingVertical: space[1.5],
+                    borderRadius: radii.full,
                     borderWidth: 1,
                     borderColor: selected ? colors.accent : colors.border,
                     backgroundColor: selected ? colors.accent : colors.surface1,
                   }}
                 >
-                  <Text style={{ color: selected ? colors.accentForeground : colors.foreground }}>{COLUMN_LABELS[category]}</Text>
+                  <Text style={{ ...font.body, color: selected ? colors.accentForeground : colors.foreground }}>{COLUMN_LABELS[category]}</Text>
                 </Pressable>
               );
             })}
@@ -187,8 +188,8 @@ export function QueueView({ theme, issues, initialIssueId, scope, compact, onRef
           )}
           <View onLayout={(event) => setPageWidth(event.nativeEvent.layout.width)}>
             {queue.length === 0 && (
-              <View style={{ alignItems: "center", gap: 12, paddingVertical: 32 }}>
-                <Text style={{ color: colors.foreground, fontSize: 16 }}>
+              <View style={{ alignItems: "center", gap: space[3], paddingVertical: space[8] }}>
+                <Text style={{ color: colors.foreground, ...font.heading }}>
                   Nothing matches the selected statuses.
                 </Text>
                 <Pressable
@@ -197,9 +198,9 @@ export function QueueView({ theme, issues, initialIssueId, scope, compact, onRef
                     onRefresh();
                     restart();
                   }}
-                  style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6, backgroundColor: colors.accent }}
+                  style={{ ...buttonBox(compact), backgroundColor: colors.accent }}
                 >
-                  <Text style={{ color: colors.accentForeground }}>Refresh queue</Text>
+                  <Text style={{ ...buttonLabel, color: colors.accentForeground }}>Refresh queue</Text>
                 </Pressable>
               </View>
             )}

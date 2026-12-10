@@ -20,6 +20,7 @@ import { OutboxAlert } from "./outbox-view";
 import { bannerReducer, bannerText, handBackOutcome, nextTicket, pickNavigation, previousTicket, rapidKey, rapidOrder, reviewTickets, splitRapidKey, stableOrder, visit, type RapidItem } from "./rapid";
 import { parseSourceKey, sourceKey, sourceOf, useKey, useRpc, useSource, type Source } from "./source";
 import { useViewPrefs } from "./view-prefs";
+import { font, iconSize, radii, space, weight } from "./tokens";
 
 const JUMP_DELAY_MS = 3_000;
 
@@ -271,12 +272,12 @@ function SmallButton({ theme, compact, label, accessibilityLabel, icon, onPress,
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "center",
-        gap: 4,
+        gap: space[1],
         minHeight: compact ? 36 : undefined,
         minWidth: compact ? 36 : undefined,
-        paddingHorizontal: label ? 8 : 6,
-        paddingVertical: 4,
-        borderRadius: 6,
+        paddingHorizontal: label ? space[2] : space[1.5],
+        paddingVertical: space[1],
+        borderRadius: radii.md,
         borderWidth: 1,
         borderColor: primary ? colors.accent : (tint ?? colors.border),
         backgroundColor: primary ? colors.accent : pressed ? colors.surface2 : colors.surface1,
@@ -284,8 +285,8 @@ function SmallButton({ theme, compact, label, accessibilityLabel, icon, onPress,
       })}
     >
       {tint ? <HostPip color={tint} /> : null}
-      {icon ? <Icon name={icon} size={14} color={primary ? colors.accentForeground : colors.foreground} /> : null}
-      {label ? <Text style={{ color: primary ? colors.accentForeground : colors.foreground, fontSize: 12, fontWeight: primary ? "600" : "400" }}>{label}</Text> : null}
+      {icon ? <Icon name={icon} size={iconSize.sm} color={primary ? colors.accentForeground : colors.foreground} /> : null}
+      {label ? <Text style={{ color: primary ? colors.accentForeground : colors.foreground, ...font.caption, fontWeight: primary ? weight.semibold : weight.regular }}>{label}</Text> : null}
     </Pressable>
   );
 }
@@ -311,7 +312,7 @@ export function RapidBar({ theme, rapid, compact, children, navigation: withNavi
         />
       ) : (
         <>
-          <Text accessibilityLabel="All caught up" numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+          <Text accessibilityLabel="All caught up" numberOfLines={1} style={{ color: colors.foregroundMuted, ...font.caption }}>
             All caught up
           </Text>
           <SmallButton theme={theme} compact={compact} label="Board" accessibilityLabel="Back to the board" onPress={rapid.openBoard} />
@@ -320,7 +321,7 @@ export function RapidBar({ theme, rapid, compact, children, navigation: withNavi
     </>
   );
   const toggle = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], flexShrink: 1 }}>
       <Switch
         accessibilityLabel="Jump to next"
         value={rapid.on}
@@ -329,20 +330,20 @@ export function RapidBar({ theme, rapid, compact, children, navigation: withNavi
         thumbColor={colors.surface0}
         style={{ transform: [{ scale: 0.8 }] }}
       />
-      <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 12, flexShrink: 1 }}>
+      <Text numberOfLines={1} style={{ color: colors.foregroundMuted, ...font.caption, flexShrink: 1 }}>
         Jump to next
       </Text>
     </View>
   );
   return (
-    <View style={{ gap: 6, paddingHorizontal: compact ? 12 : 24, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.border }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <View style={{ gap: space[1.5], paddingHorizontal: compact ? space[3] : space[6], paddingVertical: space[1.5], borderBottomWidth: 1, borderBottomColor: colors.border }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         {toggle}
         {compact ? null : children}
         <View style={{ flex: 1 }} />
         {withNavigation ? navigation : null}
       </View>
-      {compact && children ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>{children}</View> : null}
+      {compact && children ? <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>{children}</View> : null}
     </View>
   );
 }
@@ -386,16 +387,16 @@ function HandedBackBanner({ theme, rapid, compact }: { theme: PluginTheme; rapid
     <View
       accessibilityLabel={bannerText(banner.done, banner.target)}
       accessibilityLiveRegion="polite"
-      style={{ gap: 8, marginHorizontal: compact ? 12 : 24, marginVertical: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: colors.accent, backgroundColor: colors.surface1 }}
+      style={{ gap: space[2], marginHorizontal: compact ? space[3] : space[6], marginVertical: space[1.5], paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.accent, backgroundColor: colors.surface1 }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Icon name={banner.target ? "ArrowRight" : "PartyPopper"} size={16} color={colors.accent} />
-        <Text style={{ flex: 1, color: colors.foreground }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <Icon name={banner.target ? "ArrowRight" : "PartyPopper"} size={iconSize.md} color={colors.accent} />
+        <Text style={{ ...font.body, flex: 1, color: colors.foreground }}>
           {banner.done} <Text style={{ color: colors.foregroundMuted }}>{banner.target ? `Opening ${banner.target.identifier}…` : "You're all caught up."}</Text>
         </Text>
         {!compact && buttons}
       </View>
-      {compact && <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>{buttons}</View>}
+      {compact && <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>{buttons}</View>}
     </View>
   );
 }
@@ -404,7 +405,7 @@ function HandedBackBanner({ theme, rapid, compact }: { theme: PluginTheme; rapid
 export function RapidSettings() {
   const settings = useSettings(rapidSettings);
   if (settings.status === "loading") return null;
-  if (settings.status === "error") return <Text>{settings.error}</Text>;
+  if (settings.status === "error") return <Text style={{ ...font.body }}>{settings.error}</Text>;
   const ready = settings.status === "ready" ? settings : null;
   return (
     <SettingsSection title="Rapid review">

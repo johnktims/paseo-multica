@@ -23,6 +23,7 @@ import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { callOn, keyFor, parseSourceKey, sourceKey, type Source } from "./source";
 import { StatusIcon } from "./status-icon";
 import { TapTarget } from "./tap-target";
+import { font, heights, iconSize, radii, space, weight } from "./tokens";
 
 // A host that doesn't answer in this time gets an error row (a stopped daemon may never answer).
 const HOST_TIMEOUT_MS = 15_000;
@@ -221,13 +222,15 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
 
   const label = (source: string) => hosts.label(parseSourceKey(source).hostId);
   const tag = (source: string) => (hosts.multi ? <HostTag theme={theme} label={label(source)} hostId={parseSourceKey(source).hostId} /> : null);
-  const pad = compact ? 12 : 16;
+  const pad = compact ? space[3] : space[4];
 
+  // Multica's list rows: 36 high, 16 in.
   const rowStyle = (key: string, pressed: boolean) => ({
     flexDirection: "row" as const,
     alignItems: "center" as const,
-    gap: 10,
-    paddingVertical: 9,
+    gap: space[2.5],
+    minHeight: compact ? heights.tap : heights.listRow,
+    paddingVertical: space[1.5],
     paddingHorizontal: pad,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
@@ -235,9 +238,9 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
   });
 
   const heading = (title: string, trailing?: ReactNode) => (
-    <View key={`h-${title}`} style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: pad, paddingTop: 14, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.border }}>
-      <Text accessibilityRole="header" style={{ flex: 1, color: colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.5 }}>
-        {title.toUpperCase()}
+    <View key={`h-${title}`} style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: pad, paddingTop: space[4], paddingBottom: space[1.5], borderBottomWidth: 1, borderBottomColor: colors.border }}>
+      <Text accessibilityRole="header" style={{ flex: 1, color: colors.foregroundMuted, ...font.caption, fontWeight: weight.medium }}>
+        {title}
       </Text>
       {trailing}
     </View>
@@ -250,20 +253,20 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
     const meta = [hit.projectName, hit.assigneeName].filter(Boolean).join(" · ");
     return (
       <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${hit.identifier}: ${hit.title}${hosts.multi ? `, on ${label(row.source)}` : ""}`} accessibilityState={{ selected: showHighlight && key === current }} onPress={() => openTicket({ source: row.source, issueId: hit.id, identifier: hit.identifier, title: hit.title })} style={({ pressed }) => rowStyle(key, pressed)}>
-        <StatusIcon theme={theme} category={hit.statusCategory} label={hit.statusName} size={16} />
-        <View style={{ flex: 1, gap: 3 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Text style={{ color: colors.foregroundMuted, fontSize: 12, fontWeight: row.exact ? "700" : "500" }}>{hit.identifier}</Text>
-            <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontSize: 14, fontWeight: row.exact ? "600" : "400" }}>
+        <StatusIcon theme={theme} category={hit.statusCategory} label={hit.statusName} size={iconSize.sm} />
+        <View style={{ flex: 1, gap: space[0.5] }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+            <Text style={{ color: colors.foregroundMuted, ...font.caption, fontWeight: row.exact ? weight.semibold : weight.medium }}>{hit.identifier}</Text>
+            <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, ...font.body, fontWeight: row.exact ? weight.semibold : weight.regular }}>
               {hit.title}
             </Text>
             {!compact && tag(row.source)}
-            {hit.updatedAt ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{timeAgo(hit.updatedAt)}</Text> : null}
+            {hit.updatedAt ? <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{timeAgo(hit.updatedAt)}</Text> : null}
           </View>
           {(where || meta || (compact && hosts.multi)) && (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
               {hit.assigneeName ? <Avatar theme={theme} name={hit.assigneeName} emoji={hit.assigneeEmoji} size={14} /> : null}
-              <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>
+              <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, ...font.caption }}>
                 {meta}
                 {where ? (
                   <Text style={{ fontStyle: "italic" }}>
@@ -286,22 +289,22 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
     <Pressable key={key} accessibilityRole="button" accessibilityLabel={a11y} accessibilityState={{ selected: showHighlight && key === current }} onPress={onPress} style={({ pressed }) => rowStyle(key, pressed)}>
       {icon}
       {compact ? (
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 14 }}>
-            {lead ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, fontWeight: "500" }}>{`${lead}  `}</Text> : null}
+        <View style={{ flex: 1, gap: space[0.5] }}>
+          <Text numberOfLines={1} style={{ color: colors.foreground, ...font.body }}>
+            {lead ? <Text style={{ color: colors.foregroundMuted, ...font.caption, fontWeight: weight.medium }}>{`${lead}  `}</Text> : null}
             {title}
           </Text>
           {detail ? (
-            <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+            <Text numberOfLines={1} style={{ color: colors.foregroundMuted, ...font.caption }}>
               {detail}
             </Text>
           ) : null}
         </View>
       ) : (
-        <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontSize: 14 }}>
-          {lead ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, fontWeight: "500" }}>{`${lead}  `}</Text> : null}
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, ...font.body }}>
+          {lead ? <Text style={{ color: colors.foregroundMuted, ...font.caption, fontWeight: weight.medium }}>{`${lead}  `}</Text> : null}
           {title}
-          {detail ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{`  ${detail}`}</Text> : null}
+          {detail ? <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{`  ${detail}`}</Text> : null}
         </Text>
       )}
       {source ? tag(source) : null}
@@ -320,9 +323,9 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
     }
     if (query.isFetching && !fresh) {
       return [
-        <View key={`l-${key}`} accessibilityLabel={`Searching ${name}`} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: pad, paddingVertical: 8 }}>
+        <View key={`l-${key}`} accessibilityLabel={`Searching ${name}`} style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: pad, paddingVertical: space[2] }}>
           <Loading />
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{hosts.multi ? `Searching ${name}…` : "Searching…"}</Text>
+          <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{hosts.multi ? `Searching ${name}…` : "Searching…"}</Text>
         </View>,
       ];
     }
@@ -335,10 +338,10 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
           accessibilityLabel={hosts.multi ? `Show more from ${name}` : "Show more"}
           disabled={query.isFetching}
           onPress={() => setLimits((current) => ({ ...current, [key]: Math.min(data.limit + MORE_PAGE, MAX_PAGE) }))}
-          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: pad, paddingVertical: 10, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: pad, paddingVertical: space[2.5], backgroundColor: pressed ? colors.surface2 : "transparent" })}
         >
-          <Icon name="ChevronDown" size={14} color={colors.accent} />
-          <Text style={{ color: colors.accent, fontSize: 13 }}>{query.isFetching ? "Loading more…" : hosts.multi ? `Show more from ${name}` : "Show more"}</Text>
+          <Icon name="ChevronDown" size={iconSize.sm} color={colors.accent} />
+          <Text style={{ color: colors.accent, ...font.label }}>{query.isFetching ? "Loading more…" : hosts.multi ? `Show more from ${name}` : "Show more"}</Text>
         </Pressable>,
       ];
     }
@@ -348,9 +351,9 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
     ? hosts.buttons
         .filter((button) => !button.usable && hosts.isOn(button.id))
         .map((button) => (
-          <View key={`u-${button.id}`} accessibilityLabel={`Not searched: ${button.label}`} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: pad, paddingVertical: 8 }}>
-            <Icon name="CloudOff" size={14} color={colors.foregroundMuted} />
-            <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>
+          <View key={`u-${button.id}`} accessibilityLabel={`Not searched: ${button.label}`} style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: pad, paddingVertical: space[2] }}>
+            <Icon name="CloudOff" size={iconSize.sm} color={colors.foregroundMuted} />
+            <Text style={{ flex: 1, color: colors.foregroundMuted, ...font.caption }}>
               {button.reason?.includes(button.label) ? `Not searched: ${button.reason}` : `Not searched: ${button.label}${button.reason ? ` (${button.reason})` : ""}`}
             </Text>
           </View>
@@ -366,26 +369,26 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
     const tooShort = text.trim().length > 0;
     body = (
       <>
-        {tooShort && <Text style={{ color: colors.foregroundMuted, fontSize: 13, paddingHorizontal: pad, paddingVertical: 12 }}>Type at least two characters, or a ticket key like LUM-12.</Text>}
+        {tooShort && <Text style={{ color: colors.foregroundMuted, ...font.label, paddingHorizontal: pad, paddingVertical: space[3] }}>Type at least two characters, or a ticket key like LUM-12.</Text>}
         {settings.queries.length > 0 &&
           heading(
             "Recent searches",
             <Pressable accessibilityRole="button" accessibilityLabel="Clear recent searches and tickets" onPress={clearSearchRecents} hitSlop={8}>
-              <Text style={{ color: colors.accent, fontSize: 12 }}>Clear</Text>
+              <Text style={{ color: colors.accent, ...font.caption }}>Clear</Text>
             </Pressable>,
           )}
         {settings.queries.length > 0 && (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: pad, paddingVertical: 10 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5], paddingHorizontal: pad, paddingVertical: space[2.5] }}>
             {settings.queries.map((query) => (
               <Pressable
                 key={query}
                 accessibilityRole="button"
                 accessibilityLabel={`Search again: ${query}`}
                 onPress={() => setText(query)}
-                style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: compact ? 7 : 4, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface1 })}
+                style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1], paddingHorizontal: space[2.5], paddingVertical: compact ? space[2] : space[1], borderRadius: radii.full, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface1 })}
               >
-                <Icon name="History" size={12} color={colors.foregroundMuted} />
-                <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 13, maxWidth: 220 }}>
+                <Icon name="History" size={iconSize.xs} color={colors.foregroundMuted} />
+                <Text numberOfLines={1} style={{ color: colors.foreground, ...font.label, maxWidth: 220 }}>
                   {query}
                 </Text>
               </Pressable>
@@ -397,14 +400,14 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
             "Recently opened",
             settings.queries.length === 0 ? (
               <Pressable accessibilityRole="button" accessibilityLabel="Clear recent searches and tickets" onPress={clearSearchRecents} hitSlop={8}>
-                <Text style={{ color: colors.accent, fontSize: 12 }}>Clear</Text>
+                <Text style={{ color: colors.accent, ...font.caption }}>Clear</Text>
               </Pressable>
             ) : undefined,
           )}
         {settings.tickets.map((ticket: RecentTicket) =>
           simpleRow(
             `r:${ticket.source}:${ticket.issueId}`,
-            <Icon name="Clock" size={15} color={colors.foregroundMuted} />,
+            <Icon name="Clock" size={iconSize.md} color={colors.foregroundMuted} />,
             ticket.title,
             null,
             hosts.multi ? ticket.source : null,
@@ -414,9 +417,9 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
           ),
         )}
         {!tooShort && settings.queries.length === 0 && settings.tickets.length === 0 && (
-          <View style={{ alignItems: "center", gap: 6, paddingVertical: 48, paddingHorizontal: 24 }}>
-            <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "600", textAlign: "center" }}>Search Multica</Text>
-            <Text style={{ color: colors.foregroundMuted, fontSize: 13, textAlign: "center" }}>
+          <View style={{ alignItems: "center", gap: space[1.5], paddingVertical: space[8], paddingHorizontal: space[6] }}>
+            <Text style={{ color: colors.foreground, ...font.body, fontWeight: weight.semibold, textAlign: "center" }}>Search Multica</Text>
+            <Text style={{ color: colors.foregroundMuted, ...font.label, textAlign: "center" }}>
               Tickets by key, title, description or comment{hosts.multi ? " on every host that is on" : ""}, plus projects, agents and open pull requests.
             </Text>
           </View>
@@ -430,7 +433,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
         {exact.map(hitView)}
         {local.projects.length > 0 && heading("Projects")}
         {local.projects.map((project) =>
-          simpleRow(`p:${project.source}:${project.id}`, <Icon name="Folder" size={15} color={colors.foregroundMuted} />, project.title, `${project.issueCount} ${project.issueCount === 1 ? "issue" : "issues"}`, project.source, `Project ${project.title}`, () => {
+          simpleRow(`p:${project.source}:${project.id}`, <Icon name="Folder" size={iconSize.md} color={colors.foregroundMuted} />, project.title, `${project.issueCount} ${project.issueCount === 1 ? "issue" : "issues"}`, project.source, `Project ${project.title}`, () => {
             rememberQuery(text);
             open.project(parseSourceKey(project.source), project.id);
           }),
@@ -439,7 +442,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
         {local.prs.map((match) =>
           simpleRow(
             `pr:${match.source}:${match.row.repo}#${match.row.number}`,
-            <Icon name={match.row.isDraft ? "GitPullRequestDraft" : "GitPullRequest"} size={15} color={match.row.isDraft ? colors.foregroundMuted : colors.statusSuccess} />,
+            <Icon name={match.row.isDraft ? "GitPullRequestDraft" : "GitPullRequest"} size={iconSize.md} color={match.row.isDraft ? colors.foregroundMuted : colors.statusSuccess} />,
             match.row.title,
             `${match.row.repo.split("/").pop()}#${match.row.number}${match.row.branch ? ` · ${match.row.branch}` : ""} · ${match.row.identifier}`,
             match.source,
@@ -470,9 +473,9 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
         {hostRows}
         {unusable}
         {nothing && (
-          <View style={{ alignItems: "center", gap: 6, paddingVertical: 40, paddingHorizontal: 24 }}>
-            <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "600", textAlign: "center" }}>Nothing matches “{term}”</Text>
-            <Text style={{ color: colors.foregroundMuted, fontSize: 13, textAlign: "center" }}>{includeClosed ? "Closed tickets were searched too." : "Turn on Include closed to search done and cancelled tickets too."}</Text>
+          <View style={{ alignItems: "center", gap: space[1.5], paddingVertical: space[8], paddingHorizontal: space[6] }}>
+            <Text style={{ color: colors.foreground, ...font.body, fontWeight: weight.semibold, textAlign: "center" }}>Nothing matches “{term}”</Text>
+            <Text style={{ color: colors.foregroundMuted, ...font.label, textAlign: "center" }}>{includeClosed ? "Closed tickets were searched too." : "Turn on Include closed to search done and cancelled tickets too."}</Text>
           </View>
         )}
       </>
@@ -481,10 +484,10 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
 
   return (
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
-      <View style={{ paddingHorizontal: pad, paddingTop: compact ? 10 : 16, paddingBottom: 8, gap: 8, borderBottomWidth: 1, borderBottomColor: colors.border, ...(compact ? {} : { maxWidth: WIDE_WIDTH, width: "100%", alignSelf: "center" as const }) }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: inputFocused ? colors.accent : colors.border, backgroundColor: colors.surface1 }}>
-            <Icon name="Search" size={16} color={colors.foregroundMuted} />
+      <View style={{ paddingHorizontal: pad, paddingTop: compact ? space[2.5] : space[4], paddingBottom: space[2], gap: space[2], borderBottomWidth: 1, borderBottomColor: colors.border, ...(compact ? {} : { maxWidth: WIDE_WIDTH, width: "100%", alignSelf: "center" as const }) }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+          <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: inputFocused ? colors.accent : colors.border, backgroundColor: colors.surface1 }}>
+            <Icon name="Search" size={iconSize.md} color={colors.foregroundMuted} />
             <TextInput
               ref={input}
               accessibilityLabel="Search Multica"
@@ -504,23 +507,23 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
               onKeyPress={onKeyPress}
               onFocus={() => setInputFocused(true)}
               onBlur={() => setInputFocused(false)}
-              style={{ flex: 1, paddingVertical: compact ? 11 : 9, color: colors.foreground, fontSize: compact ? 16 : 14, ...NO_OUTLINE }}
+              style={{ flex: 1, paddingVertical: compact ? space[3] : space[1.5], color: colors.foreground, ...(compact ? font.inputCompact : font.body), ...NO_OUTLINE }}
             />
             {anyFetching && term !== null ? <Loading /> : null}
             {text.length > 0 && (
               <TapTarget size={24} label="Clear search" onPress={() => (setText(""), input.current?.focus())}>
-                <Icon name="X" size={16} color={colors.foregroundMuted} />
+                <Icon name="X" size={iconSize.md} color={colors.foregroundMuted} />
               </TapTarget>
             )}
           </View>
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
           <Switch accessibilityLabel="Include closed tickets" value={includeClosed} onValueChange={setIncludeClosed} />
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Include closed</Text>
+          <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Include closed</Text>
           <View style={{ flex: 1 }} />
           {!compact && (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Open with Enter, move with ↑ ↓</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+              <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Open with Enter, move with ↑ ↓</Text>
               <KeyHint action="search.next" />
               <KeyHint action="search.previous" />
             </View>
@@ -530,7 +533,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
       <ScrollView
         ref={scroll}
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingBottom: 24, ...(compact ? {} : { maxWidth: WIDE_WIDTH, width: "100%", alignSelf: "center" as const }) }}
+        contentContainerStyle={{ paddingBottom: space[6], ...(compact ? {} : { maxWidth: WIDE_WIDTH, width: "100%", alignSelf: "center" as const }) }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
         scrollEventThrottle={100}

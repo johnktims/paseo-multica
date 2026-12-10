@@ -12,6 +12,7 @@ import type { TicketRef } from "./inbox-data";
 import { timeAgo } from "./format";
 import { StatusIcon } from "./status-icon";
 import { useWorking } from "./working";
+import { font, space, weight } from "./tokens";
 
 // Tickets an agent is queued or running on, across the shown hosts, newest activity first; tickets
 // an agent is waiting on you for come first, under a "Waiting on you" heading (issue #96).
@@ -23,7 +24,7 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: colors.surface0 }}
-      contentContainerStyle={{ paddingBottom: 24 }}
+      contentContainerStyle={{ paddingBottom: space[6] }}
       refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.foregroundMuted} />}
     >
       <HostDownBanner theme={theme} onRetry={() => void working.refetch()} />
@@ -42,7 +43,7 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
         return (
           <View key={`${hostId}/${connection ?? ""}:${item.id}`}>
           {heading ? (
-            <Text accessibilityRole="header" style={{ color: waiting ? colors.statusWarning : colors.foregroundMuted, fontSize: 12, fontWeight: "600", paddingHorizontal: compact ? 12 : 16, paddingTop: 12, paddingBottom: 4 }}>
+            <Text accessibilityRole="header" style={{ color: waiting ? colors.statusWarning : colors.foregroundMuted, ...font.caption, fontWeight: weight.medium, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[3], paddingBottom: space[1] }}>
               {heading}
             </Text>
           ) : null}
@@ -51,25 +52,25 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
             accessibilityRole="button"
             accessibilityLabel={`${item.identifier}: ${item.title}`}
             onPress={() => (rememberTicketHint(item.id, { identifier: item.identifier, title: item.title }), onOpen({ hostId, connection, issueId: item.id, identifier: item.identifier, title: item.title }))}
-            style={{ gap: 4, paddingHorizontal: compact ? 12 : 16, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}
+            style={{ gap: space[0.5], paddingHorizontal: compact ? space[3] : space[4], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.border }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
               <StatusIcon theme={theme} category={item.statusCategory} label={item.statusName} />
-              <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontSize: 15 }}>
+              <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, ...font.body }}>
                 {item.title}
               </Text>
               <ActivityBadge theme={theme} activity={activityOf(item)} />
             </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{item.identifier}</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+              <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{item.identifier}</Text>
               {item.projectName ? (
-                <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foregroundMuted, fontSize: 12 }}>
+                <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foregroundMuted, ...font.caption }}>
                   {item.projectName}
                 </Text>
               ) : null}
               <View style={{ flex: 1 }} />
               {hosts.multi ? <HostTag theme={theme} label={hosts.label(hostId)} hostId={hostId} /> : null}
-              {updated ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{timeAgo(updated)}</Text> : null}
+              {updated ? <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{timeAgo(updated)}</Text> : null}
             </View>
           </Pressable>
           </StaleRow>

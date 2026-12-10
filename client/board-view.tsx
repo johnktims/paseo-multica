@@ -15,6 +15,7 @@ import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 
 import { COLUMN_GAP, COLUMN_LABELS, columnsToRight, columnWidthFor, groupByCategory, shortCardAge } from "./board";
 import { TapTarget } from "./tap-target";
+import { avatarSize, cardMetrics, font, heights, iconSize, radii, space, weight } from "./tokens";
 const PREFERRED_PHONE_COLUMN = "in_progress";
 
 interface BoardViewProps {
@@ -99,13 +100,13 @@ function Chip({ theme, children, label, shrink = false }: { theme: PluginTheme; 
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 4,
+        gap: space[1],
         maxWidth: 150,
         flexShrink: shrink ? 1 : 0,
         minWidth: shrink ? 40 : undefined,
-        paddingHorizontal: 6,
+        paddingHorizontal: space[1.5],
         paddingVertical: 1,
-        borderRadius: 999,
+        borderRadius: radii.full,
         borderWidth: 1,
         borderColor: colors.border,
         backgroundColor: colors.surface0,
@@ -125,7 +126,7 @@ export function Card({ theme, issue, onPress, focused = false, columnWidth }: { 
   const { colors } = theme;
   const customStatus = issue.statusName !== issue.statusCategory && issue.statusName !== COLUMN_LABELS[issue.statusCategory];
   const labels = issue.labels ?? [];
-  const chipText = { color: colors.foregroundMuted, fontSize: 11, flexShrink: 1 } as const;
+  const chipText = { color: colors.foregroundMuted, ...font.micro, flexShrink: 1 } as const;
   const hasChips = Boolean(issue.projectName) || labels.length > 0 || customStatus || issue.blockedCount > 0;
   const updated = issue.updatedAt ?? issue.lastActivityAt;
   const prs = usePrsFor(issue.id);
@@ -136,31 +137,30 @@ export function Card({ theme, issue, onPress, focused = false, columnWidth }: { 
       accessibilityState={focused ? { selected: true } : undefined}
       onPress={onPress}
       style={({ pressed }) => ({
-        paddingHorizontal: 10,
-        paddingVertical: 8,
-        marginBottom: 6,
-        borderRadius: 8,
+        paddingHorizontal: cardMetrics.paddingHorizontal,
+        paddingVertical: cardMetrics.paddingVertical,
+        marginBottom: cardMetrics.spacing,
+        borderRadius: cardMetrics.radius,
         borderWidth: 1,
         borderColor: focused ? colors.accent : colors.border,
         backgroundColor: pressed ? colors.surface2 : colors.surface1,
-        gap: 5,
       })}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 16 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], height: font.caption.lineHeight, marginBottom: cardMetrics.keyGap }}>
         <PriorityIcon theme={theme} priority={issue.priority} />
-        <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, ...font.caption }}>
           {issue.identifier}
         </Text>
         <ActivityBadge theme={theme} activity={activityOf(issue)} />
       </View>
-      <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 14, fontWeight: "500", lineHeight: 19 }}>
+      <Text numberOfLines={2} style={{ color: colors.foreground, ...font.cardTitle, fontWeight: weight.medium }}>
         {issue.title}
       </Text>
       {hasChips && (
-        <View style={{ flexDirection: "row", gap: 4, overflow: "hidden" }}>
+        <View style={{ flexDirection: "row", gap: space[1], overflow: "hidden", marginTop: cardMetrics.chipGap }}>
           {issue.projectName && (
             <Chip theme={theme} label={`Project ${issue.projectName}`} shrink>
-              {issue.projectIcon ? <Text style={{ fontSize: 10 }}>{issue.projectIcon}</Text> : <Icon name="Box" size={11} color={colors.foregroundMuted} />}
+              {issue.projectIcon ? <Text style={{ ...font.micro }}>{issue.projectIcon}</Text> : <Icon name="Box" size={iconSize.xs} color={colors.foregroundMuted} />}
               <Text numberOfLines={1} style={chipText}>
                 {issue.projectName}
               </Text>
@@ -168,7 +168,7 @@ export function Card({ theme, issue, onPress, focused = false, columnWidth }: { 
           )}
           {labels.slice(0, MAX_LABELS).map((label) => (
             <Chip key={label.id} theme={theme}>
-              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: label.color }} />
+              <View style={{ width: 6, height: 6, borderRadius: radii.xs, backgroundColor: label.color }} />
               <Text numberOfLines={1} style={chipText}>
                 {label.name}
               </Text>
@@ -194,11 +194,11 @@ export function Card({ theme, issue, onPress, focused = false, columnWidth }: { 
         </View>
       )}
       {(issue.assigneeName || updated || prs.length > 0) && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], minHeight: avatarSize.sm, marginTop: cardMetrics.footerGap }}>
           {issue.assigneeName && (
             <>
-              <Avatar theme={theme} name={issue.assigneeName} emoji={issue.assigneeEmoji} size={16} />
-              <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foregroundMuted, fontSize: 12 }}>
+              <Avatar theme={theme} name={issue.assigneeName} emoji={issue.assigneeEmoji} size={avatarSize.sm} />
+              <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foregroundMuted, ...font.caption }}>
                 {issue.assigneeName}
               </Text>
             </>
@@ -207,7 +207,7 @@ export function Card({ theme, issue, onPress, focused = false, columnWidth }: { 
           <PrChips theme={theme} issueId={issue.id} />
           {updated && (
             // A narrow column has no room for "Updated": the age alone, on one line.
-            <Text accessibilityLabel={`Updated ${timeAgo(updated, { ago: true })}`} numberOfLines={1} style={{ flexShrink: 0, color: colors.foregroundMuted, fontSize: 11 }}>
+            <Text accessibilityLabel={`Updated ${timeAgo(updated, { ago: true })}`} numberOfLines={1} style={{ flexShrink: 0, color: colors.foregroundMuted, ...font.caption }}>
               {narrow ? timeAgo(updated, { ago: true }) : `Updated ${timeAgo(updated, { ago: true })}`}
             </Text>
           )}
@@ -244,18 +244,18 @@ function ColumnPill({ theme, column, selected, onPress }: { theme: PluginTheme; 
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 5,
-        height: 30,
-        paddingHorizontal: 9,
-        borderRadius: 999,
+        gap: space[1.5],
+        height: heights.button,
+        paddingHorizontal: space[2.5],
+        borderRadius: radii.full,
         borderWidth: 1,
         borderColor: selected ? colors.border : "transparent",
         backgroundColor: selected ? colors.surface1 : colors.surface2,
       }}
     >
-      <StatusIcon theme={theme} category={column.category} size={13} />
-      <Text style={{ color: selected ? colors.foreground : colors.foregroundMuted, fontSize: selected ? 13 : 12, fontWeight: selected ? "600" : "400" }}>{label}</Text>
-      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{column.issues.length}</Text>
+      <StatusIcon theme={theme} category={column.category} size={iconSize.xs} />
+      <Text style={{ color: selected ? colors.foreground : colors.foregroundMuted, ...font.caption, fontWeight: selected ? weight.semibold : weight.regular }}>{label}</Text>
+      <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{column.issues.length}</Text>
     </Pressable>
   );
 }
@@ -263,8 +263,8 @@ function ColumnPill({ theme, column, selected, onPress }: { theme: PluginTheme; 
 function EmptyColumn({ theme }: { theme: PluginTheme }) {
   const { colors } = theme;
   return (
-    <View style={{ paddingVertical: 18, alignItems: "center", borderRadius: 8, borderWidth: 1, borderStyle: "dashed", borderColor: colors.border }}>
-      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>No issues</Text>
+    <View style={{ paddingVertical: space[4], alignItems: "center", borderRadius: radii.lg, borderWidth: 1, borderStyle: "dashed", borderColor: colors.border }}>
+      <Text style={{ color: colors.foregroundMuted, ...font.caption }}>No issues</Text>
     </View>
   );
 }
@@ -281,12 +281,12 @@ export function BoardView({ theme, compact, issues, showDone, onOpenIssue, onMov
       columns.find((column) => column.issues.length > 0) ??
       columns[0];
     return (
-      <View style={{ gap: 10 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+      <View style={{ gap: space[2] }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
           {/* The switcher gets the width the accessory leaves and clips to it, so pills never
               slide under the filter button; a fade marks that there is more to scroll to. */}
           <View style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
-            <HostScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 4, paddingRight: FADE_WIDTH }}>
+            <HostScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space[1], paddingRight: FADE_WIDTH }}>
               {columns.map((column) => (
                 <ColumnPill
                   key={column.category}
@@ -300,22 +300,22 @@ export function BoardView({ theme, compact, issues, showDone, onOpenIssue, onMov
             <EdgeFade color={theme.colors.surface0} />
           </View>
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 28, paddingHorizontal: 2, zIndex: 20 }}>
-          <StatusIcon theme={theme} category={active.category} />
-          <Text style={{ color: theme.colors.foreground, fontWeight: "600", fontSize: 13 }}>{COLUMN_LABELS[active.category] ?? active.category}</Text>
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{active.issues.length}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], minHeight: heights.button, paddingHorizontal: space[1.5], zIndex: 20 }}>
+          <StatusIcon theme={theme} category={active.category} size={iconSize.xs} />
+          <Text style={{ color: theme.colors.foreground, fontWeight: weight.semibold, ...font.caption }}>{COLUMN_LABELS[active.category] ?? active.category}</Text>
+          <Text style={{ color: theme.colors.foregroundMuted, ...font.caption, marginLeft: space[0.5] }}>{active.issues.length}</Text>
           <View style={{ flex: 1 }} />
           {switcherAccessory}
           {onCreateInColumn && (
-            <TapTarget size={24} label={`New ticket in ${COLUMN_LABELS[active.category] ?? active.category}`} onPress={() => onCreateInColumn(active.category)} face={(pressed) => ({ borderRadius: 6, backgroundColor: pressed ? theme.colors.surface2 : "transparent" })}>
-              <Icon name="Plus" size={16} color={theme.colors.foregroundMuted} />
+            <TapTarget size={heights.chip} label={`New ticket in ${COLUMN_LABELS[active.category] ?? active.category}`} onPress={() => onCreateInColumn(active.category)} face={(pressed) => ({ borderRadius: radii.md, backgroundColor: pressed ? theme.colors.surface2 : "transparent" })}>
+              <Icon name="Plus" size={iconSize.md} color={theme.colors.foregroundMuted} />
             </TapTarget>
           )}
         </View>
         {active.issues.length === 0 ? (
           <EmptyColumn theme={theme} />
         ) : (
-          active.issues.map((issue) => <Card key={issue.id} theme={theme} issue={issue} onPress={() => onOpenIssue(issue.id)} />)
+          <View>{active.issues.map((issue) => <Card key={issue.id} theme={theme} issue={issue} onPress={() => onOpenIssue(issue.id)} />)}</View>
         )}
       </View>
     );
@@ -387,19 +387,19 @@ function DesktopBoard({
           style={{
             width: columnWidth,
             minHeight: 120,
-            borderRadius: 8,
-            padding: 4,
+            borderRadius: radii.xl,
+            padding: space[1],
             backgroundColor: hover === column.category ? colors.surface2 : "transparent",
           }}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 28, marginBottom: 6, paddingHorizontal: 2 }}>
-            <StatusIcon theme={theme} category={column.category} />
-            <Text style={{ color: colors.foreground, fontWeight: "600", fontSize: 13 }}>{COLUMN_LABELS[column.category]}</Text>
-            <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>{column.issues.length}</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], height: heights.button, marginBottom: space[2], paddingHorizontal: space[1.5] }}>
+            <StatusIcon theme={theme} category={column.category} size={iconSize.xs} />
+            <Text style={{ color: colors.foreground, fontWeight: weight.semibold, ...font.caption }}>{COLUMN_LABELS[column.category]}</Text>
+            <Text style={{ color: colors.foregroundMuted, ...font.caption, marginLeft: space[0.5] }}>{column.issues.length}</Text>
             <View style={{ flex: 1 }} />
             {onCreateInColumn && (
-              <TapTarget size={24} label={`New ticket in ${COLUMN_LABELS[column.category]}`} onPress={() => onCreateInColumn(column.category)} face={(pressed) => ({ borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
-                <Icon name="Plus" size={15} color={colors.foregroundMuted} />
+              <TapTarget size={heights.chip} label={`New ticket in ${COLUMN_LABELS[column.category]}`} onPress={() => onCreateInColumn(column.category)} face={(pressed) => ({ borderRadius: radii.md, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
+                <Icon name="Plus" size={iconSize.sm} color={colors.foregroundMuted} />
               </TapTarget>
             )}
           </View>

@@ -5,6 +5,7 @@ import { Pressable, Text, View } from "react-native";
 import { BOARD_VIEWS, type BoardViewName } from "../shared/contracts";
 import { Avatar } from "./avatar";
 import { VIEW_LABELS, workingChipText } from "./views";
+import { font, heights, iconSize, radii, space, weight } from "./tokens";
 
 const VIEW_ICONS: Record<BoardViewName, string> = { all: "LayoutGrid", mine: "UserRound", working: "Activity" };
 
@@ -23,20 +24,20 @@ export function ViewSwitcher({ theme, view, onChange }: { theme: PluginTheme; vi
         style={({ pressed }) => ({
           flexDirection: "row",
           alignItems: "center",
-          gap: 4,
-          height: 30,
-          paddingLeft: 10,
-          paddingRight: 6,
-          borderRadius: 6,
+          gap: space[1],
+          height: heights.button,
+          paddingLeft: space[2.5],
+          paddingRight: space[1.5],
+          borderRadius: radii.md,
           borderWidth: 1,
           borderColor: open ? colors.accent : colors.border,
           backgroundColor: pressed ? colors.surface2 : colors.surface1,
         })}
       >
-        <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 13, fontWeight: "600" }}>
+        <Text numberOfLines={1} style={{ color: colors.foreground, ...font.label, fontWeight: weight.semibold }}>
           {VIEW_LABELS[view]}
         </Text>
-        <Icon name={open ? "ChevronUp" : "ChevronDown"} size={14} color={colors.foregroundMuted} />
+        <Icon name={open ? "ChevronUp" : "ChevronDown"} size={iconSize.sm} color={colors.foregroundMuted} />
       </Pressable>
       {open && (
         <View
@@ -46,8 +47,8 @@ export function ViewSwitcher({ theme, view, onChange }: { theme: PluginTheme; vi
             top: 34,
             left: 0,
             minWidth: 170,
-            paddingVertical: 4,
-            borderRadius: 8,
+            paddingVertical: space[1],
+            borderRadius: radii.lg,
             borderWidth: 1,
             borderColor: colors.border,
             backgroundColor: colors.surface1,
@@ -73,15 +74,15 @@ export function ViewSwitcher({ theme, view, onChange }: { theme: PluginTheme; vi
                 style={({ pressed }) => ({
                   flexDirection: "row",
                   alignItems: "center",
-                  gap: 8,
-                  paddingHorizontal: 10,
-                  paddingVertical: 8,
+                  gap: space[2],
+                  paddingHorizontal: space[2.5],
+                  paddingVertical: space[2],
                   backgroundColor: pressed ? colors.surface2 : "transparent",
                 })}
               >
-                <Icon name={VIEW_ICONS[option]} size={14} color={colors.foregroundMuted} />
-                <Text style={{ flex: 1, color: colors.foreground, fontSize: 13 }}>{VIEW_LABELS[option]}</Text>
-                {selected && <Icon name="Check" size={14} color={colors.accent} />}
+                <Icon name={VIEW_ICONS[option]} size={iconSize.sm} color={colors.foregroundMuted} />
+                <Text style={{ flex: 1, color: colors.foreground, ...font.label }}>{VIEW_LABELS[option]}</Text>
+                {selected && <Icon name="Check" size={iconSize.sm} color={colors.accent} />}
               </Pressable>
             );
           })}
@@ -107,11 +108,11 @@ export function WorkingChip({ theme, count, waiting = 0, agentName, selected, on
       style={({ pressed }) => ({
         flexDirection: "row",
         alignItems: "center",
-        gap: 5,
-        height: 30,
-        paddingLeft: 5,
-        paddingRight: 9,
-        borderRadius: 999,
+        gap: space[1],
+        height: heights.button,
+        paddingLeft: space[1],
+        paddingRight: space[2],
+        borderRadius: radii.full,
         borderWidth: 1,
         borderColor: selected ? colors.accent : waiting > 0 ? colors.statusWarning : colors.border,
         backgroundColor: pressed || selected ? colors.surface2 : colors.surface1,
@@ -120,14 +121,14 @@ export function WorkingChip({ theme, count, waiting = 0, agentName, selected, on
       <Avatar theme={theme} name={agentName ?? "•"} size={18} />
       {waiting > 0 ? (
         <>
-          <Text style={{ color: colors.statusWarning, fontSize: 12, fontWeight: "600" }}>{waiting}</Text>
-          <Text style={{ color: colors.statusWarning, fontSize: 12 }}>{count > 0 ? "waiting ·" : "waiting"}</Text>
+          <Text style={{ color: colors.statusWarning, ...font.caption, fontWeight: weight.semibold }}>{waiting}</Text>
+          <Text style={{ color: colors.statusWarning, ...font.caption }}>{count > 0 ? "waiting ·" : "waiting"}</Text>
         </>
       ) : null}
       {count > 0 ? (
         <>
-          <Text style={{ color: colors.foreground, fontSize: 12, fontWeight: "600" }}>{count}</Text>
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>working</Text>
+          <Text style={{ color: colors.foreground, ...font.caption, fontWeight: weight.semibold }}>{count}</Text>
+          <Text style={{ color: colors.foregroundMuted, ...font.caption }}>working</Text>
         </>
       ) : null}
     </Pressable>

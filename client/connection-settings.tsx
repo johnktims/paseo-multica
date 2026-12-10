@@ -8,6 +8,7 @@ import { Text } from "react-native";
 import { connectionsRpc, connectionsSettings, DEFAULT_CONNECTION_ID, localSupportRpc, workspacesRpc, type Connection } from "../shared/contracts";
 import { connectionsEdited } from "./connection-edits";
 import { connectionHint, localConnection, newConnection, PROFILE_DEFAULT } from "./connection-model";
+import { font } from "./tokens";
 
 const LOOKUP_DELAY_MS = 600;
 
@@ -62,7 +63,7 @@ export function ConnectionSettings() {
   }, []);
 
   if (settings.status === "loading") return null;
-  if (settings.status === "error") return <Text>{settings.error}</Text>;
+  if (settings.status === "error") return <Text style={{ ...font.body }}>{settings.error}</Text>;
   const ready = settings.status === "ready" ? settings : null;
   const saved: Connection[] = ready?.values.connections ?? [];
   const names = new Map((workspaces ?? []).map((item) => [item.id, item.name]));

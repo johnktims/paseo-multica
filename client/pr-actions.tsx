@@ -17,6 +17,7 @@ import { KeyboardInHostSheet, TextInput } from "./keyboard";
 import { editOp, filterOptions, initialChoice, mergeButtonLabel, mergeModes, METHOD_LABEL, MODE_LABEL, pastReviewers, toggle, type EditChoice, type MergeMode } from "./pr-action-logic";
 import { ConfirmOp } from "./pr-confirm";
 import { Button, MONO, Pill } from "./pr-ui";
+import { font, iconSize, mono, radii, space, weight } from "./tokens";
 
 function Radio({ theme, label, hint, selected, disabled, onPress }: { theme: PluginTheme; label: string; hint?: string | null; selected: boolean; disabled?: boolean; onPress(): void }) {
   const { colors } = theme;
@@ -27,12 +28,12 @@ function Radio({ theme, label, hint, selected, disabled, onPress }: { theme: Plu
       accessibilityState={{ checked: selected, disabled: Boolean(disabled) }}
       disabled={disabled}
       onPress={onPress}
-      style={{ flexDirection: "row", gap: 8, paddingVertical: 6, alignItems: "flex-start" }}
+      style={{ flexDirection: "row", gap: space[2], paddingVertical: space[1.5], alignItems: "flex-start" }}
     >
-      <Icon name={selected ? "CircleDot" : "Circle"} size={16} color={disabled ? colors.border : selected ? colors.accent : colors.foregroundMuted} />
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text style={{ color: disabled ? colors.foregroundMuted : colors.foreground }}>{label}</Text>
-        {hint ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{hint}</Text> : null}
+      <Icon name={selected ? "CircleDot" : "Circle"} size={iconSize.md} color={disabled ? colors.border : selected ? colors.accent : colors.foregroundMuted} />
+      <View style={{ flex: 1, gap: space[0.5] }}>
+        <Text style={{ ...font.body, color: disabled ? colors.foregroundMuted : colors.foreground }}>{label}</Text>
+        {hint ? <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{hint}</Text> : null}
       </View>
     </Pressable>
   );
@@ -41,19 +42,19 @@ function Radio({ theme, label, hint, selected, disabled, onPress }: { theme: Plu
 function CheckBox({ theme, label, checked, onChange }: { theme: PluginTheme; label: string; checked: boolean; onChange(checked: boolean): void }) {
   const { colors } = theme;
   return (
-    <Pressable accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{ checked }} onPress={() => onChange(!checked)} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 }}>
-      <View style={{ width: 16, height: 16, borderRadius: 4, borderWidth: 1, borderColor: checked ? colors.accent : colors.border, backgroundColor: checked ? colors.accent : "transparent", alignItems: "center", justifyContent: "center" }}>
-        {checked && <Icon name="Check" size={12} color={colors.accentForeground} />}
+    <Pressable accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{ checked }} onPress={() => onChange(!checked)} style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingVertical: space[1] }}>
+      <View style={{ width: 16, height: 16, borderRadius: radii.sm, borderWidth: 1, borderColor: checked ? colors.accent : colors.border, backgroundColor: checked ? colors.accent : "transparent", alignItems: "center", justifyContent: "center" }}>
+        {checked && <Icon name="Check" size={iconSize.xs} color={colors.accentForeground} />}
       </View>
-      <Text style={{ color: colors.foreground }}>{label}</Text>
+      <Text style={{ ...font.body, color: colors.foreground }}>{label}</Text>
     </Pressable>
   );
 }
 
 function Section({ theme, title, children }: { theme: PluginTheme; title: string; children: ReactNode }) {
   return (
-    <View style={{ gap: 6, paddingTop: 10, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
-      <Text style={{ color: theme.colors.foreground, fontWeight: "600" }}>{title}</Text>
+    <View style={{ gap: space[1.5], paddingTop: space[2.5], borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+      <Text style={{ ...font.body, color: theme.colors.foreground, fontWeight: weight.semibold }}>{title}</Text>
       {children}
     </View>
   );
@@ -83,10 +84,10 @@ export function MoveTicketToDone({ theme, issueId }: { theme: PluginTheme; issue
     onError: (failure: Error) => toast.error(`Couldn't change the status: ${failure.message}`),
   });
   if (!issue.data) return null;
-  if (issue.data.statusCategory === "done") return <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{issue.data.identifier} is {issue.data.statusName}.</Text>;
+  if (issue.data.statusCategory === "done") return <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{issue.data.identifier} is {issue.data.statusName}.</Text>;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-      <Text style={{ color: colors.foregroundMuted, flexShrink: 1 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], flexWrap: "wrap" }}>
+      <Text style={{ ...font.body, color: colors.foregroundMuted, flexShrink: 1 }}>
         {issue.data.identifier} is still {issue.data.statusName}.
       </Text>
       <Button theme={theme} tone="primary" small label={move.isPending ? "Moving…" : `Move ${issue.data.identifier} to Done`} accessibilityLabel="Move the ticket to Done" disabled={move.isPending} onPress={() => move.mutate()} />
@@ -106,14 +107,14 @@ export function MergeBox({ theme, page, issueId, onMerged }: { theme: PluginThem
   const [deleteBranch, setDeleteBranch] = useState(repo.deleteBranchOnMerge);
   const [rebase, setRebase] = useState(false);
   const activeMode = mode && modes.choices.find((c) => c.mode === mode)?.verdict.ok ? mode : modes.preferred;
-  const box = { padding: 12, gap: 8, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 } as const;
+  const box = { padding: space[3], gap: space[2], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 } as const;
 
   if (pr.state === "MERGED") {
     return (
       <View accessibilityLabel="Merge status" style={box}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Icon name="GitMerge" size={16} color={MERGED} />
-          <Text style={{ color: colors.foreground, fontWeight: "600" }}>Merged into {pr.baseRef}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+          <Icon name="GitMerge" size={iconSize.md} color={MERGED} />
+          <Text style={{ ...font.body, color: colors.foreground, fontWeight: weight.semibold }}>Merged into {pr.baseRef}</Text>
         </View>
         {issueId ? <MoveTicketToDone theme={theme} issueId={issueId} /> : null}
       </View>
@@ -122,7 +123,7 @@ export function MergeBox({ theme, page, issueId, onMerged }: { theme: PluginThem
   if (pr.state === "CLOSED") {
     return (
       <View accessibilityLabel="Merge status" style={box}>
-        <Text style={{ color: colors.foreground, fontWeight: "600" }}>Closed without merging</Text>
+        <Text style={{ ...font.body, color: colors.foreground, fontWeight: weight.semibold }}>Closed without merging</Text>
         <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={{ kind: "reopen" }} label="Reopen" unavailable={verdicts.reopen.reason} />
       </View>
     );
@@ -133,9 +134,9 @@ export function MergeBox({ theme, page, issueId, onMerged }: { theme: PluginThem
   const headColor = pr.isDraft ? colors.foregroundMuted : blocker ? colors.statusWarning : colors.statusSuccess;
   return (
     <View accessibilityLabel="Merge status" style={box}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Icon name={blocker || pr.isDraft ? "CircleAlert" : "CircleCheck"} size={16} color={headColor} />
-        <Text style={{ flex: 1, color: colors.foreground, fontWeight: "600" }}>{headline}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <Icon name={blocker || pr.isDraft ? "CircleAlert" : "CircleCheck"} size={iconSize.md} color={headColor} />
+        <Text style={{ ...font.body, flex: 1, color: colors.foreground, fontWeight: weight.semibold }}>{headline}</Text>
       </View>
       {pr.isDraft ? <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={{ kind: "ready" }} label="Ready for review" unavailable={verdicts.ready.reason} /> : null}
 
@@ -150,20 +151,20 @@ export function MergeBox({ theme, page, issueId, onMerged }: { theme: PluginThem
               <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={{ kind: "update_branch", rebase }} label={rebase ? "Rebase branch" : "Update branch"} />
             </>
           ) : (
-            <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{verdicts.update_branch.reason}</Text>
+            <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{verdicts.update_branch.reason}</Text>
           )}
         </Section>
       ) : null}
 
       {pr.autoMergeMethod ? (
         <Section theme={theme} title={`Auto-merge is on (${pr.autoMergeMethod.toLowerCase()})`}>
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>It merges by itself once the required reviews and checks pass.</Text>
+          <Text style={{ color: colors.foregroundMuted, ...font.caption }}>It merges by itself once the required reviews and checks pass.</Text>
           <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={{ kind: "auto_off" }} label="Turn off auto-merge" tone="danger" unavailable={verdicts.auto_off.reason} />
         </Section>
       ) : (
         <Section theme={theme} title="Merge">
           {repo.mergeMethods.length > 1 ? (
-            <View accessibilityRole="radiogroup" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            <View accessibilityRole="radiogroup" style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>
               {repo.mergeMethods.map((m) => (
                 <Pressable
                   key={m}
@@ -171,9 +172,9 @@ export function MergeBox({ theme, page, issueId, onMerged }: { theme: PluginThem
                   accessibilityLabel={METHOD_LABEL[m]}
                   accessibilityState={{ checked: m === method }}
                   onPress={() => setMethod(m)}
-                  style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, borderWidth: 1, borderColor: m === method ? colors.accent : colors.border, backgroundColor: m === method ? colors.surface2 : colors.surface0 }}
+                  style={{ paddingHorizontal: space[2.5], paddingVertical: space[1], borderRadius: radii.full, borderWidth: 1, borderColor: m === method ? colors.accent : colors.border, backgroundColor: m === method ? colors.surface2 : colors.surface0 }}
                 >
-                  <Text style={{ color: colors.foreground, fontSize: 12 }}>{METHOD_LABEL[m]}</Text>
+                  <Text style={{ color: colors.foreground, ...font.caption }}>{METHOD_LABEL[m]}</Text>
                 </Pressable>
               ))}
             </View>
@@ -206,7 +207,7 @@ export function MergeBox({ theme, page, issueId, onMerged }: { theme: PluginThem
 function PersonChips({ theme, options, chosen, onToggle, label, extra }: { theme: PluginTheme; options: string[]; chosen: string[]; onToggle(value: string): void; label: string; extra?: (value: string) => string | null }) {
   const { colors } = theme;
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>
       {options.map((value) => {
         const on = chosen.includes(value);
         const note = extra?.(value);
@@ -217,15 +218,15 @@ function PersonChips({ theme, options, chosen, onToggle, label, extra }: { theme
             accessibilityLabel={`${label} ${value}`}
             accessibilityState={{ checked: on }}
             onPress={() => onToggle(value)}
-            style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, borderWidth: 1, borderColor: on ? colors.accent : colors.border, backgroundColor: on ? colors.surface2 : colors.surface0 }}
+            style={{ flexDirection: "row", alignItems: "center", gap: space[1], paddingHorizontal: space[2.5], paddingVertical: space[1], borderRadius: radii.full, borderWidth: 1, borderColor: on ? colors.accent : colors.border, backgroundColor: on ? colors.surface2 : colors.surface0 }}
           >
-            {on && <Icon name="Check" size={12} color={colors.accent} />}
-            <Text style={{ color: colors.foreground, fontSize: 12 }}>{value}</Text>
-            {note ? <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>{note}</Text> : null}
+            {on && <Icon name="Check" size={iconSize.xs} color={colors.accent} />}
+            <Text style={{ color: colors.foreground, ...font.caption }}>{value}</Text>
+            {note ? <Text style={{ color: colors.foregroundMuted, ...font.micro }}>{note}</Text> : null}
           </Pressable>
         );
       })}
-      {options.length === 0 ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>No matches.</Text> : null}
+      {options.length === 0 ? <Text style={{ color: colors.foregroundMuted, ...font.caption }}>No matches.</Text> : null}
     </View>
   );
 }
@@ -245,21 +246,21 @@ export function PeopleEditor({ theme, page, onDone }: { theme: PluginTheme; page
   const reviewerOptions = logins.filter((login) => login !== pr.author && login !== page.viewer.login && !past.includes(login));
   const op = editOp(pr, { ...choice, title: pr.title, body: pr.body });
   return (
-    <View style={{ gap: 10 }}>
+    <View style={{ gap: space[2.5] }}>
       <TextInput
         accessibilityLabel="Filter people and labels"
         placeholder="Filter people and labels"
         placeholderTextColor={colors.foregroundMuted}
         value={query}
         onChangeText={setQuery}
-        style={{ color: colors.foreground, borderWidth: 1, borderColor: colors.border, borderRadius: 6, padding: 8 }}
+        style={{ ...font.body, color: colors.foreground, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2] }}
       />
-      {options.error ? <Text style={{ color: colors.statusDanger }}>{options.error.message}</Text> : null}
+      {options.error ? <Text style={{ ...font.body, color: colors.statusDanger }}>{options.error.message}</Text> : null}
       <Section theme={theme} title="Assignees">
         {verdicts.assignees.ok ? (
           <PersonChips theme={theme} label="Assign" options={filterOptions(logins, choice.assignees, query)} chosen={choice.assignees} onToggle={(v) => setChoice({ ...choice, assignees: toggle(choice.assignees, v) })} />
         ) : (
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{verdicts.assignees.reason}</Text>
+          <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{verdicts.assignees.reason}</Text>
         )}
       </Section>
       <Section theme={theme} title="Reviewers">
@@ -275,7 +276,7 @@ export function PeopleEditor({ theme, page, onDone }: { theme: PluginTheme; page
             />
             {past.length ? (
               <>
-                <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Already reviewed; ask again:</Text>
+                <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Already reviewed; ask again:</Text>
                 <PersonChips
                   theme={theme}
                   label="Re-request review from"
@@ -288,14 +289,14 @@ export function PeopleEditor({ theme, page, onDone }: { theme: PluginTheme; page
             ) : null}
           </>
         ) : (
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{verdicts.reviewers.reason}</Text>
+          <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{verdicts.reviewers.reason}</Text>
         )}
       </Section>
       <Section theme={theme} title="Labels">
         {verdicts.labels.ok ? (
           <PersonChips theme={theme} label="Label" options={filterOptions((options.data?.labels ?? []).map((l) => l.name), choice.labels, query)} chosen={choice.labels} onToggle={(v) => setChoice({ ...choice, labels: toggle(choice.labels, v) })} />
         ) : (
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{verdicts.labels.reason}</Text>
+          <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{verdicts.labels.reason}</Text>
         )}
       </Section>
       <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={op} label="Save people and labels" unavailable={null} onDone={onDone} />
@@ -310,14 +311,14 @@ function EditDetails({ theme, page, onDone }: { theme: PluginTheme; page: PrPage
   const [body, setBody] = useState(pr.body);
   const op = editOp(pr, { ...initialChoice(pr), title, body });
   return (
-    <View style={{ gap: 8 }}>
-      <TextInput accessibilityLabel="Pull request title" value={title} onChangeText={setTitle} style={{ color: colors.foreground, borderWidth: 1, borderColor: colors.border, borderRadius: 6, padding: 8, fontWeight: "600" }} />
+    <View style={{ gap: space[2] }}>
+      <TextInput accessibilityLabel="Pull request title" value={title} onChangeText={setTitle} style={{ ...font.body, color: colors.foreground, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2], fontWeight: weight.semibold }} />
       <TextInput
         accessibilityLabel="Pull request description"
         value={body}
         onChangeText={setBody}
         multiline
-        style={{ minHeight: 160, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: 6, padding: 8, fontFamily: MONO, fontSize: 12 }}
+        style={{ minHeight: 160, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2], fontFamily: MONO, ...mono.base }}
       />
       <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={op} label="Save title and description" onDone={onDone} />
     </View>
@@ -330,7 +331,7 @@ function CloseForm({ theme, page, onDone }: { theme: PluginTheme; page: PrPage; 
   const [deleteBranch, setDeleteBranch] = useState(false);
   const [comment, setComment] = useState("");
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: space[2] }}>
       <TextInput
         accessibilityLabel="Closing comment"
         placeholder="Why it is being closed (optional)"
@@ -338,7 +339,7 @@ function CloseForm({ theme, page, onDone }: { theme: PluginTheme; page: PrPage; 
         value={comment}
         onChangeText={setComment}
         multiline
-        style={{ minHeight: 60, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: 6, padding: 8 }}
+        style={{ ...font.body, minHeight: 60, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2] }}
       />
       <CheckBox theme={theme} label={`Delete ${pr.headRef}`} checked={deleteBranch} onChange={setDeleteBranch} />
       <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={{ kind: "close", deleteBranch, comment }} label="Close pull request" tone="danger" onDone={onDone} />
@@ -372,31 +373,31 @@ export function ManageSheet({ theme, page, issueId, onMerged, view, onView, open
       accessibilityState={{ disabled: Boolean(reason) }}
       disabled={Boolean(reason)}
       onPress={() => onView(to)}
-      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10, paddingHorizontal: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[2.5], paddingVertical: space[2.5], paddingHorizontal: space[1], borderRadius: radii.md, backgroundColor: pressed ? colors.surface2 : "transparent" })}
     >
-      <Icon name={icon} size={16} color={reason ? colors.foregroundMuted : colors.foreground} />
+      <Icon name={icon} size={iconSize.md} color={reason ? colors.foregroundMuted : colors.foreground} />
       <View style={{ flex: 1 }}>
-        <Text style={{ color: reason ? colors.foregroundMuted : colors.foreground }}>{label}</Text>
-        {reason ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{reason}</Text> : null}
+        <Text style={{ ...font.body, color: reason ? colors.foregroundMuted : colors.foreground }}>{label}</Text>
+        {reason ? <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{reason}</Text> : null}
       </View>
-      {!reason && <Icon name="ChevronRight" size={14} color={colors.foregroundMuted} />}
+      {!reason && <Icon name="ChevronRight" size={iconSize.sm} color={colors.foregroundMuted} />}
     </Pressable>
   );
   return (
-    <Modal title={VIEW_TITLE[view]} icon={<Icon name="GitPullRequest" size={18} color={colors.foreground} />} open={open} onOpenChange={onOpenChange}>
+    <Modal title={VIEW_TITLE[view]} icon={<Icon name="GitPullRequest" size={iconSize.lg} color={colors.foreground} />} open={open} onOpenChange={onOpenChange}>
       <Modal.Content style={{ backgroundColor: colors.surface0 }}>
         <KeyboardInHostSheet>
-          <View style={{ gap: 10 }}>
+          <View style={{ gap: space[2.5] }}>
             {view !== "menu" ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="Back to the action list" onPress={back} style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start" }}>
-                <Icon name="ChevronLeft" size={14} color={colors.accent} />
-                <Text style={{ color: colors.accent }}>All actions</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Back to the action list" onPress={back} style={{ flexDirection: "row", alignItems: "center", gap: space[1], alignSelf: "flex-start" }}>
+                <Icon name="ChevronLeft" size={iconSize.sm} color={colors.accent} />
+                <Text style={{ ...font.body, color: colors.accent }}>All actions</Text>
               </Pressable>
             ) : null}
             {view === "menu" ? (
               <View>
                 {items?.length ? (
-                  <View style={{ paddingBottom: 6, marginBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+                  <View style={{ paddingBottom: space[1.5], marginBottom: space[1.5], borderBottomWidth: 1, borderBottomColor: colors.border }}>
                     {items.map((item) => (
                       <Pressable
                         key={item.label}
@@ -407,11 +408,11 @@ export function ManageSheet({ theme, page, issueId, onMerged, view, onView, open
                           item.onPress();
                           if (item.checked === undefined) onOpenChange(false);
                         }}
-                        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10, paddingHorizontal: 4, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+                        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[2.5], paddingVertical: space[2.5], paddingHorizontal: space[1], borderRadius: radii.md, backgroundColor: pressed ? colors.surface2 : "transparent" })}
                       >
-                        <Icon name={item.icon} size={16} color={colors.foreground} />
-                        <Text style={{ flex: 1, color: colors.foreground }}>{item.label}</Text>
-                        {item.checked === undefined ? null : <Icon name={item.checked ? "SquareCheck" : "Square"} size={16} color={item.checked ? colors.accent : colors.foregroundMuted} />}
+                        <Icon name={item.icon} size={iconSize.md} color={colors.foreground} />
+                        <Text style={{ ...font.body, flex: 1, color: colors.foreground }}>{item.label}</Text>
+                        {item.checked === undefined ? null : <Icon name={item.checked ? "SquareCheck" : "Square"} size={iconSize.md} color={item.checked ? colors.accent : colors.foregroundMuted} />}
                       </Pressable>
                     ))}
                   </View>
@@ -420,13 +421,13 @@ export function ManageSheet({ theme, page, issueId, onMerged, view, onView, open
                 <Item to="people" icon="Users" label="Assignees, reviewers and labels…" reason={verdicts.assignees.ok || verdicts.reviewers.ok || verdicts.labels.ok ? null : verdicts.labels.reason} />
                 <Item to="edit" icon="Pencil" label="Edit title and description…" reason={verdicts.edit.reason} />
                 {pr.state === "CLOSED" ? (
-                  <View style={{ paddingVertical: 6 }}>
+                  <View style={{ paddingVertical: space[1.5] }}>
                     <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={{ kind: "reopen" }} label="Reopen" unavailable={verdicts.reopen.reason} />
                   </View>
                 ) : (
                   <Item to="close" icon="CircleX" label="Close…" reason={verdicts.close.reason} />
                 )}
-                <View style={{ gap: 6, paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.border }}>
+                <View style={{ gap: space[1.5], paddingTop: space[2], borderTopWidth: 1, borderTopColor: colors.border }}>
                   {pr.isDraft ? (
                     <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={{ kind: "ready" }} label="Ready for review" unavailable={verdicts.ready.reason} />
                   ) : (
@@ -459,16 +460,16 @@ export function DismissReview({ theme, page, reviewId, author }: { theme: Plugin
   if (!verdict.ok) return null;
   if (!open) return <Button theme={theme} small label="Dismiss" accessibilityLabel={`Dismiss review by ${author}`} onPress={() => setOpen(true)} style={{ alignSelf: "flex-end" }} />;
   return (
-    <View style={{ gap: 6 }}>
+    <View style={{ gap: space[1.5] }}>
       <TextInput
         accessibilityLabel="Reason for dismissing"
         placeholder="Why this review no longer applies (required)"
         placeholderTextColor={colors.foregroundMuted}
         value={message}
         onChangeText={setMessage}
-        style={{ color: colors.foreground, borderWidth: 1, borderColor: colors.border, borderRadius: 6, padding: 8 }}
+        style={{ ...font.body, color: colors.foreground, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2] }}
       />
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, alignItems: "flex-start" }}>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2], alignItems: "flex-start" }}>
         <Button theme={theme} small label="Cancel" accessibilityLabel="Cancel dismissing" onPress={() => setOpen(false)} />
         <View style={{ flex: 1 }}>
           <ConfirmOp theme={theme} repo={page.pr.repo} number={page.pr.number} op={message.trim() ? { kind: "dismiss", reviewId, message: message.trim() } : null} label="Dismiss review" tone="danger" onDone={() => setOpen(false)} />
@@ -483,10 +484,10 @@ export function RerunFailed({ theme, page }: { theme: PluginTheme; page: PrPage 
   const failed = page.checks.filter((c) => c.result === "failed").length;
   if (!failed) return null;
   return (
-    <View style={{ gap: 6, padding: 12, borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface1 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <View style={{ gap: space[1.5], padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface1 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Pill theme={theme} label={`${failed} failing`} color={theme.colors.statusDanger} />
-        <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: 12 }}>Re-runs only the failed jobs of each failed GitHub Actions run.</Text>
+        <Text style={{ flex: 1, color: theme.colors.foregroundMuted, ...font.caption }}>Re-runs only the failed jobs of each failed GitHub Actions run.</Text>
       </View>
       <ConfirmOp theme={theme} repo={page.pr.repo} number={page.pr.number} op={{ kind: "rerun_failed" }} label="Re-run failed jobs" unavailable={verdict.reason} />
     </View>

@@ -5,8 +5,12 @@ import { Modal as SdkModal, type ModalContentProps } from "@getpaseo/plugin/clie
 import { ShownHostsProvider, useOptionalShownHosts } from "./hosts";
 import { CompactKeysContext, useCompactKeys } from "./shortcut-runtime";
 import { SourceProvider, useOptionalSource } from "./source";
+import { space } from "./tokens";
 
-function Content({ children, ...props }: ModalContentProps) {
+// Multica's dialogs sit 20 px in, with 12 px between their parts (the SDK's default is 24 and 16).
+const DIALOG_BODY = { padding: space[5], gap: space[3] };
+
+function Content({ children, contentContainerStyle = DIALOG_BODY, ...props }: ModalContentProps) {
   const source = useOptionalSource();
   const hosts = useOptionalShownHosts();
   const compact = useCompactKeys();
@@ -15,7 +19,7 @@ function Content({ children, ...props }: ModalContentProps) {
       <ShownHostsProvider value={hosts}>{children}</ShownHostsProvider>
     </CompactKeysContext.Provider>
   );
-  return <SdkModal.Content {...props}>{source ? <SourceProvider source={source}>{inner}</SourceProvider> : inner}</SdkModal.Content>;
+  return <SdkModal.Content {...props} contentContainerStyle={contentContainerStyle}>{source ? <SourceProvider source={source}>{inner}</SourceProvider> : inner}</SdkModal.Content>;
 }
 
 export const Modal = Object.assign((props: Parameters<typeof SdkModal>[0]) => <SdkModal {...props} />, { Content });

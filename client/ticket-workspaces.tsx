@@ -16,6 +16,7 @@ import { useShownHosts } from "./hosts";
 import { workspaceForDir, workspacesOnBranches, workspaceTitle, type WorkspaceDir } from "./paseo-model";
 import { hasPaseoHooks, usePaseoNav } from "./paseo-nav";
 import { useKey, useSource } from "./source";
+import { font, heights, iconSize, radii, space, weight } from "./tokens";
 
 interface Match {
   ref: WorkspaceRef;
@@ -68,8 +69,8 @@ function Links({ theme, compact, issueId, identifier }: { theme: PluginTheme; co
   }
   if (matches.length === 0) return null;
   return (
-    <View style={{ gap: 6 }}>
-      <Text style={{ color: colors.foreground, fontWeight: "600" }}>Paseo</Text>
+    <View style={{ gap: space[1.5] }}>
+      <Text style={{ ...font.body, color: colors.foreground, fontWeight: weight.semibold }}>Paseo</Text>
       {matches.map((match) => (
         <MatchRow key={match.ref.key} theme={theme} compact={compact} match={match} identifier={identifier} tag={hosts.multi || match.ref.hostId !== source.hostId ? match.ref.hostId : null} />
       ))}
@@ -90,25 +91,25 @@ function MatchRow({ theme, compact, match, identifier, tag }: { theme: PluginThe
       accessibilityRole="button"
       accessibilityLabel={a11y}
       onPress={onPress}
-      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, height: compact ? 36 : 28, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface0 })}
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], height: compact ? heights.tap : heights.button, paddingHorizontal: space[2.5], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface0 })}
     >
-      <Icon name={icon} size={14} color={colors.foreground} />
-      <Text style={{ color: colors.foreground, fontSize: compact ? 14 : 12 }}>{label}</Text>
+      <Icon name={icon} size={iconSize.sm} color={colors.foreground} />
+      <Text style={{ color: colors.foreground, ...font.label, fontWeight: weight.medium }}>{label}</Text>
     </Pressable>
   );
   return (
-    <View style={{ padding: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Icon name="Layers" size={14} color={colors.foregroundMuted} />
-        <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontSize: 13 }}>
+    <View style={{ padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, gap: space[2] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <Icon name="Layers" size={iconSize.sm} color={colors.foregroundMuted} />
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, ...font.label }}>
           {name}
         </Text>
         {tag ? <HostTag theme={theme} label={hosts.label(tag)} hostId={tag} /> : null}
       </View>
-      <Text numberOfLines={2} style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+      <Text numberOfLines={2} style={{ color: colors.foregroundMuted, ...font.caption }}>
         {match.why === "run" ? `${local ? "This ticket's workspace" : "The agent's run directory"}${match.cwd ? `: ${match.cwd}` : ""}` : "On the pull request's branch"}
       </Text>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
         {nav.openWorkspace ? button("Open workspace", "Layers", `Open workspace ${name}`, () => nav.openWorkspace?.(match.ref)) : null}
         {button(match.why === "run" ? "Open terminal here" : "Open terminal", "SquareTerminal", match.why === "run" ? `Open terminal in ${identifier}'s run directory` : `Open terminal in ${name}`, () =>
           void nav.newTerminal({ workspace: match.ref, ...(match.cwd ? { cwd: match.cwd } : {}), name: identifier }),

@@ -3,12 +3,13 @@ import { SettingsCard, SettingsRow, SettingsSection, SettingsSwitch } from "@get
 import { Text } from "react-native";
 import { keyboardSettings } from "../shared/contracts";
 import { shortcutSupport } from "./shortcut-runtime";
+import { font } from "./tokens";
 
 // Settings → Plugins → Multica → Keyboard. Stored on this device only.
 export function KeyboardSettings() {
   const settings = useSettings(keyboardSettings);
   if (settings.status === "loading") return null;
-  if (settings.status === "error") return <Text>{settings.error}</Text>;
+  if (settings.status === "error") return <Text style={{ ...font.body }}>{settings.error}</Text>;
   const ready = settings.status === "ready" ? settings : null;
   const shortcuts = shortcutSupport().actions;
   return (

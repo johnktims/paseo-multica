@@ -17,6 +17,7 @@ import { DismissReview } from "./pr-actions";
 import { Button, Pill, usePrOp } from "./pr-ui";
 import { timeAgo } from "./format";
 import { SendGuard } from "./send-guard";
+import { font, radii, space, weight } from "./tokens";
 
 const REVIEW_LABEL: Record<string, string> = { APPROVED: "approved", CHANGES_REQUESTED: "requested changes", COMMENTED: "reviewed", DISMISSED: "review dismissed" };
 
@@ -62,10 +63,10 @@ export function PrOutbox({ theme, page, compact }: { theme: PluginTheme; page: P
   const mine = all.filter((entry) => entry.pr?.repo === page.pr.repo && entry.pr.number === page.pr.number && entry.status !== "sent");
   if (mine.length === 0) return null;
   return (
-    <View style={{ gap: 8, marginHorizontal: compact ? 12 : 24, marginVertical: 6 }}>
+    <View style={{ gap: space[2], marginHorizontal: compact ? space[3] : space[6], marginVertical: space[1.5] }}>
       {mine.map((entry) => (
-        <View key={entry.id} style={{ gap: 4, padding: 10, borderRadius: 8, borderWidth: 1, borderStyle: "dashed", borderColor: entry.status === "failed" ? colors.statusDanger : colors.border, backgroundColor: colors.surface1 }}>
-          <Text numberOfLines={3} style={{ color: colors.foreground, fontSize: 13 }}>
+        <View key={entry.id} style={{ gap: space[1], padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderStyle: "dashed", borderColor: entry.status === "failed" ? colors.statusDanger : colors.border, backgroundColor: colors.surface1 }}>
+          <Text numberOfLines={3} style={{ color: colors.foreground, ...font.label }}>
             {entry.pr?.body}
           </Text>
           <OutboxStatus theme={theme} entry={entry} all={all} />
@@ -92,7 +93,7 @@ export function QuickSend({ theme, page, issueId, compact, onSent, onClose }: { 
   };
   return (
     // A phone stacks the buttons under the field, so the field gets the full width.
-    <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "flex-end", gap: 8, paddingHorizontal: compact ? 12 : 24, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface1 }}>
+    <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "flex-end", gap: space[2], paddingHorizontal: compact ? space[3] : space[6], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface1 }}>
       <TextInput
         accessibilityLabel="Quick comment"
         placeholder={verdict.ok ? "Comment on the PR and tell the agent" : (verdict.reason ?? "")}
@@ -104,9 +105,9 @@ export function QuickSend({ theme, page, issueId, compact, onSent, onClose }: { 
         onSend={send}
         canSend={Boolean(draft.text.trim()) && verdict.ok}
         multiline
-        style={{ flex: compact ? undefined : 1, minHeight: 40, maxHeight: 140, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: 6, padding: 8, backgroundColor: colors.surface0 }}
+        style={{ ...font.body, flex: compact ? undefined : 1, minHeight: 40, maxHeight: 140, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2], backgroundColor: colors.surface0 }}
       />
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
         <Button theme={theme} small={!compact} label="Cancel" accessibilityLabel="Close quick comment" onPress={onClose} />
         <Button theme={theme} small={!compact} tone="primary" label="Send" accessibilityLabel="Send to the PR and the agent" disabled={!draft.text.trim() || !verdict.ok} shortcut="send" onPress={send} />
       </View>
@@ -151,26 +152,26 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
     toast.show("Queued for the ticket's agent.");
   };
   return (
-    <View style={{ gap: 12 }}>
-      <View style={{ padding: 12, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, gap: 6 }}>
-        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
-          <Text style={{ color: colors.foreground, fontWeight: "600" }}>{page.pr.author}</Text> opened {timeAgo(page.pr.createdAt, { ago: true })}
+    <View style={{ gap: space[3] }}>
+      <View style={{ padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, gap: space[1.5] }}>
+        <Text style={{ color: colors.foregroundMuted, ...font.caption }}>
+          <Text style={{ color: colors.foreground, fontWeight: weight.semibold }}>{page.pr.author}</Text> opened {timeAgo(page.pr.createdAt, { ago: true })}
         </Text>
-        {page.pr.body ? <Markdown>{page.pr.body}</Markdown> : <Text style={{ color: colors.foregroundMuted }}>No description.</Text>}
+        {page.pr.body ? <Markdown>{page.pr.body}</Markdown> : <Text style={{ ...font.body, color: colors.foregroundMuted }}>No description.</Text>}
       </View>
       {items.map((item) => (
-        <View key={item.id} style={{ padding: 12, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, gap: 6 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-            <Text style={{ color: colors.foreground, fontWeight: "600" }}>{item.author}</Text>
+        <View key={item.id} style={{ padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, gap: space[1.5] }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], flexWrap: "wrap" }}>
+            <Text style={{ ...font.body, color: colors.foreground, fontWeight: weight.semibold }}>{item.author}</Text>
             {item.review ? <Pill theme={theme} label={REVIEW_LABEL[item.review] ?? item.review.toLowerCase()} color={pill(item.review)} /> : null}
-            <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{timeAgo(item.at)}</Text>
+            <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{timeAgo(item.at)}</Text>
           </View>
           {item.body ? <Markdown>{item.body}</Markdown> : null}
           {item.review && dismissable.has(item.id) && page.pr.state === "OPEN" ? <DismissReview theme={theme} page={page} reviewId={item.id} author={item.author} /> : null}
         </View>
       ))}
       {mergeBox}
-      <View style={{ gap: 8 }}>
+      <View style={{ gap: space[2] }}>
         <TextInput
           accessibilityLabel="Comment on the pull request"
           placeholder={verdict.ok ? "Leave a comment" : (verdict.reason ?? "")}
@@ -181,9 +182,9 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
           onSend={issueId ? postBoth : post}
           canSend={Boolean(body.trim()) && (issueId ? true : !busy) && verdict.ok}
           multiline
-          style={{ minHeight: 80, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: 6, padding: 8, backgroundColor: colors.surface0 }}
+          style={{ ...font.body, minHeight: 80, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2], backgroundColor: colors.surface0 }}
         />
-        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2], flexWrap: "wrap" }}>
           {issueId && (
             <Button
               theme={theme}

@@ -10,13 +10,14 @@ import { heldBy, isChatEntry, laneOf, statusLine, type OutboxEntry } from "./out
 import { discardEntry, dismissEntry, editEntry, retryEntry, useOutboxEntries, useShownLanes } from "./outbox-store";
 import { transportFor } from "./host-links";
 import { parseSourceKey } from "./source-key";
+import { font, iconSize, radii, space, weight } from "./tokens";
 
 function LinkButton({ theme, label, accessibilityLabel, onPress, danger }: { theme: PluginTheme; label: string; accessibilityLabel: string; onPress(): void; danger?: boolean }) {
   const { colors } = theme;
   return (
     // About 23 tall: 11 of slop above and below makes 44.
-    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress} hitSlop={{ top: 11, bottom: 11, left: 6, right: 6 }} style={({ pressed }) => ({ paddingHorizontal: 6, paddingVertical: 3, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
-      <Text style={{ color: danger ? colors.statusDanger : colors.accent, fontSize: 13, fontWeight: "500" }}>{label}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress} hitSlop={{ top: 11, bottom: 11, left: 6, right: 6 }} style={({ pressed }) => ({ paddingHorizontal: space[1.5], paddingVertical: 3, borderRadius: radii.md, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
+      <Text style={{ color: danger ? colors.statusDanger : colors.accent, ...font.label, fontWeight: weight.medium }}>{label}</Text>
     </Pressable>
   );
 }
@@ -29,21 +30,21 @@ export function OutboxStatus({ theme, entry, all }: { theme: PluginTheme; entry:
   const line = statusLine(entry, held, reachable);
   const failed = entry.status === "failed";
   return (
-    <View style={{ gap: 4 }}>
-      <View accessibilityLabel={line} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+    <View style={{ gap: space[1] }}>
+      <View accessibilityLabel={line} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
         {failed ? (
-          <Icon name="CircleAlert" size={13} color={colors.statusDanger} />
+          <Icon name="CircleAlert" size={iconSize.sm} color={colors.statusDanger} />
         ) : entry.status === "sending" && !held && reachable ? (
           <ActivityIndicator size="small" color={colors.foregroundMuted} style={{ transform: [{ scale: 0.6 }], width: 13, height: 13 }} />
         ) : entry.status === "sent" ? (
-          <Icon name="Check" size={13} color={colors.foregroundMuted} />
+          <Icon name="Check" size={iconSize.sm} color={colors.foregroundMuted} />
         ) : (
-          <Icon name="Clock" size={13} color={colors.foregroundMuted} />
+          <Icon name="Clock" size={iconSize.sm} color={colors.foregroundMuted} />
         )}
-        <Text style={{ flex: 1, color: failed ? colors.statusDanger : colors.foregroundMuted, fontSize: 12 }}>{line}</Text>
+        <Text style={{ flex: 1, color: failed ? colors.statusDanger : colors.foregroundMuted, ...font.caption }}>{line}</Text>
       </View>
       {failed && (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4, marginLeft: 13 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1], marginLeft: 13 }}>
           <LinkButton theme={theme} label="Retry" accessibilityLabel="Retry sending" onPress={() => retryEntry(entry.id)} />
           <LinkButton theme={theme} label="Edit" accessibilityLabel={isChatEntry(entry) ? "Edit unsent message" : "Edit unsent comment"} onPress={() => editEntry(entry.id)} />
           <LinkButton theme={theme} label="Discard" accessibilityLabel={isChatEntry(entry) ? "Discard unsent message" : "Discard unsent comment"} danger onPress={() => discardEntry(entry.id)} />
@@ -79,11 +80,11 @@ export function useRecentlySent(entries: OutboxEntry[]): ReadonlySet<string> {
 export function PendingComment({ theme, entry, all, small }: { theme: PluginTheme; entry: OutboxEntry; all: OutboxEntry[]; small: boolean }) {
   const { colors } = theme;
   return (
-    <View accessibilityLabel={`Your ${isChatEntry(entry) ? "message" : "comment"}, ${entry.status === "failed" ? "not sent" : entry.status === "sent" ? "sent" : "sending"}`} style={{ flexDirection: "row", gap: 10 }}>
+    <View accessibilityLabel={`Your ${isChatEntry(entry) ? "message" : "comment"}, ${entry.status === "failed" ? "not sent" : entry.status === "sent" ? "sent" : "sending"}`} style={{ flexDirection: "row", gap: space[2.5] }}>
       <Avatar theme={theme} name="You" size={small ? 22 : 26} dim={entry.status !== "sent"} />
-      <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
-        <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>
-          <Text style={{ color: colors.foreground, fontWeight: "600" }}>You</Text>
+      <View style={{ flex: 1, gap: space[1], minWidth: 0 }}>
+        <Text style={{ color: colors.foregroundMuted, ...font.label }}>
+          <Text style={{ color: colors.foreground, fontWeight: weight.semibold }}>You</Text>
         </Text>
         <View style={{ opacity: entry.status === "sent" ? 1 : 0.7 }}>
           <Markdown>{entry.content}</Markdown>
@@ -98,7 +99,7 @@ export function PendingComment({ theme, entry, all, small }: { theme: PluginThem
 export function PendingCard({ theme, entry, all }: { theme: PluginTheme; entry: OutboxEntry; all: OutboxEntry[] }) {
   const { colors } = theme;
   return (
-    <View style={{ padding: 12, borderRadius: 10, borderWidth: 1, borderStyle: entry.status === "sent" ? "solid" : "dashed", borderColor: entry.status === "failed" ? colors.statusDanger : colors.border, backgroundColor: colors.surface1 }}>
+    <View style={{ padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderStyle: entry.status === "sent" ? "solid" : "dashed", borderColor: entry.status === "failed" ? colors.statusDanger : colors.border, backgroundColor: colors.surface1 }}>
       <PendingComment theme={theme} entry={entry} all={all} small={false} />
     </View>
   );
@@ -119,10 +120,10 @@ export function OutboxAlert({ theme, compact, onOpen }: { theme: PluginTheme; co
     <View
       accessibilityLabel={text}
       accessibilityLiveRegion="polite"
-      style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, marginHorizontal: compact ? 12 : 24, marginVertical: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: colors.statusDanger, backgroundColor: colors.surface1 }}
+      style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space[2], marginHorizontal: compact ? space[3] : space[6], marginVertical: space[1.5], paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.statusDanger, backgroundColor: colors.surface1 }}
     >
-      <Icon name="CircleAlert" size={16} color={colors.statusDanger} />
-      <Text style={{ flex: 1, minWidth: 160, color: colors.foreground }}>
+      <Icon name="CircleAlert" size={iconSize.md} color={colors.statusDanger} />
+      <Text style={{ ...font.body, flex: 1, minWidth: 160, color: colors.foreground }}>
         {text} <Text style={{ color: colors.foregroundMuted }}>{entry.error ?? ""}</Text>
       </Text>
       <LinkButton theme={theme} label="Open ticket" accessibilityLabel={`Open ${ticket}`} onPress={() => onOpen(entry)} />

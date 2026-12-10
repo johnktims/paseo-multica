@@ -11,6 +11,7 @@ import { useLiveUpdates } from "./live";
 import { QueueView } from "./queue-view";
 import { TicketScreen } from "./ticket-screen";
 import { useViewPrefs } from "./view-prefs";
+import { font, space } from "./tokens";
 
 export const INBOX_LIST_SCOPE = "inbox-list";
 export { INBOX_TICKET_SCOPE } from "./screen-title";
@@ -86,9 +87,9 @@ function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, 
   }
 
   return (
-    <View style={{ flex: 1, padding: layout.compact ? 12 : 24, gap: 12, backgroundColor: theme.colors.surface0 }}>
-      {error && <Text style={{ color: theme.colors.statusDanger }}>{error.message}</Text>}
-      {list && list.length === 0 ? <Text style={{ color: theme.colors.foregroundMuted }}>No tickets here.</Text> : !error && <Loading />}
+    <View style={{ flex: 1, padding: layout.compact ? space[3] : space[6], gap: space[3], backgroundColor: theme.colors.surface0 }}>
+      {error && <Text style={{ ...font.body, color: theme.colors.statusDanger }}>{error.message}</Text>}
+      {list && list.length === 0 ? <Text style={{ ...font.body, color: theme.colors.foregroundMuted }}>No tickets here.</Text> : !error && <Loading />}
     </View>
   );
 }

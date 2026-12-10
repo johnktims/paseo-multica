@@ -6,6 +6,7 @@ import { Pressable, Text, View } from "react-native";
 import { setStatusRpc, statusesRpc } from "../shared/contracts";
 import { orderStatuses } from "./statuses";
 import { useIsLocal } from "./local";
+import { font, radii, space } from "./tokens";
 
 interface StatusOptionsProps {
   theme: PluginTheme;
@@ -39,21 +40,21 @@ export function StatusOptions({ theme, issueId, currentKey, projectId, onDone }:
   });
 
   return (
-    <View style={{ gap: 8 }}>
-      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+    <View style={{ gap: space[2] }}>
+      <Text style={{ color: colors.foregroundMuted, ...font.caption }}>
         {local ? "Set by hand, the status stays until you pick Automatic, which follows the agent again." : "Moving a ticket out of Backlog can start its assigned agent."}
       </Text>
-      {statuses.error && <Text style={{ color: colors.statusDanger }}>{statuses.error.message}</Text>}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      {statuses.error && <Text style={{ ...font.body, color: colors.statusDanger }}>{statuses.error.message}</Text>}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>
         {local && (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Set status Automatic"
             disabled={mutation.isPending}
             onPress={() => mutation.mutate("auto")}
-            style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}
+            style={{ paddingHorizontal: space[2.5], paddingVertical: space[1.5], borderRadius: radii.full, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}
           >
-            <Text style={{ color: colors.foreground }}>Automatic</Text>
+            <Text style={{ ...font.body, color: colors.foreground }}>Automatic</Text>
           </Pressable>
         )}
         {orderStatuses(statuses.data ?? []).map((status) => {
@@ -67,20 +68,20 @@ export function StatusOptions({ theme, issueId, currentKey, projectId, onDone }:
               disabled={mutation.isPending || current}
               onPress={() => mutation.mutate(status.key)}
               style={{
-                paddingHorizontal: 10,
-                paddingVertical: 6,
-                borderRadius: 999,
+                paddingHorizontal: space[2.5],
+                paddingVertical: space[1.5],
+                borderRadius: radii.full,
                 borderWidth: 1,
                 borderColor: current ? colors.accent : colors.border,
                 backgroundColor: current ? colors.surface2 : colors.surface1,
               }}
             >
-              <Text style={{ color: colors.foreground }}>{status.name}</Text>
+              <Text style={{ ...font.body, color: colors.foreground }}>{status.name}</Text>
             </Pressable>
           );
         })}
       </View>
-      {mutation.isPending && <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Saving…</Text>}
+      {mutation.isPending && <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Saving…</Text>}
     </View>
   );
 }

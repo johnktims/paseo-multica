@@ -1,6 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { View } from "react-native";
+import { iconSize } from "./tokens";
 
 const BAR_HEIGHTS = [5, 8, 11];
 const FILLED_BARS: Record<string, number> = { high: 3, medium: 2, low: 1 };
@@ -8,7 +9,7 @@ const FILLED_BARS: Record<string, number> = { high: 3, medium: 2, low: 1 };
 // Signal bars for high/medium/low, an alert mark for urgent, nothing for no priority.
 export function PriorityIcon({ theme, priority }: { theme: PluginTheme; priority: string }) {
   const { colors } = theme;
-  if (priority === "urgent") return <Icon name="CircleAlert" size={13} color={colors.statusDanger} />;
+  if (priority === "urgent") return <Icon name="CircleAlert" size={iconSize.sm} color={colors.statusDanger} />;
   const filled = FILLED_BARS[priority];
   if (!filled) return null;
   return (
