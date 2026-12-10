@@ -30,7 +30,7 @@ export interface ChatHostProps {
   theme: PluginTheme;
   compact: boolean;
   // The screen's params: `chat` ("open", "new", "toggle") with `at` opens it (the Command Center,
-  // the sidebar's Chat, the keys from outside Multica); a phone's own Chat screen has no button.
+  // the plugin's sidebar view, the keys from outside Multica); a phone's own Chat screen has no button.
   params?: Record<string, string>;
   openScreen(input: PluginOpenScreenInput): void;
   // The host of the record the screen shows (a ticket, a pull request, a pinned inbox), else null.
@@ -55,6 +55,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
   const { available, reserve } = chatAvailability({ supportedHosts: lists.supported.map((source) => source.hostId), staleHosts: hosts.down, loading: lists.loading });
   const state = chatButtonState(lists.rows);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [fabHidden, setFabHidden] = useState(false);
   const [shownHost, setShownHost] = useState<string | null>(null);
   const viewHost = recordHost ?? shownHost;
   // Bumped to open New chat, and (wide) to put the cursor in the message box when you open the panel.
@@ -75,7 +76,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
   const close = () => (compact ? setSheetOpen(false) : updatePanel({ kind: "close" }));
   const toggle = () => (open ? close() : openChat());
 
-  // From outside this screen: the Command Center, the sidebar's Chat, the keys on another Paseo screen.
+  // From outside this screen: the Command Center, the plugin's sidebar view, the keys on another Paseo screen.
   useEffect(() => {
     const action = params?.chat;
     if (action === "open" || action === "toggle") openChat();
@@ -119,6 +120,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
     openChat,
     close,
     setViewHost: setShownHost,
+    setFabHidden,
     setTicketOpener: (fn) => {
       ticketOpener.current = fn;
     },
@@ -147,7 +149,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
 
   // A phone's own Chat screen (the navigation's Chat) needs no button to itself.
   const chatScreen = compact && params?.section === "chat";
-  const fab = fabBottom(Object.values(clearances), open || keyboard.top !== null || chatScreen);
+  const fab = fabBottom(Object.values(clearances), open || keyboard.top !== null || chatScreen || fabHidden);
 
   if (compact) {
     return (

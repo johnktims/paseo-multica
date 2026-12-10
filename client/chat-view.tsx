@@ -154,7 +154,7 @@ function HeadButton({ theme, icon, label, onPress, active = false, hint }: { the
 
 function ChatList({ theme, compact, onOpen, onNew }: { theme: PluginTheme; compact: boolean; onOpen(row: ChatRow): void; onNew(): void }) {
   const hosts = useShownHosts();
-  const lists = useChatLists(hosts.shown);
+  const lists = useChatLists(hosts.shown, false, true);
   const supportedKeys = new Set(lists.supported.map(sourceKey));
   const fabInset = useFabInset();
   return (

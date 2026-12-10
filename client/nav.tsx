@@ -23,7 +23,9 @@ import { allIssuesKey, useWorking } from "./working";
 import { usePrNeedsReviewAcross } from "./pr-list";
 import { KeyHint } from "./shortcut-runtime";
 import { PaseoSection } from "./paseo-section";
-import { useChatCount } from "./chat-data";
+import { useChatLists } from "./chat-data";
+import { chatButtonState } from "./chat-dock-model";
+import { ChatButton } from "./chat-panel";
 
 import type { Section } from "./nav-sections";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
@@ -182,6 +184,8 @@ interface NavProps {
   chatOpen?: boolean;
   onNavigate(target: NavTarget): void;
   onNewIssue(): void;
+  // The Chat button beside New issue: pops the chat open (panel, sheet) over whatever is showing.
+  onChat?(): void;
 }
 
 function useTrees(sources: readonly Source[]) {
@@ -207,13 +211,15 @@ export function orderProjects(projects: readonly ProjectSummary[], pinnedIds: re
   return [...pinned, ...rest];
 }
 
-export function Nav({ theme, compact, current, chatOpen = false, onNavigate, onNewIssue }: NavProps) {
+export function Nav({ theme, compact, current, chatOpen = false, onNavigate, onNewIssue, onChat }: NavProps) {
   const colors = paletteOf(theme);
   const hosts = useShownHosts();
   const unread = useUnreadCounts(hosts.shown);
   const working = useWorking(hosts.shown);
   const needsReview = usePrNeedsReviewAcross(hosts.shown);
-  const chats = useChatCount(hosts.shown);
+  const chatLists = useChatLists(hosts.shown);
+  const chats = { unread: chatLists.unread, available: chatLists.supported.length > 0 || chatLists.loading };
+  const chatState = chatButtonState(chatLists.rows);
   const trees = useTrees(hosts.shown);
   const pins = usePins(hosts.shown);
   const { settings } = useViewSettings();
@@ -316,7 +322,7 @@ export function Nav({ theme, compact, current, chatOpen = false, onNavigate, onN
       <ConnectionSwitcher theme={theme} compact={compact} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[4], paddingTop: space[0.5] }}>
         <HostDownBanner theme={theme} onRetry={() => void working.refetch()} />
-        <View style={{ paddingHorizontal: space[2], paddingTop: space[1.5], paddingBottom: space[1.5] }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[2], paddingTop: space[1.5], paddingBottom: space[1.5] }}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="New issue"
@@ -324,12 +330,13 @@ export function Nav({ theme, compact, current, chatOpen = false, onNavigate, onN
               blurAfterPointerPress(event);
               onNewIssue();
             }}
-            style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[1.5], height: compact ? heights.tap : heights.row, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.page }}
+            style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[1.5], height: compact ? heights.tap : heights.row, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.page }}
           >
             <Icon name="Plus" size={iconSize.md} color={colors.text} />
             <Text style={{ color: colors.text, ...font.body, fontWeight: weight.medium }}>New issue</Text>
             <KeyHint action="issue.create" />
           </Pressable>
+          {onChat && chatLists.supported.length > 0 ? <ChatButton theme={theme} variant="rail" size={compact ? heights.tap : heights.row} open={chatOpen} state={chatState} onPress={onChat} /> : null}
         </View>
         {row("search", "Search", "Search", on("search"), () => onNavigate({ section: "search" }), <KeyHint action="search" />, 0, "Open Search")}
         {row("inbox", "Inbox", "Inbox", on("inbox"), () => onNavigate({ section: "inbox" }), count(unread.total, true), 0, `Inbox, ${unread.total} unread`)}

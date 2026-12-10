@@ -35,13 +35,15 @@ export interface ChatHostControl {
   close(): void;
   // The host of the record the screen shows in place (the board's open ticket), or null.
   setViewHost(hostId: string | null): void;
+  // The phone's navigation (home) has its own Chat button beside New issue, so the floating one steps aside.
+  setFabHidden(hidden: boolean): void;
   // How this screen opens a ticket made from a chat (in place on the wide board); null for the default.
   setTicketOpener(open: ((source: Source, issueId: string) => void) | null): void;
 }
 
 export const ChatHostContext = createContext<ChatHostControl | null>(null);
 
-const NO_CHAT: ChatHostControl = { available: false, header: false, reserve: false, state: { unread: 0, replying: false, value: "" }, open: false, toggle() {}, openChat() {}, close() {}, setViewHost() {}, setTicketOpener() {} };
+const NO_CHAT: ChatHostControl = { available: false, header: false, reserve: false, state: { unread: 0, replying: false, value: "" }, open: false, toggle() {}, openChat() {}, close() {}, setViewHost() {}, setFabHidden() {}, setTicketOpener() {} };
 
 export function useChatHost(): ChatHostControl {
   return useContext(ChatHostContext) ?? NO_CHAT;
@@ -101,10 +103,13 @@ export function UnreadBadge({ theme, count, ring = false }: { theme: PluginTheme
 // "Chat" on every screen: at the right end of the wide layout's top row of each screen, or floating
 // at the bottom right on a phone. The unread count and the replying spinner sit on its corners, drawn
 // over it, so neither moves anything when it comes or goes.
-export function ChatButton({ theme, variant, open, state, onPress }: { theme: PluginTheme; variant: "header" | "fab"; open: boolean; state: ChatButtonState; onPress(): void }) {
+// The "rail" variant sits beside New issue at the top of the navigation (issue #120): a bordered
+// square as tall as that button.
+export function ChatButton({ theme, variant, open, state, onPress, size: railSize }: { theme: PluginTheme; variant: "header" | "fab" | "rail"; open: boolean; state: ChatButtonState; onPress(): void; size?: number }) {
   const colors = paletteOf(theme);
   const fab = variant === "fab";
-  const size = fab ? FAB_SIZE : heights.button;
+  const rail = variant === "rail";
+  const size = fab ? FAB_SIZE : rail ? (railSize ?? heights.row) : heights.button;
   // The keys show under the button while the pointer is on it (a tooltip), so they cost no width.
   const [hover, setHover] = useState(false);
   return (
@@ -117,16 +122,16 @@ export function ChatButton({ theme, variant, open, state, onPress }: { theme: Pl
       onHoverIn={fab ? undefined : () => setHover(true)}
       onHoverOut={fab ? undefined : () => setHover(false)}
       // The header's 28 plus 8 of slop all round is 44; the floating one is 48 drawn.
-      hitSlop={fab ? 0 : 8}
+      hitSlop={fab || rail ? 0 : 8}
       style={({ pressed }) => ({
         width: size,
         height: size,
-        borderRadius: fab ? size / 2 : radii.md,
+        borderRadius: fab ? size / 2 : rail ? radii.lg : radii.md,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: fab ? colors.primary : pressed || open ? colors.selected : hover ? colors.hover : "transparent",
+        backgroundColor: fab ? colors.primary : rail ? (pressed || open ? colors.selected : hover ? colors.hover : colors.page) : pressed || open ? colors.selected : hover ? colors.hover : "transparent",
         opacity: fab && pressed ? 0.85 : 1,
-        ...(fab ? { borderWidth: 1, borderColor: colors.border, elevation: 4 } : {}),
+        ...(fab ? { borderWidth: 1, borderColor: colors.border, elevation: 4 } : rail ? { borderWidth: 1, borderColor: colors.border } : {}),
       })}
     >
       <Icon name="MessageCircle" size={fab ? 22 : iconSize.md} color={fab ? colors.primaryText : open ? colors.text : colors.textMuted} />

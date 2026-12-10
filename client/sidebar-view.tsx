@@ -49,6 +49,9 @@ function SidebarNav({ theme, layout, dismiss, openScreen }: PluginSidebarViewPro
       <Nav theme={theme} compact={layout.compact} current={layout.compact ? null : current} onNavigate={navigate} onNewIssue={() => {
           opener.open(opener.here, { screenId: "board", params: { section: "board", create: "1" } });
           dismiss();
+        }} onChat={() => {
+          opener.open(opener.here, { screenId: "board", params: { chat: "open", at: String(Date.now()) } });
+          dismiss();
         }} />
     </View>
   );

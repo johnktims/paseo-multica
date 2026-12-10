@@ -1281,10 +1281,10 @@ function sentOnce(texts) {
 }
 
 async function openChatSection(page, compact) {
-  if (compact) await navTo(page, compact, /^Chat/);
+  if (compact) await navTo(page, compact, /^Chat, \d+ unread$/);
   else {
     const list = page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true });
-    if (!(await list.count())) await page.getByRole("button", { name: /^Chat/ }).first().click();
+    if (!(await list.count())) await page.getByRole("button", { name: /^Chat, \d+ unread$/ }).first().click();
   }
   await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page, 600);
@@ -1484,7 +1484,7 @@ async function shootChat(page, label, compact) {
 // floating button stays clear of the Send button, the Latest pill and the Undo row, and the sheet,
 // opened mid-thread on a ticket with a half-typed comment, sends a message and closes back to the same
 // scroll offset (within 2 px) with the comment intact; a chat's draft survives closing it; Esc closes
-// the sheet; the sidebar's Chat, the Command Center and Mod+J open it from outside Multica.
+// the sheet; the rail's Chat button, the Command Center and Mod+J open it from outside Multica.
 function chatButtonOf(page, compact) {
   return compact
     ? page.getByRole("button", { name: "Chat", exact: true }).filter({ visible: true }).first()
@@ -1657,7 +1657,10 @@ async function shootChatEverywhere(page, label, compact) {
     // The navigation (with its Paseo section) is a screen of its own.
     await back();
     await page.getByRole("button", { name: /^(Show|Hide) Paseo workspaces$/ }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
-    await everywhereStep(page, compact, label, "navigation", reference, results);
+    // The home has the Chat button beside New issue (issue #120) and no floating one: one "Chat" button.
+    const homeChat = await page.getByRole("button", { name: "Chat", exact: true }).filter({ visible: true }).count();
+    if (homeChat !== 1) throw new Error(`the phone home shows ${homeChat} Chat buttons, expected the one beside New issue`);
+    await everywhereStep(page, compact, label, "navigation", null, results);
     for (const [where, name, ready] of [
       ["working", /^Working, /, () => page.getByText("LUM-1", { exact: false }).filter({ visible: true }).first()],
       ["agents", "Agents", () => page.getByText("Builder", { exact: true }).filter({ visible: true }).first()],
@@ -1781,7 +1784,7 @@ async function shootChatEverywhere(page, label, compact) {
   await closeChatHere(page);
 
   // Outside Multica: Mod+J on Paseo's settings, Mod+J and the Command Center on a Paseo workspace
-  // (`seed-paseo` first), and the sidebar's Chat each open the Multica screen with the chat open.
+  // (`seed-paseo` first), and the Chat button beside New issue in the Multica navigation each open the Multica screen with the chat open.
   // Paseo 0.20 lists plugin rows in the Command Center only on a screen of a host (a workspace, an
   // agent, a plugin screen), so on its settings the row isn't offered: logged, not failed.
   const opened = async () => {
@@ -1841,18 +1844,32 @@ async function shootChatEverywhere(page, label, compact) {
   outside.commandCenterOnWorkspace = await opened();
   await page.goto(url);
   await passOnboarding(page, compact);
-  if (compact) {
-    const menu = page.getByTestId("menu-button").filter({ visible: true }).first();
-    if (await menu.isVisible().catch(() => false)) await menu.click();
+  // Paseo's sidebar has no Chat item (issue #120): the Chat button beside New issue in the Multica
+  // navigation (the rail, or the phone's home) opens it, and Paseo's sidebar lists only Multica.
+  await openMultica(page, compact);
+  // Paseo's sidebar reopens the last ticket, which may still be loading: step back to the board.
+  const newIssueButton = page.getByRole("button", { name: "New issue", exact: true }).first();
+  if (!(await newIssueButton.waitFor({ timeout: 8000 }).then(() => true, () => false))) {
+    if (!compact) await page.getByRole("button", { name: "Back to board" }).first().waitFor({ timeout: 8000 }).catch(() => {});
+    await closeTicket(page, compact);
   }
-  await page.getByTestId("plugin-sidebar-multica-chat").click();
+  await page.getByRole("button", { name: "New issue", exact: true }).first().waitFor({ timeout: 30_000 });
+  if (!compact) {
+    const items = await page.locator('[data-testid^="plugin-sidebar-multica"]').count();
+    if (items !== 1) throw new Error(`Paseo's sidebar shows ${items} Multica items, expected 1`);
+  }
+  const railChat = page.getByRole("button", { name: "Chat", exact: true }).filter({ visible: true }).first();
+  const newIssue = await page.getByRole("button", { name: "New issue", exact: true }).filter({ visible: true }).first().boundingBox();
+  const railBox = await railChat.boundingBox();
+  outside.railBesideNewIssue = !!newIssue && !!railBox && Math.abs(newIssue.y - railBox.y) < 8 && railBox.x > newIssue.x + newIssue.width - 1;
+  await railChat.click();
   outside.sidebar = await (await panelShown(page)).waitFor({ timeout: 15_000 }).then(() => true, () => false);
   if (outside.sidebar) {
     await settle(page, 500);
-    await shoot(page, `${label}-everywhere-from-sidebar`);
+    await shoot(page, `${label}-everywhere-from-rail`);
   }
   console.log(JSON.stringify({ size: label, results, outside }, null, 1));
-  if (!outside.modJOnSettings || !outside.modJOnWorkspace || !outside.commandCenterOnWorkspace || !outside.sidebar) throw new Error(`from outside Multica: ${JSON.stringify(outside)}`);
+  if (!outside.modJOnSettings || !outside.modJOnWorkspace || !outside.commandCenterOnWorkspace || !outside.sidebar || !outside.railBesideNewIssue) throw new Error(`from outside Multica: ${JSON.stringify(outside)}`);
 }
 
 // Samples where `target` and a fixed reference (the Activity heading) are every 100 ms for `ms`:
@@ -3484,7 +3501,7 @@ async function shootTheme(label) {
     }
     await settle(page, 1200);
     await shoot(page, `${label}-theme-dark-inbox`);
-    await navTo(page, compact, /^Chat/);
+    await navTo(page, compact, /^Chat, \d+ unread$/);
     await page.getByRole("button", { name: /^Chat .* with / }).filter({ visible: true }).first().click();
     await page.getByRole("textbox", { name: "Message", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
     await settle(page, 1500);
