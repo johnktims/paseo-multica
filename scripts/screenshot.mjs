@@ -223,7 +223,13 @@ async function shootLatest(page, label, compact) {
   await page.getByRole("button", { name: /^Jump to latest/ }).click();
   await page.getByRole("button", { name: /^Jump to latest/ }).waitFor({ state: "hidden", timeout: 10_000 });
   await bar.click();
-  await page.getByRole("button", { name: /Scroll to the top$/ }).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 10_000 });
+  if (compact) {
+    // The phone's context row is always on (the page's own title names the list, not the ticket), so
+    // it never hides; tapping it scrolls to the top, which brings the Latest pill back.
+    await page.getByRole("button", { name: /^Jump to latest/ }).waitFor({ timeout: 10_000 });
+  } else {
+    await page.getByRole("button", { name: /Scroll to the top$/ }).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 10_000 });
+  }
   console.log(`${label}: opened at the latest update; Jump to latest and the context bar work`);
   await page.goto(`${url}settings`);
   await page.getByText("Plugins", { exact: true }).first().click();

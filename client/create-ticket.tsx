@@ -278,14 +278,19 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
           {choosing === "assignee" && (
             <Options>
               <Option theme={theme} label="Unassigned" selected={assigneeId === null} onPress={() => { setPickedAssignee(null); setChoosing(null); }} />
-              {groupChoices(agents).map(({ group, items }) => (
-                <View key={group ?? ""} style={{ gap: space[0.5] }}>
-                  {group && <Text style={{ color: colors.textMuted, ...font.caption, fontWeight: weight.semibold, paddingHorizontal: space[2.5], paddingTop: space[1.5] }}>{group}</Text>}
-                  {items.map((candidate) => (
-                    <Option key={candidate.id} theme={theme} label={candidate.name} accessibilityLabel={choiceLabel(candidate)} selected={candidate.id === assigneeId} onPress={() => { setPickedAssignee(candidate.id); setChoosing(null); }} />
-                  ))}
-                </View>
-              ))}
+              {groupChoices(agents).map(({ group, items }) => {
+                const options = items.map((candidate) => (
+                  <Option key={candidate.id} theme={theme} label={candidate.name} accessibilityLabel={choiceLabel(candidate)} selected={candidate.id === assigneeId} onPress={() => { setPickedAssignee(candidate.id); setChoosing(null); }} />
+                ));
+                // Ungrouped agents (Multica's) sit in the row beside Unassigned; a provider's models stack under its heading.
+                if (!group) return options;
+                return (
+                  <View key={group} style={{ gap: space[0.5] }}>
+                    <Text style={{ color: colors.textMuted, ...font.caption, fontWeight: weight.semibold, paddingHorizontal: space[2.5], paddingTop: space[1.5] }}>{group}</Text>
+                    {options}
+                  </View>
+                );
+              })}
               {local && agents.length === 0 && (
                 <Text style={{ color: colors.textMuted, ...font.caption, paddingHorizontal: space[2.5], paddingVertical: space[1.5] }}>No agent providers are on for this host. Turn one on in Paseo's Settings → Providers.</Text>
               )}
