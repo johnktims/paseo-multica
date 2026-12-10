@@ -17,7 +17,7 @@ import { localPushHooks } from "./watch/local-push.ts";
 import { runMultica } from "./cli.ts";
 import { registerAgentTools } from "./agent-tools.ts";
 import { chatArchiveRpc, chatCreateRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc } from "../shared/contracts.ts";
-import { permissionRespondRpc, archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import { permissionRespondRpc, archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, linkScopeRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 
 // Everything the plugin's server entry registers (index.server.ts), importable by the tests.
 export function contribute(server: PluginServerContext) {
@@ -70,6 +70,7 @@ export function contribute(server: PluginServerContext) {
   route(prListRpc, (backend, input) => backend.prList(input));
   handle(jobStepsRpc, getJobSteps);
   route(searchRpc, (backend, input) => backend.search(input));
+  route(linkScopeRpc, (backend, input) => backend.linkScope(input));
   route(inboxListRpc, (backend, input) => backend.inboxList(input));
   route(inboxActionRpc, (backend, input) => backend.inboxAction(input));
   route(inboxBulkRpc, (backend, input) => backend.inboxBulk(input));

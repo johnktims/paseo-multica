@@ -51,6 +51,10 @@ Install the plugin on every Paseo host you want to see; each host talks to its o
 
 Open **Settings → Plugins → Multica → Connections** and add a connection for each CLI profile or workspace.
 
+### Links to pull requests and tickets
+
+A GitHub pull request URL, a Multica ticket URL or a ticket key such as `LUM-12` in a description, comment or chat message gets a chip under the text that opens it in the plugin (long-press for the browser). Turn it off under **Settings → Plugins → Multica → Navigation → Open pull requests and tickets in Multica**.
+
 ### Without Multica
 
 A host with no `multica` CLI (or no CLI login) still gets the board, ticket page, inbox and phone push, backed by Paseo itself: the plugin's default connection there is **Local (Paseo)**, with nothing to set up. A host that has Multica can add it under **Settings → Plugins → Multica → Connections**.

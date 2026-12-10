@@ -9,6 +9,7 @@
 // "queue" (behind a running turn, never interrupting it) and the outbox entry's key as its
 // messageId, which Paseo keeps once. A comment on a ticket no agent reads is a note in its metadata.
 // Stop is local-stop.ts. Archiving archives the workspace and keeps the ticket's fields.
+import { keyPrefixes } from "./links.ts";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { InboxListEntry, IssueCard, PrListRow, PrSummary, RunEntry, Thread, issueRpc, IssueChange, createIssueRpc, prListRpc } from "../shared/contracts.ts";
 import { agentEvent, applyAction, bulkMarks, isRead, newestEvent, permissionEventId, permissionText, placeOf, prEvent, pruneMarks, type InboxMark, type InboxPlace, type LocalEvent } from "./local-inbox.ts";
@@ -748,6 +749,12 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
         agents: choices(state),
         details,
       };
+    },
+
+    // No web app to link to; the keys are the ones given to this host's workspaces (issue #126).
+    async linkScope() {
+      const state = await load();
+      return { appUrl: null, workspaceSlug: null, prefixes: keyPrefixes([...state.keys.values()]) };
     },
 
     async search({ query, includeClosed, limit }) {

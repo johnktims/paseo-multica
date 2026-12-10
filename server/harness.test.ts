@@ -54,6 +54,19 @@ test("tree has nested folders, unfiled projects and pins", async () => {
   assert.equal(removed.projectIds.length, 1);
 });
 
+test("link scope: the app URL from the config, the workspace slug and the key prefixes (issue #126)", async () => {
+  const { getLinkScope } = await import("./links.ts");
+  const { withConnection, DEFAULT_CONNECTION } = await import("./connection.ts");
+  assert.deepEqual(await getLinkScope(), { appUrl: "https://app.multica.test", workspaceSlug: "lumen", prefixes: ["LUM"] });
+  const ops = await withConnection({ ...DEFAULT_CONNECTION, id: "ops", profile: "ops" }, () => getLinkScope());
+  assert.deepEqual(ops, { appUrl: "https://app.multica.test", workspaceSlug: "ops", prefixes: ["OPS"] });
+  const log = readFileSync(join(dir, "calls.log"), "utf8");
+  assert.match(log, /issue list --limit 100 --offset 0 --fields identifier --output json\n/);
+  // A key in text is opened by searching for it, closed tickets included; one that isn't there finds nothing.
+  assert.ok((await handlers.searchIssues({ query: "LUM-18", includeClosed: true, limit: 5 })).some((hit) => hit.identifier === "LUM-18"));
+  assert.ok(!(await handlers.searchIssues({ query: "LUM-99", includeClosed: true, limit: 5 })).some((hit) => hit.identifier === "LUM-99"));
+});
+
 test("board covers every status", async () => {
   const issues = await handlers.getIssues({ projectIds: null });
   const categories = new Set(issues.map((issue) => issue.statusCategory));

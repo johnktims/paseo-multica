@@ -2,7 +2,7 @@
 // the ticket's timeline where it will appear, with Retry, Edit and Discard when it wasn't sent; on
 // other screens an alert names a ticket whose comment wasn't sent and opens it.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Spinner } from "./motion-views";
@@ -13,6 +13,7 @@ import { transportFor } from "./host-links";
 import { parseSourceKey } from "./source-key";
 import { font, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { LinkedMarkdown } from "./link-chips";
 
 function LinkButton({ theme, label, accessibilityLabel, onPress, danger }: { theme: PluginTheme; label: string; accessibilityLabel: string; onPress(): void; danger?: boolean }) {
   const colors = paletteOf(theme);
@@ -89,7 +90,7 @@ export function PendingComment({ theme, entry, all, small }: { theme: PluginThem
           <Text style={{ color: colors.text, fontWeight: weight.semibold }}>You</Text>
         </Text>
         <View style={{ opacity: entry.status === "sent" ? 1 : 0.7 }}>
-          <Markdown>{entry.content}</Markdown>
+          <LinkedMarkdown theme={theme}>{entry.content}</LinkedMarkdown>
         </View>
         <OutboxStatus theme={theme} entry={entry} all={all} />
       </View>

@@ -41,6 +41,25 @@ async function readConfig(): Promise<MulticaConfig> {
   return connection.workspaceId ? { ...config, workspace_id: connection.workspaceId } : config;
 }
 
+// The connection's web app address and workspace (issue #126: recognising ticket links). Only the
+// app URL leaves the server, and only an http(s) one; the token never does.
+export async function appLocation(): Promise<{ appUrl: string | null; workspaceId: string | null }> {
+  const config = (await readConfig()) as MulticaConfig & { app_url?: unknown };
+  return { appUrl: webOrigin(config.app_url), workspaceId: typeof config.workspace_id === "string" && config.workspace_id ? config.workspace_id : null };
+}
+
+// An http(s) URL without its query, hash or trailing slash; null for anything else.
+export function webOrigin(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return null;
+  }
+}
+
 // A route's refusal, with its HTTP status and the reason the server gave (its JSON `error`), if any.
 export class ApiError extends Error {
   readonly status: number;

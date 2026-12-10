@@ -6,10 +6,11 @@ import { useRememberOpenedTicket } from "./search-prefs";
 import { HostTag } from "./host-tag";
 import { Avatar } from "./avatar";
 import { useOptionalShownHosts } from "./hosts";
-import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useSettings } from "@getpaseo/plugin/client";
+import { openExternalUrl, useSettings } from "@getpaseo/plugin/client";
+import { ticketWebUrl, useLinkScope } from "./link-chips";
 import { Pressable, RefreshControl, type ScrollView, Text, View } from "react-native";
 import { commentsRpc, issueRpc, navSettings, ticketActivityRpc } from "../shared/contracts";
 import { contextBarShown, followOffset, initialScroll, latestItem, latestOffscreen, latestOffset, spanVisible, unseenAfter, type ScrollGeometry } from "./ticket-scroll";
@@ -167,7 +168,7 @@ function JumpToLatest({ theme, compact, unseen, onPress }: { theme: PluginTheme;
 // The ticket as one page, like Multica's own: title and description first, then the Activity timeline
 // with a live row for each run in flight, a composer docked at the bottom, and the properties in a side
 // panel (wide) or a collapsible section (phone). Hosts: the ticket screen and the inbox's detail pane.
-export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, onBack, backLabel = "Back to board", navigation, menu, footer, onOpenPr, onOpenIssue, rapid, onCommentSent, actions, actionsPanel }: TicketPageProps) {
+export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, onBack, backLabel = "Back to board", navigation, menu: givenMenu, footer, onOpenPr, onOpenIssue, rapid, onCommentSent, actions, actionsPanel }: TicketPageProps) {
   const qk = useKey();
   const source = useSource();
   const hosts = useOptionalShownHosts();
@@ -226,6 +227,10 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
 
   const hint = ticketHint(issueId) ?? (hostKey ? { identifier: hostKey } : undefined);
   const issue = useQuery({ queryKey: qk("issue", issueId), queryFn: () => getIssue({ id: issueId }) });
+  // "Open in browser" in the "…" menu: Multica's own page for the ticket, when the connection's web
+  // app is known (issue #126; a local connection has none).
+  const webUrl = ticketWebUrl(useLinkScope(source), issue.data?.identifier);
+  const menu = webUrl ? [...(givenMenu ?? []), { label: "Open in browser", onPress: () => void openExternalUrl(webUrl) }] : givenMenu;
   // Search's "Recently opened", on this device.
   useRememberOpenedTicket(source, issue.data ? { issueId, identifier: issue.data.identifier, title: issue.data.title } : null);
   const activity = useQuery({

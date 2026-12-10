@@ -173,6 +173,9 @@ test("navigation: projects, pins, labels, statuses, agents, search, the inbox", 
   const hits = await call("multica.search", { query: "429" }, paseo);
   assert.deepEqual(hits.map((hit: any) => [hit.identifier, hit.matchSource]), [["LW-1", "comment"]]);
   assert.deepEqual((await call("multica.search", { query: "export", includeClosed: false }, paseo)).map((hit: any) => hit.identifier), ["SA-1"]);
+  // Links in text (issue #126): no web app, the keys' prefixes; a key is found by searching for it.
+  assert.deepEqual(await call("multica.links.scope", {}, paseo), { appUrl: null, workspaceSlug: null, prefixes: ["LW", "SA"] });
+  assert.deepEqual((await call("multica.search", { query: "LW-2", includeClosed: true, limit: 5 }, paseo)).map((hit: any) => hit.identifier), ["LW-2"]);
   // LW-1's agent finished a turn; LW-2's is still on its first.
   assert.deepEqual((await call("multica.inbox.list", { filter: "inbox" }, paseo)).map((row: any) => row.identifier), ["LW-1"]);
   assert.deepEqual(await call("multica.inbox.count", {}, paseo), { unread: 1 });

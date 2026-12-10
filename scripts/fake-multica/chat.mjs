@@ -34,7 +34,7 @@ const CHATS = [
         188,
       ],
       ["user", "Makes sense. Is anything else in that suite reading the clock?", 186],
-      ["assistant", "Only `formatReceiptDate`, and it already takes the date as an argument. The suite is otherwise clock-free.", 185],
+      ["assistant", "Only `formatReceiptDate`, and it already takes the date as an argument. The suite is otherwise clock-free. The fix is in https://github.com/lumen-demo/checkout-web/pull/101, tracked as LUM-1; background reading on testing with time: https://example.com/testing-time.", 185],
     ],
     { readAll: true },
   ],

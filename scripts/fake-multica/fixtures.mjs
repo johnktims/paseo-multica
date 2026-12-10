@@ -98,7 +98,9 @@ const ISSUES = [
   [15, 5, "in_progress", "high", "reviewer", "Push notifications arrive twice after reinstall", "Probably two registrations for the same device id.", 45, { labels: [1] }],
   [16, 6, "todo", "low", "docsBot", "Write a getting started guide for new contributors", "Cover the local setup, the test commands and how to open a PR.", 600, {}],
   [17, null, "todo", "none", null, "Tidy up the shared drive", "No project yet.", 3000, {}],
-  [18, 6, "done", "none", "me", "Publish the glossary page", "", 12000, {}],
+  // Links in text (issue #126): a pull request, a ticket URL of the fake's app, bare keys, keys that
+  // aren't tickets and a plain external link. Done, so nothing it names joins the pull request list.
+  [18, 6, "done", "none", "me", "Publish the glossary page", "The glossary is live. It went out in https://github.com/lumen-demo/status-page/pull/7.\n\nFollow-ups: LUM-16 for the contributor guide, and https://app.multica.test/lumen/issues/LUM-9 for the latency terms. The style rules we used are at https://example.com/style-guide.\n\nNot tickets: UTF-8, HTTP-2, ISO-8601, and `LUM-1` in code.", 12000, {}],
   // A full Backlog column, so the board shows how many cards fit (issue #111).
   [19, 6, "backlog", "low", "docsBot", "Add diagrams to the contributor guide", "", 8000, {}],
   [20, 5, "backlog", "medium", null, "Show an offline banner on the order screen", "", 9500, { labels: [2] }],
@@ -132,6 +134,11 @@ const COMMENTS = [
   [13, "c12", null, "me", 185, "Screenshots for light and dark are in the PR."],
   [15, "c13", null, "reviewer", 50, "I can reproduce it. The old token is never unregistered."],
   [15, "c14", "c13", "priya", 47, "That matches what support is seeing. Thanks!"],
+  // Links in comments (issue #126), on the glossary ticket.
+  [18, "c15", null, "sam", 11990, "Before this went out I read through the checkout copy in https://github.com/lumen-demo/checkout-web/pull/101/files#discussion_r9001 so the terms match. The order summary wording is LUM-2, and the coupon wording comes from LUM-3."],
+  [18, "c16", null, "docsBot", 11980, "I checked every term against the product copy. Three entries changed:\n\n- *Idempotency key*: now says the key is reused on a retry.\n- *Summary card*: matches the wording in https://app.multica.test/lumen/issues/LUM-2.\n- *Vault*: links to the migration plan in LUM-4.\n\nThe sources I compared against are listed at https://example.com/glossary-sources."],
+  [18, "c17", "c16", "me", 11970, "Thanks. Leave LUM-99 out of it, that one was never filed."],
+  [18, "c18", null, "priya", 11960, "Support asked for a printable version. Not urgent; the web page covers what they need for now, and the search box finds every term by its first letters."],
 ];
 
 // [issue, agent, status, startedMinutesAgo, completedMinutesAgo, summary, trigger, tokens]

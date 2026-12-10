@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { sourceKey, useRpc, useKey, useSource } from "./source";
 import { ticketDraftPrefix } from "./drafts";
-import { Loading, Markdown } from "@getpaseo/plugin/client/ui";
+import { Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useDraft } from "./use-draft";
 import { entriesFor } from "./outbox";
@@ -19,6 +19,7 @@ import { useLiveUpdates } from "./live";
 import { buttonBox, buttonLabel, font, radii, space, weight } from "./tokens";
 import { useCompactKeys } from "./shortcut-runtime";
 import { paletteOf } from "./palette";
+import { LinkedMarkdown } from "./link-chips";
 
 // Without the live stream: poll, faster while an agent works on the ticket.
 const ACTIVE_REFRESH_MS = 5_000;
@@ -115,7 +116,7 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
           {comment.authorName}
           <Text style={{ color: colors.textMuted, fontWeight: weight.regular }}> · {formatTime(comment.createdAt)}</Text>
         </Text>
-        <Markdown>{comment.content}</Markdown>
+        <LinkedMarkdown theme={theme}>{comment.content}</LinkedMarkdown>
       </View>
     );
   }

@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc, useKey } from "./source";
 import { ConfirmButtons } from "./pr-ui";
-import { Icon, Loading, Markdown, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, useToast } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -20,6 +20,7 @@ import { Avatar } from "./avatar";
 import { TapTarget } from "./tap-target";
 import { avatarSize, font, iconSize, mono, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { LinkedMarkdown } from "./link-chips";
 
 // Named fonts first on web: a bare `monospace` can resolve to a font with no Latin glyphs on Linux.
 const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace' });
@@ -246,7 +247,7 @@ export function CommentView({ theme, comment, now, highlighted, small, hint, jus
               row keeps its height when it goes. */}
           {justSent ? <Text accessibilityLabel="Sent">{"  ✓ Sent"}</Text> : null}
         </Text>
-        <Markdown>{comment.content}</Markdown>
+        <LinkedMarkdown theme={theme}>{comment.content}</LinkedMarkdown>
         {hint ? (
           // What Multica did with the comment: the run it queued for an agent, as `issue runs` shows it.
           <View accessibilityLabel={hint} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], marginTop: space[0.5] }}>
@@ -484,7 +485,7 @@ function Transcript({ theme, issueId, runId, live }: { theme: PluginTheme; issue
       {shown.map((entry) =>
         entry.kind === "text" ? (
           <View key={entry.seq}>
-            <Markdown>{entry.text}</Markdown>
+            <LinkedMarkdown theme={theme}>{entry.text}</LinkedMarkdown>
           </View>
         ) : entry.kind === "tool" ? (
           <View key={entry.seq} style={{ flexDirection: "row", gap: space[1.5], alignItems: "flex-start" }}>

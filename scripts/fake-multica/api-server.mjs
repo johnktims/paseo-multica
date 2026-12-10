@@ -18,6 +18,9 @@ if (!values.config) {
   console.error("usage: api-server.mjs --config <path> [--port <n>]");
   process.exit(2);
 }
+// The web app the config names (issue #126): invented, never served; ticket links in the fixtures
+// point at it ("https://app.multica.test/lumen/issues/LUM-9").
+const APP_URL = "https://app.multica.test";
 const token = `fake-${randomBytes(8).toString("hex")}`;
 
 function send(response, status, body) {
@@ -169,12 +172,12 @@ const server = createServer(async (request, response) => {
 server.listen(Number(values.port), "127.0.0.1", () => {
   const { port } = server.address();
   const state = load();
-  writeFileSync(values.config, JSON.stringify({ server_url: `http://127.0.0.1:${port}`, token, workspace_id: state.workspace_id }, null, 2));
+  writeFileSync(values.config, JSON.stringify({ server_url: `http://127.0.0.1:${port}`, app_url: APP_URL, token, workspace_id: state.workspace_id }, null, 2));
   // Each profile has its own config beside it, laid out like ~/.multica/profiles/<name>/config.json.
   for (const [profile, workspaceId] of Object.entries(PROFILES)) {
     const path = join(dirname(values.config), "profiles", profile, "config.json");
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, JSON.stringify({ server_url: `http://127.0.0.1:${port}`, token, workspace_id: workspaceId }, null, 2));
+    writeFileSync(path, JSON.stringify({ server_url: `http://127.0.0.1:${port}`, app_url: APP_URL, token, workspace_id: workspaceId }, null, 2));
   }
   console.log(`fake multica API on http://127.0.0.1:${port}`);
 });
