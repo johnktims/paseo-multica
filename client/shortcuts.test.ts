@@ -46,7 +46,8 @@ test("the defaults stay off keys Paseo 0.20 already uses", () => {
 
 test("single keys are ones Paseo keeps from firing while you type", () => {
   for (const item of SHORTCUTS) {
-    if (!item.combo || item.scope === "composer") continue;
+    // The composer's keys, and Esc closing the chat sheet, are meant to work from inside a text field.
+    if (!item.combo || item.scope === "composer" || item.id === "chat.close") continue;
     // Anything else would reach the shortcut from inside a text field (Enter, arrows), so it needs a modifier.
     assert.ok(typesText(item.combo) || /^(Mod|Cmd|Ctrl|Alt)\+/.test(item.combo), `${item.id}: ${item.combo}`);
   }
@@ -57,7 +58,7 @@ test("single keys are ones Paseo keeps from firing while you type", () => {
 
 test("the Command Center lists the main destinations, Search, New issue, chat and Jump to next", () => {
   const listed = SHORTCUTS.filter((item) => item.commandCenter).map((item) => item.id);
-  assert.deepEqual(listed.sort(), ["chat.new", "chat.toggle", "go.agents", "go.inbox", "go.issues", "go.my-issues", "go.pull-requests", "issue.create", "rapid.toggle", "search"]);
+  assert.deepEqual(listed.sort(), ["chat.new", "chat.open", "chat.toggle", "go.agents", "go.inbox", "go.issues", "go.my-issues", "go.pull-requests", "issue.create", "rapid.toggle", "search"]);
   for (const item of SHORTCUTS.filter((entry) => entry.commandCenter)) assert.ok(item.run, `${item.id} needs a run for the Command Center`);
 });
 
@@ -81,4 +82,15 @@ test("chat uses Multica's keys: Mod+J, Mod+Shift+J and G C", () => {
   assert.equal(combo("chat.toggle"), "Mod+J");
   assert.equal(combo("chat.new"), "Mod+Shift+J");
   assert.equal(combo("go.chat"), "G C");
+});
+
+test("the chat's keys and its Command Center row work from any Paseo screen (issue #105)", () => {
+  const scope = (id: string) => SHORTCUTS.find((item) => item.id === id)?.scope;
+  for (const id of ["chat.toggle", "chat.new", "go.chat", "chat.open"]) assert.equal(scope(id), "global", id);
+  assert.equal(SHORTCUTS.find((item) => item.id === "chat.open")?.title, "Chat with an agent");
+  assert.equal(scope("chat.close"), "chat");
+  // A global key clashes with the same key in any scope.
+  const def = (id: string, combo: string, scope: ShortcutDef["scope"]): ShortcutDef => ({ id, title: id, group: "General", combo, scope });
+  assert.equal(comboClashes([def("a", "Mod+J", "global"), def("b", "Mod+J", "ticket")]).length, 1);
+  assert.equal(comboClashes([def("a", "G C", "global"), def("b", "G I", "nav")]).length, 0);
 });

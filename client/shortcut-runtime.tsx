@@ -78,7 +78,8 @@ export function registerShortcuts(client: unknown, runners: ShortcutRunners): ()
           ...(run ? { run: (context: CommandContext) => runners.open(context, run) } : {}),
         }),
       );
-      if (item.combo) cleanups.push(actionHost.addKeybinding({ action: item.id, combo: item.combo, when: { scope: item.scope } }));
+      // A global key has no scope: Paseo takes it on any screen.
+      if (item.combo) cleanups.push(actionHost.addKeybinding({ action: item.id, combo: item.combo, ...(item.scope === "global" ? {} : { when: { scope: item.scope } }) }));
       if (item.commandCenter && detected.commandCenter) cleanups.push(actionHost.addCommandCenterItem({ id: item.id.replace(/\./g, "-"), action: item.id, ...(item.keywords ? { keywords: item.keywords } : {}) }));
     }
   } catch (error) {

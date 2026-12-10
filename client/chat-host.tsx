@@ -1,0 +1,183 @@
+// The chat on every Multica screen (issue #105), mounted once per screen by ScreenRoot. Wide: a
+// column at the right edge with the Chat button, and the side panel beside whatever the screen shows
+// (open, expanded and the chat shown are the device's, so every screen shows the same panel). Phone:
+// a floating button at the bottom right, above whatever the screen docks there, that opens the chat
+// as a sheet over the screen; the screen stays mounted under it, so closing the sheet finds it as it
+// was (scroll, open ticket, unsent text, tab). Hidden while no shown host has chats (a local
+// connection, a host that is down or off).
+import type { PluginTheme } from "@getpaseo/plugin";
+import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { BackHandler, View } from "react-native";
+import { useChatLists, useChatPrefs } from "./chat-data";
+import { chatAvailability, chatButtonState, fabBottom, panelAfter, type PanelAction } from "./chat-dock-model";
+import { ChatButton, ChatDock, ChatHostContext, CHAT_DOCK_WIDTH, CHAT_PANEL_WIDTH, FabClearanceContext, type ChatHostControl } from "./chat-panel";
+import { ChatHome } from "./chat-view";
+import { useShownHosts } from "./hosts";
+import { useKeyboard } from "./keyboard";
+import { useOpener } from "./open-on";
+import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
+import { useShortcut, useShortcutScope } from "./shortcut-runtime";
+import { sourceParams, type Source } from "./source";
+import { updateViewSettings } from "./view-prefs";
+import { CHAT_PANEL_DEFAULTS } from "../shared/contracts";
+
+export interface ChatHostProps {
+  theme: PluginTheme;
+  compact: boolean;
+  // The screen's params: `chat` ("open", "new", "toggle") with `at` opens it (the Command Center,
+  // the sidebar's Chat, the keys from outside Multica); a phone's own Chat screen has no button.
+  params?: Record<string, string>;
+  openScreen(input: PluginOpenScreenInput): void;
+  // The host of the record the screen shows (a ticket, a pull request, a pinned inbox), else null.
+  viewHost: string | null;
+}
+
+function updatePanel(action: PanelAction) {
+  updateViewSettings((current) => {
+    const before = current.chat ?? CHAT_PANEL_DEFAULTS;
+    const after = panelAfter(before, action);
+    return after === before ? current : { ...current, chat: after };
+  });
+}
+
+export function ChatHost({ theme, compact, params, openScreen, viewHost: recordHost, children }: ChatHostProps & { children: ReactNode }) {
+  const { colors } = theme;
+  const hosts = useShownHosts();
+  const lists = useChatLists(hosts.shown);
+  const prefs = useChatPrefs();
+  const keyboard = useKeyboard();
+  const opener = useOpener(openScreen);
+  const { available, reserve } = chatAvailability({ supportedHosts: lists.supported.map((source) => source.hostId), staleHosts: hosts.down, loading: lists.loading });
+  const state = chatButtonState(lists.rows);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [shownHost, setShownHost] = useState<string | null>(null);
+  const viewHost = recordHost ?? shownHost;
+  // Bumped to open New chat, and (wide) to put the cursor in the message box when you open the panel.
+  const [newRequest, setNewRequest] = useState(0);
+  const [focusRequest, setFocusRequest] = useState(0);
+  const [clearances, setClearances] = useState<Record<string, number>>({});
+  const ticketOpener = useRef<((source: Source, issueId: string) => void) | null>(null);
+
+  const open = available && (compact ? sheetOpen : prefs.open);
+  const expanded = open && !compact && prefs.expanded;
+
+  const openChat = (options: { startNew?: boolean } = {}) => {
+    if (compact) setSheetOpen(true);
+    else updatePanel({ kind: "open" });
+    if (options.startNew) setNewRequest(Date.now());
+    else if (!compact) setFocusRequest(Date.now());
+  };
+  const close = () => (compact ? setSheetOpen(false) : updatePanel({ kind: "close" }));
+  const toggle = () => (open ? close() : openChat());
+
+  // From outside this screen: the Command Center, the sidebar's Chat, the keys on another Paseo screen.
+  useEffect(() => {
+    const action = params?.chat;
+    if (action === "open" || action === "toggle") openChat();
+    else if (action === "new") openChat({ startNew: true });
+  }, [params?.chat, params?.at]);
+
+  // Mod+J, Mod+Shift+J and G C, in place on every Multica screen.
+  useShortcut("chat.toggle", () => void (available && toggle()));
+  useShortcut("chat.new", () => void (available && openChat({ startNew: true })));
+  useShortcut("go.chat", () => void (available && openChat()));
+  // Esc closes the phone's sheet (on a phone with a keyboard), and Android's back button too, before
+  // anything else.
+  const sheetScope = useShortcutScope("chat", compact && open);
+  useShortcut("chat.close", () => close(), { scope: sheetScope });
+  useEffect(() => {
+    if (!compact || !open) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      setSheetOpen(false);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [compact, open]);
+
+  const report = useCallback((id: string, height: number) => {
+    setClearances((current) => {
+      if ((current[id] ?? 0) === height) return current;
+      const next = { ...current };
+      if (height > 0) next[id] = height;
+      else delete next[id];
+      return next;
+    });
+  }, []);
+
+  const control: ChatHostControl = {
+    available,
+    open,
+    toggle,
+    openChat,
+    close,
+    setViewHost: setShownHost,
+    setTicketOpener: (fn) => {
+      ticketOpener.current = fn;
+    },
+  };
+
+  const openTicket = (source: Source, issueId: string) => {
+    if (compact) setSheetOpen(false);
+    if (ticketOpener.current) return ticketOpener.current(source, issueId);
+    opener.open(source.hostId, { screenId: "issue", params: { issueId, scope: "all", ...sourceParams(source), ...(compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } });
+  };
+
+  const home = (mode: "panel" | "full" | "screen") => (
+    <ChatHome
+      theme={theme}
+      compact={compact}
+      mode={mode}
+      viewHost={viewHost}
+      newRequest={newRequest}
+      focusRequest={focusRequest}
+      onClose={close}
+      onExpand={mode === "panel" ? () => updatePanel({ kind: "expand", expanded: true }) : undefined}
+      onCollapse={mode === "full" ? () => updatePanel({ kind: "expand", expanded: false }) : undefined}
+      onOpenTicket={openTicket}
+    />
+  );
+
+  // A phone's own Chat screen (the navigation's Chat) needs no button to itself.
+  const chatScreen = compact && params?.section === "chat";
+  const fab = fabBottom(Object.values(clearances), open || keyboard.top !== null || chatScreen);
+
+  if (compact) {
+    return (
+      <ChatHostContext.Provider value={control}>
+        <FabClearanceContext.Provider value={report}>
+          <View style={{ flex: 1 }}>
+            <View style={{ flex: 1 }} accessibilityElementsHidden={open} importantForAccessibility={open ? "no-hide-descendants" : "auto"}>
+              {children}
+            </View>
+            {available && fab !== null ? (
+              <View pointerEvents="box-none" style={{ position: "absolute", right: 16, bottom: fab }}>
+                <ChatButton theme={theme} variant="fab" open={open} state={state} onPress={() => openChat()} />
+              </View>
+            ) : null}
+            {open ? (
+              <View accessibilityViewIsModal style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.surface0 }}>
+                {home("screen")}
+              </View>
+            ) : null}
+          </View>
+        </FabClearanceContext.Provider>
+      </ChatHostContext.Provider>
+    );
+  }
+
+  return (
+    <ChatHostContext.Provider value={control}>
+      <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.surface0 }}>
+        {/* Hidden, not unmounted, while the chat is expanded: the screen keeps its place. */}
+        <View style={{ flex: 1, minWidth: 0, display: expanded ? "none" : "flex" }}>{children}</View>
+        {open ? <View style={expanded ? { flex: 1, minWidth: 0 } : { width: CHAT_PANEL_WIDTH, borderLeftWidth: 1, borderLeftColor: colors.border }}>{home(expanded ? "full" : "panel")}</View> : null}
+        {reserve ? available ? <ChatDock theme={theme} open={open} state={state} onPress={toggle} /> : <ChatDockPlaceholder theme={theme} /> : null}
+      </View>
+    </ChatHostContext.Provider>
+  );
+}
+
+function ChatDockPlaceholder({ theme }: { theme: PluginTheme }) {
+  return <View style={{ width: CHAT_DOCK_WIDTH, borderLeftWidth: 1, borderLeftColor: theme.colors.border }} />;
+}

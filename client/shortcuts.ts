@@ -18,7 +18,9 @@
 // - pr: a pull request
 // - composer: a focused comment box
 // - search: the Search screen, while its input doesn't have focus
-export type ShortcutScope = "nav" | "inbox" | "board" | "ticket" | "pr" | "composer" | "search";
+// - chat: the chat sheet open over a phone's screen
+// - global: on any Paseo screen (issue #105: the chat's keys open it from outside Multica too)
+export type ShortcutScope = "nav" | "inbox" | "board" | "ticket" | "pr" | "composer" | "search" | "chat" | "global";
 
 export const SHORTCUT_GROUPS = ["General", "Go to", "Search", "Inbox", "Board", "Issue", "Pull request", "Writing"] as const;
 export type ShortcutGroup = (typeof SHORTCUT_GROUPS)[number];
@@ -67,12 +69,17 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: "shortcuts.help", title: "Show Multica shortcuts", group: "General", combo: "Shift+?", scope: "nav", icon: "Keyboard" },
   // Multica's own keys for chat: Mod+J toggles it, Mod+Shift+J starts one, G C goes to it. Paseo 0.20
   // leaves all three free. Mod keys work while typing, as in Multica (the composer can close it).
-  { id: "chat.toggle", title: "Toggle chat", group: "General", combo: "Mod+J", scope: "nav", icon: "MessageCircle", run: { kind: "chat", action: "toggle" }, commandCenter: true, keywords: ["multica", "chat", "agent", "ask"] },
-  { id: "chat.new", title: "New chat", group: "General", combo: "Mod+Shift+J", scope: "nav", icon: "MessageCirclePlus", run: { kind: "chat", action: "new" }, commandCenter: true, keywords: ["multica", "chat", "agent", "ask"] },
+  // They work on every Paseo screen (issue #105): a Multica screen opens its chat in place, any other
+  // screen opens the Multica screen with the chat open.
+  { id: "chat.toggle", title: "Toggle chat", group: "General", combo: "Mod+J", scope: "global", icon: "MessageCircle", run: { kind: "chat", action: "toggle" }, commandCenter: true, keywords: ["multica", "chat", "agent", "ask"] },
+  { id: "chat.new", title: "New chat", group: "General", combo: "Mod+Shift+J", scope: "global", icon: "MessageCirclePlus", run: { kind: "chat", action: "new" }, commandCenter: true, keywords: ["multica", "chat", "agent", "ask"] },
+  { id: "chat.open", title: "Chat with an agent", group: "General", combo: null, scope: "global", icon: "MessageCircle", run: { kind: "chat", action: "open" }, commandCenter: true, keywords: ["multica", "chat", "agent", "ask", "tell"] },
+  // Closes the chat sheet over a phone's screen (a phone or tablet with a keyboard), even from its box.
+  { id: "chat.close", title: "Close the chat", group: "General", combo: "Escape", scope: "chat" },
   { id: "rapid.toggle", title: "Toggle Jump to next", group: "General", combo: "Shift+N", scope: "nav", icon: "FastForward", run: { kind: "rapid" }, commandCenter: true, keywords: ["multica", "rapid review"] },
 
   go("inbox", "Open Inbox", "I", "Inbox", { kind: "section", section: "inbox" }, true, ["multica", "notifications"]),
-  go("chat", "Open Chat", "C", "MessageCircle", { kind: "chat", action: "open" }, false),
+  { ...go("chat", "Open Chat", "C", "MessageCircle", { kind: "chat", action: "open" }, false), scope: "global" },
   go("my-issues", "Open My issues", "M", "CircleUser", { kind: "section", section: "board", view: "mine" }, true, ["multica", "my work"]),
   go("issues", "Open Issues", "T", "LayoutDashboard", { kind: "section", section: "board", view: "all" }, true, ["multica", "board", "tickets"]),
   go("projects", "Open Projects", "P", "Folder", { kind: "section", section: "board", projects: true }, false),
@@ -163,7 +170,8 @@ export function comboClashes(table: readonly ShortcutDef[]): string[] {
     for (let j = i + 1; j < table.length; j += 1) {
       const a = table[i];
       const b = table[j];
-      if (!a.combo || !b.combo || a.scope !== b.scope) continue;
+      // A global key reaches every scope.
+      if (!a.combo || !b.combo || (a.scope !== b.scope && a.scope !== "global" && b.scope !== "global")) continue;
       const left = a.combo.split(" ");
       const right = b.combo.split(" ");
       const shared = Math.min(left.length, right.length);

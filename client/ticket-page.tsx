@@ -14,7 +14,7 @@ import { ActivityIndicator, Pressable, RefreshControl, type ScrollView, Text, Vi
 import { commentsRpc, issueRpc, navSettings, ticketActivityRpc } from "../shared/contracts";
 import { contextBarShown, followOffset, initialScroll, latestItem, latestOffscreen, latestOffset, spanVisible, unseenAfter, type ScrollGeometry } from "./ticket-scroll";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
-import { ChatToggleButton } from "./chat-panel";
+import { ChatFabClearance } from "./chat-panel";
 import { useLiveUpdates } from "./live";
 import { scrollToView } from "./scroll";
 import { StopUnavailable, TicketActivity } from "./ticket-activity";
@@ -516,7 +516,6 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       {actions}
       {menuButton}
       <HeaderButton theme={theme} icon="PanelRight" label={panelOpen ? "Hide properties" : "Show properties"} active={panelOpen} onPress={() => setPanelOpen(!panelOpen)} />
-      <ChatToggleButton theme={theme} />
     </View>
   );
   const bar = barEmpty && !barFloats ? null : compact ? compactBar : wideBar;
@@ -701,9 +700,12 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
             </KeyboardAwareScrollView>
             {barFloats ? <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}>{bar}</View> : null}
           </View>
-          {floating.offscreen ? <JumpToLatest theme={theme} compact={compact} unseen={floating.unseen} onPress={() => jumpToLatest(true)} /> : null}
-          {footer}
-          <View style={{ borderTopWidth: compact ? 1 : 0, borderTopColor: colors.border }}>{composer}</View>
+          {/* The phone's floating chat button stays above all three (chat-host.tsx). */}
+          <ChatFabClearance>
+            {floating.offscreen ? <JumpToLatest theme={theme} compact={compact} unseen={floating.unseen} onPress={() => jumpToLatest(true)} /> : null}
+            {footer}
+            <View style={{ borderTopWidth: compact ? 1 : 0, borderTopColor: colors.border }}>{composer}</View>
+          </ChatFabClearance>
         </View>
         {!compact && panelOpen && (
           <View style={{ width: PANEL_WIDTH, borderLeftWidth: 1, borderLeftColor: colors.border, backgroundColor: colors.surface0 }}>

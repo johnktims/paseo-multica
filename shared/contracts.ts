@@ -718,12 +718,18 @@ export function migrateViewSettings(values: unknown, fromVersion: number): unkno
   };
 }
 
+const chatPlace = z.object({ source: z.string(), chatId: z.string() });
+// The chat panel on this device, the same on every Multica screen (issue #105): whether it is open,
+// expanded over the screen, the chat shown last (`last`, which a merged view opens) and per host the
+// one shown last there (`byHost`, null for its list), which a ticket or a PR of that host opens.
 const chatPanel = z.object({
   open: z.boolean().catch(false).default(false),
-  last: z.object({ source: z.string(), chatId: z.string() }).nullable().catch(null).default(null),
+  expanded: z.boolean().catch(false).default(false),
+  last: chatPlace.nullable().catch(null).default(null),
+  byHost: z.record(z.string(), chatPlace.nullable()).catch({}).default({}),
 });
 export type ChatPanelPrefs = z.infer<typeof chatPanel>;
-export const CHAT_PANEL_DEFAULTS: ChatPanelPrefs = { open: false, last: null };
+export const CHAT_PANEL_DEFAULTS: ChatPanelPrefs = { open: false, expanded: false, last: null, byHost: {} };
 
 export const viewSettings = defineSettings({
   id: "view",

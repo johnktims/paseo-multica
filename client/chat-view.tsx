@@ -14,6 +14,8 @@ import { chatArchiveRpc, chatCreateRpc, usableAgentsRpc, type ChatMessage, type 
 import { Avatar } from "./avatar";
 import { choiceLabel, groupChoices } from "./assignee-picker";
 import { updateChatPrefs, useChat, useChatLists, useChatPrefs, useMarkRead } from "./chat-data";
+import { chatToShow, rememberChat } from "./chat-dock-model";
+import { UnreadBadge } from "./chat-panel";
 import { chatGone, messageHint, pendingFor, queuePositions, rowPreview, ticketFromChat, turnLine, type ChatRow } from "./chat-model";
 import { CreateTicketDialog } from "./create-ticket";
 import { Option, Options } from "./field-editors";
@@ -33,7 +35,7 @@ import { CommentView } from "./ticket-activity";
 import { Composer } from "./ticket-composer";
 import { useNow } from "./use-now";
 
-export { CHAT_PANEL_WIDTH, ChatPanelContext, ChatToggleButton, type ChatPanelControl } from "./chat-panel";
+export { CHAT_PANEL_WIDTH } from "./chat-panel";
 
 type Mode = "panel" | "full" | "screen";
 
@@ -43,6 +45,11 @@ interface ChatHomeProps {
   mode: Mode;
   // Each new value opens New chat (Mod+Shift+J, the Command Center).
   newRequest?: number;
+  // Each new value puts the cursor in the open chat's message box (the panel opened on a wide layout).
+  focusRequest?: number;
+  // The host of the record the screen shows, whose last chat opens (chat-dock-model.ts); null on a
+  // merged view, which opens the last chat used.
+  viewHost?: string | null;
   onClose?(): void;
   onExpand?(): void;
   onCollapse?(): void;
@@ -55,21 +62,23 @@ interface OpenChat {
   chatId: string;
 }
 
-export function ChatHome({ theme, compact, mode, newRequest, onClose, onExpand, onCollapse, onOpenTicket }: ChatHomeProps) {
+export function ChatHome({ theme, compact, mode, newRequest, focusRequest, viewHost = null, onClose, onExpand, onCollapse, onOpenTicket }: ChatHomeProps) {
   const { colors } = theme;
   const hosts = useShownHosts();
   const prefs = useChatPrefs();
   const shownKeys = new Set(hosts.shown.map(sourceKey));
-  // The chat shown last on this device, while its host and connection are still on show.
-  const remembered = prefs.last && shownKeys.has(prefs.last.source) ? { source: parseSourceKey(prefs.last.source), chatId: prefs.last.chatId } : null;
-  const current: OpenChat | null = remembered;
+  // The chat shown last on this device for the host in view (or the last one used), while its host
+  // and connection are still on show.
+  const place = chatToShow(prefs, viewHost, shownKeys);
+  const current: OpenChat | null = place ? { source: parseSourceKey(place.source), chatId: place.chatId } : null;
   const [creating, setCreating] = useState(false);
   useEffect(() => {
     if (newRequest) setCreating(true);
   }, [newRequest]);
 
   function openChat(next: OpenChat | null) {
-    updateChatPrefs({ last: next ? { source: sourceKey(next.source), chatId: next.chatId } : null });
+    const after = rememberChat(prefs, next ? { source: sourceKey(next.source), chatId: next.chatId } : null, place);
+    updateChatPrefs({ last: after.last, byHost: after.byHost });
   }
 
   const windowButtons = (
@@ -82,7 +91,7 @@ export function ChatHome({ theme, compact, mode, newRequest, onClose, onExpand, 
 
   const body = current ? (
     <SourceProvider key={`${sourceKey(current.source)}:${current.chatId}`} source={current.source}>
-      <ChatConversation theme={theme} compact={compact} mode={mode} chatId={current.chatId} onBack={() => openChat(null)} windowButtons={windowButtons} onOpenTicket={onOpenTicket} />
+      <ChatConversation theme={theme} compact={compact} mode={mode} chatId={current.chatId} focusRequest={focusRequest} onBack={() => openChat(null)} onNew={() => setCreating(true)} windowButtons={windowButtons} onOpenTicket={onOpenTicket} />
     </SourceProvider>
   ) : (
     <View style={{ flex: 1 }}>
@@ -229,11 +238,7 @@ function ChatRowView({ theme, compact, row, hostLabel, onPress }: { theme: Plugi
           <Text numberOfLines={1} style={{ flex: 1, color: failedHere ? colors.statusDanger : colors.foregroundMuted, fontSize: 13 }}>
             {failedHere ? "A message wasn't sent" : rowPreview(chat)}
           </Text>
-          {unread ? (
-            <View style={{ minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, alignItems: "center", justifyContent: "center", backgroundColor: colors.accent }}>
-              <Text style={{ color: colors.accentForeground, fontSize: 11, fontWeight: "700" }}>{chat.unread}</Text>
-            </View>
-          ) : null}
+          {unread ? <UnreadBadge theme={theme} count={chat.unread} /> : null}
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 12 }}>
@@ -333,12 +338,14 @@ interface ConversationProps {
   compact: boolean;
   mode: Mode;
   chatId: string;
+  focusRequest?: number;
   onBack(): void;
+  onNew(): void;
   windowButtons: ReactNode;
   onOpenTicket(source: Source, issueId: string): void;
 }
 
-function ChatConversation({ theme, compact, mode, chatId, onBack, windowButtons, onOpenTicket }: ConversationProps) {
+function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, onNew, windowButtons, onOpenTicket }: ConversationProps) {
   const { colors } = theme;
   const source = useSource();
   const hosts = useShownHosts();
@@ -413,6 +420,7 @@ function ChatConversation({ theme, compact, mode, chatId, onBack, windowButtons,
             {hosts.multi ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null}
           </View>
         </View>
+        <HeadButton theme={theme} icon="SquarePen" label="New chat" onPress={onNew} />
         {menu.length ? <HeadButton theme={theme} icon="Ellipsis" label="More actions" active={menuOpen} onPress={() => setMenuOpen(!menuOpen)} /> : null}
         {windowButtons}
       </Header>
@@ -478,6 +486,7 @@ function ChatConversation({ theme, compact, mode, chatId, onBack, windowButtons,
         placeholder={`Message ${agentName}…`}
         accessibilityLabel="Message"
         sendLabel="Send message"
+        focusRequest={focusRequest}
         onQueued={() => {
           atEnd.current = true;
         }}
