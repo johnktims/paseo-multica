@@ -30,11 +30,13 @@ interface CreateTicketDialogProps {
   project: { id: string; label: string } | null;
   // Set when a board column's + opened the form: the ticket starts in that column's first status.
   statusCategory?: string | null;
+  // "Make this a ticket" from a chat (issue #100): opens on "Write it myself" with these filled in.
+  prefill?: { title: string; description: string; assigneeId: string | null } | null;
   onClose(): void;
   onCreated(issueId: string): void;
 }
 
-export function CreateTicketDialog({ theme, compact: compactLayout, open, project, statusCategory = null, onClose, onCreated }: CreateTicketDialogProps) {
+export function CreateTicketDialog({ theme, compact: compactLayout, open, project, statusCategory = null, prefill = null, onClose, onCreated }: CreateTicketDialogProps) {
   // With several hosts on show, the title says where the ticket goes.
   const source = useSource();
   const hosts = useOptionalShownHosts();
@@ -48,7 +50,7 @@ export function CreateTicketDialog({ theme, compact: compactLayout, open, projec
       >
         {open && (
           <KeyboardInHostSheet>
-            <CreateTicketForm theme={theme} compact={compact} project={project} statusCategory={statusCategory} onClose={onClose} onCreated={onCreated} />
+            <CreateTicketForm theme={theme} compact={compact} project={project} statusCategory={statusCategory} prefill={prefill} onClose={onClose} onCreated={onCreated} />
           </KeyboardInHostSheet>
         )}
       </Modal.Content>
@@ -56,7 +58,7 @@ export function CreateTicketDialog({ theme, compact: compactLayout, open, projec
   );
 }
 
-function CreateTicketForm({ theme, compact, project, statusCategory, onClose, onCreated }: Omit<CreateTicketDialogProps, "open">) {
+function CreateTicketForm({ theme, compact, project, statusCategory, prefill, onClose, onCreated }: Omit<CreateTicketDialogProps, "open">) {
   const updateViewPrefs = useUpdateViewPrefs();
   const qk = useKey();
   const { colors } = theme;
@@ -68,12 +70,12 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
   // Quick Create can't take a status, so a column's + starts on "Write it myself". A local
   // connection has no Quick Create: you write the ticket, and picking an agent starts it.
   const local = useIsLocal();
-  const [pickedMode, setMode] = useState<Mode>(statusCategory ? "manual" : "agent");
+  const [pickedMode, setMode] = useState<Mode>(statusCategory || prefill ? "manual" : "agent");
   const mode: Mode = local ? "manual" : pickedMode;
   const [pickedAgentId, setPickedAgentId] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
+  const [title, setTitle] = useState(prefill?.title ?? "");
+  const [description, setDescription] = useState(prefill?.description ?? "");
   const me = useMe();
   const agent =
     agents.find((candidate) => candidate.id === (pickedAgentId ?? savedAgentId)) ??
@@ -81,7 +83,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, onClose, on
     agents[0];
   // Write it myself: the ticket's assignee and priority. The assignee starts as the agent last
   // picked under "Agent writes it", if any; picking "Unassigned" (null) is a choice of its own.
-  const [pickedAssignee, setPickedAssignee] = useState<string | null | undefined>(undefined);
+  const [pickedAssignee, setPickedAssignee] = useState<string | null | undefined>(prefill ? prefill.assigneeId : undefined);
   const assigneeId = pickedAssignee === undefined ? (agents.find((candidate) => candidate.id === savedAgentId)?.id ?? null) : pickedAssignee;
   const assigneeChoice = agents.find((candidate) => candidate.id === assigneeId);
   const assigneeName = assigneeChoice ? choiceLabel(assigneeChoice) : null;

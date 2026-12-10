@@ -20,6 +20,11 @@ export function keysForTopics(topics: readonly string[], source: string): QueryK
       add("workdir");
     } else if (topic === "issues") {
       add("issues");
+    } else if (topic === "chats") {
+      // Chat (issue #100): every list of chats and the navigation's unread count read it.
+      add("chats");
+    } else if (topic.startsWith("chat:") && topic.length > "chat:".length) {
+      add("chat", topic.slice("chat:".length));
     } else if (topic.startsWith("issue:") && topic.length > "issue:".length) {
       const id = topic.slice("issue:".length);
       add("issue", id);
@@ -32,7 +37,7 @@ export function keysForTopics(topics: readonly string[], source: string): QueryK
 
 // After the stream was down (reconnect, plugin reload) events may have been missed.
 export function resyncKeys(source: string): QueryKey[] {
-  return [...keysForTopics(["inbox", "runs"], source), ...["issue", "comments", "activity"].map((key) => ["multica", source, key])];
+  return [...keysForTopics(["inbox", "runs", "chats"], source), ...["issue", "comments", "activity", "chat"].map((key) => ["multica", source, key])];
 }
 
 // The live state once a (re)opened subscription is ready. A healthy watcher never sends

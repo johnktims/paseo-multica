@@ -3,7 +3,7 @@ import { multicaApi } from "../api.ts";
 import { logOnce } from "../connection.ts";
 import type { RawNotification } from "../issues.ts";
 import { loadRuns, type ApiGet } from "../task-snapshot.ts";
-import type { Snapshot } from "./diff.ts";
+import { chatSignature, type Snapshot } from "./diff.ts";
 
 export type RunMultica = (args: string[]) => Promise<unknown>;
 
@@ -14,6 +14,7 @@ const UPDATE_LOOKAHEAD_MS = 10 * 60_000;
 const UPDATED_LIMIT = "100";
 
 const updatedUnavailable = logOnce("watcher: updated tickets unavailable");
+const chatsUnavailable = logOnce("watcher: chats unavailable");
 
 export interface WatchSnapshot extends Snapshot {
   // Raw active notifications, for the push decision.
@@ -23,14 +24,15 @@ export interface WatchSnapshot extends Snapshot {
 
 const apiGet: ApiGet = (path) => multicaApi("GET", path);
 
-// One watcher tick: `inbox list`, `issue list` over the update window, and GET
+// One watcher tick: `inbox list`, `issue list` over the update window, GET
 // /api/agent-task-snapshot for every active run (or, when that route fails, `agent list` and then
-// `agent tasks` once per agent). Nothing per ticket. The unread count comes from the inbox list
+// `agent tasks` once per agent), and GET /api/chat/sessions for your chats. Nothing per ticket or
+// per chat. The unread count comes from the inbox list
 // (any change to it shows up there), so `inbox count` is not called.
 export async function pollSnapshot(run: RunMultica, previous: WatchSnapshot | null, now = Date.now(), get: ApiGet = apiGet): Promise<WatchSnapshot> {
   const since = new Date((previous?.polledAt ?? now) - UPDATE_OVERLAP_MS).toISOString();
   const until = new Date(now + UPDATE_LOOKAHEAD_MS).toISOString();
-  const [notifications, active, updated] = await Promise.all([
+  const [notifications, active, updated, chats] = await Promise.all([
     run(["inbox", "list"]) as Promise<RawNotification[] | null>,
     loadRuns(get, run, async () => ((await run(["agent", "list"])) ?? []) as { id: string }[]).then(({ runs }) => issueActivity(runs)),
     // Best effort: an older CLI without these flags only costs the board's live field updates.
@@ -48,6 +50,18 @@ export async function pollSnapshot(run: RunMultica, previous: WatchSnapshot | nu
         return {} as Record<string, string>;
       },
     ),
+    // Best effort too: a server without chats (or a failed call) keeps the last list, so no change
+    // is announced until one is seen.
+    (get("/api/chat/sessions") as Promise<({ id: string } & Parameters<typeof chatSignature>[0])[] | null>).then(
+      (list) => {
+        chatsUnavailable.ok();
+        return Object.fromEntries((Array.isArray(list) ? list : []).map((chat) => [chat.id, chatSignature(chat)]));
+      },
+      (error: Error) => {
+        chatsUnavailable.fail(error.message);
+        return previous?.chats;
+      },
+    ),
   ]);
   const list = notifications ?? [];
   return {
@@ -56,6 +70,7 @@ export async function pollSnapshot(run: RunMultica, previous: WatchSnapshot | nu
     active: [...active.keys()].sort(),
     running: [...active].filter(([, activity]) => activity.state === "running").map(([id]) => id).sort(),
     updated,
+    ...(chats ? { chats } : {}),
     notifications: list,
     polledAt: now,
   };

@@ -41,7 +41,32 @@ async function readConfig(): Promise<MulticaConfig> {
   return connection.workspaceId ? { ...config, workspace_id: connection.workspaceId } : config;
 }
 
-export async function multicaApi(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<unknown> {
+// A route's refusal, with its HTTP status and the reason the server gave (its JSON `error`), if any.
+export class ApiError extends Error {
+  readonly status: number;
+  readonly reason: string | null;
+  constructor(message: string, status: number, reason: string | null) {
+    super(message);
+    this.status = status;
+    this.reason = reason;
+  }
+}
+
+// No answer within REQUEST_TIMEOUT_MS: the request may or may not have been carried out.
+export class ApiTimeoutError extends Error {}
+
+export const API_TIMEOUT_MS = REQUEST_TIMEOUT_MS;
+
+function errorReason(text: string): string | null {
+  try {
+    const reason = (JSON.parse(text) as { error?: unknown } | null)?.error;
+    return typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 300) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function multicaApi(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<unknown> {
   const config = await readConfig();
   const payload = body === undefined ? undefined : JSON.stringify(body);
   const url = `${config.server_url}${path}`;
@@ -66,7 +91,10 @@ export async function multicaApi(method: "GET" | "POST" | "DELETE", path: string
         response.on("data", (chunk: string) => (text += chunk));
         response.on("end", () => {
           const status = response.statusCode ?? 0;
-          if (status < 200 || status >= 300) return reject(new Error(`${method} ${path}: HTTP ${status}`));
+          if (status < 200 || status >= 300) {
+            const reason = errorReason(text);
+            return reject(new ApiError(`${method} ${path}: HTTP ${status}${reason ? `: ${reason}` : ""}`, status, reason));
+          }
           if (!text.trim()) return resolve(null);
           try {
             resolve(JSON.parse(text));
@@ -76,8 +104,8 @@ export async function multicaApi(method: "GET" | "POST" | "DELETE", path: string
         });
       },
     );
-    call.on("timeout", () => call.destroy(new Error(`${method} ${path}: timed out`)));
-    call.on("error", (error) => reject(new Error(`${method} ${path}: ${error.message}`)));
+    call.on("timeout", () => call.destroy(new ApiTimeoutError(`${method} ${path}: timed out`)));
+    call.on("error", (error) => reject(error instanceof ApiTimeoutError ? error : new Error(`${method} ${path}: ${error.message}`)));
     call.end(payload);
   });
 }

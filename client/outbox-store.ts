@@ -8,12 +8,14 @@
 import { useSettings } from "@getpaseo/plugin/client";
 import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
-import { addCommentRpc, outboxSettings, prOpRunRpc, prPageRpc } from "../shared/contracts";
+import { addCommentRpc, chatSendRpc, outboxSettings, prOpRunRpc, prPageRpc } from "../shared/contracts";
 import { readDraft, writeDraft } from "./drafts";
 import { subscribeLinks, transportFor } from "./host-links";
 import { callOn, HostUnavailableError, keyFor } from "./source";
 import { parseSourceKey } from "./source-key";
 import {
+  chatIdOf,
+  chatSendInput,
   dismiss,
   enqueue,
   markFailed,
@@ -132,7 +134,13 @@ function withTimeout<T>(promise: Promise<T>): Promise<T> {
 
 function refresh(entry: OutboxEntry) {
   const source = parseSourceKey(entry.source);
+  const chatId = chatIdOf(entry);
   for (const client of shared().clients) {
+    if (chatId) {
+      void client.invalidateQueries({ queryKey: keyFor(source, "chat", chatId) });
+      void client.invalidateQueries({ queryKey: keyFor(source, "chats") });
+      continue;
+    }
     for (const part of ["comments", "activity"]) void client.invalidateQueries({ queryKey: keyFor(source, part, entry.issueId) });
     if (entry.pr) void client.invalidateQueries({ queryKey: keyFor(source, "pr-page", entry.pr.repo, entry.pr.number) });
   }
@@ -165,7 +173,9 @@ async function send(entry: OutboxEntry) {
       update((entries) => markPrDone(entries, entry.id));
       step = "ticket";
     }
-    const posted = await withTimeout(callOn(parseSourceKey(entry.source), addCommentRpc, sendInput(current())));
+    const posted = chatIdOf(current())
+      ? await withTimeout(callOn(parseSourceKey(entry.source), chatSendRpc, chatSendInput(current())))
+      : await withTimeout(callOn(parseSourceKey(entry.source), addCommentRpc, sendInput(current())));
     update((entries) => markSent(entries, entry.id, posted.id));
     refresh(entry);
     const done = state.onSent.get(entry.id);

@@ -25,7 +25,13 @@ export type ShortcutGroup = (typeof SHORTCUT_GROUPS)[number];
 
 // What an action does when no mounted screen takes it (the Command Center, or a key on another
 // Multica screen): open a Multica section, a new issue, or toggle Jump to next.
-export type ShortcutRun = { kind: "section"; section: "search" | "inbox" | "working" | "prs" | "agents" | "board"; view?: "all" | "mine"; projects?: boolean } | { kind: "create" } | { kind: "rapid" } | { kind: "paseo" };
+export type ShortcutRun =
+  | { kind: "section"; section: "search" | "inbox" | "working" | "prs" | "agents" | "board"; view?: "all" | "mine"; projects?: boolean }
+  | { kind: "create" }
+  | { kind: "rapid" }
+  | { kind: "paseo" }
+  // Chat (issue #100): toggle the side panel (a phone opens the Chat screen), open it, or start a chat.
+  | { kind: "chat"; action: "toggle" | "open" | "new" };
 
 export interface ShortcutDef {
   // Stable across versions: Settings → Shortcuts keeps the user's keys under it.
@@ -59,9 +65,14 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: "issue.create", title: "New issue", group: "General", combo: "C", scope: "nav", icon: "Plus", run: { kind: "create" }, commandCenter: true, keywords: ["multica", "create", "ticket"] },
   { id: "search", title: "Search", group: "General", combo: "/", scope: "nav", icon: "Search", run: { kind: "section", section: "search" }, commandCenter: true, keywords: ["multica", "find", "tickets", "issues"] },
   { id: "shortcuts.help", title: "Show Multica shortcuts", group: "General", combo: "Shift+?", scope: "nav", icon: "Keyboard" },
+  // Multica's own keys for chat: Mod+J toggles it, Mod+Shift+J starts one, G C goes to it. Paseo 0.20
+  // leaves all three free. Mod keys work while typing, as in Multica (the composer can close it).
+  { id: "chat.toggle", title: "Toggle chat", group: "General", combo: "Mod+J", scope: "nav", icon: "MessageCircle", run: { kind: "chat", action: "toggle" }, commandCenter: true, keywords: ["multica", "chat", "agent", "ask"] },
+  { id: "chat.new", title: "New chat", group: "General", combo: "Mod+Shift+J", scope: "nav", icon: "MessageCirclePlus", run: { kind: "chat", action: "new" }, commandCenter: true, keywords: ["multica", "chat", "agent", "ask"] },
   { id: "rapid.toggle", title: "Toggle Jump to next", group: "General", combo: "Shift+N", scope: "nav", icon: "FastForward", run: { kind: "rapid" }, commandCenter: true, keywords: ["multica", "rapid review"] },
 
   go("inbox", "Open Inbox", "I", "Inbox", { kind: "section", section: "inbox" }, true, ["multica", "notifications"]),
+  go("chat", "Open Chat", "C", "MessageCircle", { kind: "chat", action: "open" }, false),
   go("my-issues", "Open My issues", "M", "CircleUser", { kind: "section", section: "board", view: "mine" }, true, ["multica", "my work"]),
   go("issues", "Open Issues", "T", "LayoutDashboard", { kind: "section", section: "board", view: "all" }, true, ["multica", "board", "tickets"]),
   go("projects", "Open Projects", "P", "Folder", { kind: "section", section: "board", projects: true }, false),

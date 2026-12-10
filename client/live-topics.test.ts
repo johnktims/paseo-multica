@@ -43,3 +43,12 @@ test("a reconnected stream drops the old error unless the new one reported its o
   assert.deepEqual(readyState(stuck, false), { live: true, error: null });
   assert.deepEqual(readyState(stuck, true), { live: true, error: "multica inbox list failed: timeout" });
 });
+
+test("chat topics refresh the chat lists and the one chat", () => {
+  assert.deepEqual(keysForTopics(["chats", "chat:c1"], "srv_a"), [
+    ["multica", "srv_a", "chats"],
+    ["multica", "srv_a", "chat", "c1"],
+  ]);
+  assert.deepEqual(keysForTopics(["chat:"], "srv_a"), []);
+  assert.ok(resyncKeys("srv_a").some((key) => key[2] === "chat"));
+});

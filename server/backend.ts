@@ -14,6 +14,12 @@ import type {
   assignRpc,
   permissionRespondRpc,
   cancelRunRpc,
+  chatArchiveRpc,
+  chatCreateRpc,
+  chatReadRpc,
+  chatRpc,
+  chatSendRpc,
+  chatsRpc,
   commentsRpc,
   createIssueRpc,
   inboxActionRpc,
@@ -82,6 +88,14 @@ export interface Backend {
   // Local connections only: archiving the ticket's workspace, answering an agent's permission.
   archiveIssue: Method<typeof archiveIssueRpc>;
   respondPermission: Method<typeof permissionRespondRpc>;
+  // Chat with an agent outside any ticket (issue #100). A backend without chats answers `chats` with
+  // `supported: false` (the client then hides Chat) and throws NotSupportedError for the rest.
+  chats: Method<typeof chatsRpc>;
+  chat: Method<typeof chatRpc>;
+  chatCreate: Method<typeof chatCreateRpc>;
+  chatSend: Method<typeof chatSendRpc>;
+  chatRead: Method<typeof chatReadRpc>;
+  chatArchive: Method<typeof chatArchiveRpc>;
 }
 
 export class NotSupportedError extends Error {}

@@ -718,6 +718,13 @@ export function migrateViewSettings(values: unknown, fromVersion: number): unkno
   };
 }
 
+const chatPanel = z.object({
+  open: z.boolean().catch(false).default(false),
+  last: z.object({ source: z.string(), chatId: z.string() }).nullable().catch(null).default(null),
+});
+export type ChatPanelPrefs = z.infer<typeof chatPanel>;
+export const CHAT_PANEL_DEFAULTS: ChatPanelPrefs = { open: false, last: null };
+
 export const viewSettings = defineSettings({
   id: "view",
   scope: "device",
@@ -741,6 +748,9 @@ export const viewSettings = defineSettings({
     paseoOpen: z.boolean().catch(true).default(true),
     lastTicket: lastTicket.nullable().catch(null).default(null),
     sources: z.record(z.string(), sourcePrefs).default({}),
+    // Chat (issue #100): whether the side panel is open on wide layouts, and the chat it showed last
+    // (its source and id). Absent means closed.
+    chat: chatPanel.catch(CHAT_PANEL_DEFAULTS).default(CHAT_PANEL_DEFAULTS),
   }),
   migrate: migrateViewSettings,
 });
@@ -1137,4 +1147,81 @@ export const liveSubscription = defineSubscription({
   name: "multica.live",
   input: z.object(connectionField),
   event: z.object({ topics: z.array(z.string()), error: z.string().nullable().optional() }),
+});
+
+// --- Chat (issue #100): Multica's chats with an agent, outside any ticket ---------------------------
+// Multica connections only; a local (Paseo) connection answers `supported: false`, so the client
+// hides Chat there. Live topics: "chats" (the list or an unread count changed) and "chat:<id>".
+
+const chatSummary = z.object({
+  id: z.string(),
+  agentId: z.string(),
+  agentName: z.string(),
+  agentEmoji: z.string().optional(),
+  title: z.string(),
+  archived: z.boolean(),
+  // Agent messages since you last read the chat.
+  unread: z.number(),
+  lastMessage: z.object({ fromAgent: z.boolean(), text: z.string(), at: z.string(), failed: z.boolean() }).nullable(),
+  updatedAt: z.string(),
+  // The agent has a turn in flight (queued or running).
+  replying: z.boolean(),
+});
+export type ChatSummary = z.infer<typeof chatSummary>;
+
+export const chatsRpc = defineRpc({
+  name: "multica.chats",
+  input: z.object({ archived: z.boolean().optional() }),
+  output: z.object({ supported: z.boolean(), reason: z.string().nullable(), chats: z.array(chatSummary) }),
+});
+
+const chatMessage = z.object({
+  id: z.string(),
+  fromAgent: z.boolean(),
+  content: z.string(),
+  at: z.string(),
+  // A failed turn's message says why.
+  failure: z.string().nullable(),
+  // How long the agent took, on its replies.
+  elapsedMs: z.number().nullable(),
+  // Waiting behind the turn in flight: Multica runs it as a turn of its own after that one.
+  queued: z.boolean(),
+});
+export type ChatMessage = z.infer<typeof chatMessage>;
+
+export const chatRpc = defineRpc({
+  name: "multica.chat",
+  input: z.object({ chatId: recordId }),
+  output: z.object({
+    chat: chatSummary,
+    messages: z.array(chatMessage),
+    // The agent's turn in flight, if any: queued (not picked up yet) or running.
+    turn: z.object({ id: z.string(), state: z.enum(["queued", "running"]), since: z.string() }).nullable(),
+  }),
+});
+
+export const chatCreateRpc = defineRpc({
+  name: "multica.chat.create",
+  input: z.object({ agentId: recordId }),
+  output: chatSummary,
+});
+
+// Like addCommentRpc: `clientId` is the outbox entry's id, sent to Multica as the message's
+// idempotency key, so sending the same entry again never posts it twice.
+export const chatSendRpc = defineRpc({
+  name: "multica.chat.send",
+  input: z.object({ chatId: recordId, content: z.string(), clientId: outboxId, retry: z.boolean().optional(), since: z.string().max(40).optional() }),
+  output: z.object({ id: z.string(), queued: z.boolean(), replayed: z.boolean().optional() }),
+});
+
+export const chatReadRpc = defineRpc({
+  name: "multica.chat.read",
+  input: z.object({ chatId: recordId }),
+  output: z.object({ ok: z.boolean() }),
+});
+
+export const chatArchiveRpc = defineRpc({
+  name: "multica.chat.archive",
+  input: z.object({ chatId: recordId, archived: z.boolean() }),
+  output: z.object({ ok: z.boolean() }),
 });

@@ -84,6 +84,9 @@ export default function contribute(client: PluginClientContext) {
         context.openScreen({ screenId: "board", params: { paseo: "1", at } });
       } else if (run.kind === "create") {
         context.openScreen({ screenId: "board", params: { create: "1", at } });
+      } else if (run.kind === "chat") {
+        // The Multica screen opens (or toggles) its chat: a side panel on wide layouts (issue #100).
+        context.openScreen({ screenId: "board", params: { chat: run.action, at } });
       } else {
         context.openScreen({ screenId: "board", params: { section: run.section, at, ...(run.view ? { boardView: run.view } : {}), ...(run.projects ? { projects: "1" } : {}) } });
       }

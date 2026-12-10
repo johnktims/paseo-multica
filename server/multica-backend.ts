@@ -2,6 +2,7 @@
 // for the connection the request runs in (see connection.ts). Nothing here changes what they do.
 import { NotSupportedError, type Backend } from "./backend.ts";
 import { addComment, assignIssue, cancelRun, createIssue, getAgents, getComments, getInboxCount, getInboxList, getIssue, getIssues, getPins, getRunTranscript, getTicketActivity, getTree, getUsableAgents, listLabels, listStatuses, quickCreate, runInboxAction, runInboxBulk, searchIssues, setPin, setStatus, updateIssue, whoami } from "./handlers.ts";
+import { archiveChat, createChat, getChat, listChats, markChatRead, sendChat } from "./chat.ts";
 import { getPrList } from "./pr-list.ts";
 import { getTicketPrs } from "./prs.ts";
 import { getRunWorkDirs, getTicketWorkDir } from "./workdirs.ts";
@@ -42,4 +43,10 @@ export const multicaBackend: Backend = {
   respondPermission: async () => {
     throw new NotSupportedError("Multica agents don't ask for permissions here");
   },
+  chats: (input) => listChats(input),
+  chat: (input) => getChat(input),
+  chatCreate: (input) => createChat(input),
+  chatSend: (input) => sendChat(input),
+  chatRead: (input) => markChatRead(input),
+  chatArchive: (input) => archiveChat(input),
 };

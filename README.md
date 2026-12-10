@@ -4,6 +4,8 @@ A [Paseo](https://github.com/getpaseo/paseo) plugin that puts your [Multica](htt
 
 ![Inbox across two hosts](docs/screenshots/desktop-hosts-all-inbox.png)
 
+It also has a side chat with an agent, outside any ticket, backed by Multica's own chat: a panel beside the board or a ticket on wide screens (Mod+J), a screen of its own on a phone, and "Make this a ticket" when the conversation turns into work.
+
 See [OVERVIEW.md](OVERVIEW.md) for everything it does. On a Paseo app newer than 0.19.2 it has keyboard shortcuts that follow Multica's (press ? on a Multica screen).
 
 ## Quick start

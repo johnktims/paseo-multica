@@ -205,11 +205,11 @@ function Line({ theme, issueId, line, now }: { theme: PluginTheme; issueId: stri
   );
 }
 
-function CommentView({ theme, comment, now, highlighted, small, hint, justSent }: { theme: PluginTheme; comment: Comment; now: number; highlighted: boolean; small: boolean; hint: string | null; justSent: boolean }) {
+export function CommentView({ theme, comment, now, highlighted, small, hint, justSent, emoji }: { theme: PluginTheme; comment: Comment; now: number; highlighted: boolean; small: boolean; hint: string | null; justSent: boolean; emoji?: string | null }) {
   const { colors } = theme;
   return (
     <View style={{ flexDirection: "row", gap: 10, padding: highlighted ? 6 : 0, margin: highlighted ? -6 : 0, borderRadius: 6, backgroundColor: highlighted ? colors.surface2 : "transparent" }}>
-      <Avatar theme={theme} name={comment.authorName} agent={comment.authorIsAgent} size={small ? 22 : 26} />
+      <Avatar theme={theme} name={comment.authorName} emoji={emoji} agent={comment.authorIsAgent} size={small ? 22 : 26} />
       <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
         <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>
           <Text style={{ color: colors.foreground, fontWeight: "600" }}>{comment.authorName}</Text> · {timeAgo(comment.createdAt, { now, ago: true })}
