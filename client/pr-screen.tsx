@@ -112,7 +112,7 @@ export function PrDetails({ theme, page }: { theme: PluginTheme; page: PrPage })
     (sum, c) => ({ ...sum, [c.result]: sum[c.result] + 1 }),
     { passed: 0, skipped: 0, failed: 0, pending: 0 },
   );
-  const decisionColor = pr.reviewDecision === "APPROVED" ? colors.success : pr.reviewDecision === "CHANGES_REQUESTED" ? colors.danger : colors.warning;
+  const decisionColor = pr.reviewDecision === "APPROVED" ? colors.success : pr.reviewDecision === "CHANGES_REQUESTED" ? colors.danger : colors.warningText;
   return (
     <View style={{ gap: space[1.5] }}>
       <Text style={{ color: colors.textMuted, ...font.caption }}>
@@ -309,7 +309,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
     : undefined;
   return (
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.page }}>
-      <View style={{ gap: space[2], paddingHorizontal: pad, paddingTop: compact ? 0 : space[2], borderBottomWidth: 1, borderBottomColor: colors.border }}>
+      <View style={{ gap: space[2], paddingHorizontal: pad, paddingTop: compact ? 0 : space[2], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
         {compact ? null : title}
         {!compact && <PrDetails theme={theme} page={data} />}
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
@@ -368,7 +368,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
             busyThreads={threadOp.isPending}
             onResolve={(thread, resolved) => threadOp.mutate({ kind: "resolve", threadId: thread.id, resolved })}
             onDeletePending={(commentId) => threadOp.mutate({ kind: "delete_pending_comment", commentId })}
-            header={compact ? <View style={{ paddingHorizontal: pad, paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.border }}>{title}</View> : undefined}
+            header={compact ? <View style={{ paddingHorizontal: pad, paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider }}>{title}</View> : undefined}
           />
           <ChatFabClearance>
           <DraftNotes theme={theme} drafts={review.drafts} dispatch={dispatch} />

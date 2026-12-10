@@ -49,7 +49,7 @@ export function CreateTicketDialog({ theme, compact: compactLayout, open, projec
       <Modal.Content
         scrollable={!compact}
         contentContainerStyle={compact ? { padding: 0, gap: 0 } : undefined}
-        style={{ backgroundColor: paletteOf(theme).page }}
+        style={{ backgroundColor: paletteOf(theme).dialog }}
       >
         {open && (
           <KeyboardInHostSheet>
@@ -361,7 +361,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
       <KeyboardAwareScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: space[4], gap: space[3] }}>
         {fields}
       </KeyboardAwareScrollView>
-      <View style={{ paddingHorizontal: space[4], paddingVertical: space[2.5], borderTopWidth: 1, borderTopColor: colors.border }}>{submit}</View>
+      <View style={{ paddingHorizontal: space[4], paddingVertical: space[2.5], borderTopWidth: 1, borderTopColor: colors.divider }}>{submit}</View>
     </View>
   ) : (
     <View style={{ gap: space[3] }}>

@@ -105,7 +105,7 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
         paddingVertical: space[2],
         borderRadius: radii.lg,
         borderWidth: 1,
-        borderColor: focused ? colors.focusRing : colors.border,
+        borderColor: focused ? colors.focusRing : colors.inputBorder,
         backgroundColor: reply ? colors.page : colors.surface,
       }}
     >

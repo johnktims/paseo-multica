@@ -18,13 +18,13 @@ export function MovedNote({ theme, compact, label, recordHost, draft, openScreen
   return (
     <View
       accessibilityLabel="Moved to another host"
-      style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: space[2], paddingHorizontal: compact ? space[3] : space[4], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface }}
+      style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: space[2], paddingHorizontal: compact ? space[3] : space[4], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider, backgroundColor: colors.surface }}
     >
       <View style={{ flex: compact ? undefined : 1, flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <HostPip color={hosts.tint(recordHost, theme)} size={8} />
         <Text style={{ flex: 1, color: colors.text, ...font.label }}>
           {`${label ?? "This ticket"} is on ${there}. The host picker switched this screen to ${hosts.hostName(hosts.screenHost)}, so it shows ${hosts.hostName(hosts.screenHost)}'s Multica.`}
-          {draft ? <Text style={{ color: colors.warning }}>{" Your unsent comment is kept there."}</Text> : null}
+          {draft ? <Text style={{ color: colors.warningText }}>{" Your unsent comment is kept there."}</Text> : null}
         </Text>
       </View>
       <Pressable

@@ -113,7 +113,7 @@ function FilterInput({ theme, value, onChange, placeholder }: { theme: PluginThe
       style={{ ...font.body,
         color: colors.text,
         borderWidth: 1,
-        borderColor: colors.border,
+        borderColor: colors.inputBorder,
         borderRadius: radii.md,
         paddingHorizontal: space[2.5],
         paddingVertical: space[2],

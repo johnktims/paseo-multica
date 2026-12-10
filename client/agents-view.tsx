@@ -38,7 +38,7 @@ function AgentCard({ theme, agent, onOpenIssue }: { theme: PluginTheme; agent: A
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Text style={{ ...font.body, flex: 1, color: colors.text, fontWeight: weight.semibold }}>{agent.name}</Text>
         {!agent.runtimeOnline && <Text style={{ color: colors.danger, ...font.caption }}>offline</Text>}
-        <Text style={{ color: agent.waiting ? colors.warning : agent.working ? colors.success : colors.textMuted, ...font.caption, fontWeight: agent.waiting ? weight.semibold : weight.regular }}>{state}</Text>
+        <Text style={{ color: agent.waiting ? colors.warningText : agent.working ? colors.success : colors.textMuted, ...font.caption, fontWeight: agent.waiting ? weight.semibold : weight.regular }}>{state}</Text>
       </View>
       {agent.activeRuns.map((run) => (
         <RunRow key={run.id} theme={theme} run={run} onOpenIssue={onOpenIssue} />

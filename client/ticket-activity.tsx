@@ -277,14 +277,14 @@ function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, 
   const comments = [thread.root, ...thread.replies];
   return (
     // Multica's comment card: 12 above and below, 16 at the sides, 12 px corners.
-    <View style={{ gap: space[3], paddingVertical: space[3], paddingHorizontal: space[4], borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
+    <View style={{ gap: space[3], paddingVertical: space[3], paddingHorizontal: space[4], borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...colors.cardShadow }}>
       {comments.map((comment, index) => {
         const highlighted = comment.id === highlightCommentId;
         return (
           <View
             key={comment.id}
             ref={highlighted ? (view) => void (view && onHighlightLayout?.(view)) : undefined}
-            style={index > 0 ? { marginLeft: space[3], paddingLeft: space[3], borderLeftWidth: 2, borderLeftColor: colors.border } : undefined}
+            style={index > 0 ? { marginLeft: space[3], paddingLeft: space[3], borderLeftWidth: 2, borderLeftColor: colors.divider } : undefined}
           >
             <Arrive animate={index > 0 && Boolean(arrived?.has(comment.id)) && !sent.has(comment.id)}>
               <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs, local)} justSent={sent.has(comment.id)} />
@@ -301,7 +301,7 @@ function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, 
         <View key={entry.id}>
           {follow(
             entry,
-            <View style={{ marginLeft: space[3], paddingLeft: space[3], borderLeftWidth: 2, borderLeftColor: colors.border }}>
+            <View style={{ marginLeft: space[3], paddingLeft: space[3], borderLeftWidth: 2, borderLeftColor: colors.divider }}>
               <PendingComment theme={theme} entry={entry} all={outbox} small />
             </View>,
           )}
@@ -367,7 +367,7 @@ function LiveRunRow({ theme, compact, issueId, run, now, settled }: { theme: Plu
     <Collapse open={!closing}>
     <View
       accessibilityLabel={`${run.agentName} ${settled ? (settled === "completed" ? "finished" : settled === "cancelled" ? "stopped" : "failed") : model.state === "queued" ? "queued" : "is working"}`}
-      style={{ gap: space[2], padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: model.state === "queued" ? colors.border : settled ? settledColour : colors.working, backgroundColor: colors.surface, ...hover }}
+      style={{ gap: space[2], padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: model.state === "queued" ? colors.queued : settled ? settledColour : colors.working, backgroundColor: colors.surface, ...hover }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Avatar theme={theme} name={run.agentName} agent size={24} />

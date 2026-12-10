@@ -35,14 +35,14 @@ export function Avatar({
         justifyContent: "center",
         backgroundColor: colors.avatar,
         borderWidth: 1,
-        borderColor: colors.border,
+        borderColor: colors.avatarBorder,
         opacity: dim ? 0.5 : 1,
       }}
     >
       {mark === null ? (
-        <Icon name="Bot" size={Math.round(size * 0.6)} color={colors.textMuted} />
+        <Icon name="Bot" size={Math.round(size * 0.6)} color={colors.avatarText} />
       ) : (
-        <Text numberOfLines={1} style={{ color: emoji ? colors.text : colors.textMuted, fontSize: Math.round(size * (emoji ? 0.55 : 0.42)), fontWeight: weight.semibold, lineHeight: Math.round(size * 0.9) }}>
+        <Text numberOfLines={1} style={{ color: emoji ? colors.text : colors.avatarText, fontSize: Math.round(size * (emoji ? 0.55 : 0.42)), fontWeight: weight.semibold, lineHeight: Math.round(size * 0.9) }}>
           {mark}
         </Text>
       )}

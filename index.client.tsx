@@ -22,14 +22,17 @@ import { movedByPicker } from "./client/routing";
 import { ownHostId } from "./client/host-links";
 import { issueScreenTitle } from "./client/screen-title";
 import { ChatSidebarItem, SettingsChatRow } from "./client/chat-sidebar";
-import { usePaletteTheme } from "./client/palette";
+import { PASEO_THEMES, usePaletteTheme } from "./client/palette";
+import { usePaletteSource } from "./client/appearance";
+import { AppearanceSettings } from "./client/appearance-settings";
 import type { PluginTheme } from "@getpaseo/plugin";
 
-// Every contribution's tree gets a theme that carries the plugin's palette (client/palette.ts), so a
-// change to the palette reaches every component under it at once.
+// Every contribution's tree gets a theme that carries the plugin's palette (client/palette.ts): Multica's
+// colours or the Paseo theme's, as Settings -> Appearance says, so a change reaches every component
+// under it at once.
 function themed<P extends { theme: PluginTheme }>(Component: ComponentType<P>): ComponentType<P> {
   return function Themed(props: P) {
-    const theme = usePaletteTheme(props.theme);
+    const theme = usePaletteTheme(props.theme, usePaletteSource());
     return <Component {...props} theme={theme} />;
   };
 }
@@ -92,6 +95,7 @@ export default function contribute(client: PluginClientContext) {
     });
   client.addSettingsScreen({ id: "notifications", title: "Notifications", icon: "Bell", Component: withChat(PushSettings) });
   client.addSettingsScreen({ id: "navigation", title: "Navigation", icon: "PanelLeft", Component: withChat(NavSettings) });
+  client.addSettingsScreen({ id: "appearance", title: "Appearance", icon: "Palette", Component: withChat(AppearanceSettings) });
   client.addSettingsScreen({ id: "connections", title: "Connections", icon: "Database", Component: withChat(ConnectionSettings) });
   client.addSettingsScreen({ id: "rapid-review", title: "Rapid review", icon: "FastForward", Component: withChat(RapidSettings) });
   client.addSettingsScreen({ id: "keyboard", title: "Keyboard", icon: "Keyboard", Component: withChat(KeyboardSettings) });
@@ -119,8 +123,11 @@ export default function contribute(client: PluginClientContext) {
       }
     },
   });
+  // "Multica Light" and "Multica Dark" in Paseo's theme setting (apps that take plugin themes).
+  const stopThemes = typeof client.addTheme === "function" ? PASEO_THEMES.map((theme) => client.addTheme({ ...theme, colors: { ...theme.colors } })) : [];
   const stopLive = connectLive();
   return () => {
+    for (const stop of stopThemes) stop();
     stopShortcuts();
     stopLive();
     stopLink();

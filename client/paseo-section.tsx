@@ -251,7 +251,7 @@ function AgentRow({ theme, compact, agent }: Sizes & { agent: AgentRef }) {
       <Text numberOfLines={1} style={{ flex: 1, color: colors.text, ...font.label }}>
         {item.title}
       </Text>
-      <Text style={{ color: stateColor(theme, item.state), ...font.micro, fontWeight: item.state === "idle" ? weight.regular : weight.semibold }}>{label}</Text>
+      <Text style={{ color: item.state === "needs_input" ? paletteOf(theme).warningText : stateColor(theme, item.state), ...font.micro, fontWeight: item.state === "idle" ? weight.regular : weight.semibold }}>{label}</Text>
     </Pressable>
   );
 }

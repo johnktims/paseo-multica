@@ -68,7 +68,7 @@ function HeadingForm({ theme, issueId, title, description, titleStyle, onDone, o
     onError: (failure: Error) => toast.error(`Couldn't save the change: ${failure.message}`),
   });
   const canSave = nextTitle.trim().length > 0 && !save.isPending;
-  const input = { color: colors.text, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, paddingHorizontal: space[2.5], paddingVertical: space[2], backgroundColor: colors.surface };
+  const input = { color: colors.text, borderWidth: 1, borderColor: colors.inputBorder, borderRadius: radii.md, paddingHorizontal: space[2.5], paddingVertical: space[2], backgroundColor: colors.surface };
   return (
     <View style={{ gap: space[2.5] }}>
       <TextInput accessibilityLabel="Ticket title" value={nextTitle} onChangeText={setNextTitle} onLayout={onTitleLayout} onSend={() => canSave && save.mutate()} canSend={canSave} autoFocus style={{ ...input, ...titleStyle }} />

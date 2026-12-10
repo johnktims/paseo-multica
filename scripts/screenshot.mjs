@@ -51,6 +51,9 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // chat; the wide panel kept across screens; the phone's sheet over a ticket mid-thread (scroll and
 // draft kept); the settings tabs' button; Mod+J, the Command Center and the sidebar from outside
 // Multica. A fresh daemon per size.
+// --only theme: the Multica theme (issue #103): the board, a ticket, the inbox and a chat in dark mode;
+// the board and a ticket with the setting off (the Paseo theme); the setting, checking that turning it
+// off recolours the plugin at once, without a reload. A fresh daemon per size.
 // --only keys: keyboard shortcuts (needs a Paseo app after 0.19.2, so start the dev daemon with PASEO_DEV_BIN).
 // --only outbox: sending comments (issue #68) with the fake's latency and failures; checks order, exactly
 // once, Retry, a reload mid-send and the alert after moving on. A fresh daemon per size.
@@ -3257,6 +3260,108 @@ async function shootSidebarView(page, label) {
   await settle(page, 600);
 }
 
+// Multica theme (issue #103): the board, a ticket, the inbox and chat in dark mode; the board and a
+// ticket with the setting off (the Paseo theme's colours); the setting itself, and that turning it
+// off changes the plugin's colours at once, without a reload.
+async function themeContext(label, scheme, multicaTheme) {
+  const compact = label === "phone";
+  const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: scheme });
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await page.evaluate((on) => localStorage.setItem("@paseo:plugin-device-settings:multica/appearance", JSON.stringify({ version: 1, values: { multicaTheme: on } })), multicaTheme);
+  await page.reload();
+  await passOnboarding(page, compact);
+  await openMultica(page, compact);
+  if (compact) {
+    await page.getByRole("button", { name: "New issue", exact: true }).waitFor({ timeout: 30_000 });
+    await navTo(page, compact, /^Issues/);
+  }
+  await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 1000);
+  return { context, page, compact };
+}
+
+async function themeTicket(page, compact, name) {
+  await page.getByRole("button", { name: /^LUM-1: / }).first().click();
+  await page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 1500);
+  await shoot(page, name);
+  if (compact) await page.goBack();
+  else await page.getByRole("button", { name: "Back to board" }).click();
+  await settle(page, 800);
+}
+
+async function shootTheme(label) {
+  {
+    const { context, page, compact } = await themeContext(label, "dark", true);
+    await shoot(page, `${label}-theme-dark-board`);
+    await themeTicket(page, compact, `${label}-theme-dark-ticket`);
+    await navTo(page, compact, /^Inbox, \d+ unread$/);
+    await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
+    if (!compact) {
+      await page.getByRole("button", { name: /^Retry failed card payments.*unread$/ }).click();
+      await page.getByText("Understood, timeouts only", { exact: false }).first().waitFor({ timeout: 30_000 });
+    }
+    await settle(page, 1200);
+    await shoot(page, `${label}-theme-dark-inbox`);
+    await navTo(page, compact, /^Chat/);
+    await page.getByRole("button", { name: /^Chat .* with / }).filter({ visible: true }).first().click();
+    await page.getByRole("textbox", { name: "Message", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await settle(page, 1500);
+    await shoot(page, `${label}-theme-dark-chat`);
+    await context.close();
+  }
+  {
+    const { context, page, compact } = await themeContext(label, "light", false);
+    await shoot(page, `${label}-theme-off-board`);
+    await themeTicket(page, compact, `${label}-theme-off-ticket`);
+    await context.close();
+  }
+  {
+    const { context, page } = await themeContext(label, "light", true);
+    await page.goto(`${url}settings`);
+    await page.getByText("Plugins", { exact: true }).first().click();
+    await page.getByText("multica", { exact: true }).first().click();
+    await page.getByText("Appearance", { exact: true }).filter({ visible: true }).last().click();
+    const toggle = page.getByTestId("multica-theme").first();
+    await toggle.waitFor({ timeout: 30_000 });
+    await settle(page, 800);
+    await shoot(page, `${label}-theme-setting`);
+    // The Chat row at the top of the tab is the plugin's own: it must change colour at once.
+    const hint = page.getByText("Chat with an agent", { exact: true }).filter({ visible: true }).first();
+    const before = await hint.evaluate((e) => getComputedStyle(e).color);
+    await page.getByRole("switch", { name: "Multica theme" }).filter({ visible: true }).first().click();
+    await settle(page, 300);
+    await shoot(page, `${label}-theme-setting-off`);
+    const after = await hint.evaluate((e) => getComputedStyle(e).color);
+    console.log(`${label}: "Chat with an agent" with the Multica theme ${before}, a moment after turning it off ${after}`);
+    if (before === after) throw new Error(`${label}: turning the Multica theme off didn't change the plugin's colours at once (${before})`);
+    await context.close();
+  }
+  {
+    // The plugin's optional Paseo themes: "Multica Dark" picked in Paseo's Appearance, Paseo's own
+    // chrome in Multica's colours around the Multica screens.
+    const { context, page, compact } = await themeContext(label, "light", true);
+    await page.goto(`${url}settings`);
+    if (compact) await page.getByText("Appearance", { exact: true }).filter({ visible: true }).first().click();
+    else await page.getByText("Appearance", { exact: true }).first().click();
+    await page.getByText("Multica Dark", { exact: true }).filter({ visible: true }).first().click();
+    await settle(page, 800);
+    await shoot(page, `${label}-theme-paseo-themes`);
+    await page.goto(url);
+    await passOnboarding(page, compact);
+    await openMultica(page, compact);
+    if (compact) {
+      await page.getByRole("button", { name: "New issue", exact: true }).waitFor({ timeout: 30_000 });
+      await navTo(page, compact, /^Issues/);
+    }
+    await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await settle(page, 1000);
+    await shoot(page, `${label}-theme-paseo-dark-board`);
+    await context.close();
+  }
+}
+
 const browser = await chromium.launch();
 try {
   if (only === "connections") {
@@ -3377,6 +3482,10 @@ try {
     }
   }
   for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "search" || only === "paseo" || only === "command" ? [] : sizes) {
+    if (only === "theme") {
+      await shootTheme(label);
+      continue;
+    }
     const viewport = SIZES[label];
     const compact = label === "phone";
     const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });

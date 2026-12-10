@@ -31,7 +31,7 @@ function LogLine({ theme, text }: { theme: PluginTheme; text: string }) {
   const marker = /^##\[(group|error|warning|command)\](.*)$/.exec(text);
   const kind = marker?.[1];
   const body = marker ? marker[2] : text;
-  const color = kind === "error" ? colors.danger : kind === "warning" ? colors.warning : kind === "command" ? colors.textMuted : colors.text;
+  const color = kind === "error" ? colors.danger : kind === "warning" ? colors.warningText : kind === "command" ? colors.textMuted : colors.text;
   return (
     <Text selectable style={{ color, fontFamily: MONO, ...mono.small, fontWeight: kind === "group" ? weight.semibold : weight.regular }}>
       {body || " "}
@@ -54,7 +54,7 @@ function StepLog({ theme, repo, jobId, step }: { theme: PluginTheme; repo: strin
   const pages = [...log.data.pages].reverse();
   const total = log.data.pages[0]?.total ?? 0;
   return (
-    <View style={{ gap: space[1], padding: space[2], borderRadius: radii.md, backgroundColor: colors.page }}>
+    <View style={{ gap: space[1], padding: space[2], borderRadius: radii.md, backgroundColor: colors.code }}>
       {log.hasNextPage && (
         <Pressable accessibilityRole="button" disabled={log.isFetchingNextPage} onPress={() => void log.fetchNextPage()}>
           <Text style={{ color: colors.link, ...font.caption }}>

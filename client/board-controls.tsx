@@ -118,8 +118,8 @@ export function WorkingChip({ theme, count, waiting = 0, agentName, selected, on
       <Avatar theme={theme} name={agentName ?? "•"} size={18} />
       {waiting > 0 ? (
         <>
-          <Text style={{ color: colors.warning, ...font.caption, fontWeight: weight.semibold }}>{waiting}</Text>
-          <Text style={{ color: colors.warning, ...font.caption }}>{count > 0 ? "waiting ·" : "waiting"}</Text>
+          <Text style={{ color: colors.warningText, ...font.caption, fontWeight: weight.semibold }}>{waiting}</Text>
+          <Text style={{ color: colors.warningText, ...font.caption }}>{count > 0 ? "waiting ·" : "waiting"}</Text>
         </>
       ) : null}
       {count > 0 ? (

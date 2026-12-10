@@ -337,7 +337,7 @@ export function RapidBar({ theme, rapid, compact, children, navigation: withNavi
     </View>
   );
   return (
-    <View style={{ gap: space[1.5], paddingHorizontal: compact ? space[3] : space[6], paddingVertical: space[1.5], borderBottomWidth: 1, borderBottomColor: colors.border }}>
+    <View style={{ gap: space[1.5], paddingHorizontal: compact ? space[3] : space[6], paddingVertical: space[1.5], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         {toggle}
         {compact ? null : children}

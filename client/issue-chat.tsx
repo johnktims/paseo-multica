@@ -110,7 +110,7 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
       <View
         ref={newest ? newestRef : undefined}
         onLayout={newest ? scrollToNewestOnce : undefined}
-        style={{ marginLeft: reply ? space[4] : 0, paddingLeft: reply ? space[2.5] : 0, borderLeftWidth: reply ? 2 : 0, borderLeftColor: colors.border, gap: space[0.5] }}>
+        style={{ marginLeft: reply ? space[4] : 0, paddingLeft: reply ? space[2.5] : 0, borderLeftWidth: reply ? 2 : 0, borderLeftColor: colors.divider, gap: space[0.5] }}>
         <Text style={{ ...font.body, color: comment.authorIsAgent ? colors.agent : colors.text, fontWeight: weight.semibold }}>
           {comment.authorName}
           <Text style={{ color: colors.textMuted, fontWeight: weight.regular }}> · {formatTime(comment.createdAt)}</Text>

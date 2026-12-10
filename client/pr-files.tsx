@@ -202,7 +202,7 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
 
   return (
     <View style={{ flex: 1 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: compact ? space[2] : space[4], paddingVertical: space[1.5], borderBottomWidth: 1, borderBottomColor: colors.border }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: compact ? space[2] : space[4], paddingVertical: space[1.5], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
         {compact && (
           <Button theme={theme} small label={`Files ${files.length}`} accessibilityLabel="Show the file list" icon={<Icon name="ListTree" size={iconSize.sm} color={colors.text} />} onPress={() => setFileListOpen(true)} />
         )}
@@ -217,7 +217,7 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
       </View>
       <View style={{ flex: 1, flexDirection: "row" }}>
         {!compact && (
-          <HostScrollView style={{ width: 260, flexGrow: 0, borderRightWidth: 1, borderRightColor: colors.border }} contentContainerStyle={{ padding: space[2.5] }}>
+          <HostScrollView style={{ width: 260, flexGrow: 0, borderRightWidth: 1, borderRightColor: colors.divider }} contentContainerStyle={{ padding: space[2.5] }}>
             {fileList}
           </HostScrollView>
         )}
@@ -233,7 +233,7 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
       </View>
       {compact && (
         <Modal title="Files" icon={<Icon name="ListTree" size={iconSize.lg} color={colors.text} />} open={fileListOpen} onOpenChange={setFileListOpen}>
-          <Modal.Content style={{ backgroundColor: colors.page }}>{fileList}</Modal.Content>
+          <Modal.Content style={{ backgroundColor: colors.dialog }}>{fileList}</Modal.Content>
         </Modal>
       )}
     </View>

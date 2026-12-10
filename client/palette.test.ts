@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { isDarkTheme, paletteOf, paseoPalette, withPalette } from "./palette.ts";
+import { buildPalette, isDarkTheme, luminance, multicaPalette, paletteOf, paseoPalette, withPalette } from "./palette.ts";
 
 // Issue #103: every colour on the plugin's screens comes from a palette role (client/palette.ts), so
 // a screen can't reach past it to a theme token or a colour of its own.
@@ -66,7 +66,7 @@ test("the Paseo palette is the theme's tokens, as the screens used them before r
   const values = new Set(Object.values(light));
   for (const [role, value] of Object.entries(p)) {
     if (typeof value !== "string") continue;
-    if (role === "merged") continue;
+    if (role === "merged" || value === "transparent") continue;
     assert.ok(values.has(value), `${role}: ${value}`);
   }
 });
@@ -75,5 +75,64 @@ test("a theme handed down by a root carries its palette", () => {
   const theme = { colors: light };
   const p = paseoPalette(dark);
   assert.equal(paletteOf(withPalette(theme, p)), p);
-  assert.equal(paletteOf(theme).page, light.surface0);
+  // A plain theme gets the default: Multica's colours, light or dark as the theme is.
+  assert.equal(paletteOf(theme).page, "#fbfbfb");
+  assert.equal(paletteOf({ colors: dark }).page, "#111114");
+  assert.equal(buildPalette(light, "paseo").page, light.surface0);
+});
+
+// The colours measured from Multica's app, as issue #103 records them (light, dark).
+const MEASURED: Record<string, [string, string]> = {
+  page: ["#fbfbfb", "#111114"],
+  surface: ["#ffffff", "#18181b"],
+  popover: ["#ffffff", "#1e1e21"],
+  hover: ["#f4f4f5", "#27272a"],
+  selected: ["#eeeef0", "#2d2d31"],
+  navActive: ["#e9e9eb", "#27272a"],
+  text: ["#09090b", "#fafafa"],
+  textMuted: ["#64646e", "#9f9fa9"],
+  textFaint: ["#81818b", "#7f7f89"],
+  border: ["#e4e4e7", "rgba(255, 255, 255, 0.10)"],
+  divider: ["#ececef", "rgba(255, 255, 255, 0.06)"],
+  inputBorder: ["#e4e4e7", "rgba(255, 255, 255, 0.15)"],
+  focusRing: ["#9f9fa9", "#71717b"],
+  primary: ["#18181b", "#e4e4e7"],
+  primaryText: ["#fafafa", "#18181b"],
+  brand: ["#0070e3", "#4390ee"],
+  unread: ["#0070e3", "#4390ee"],
+  link: ["#0070e3", "#4390ee"],
+  info: ["#0073d5", "#0f92f7"],
+  success: ["#1c882d", "#4aa651"],
+  warning: ["#dca400", "#cb9400"],
+  danger: ["#e7000b", "#ff6467"],
+};
+
+test("the Multica palette is Multica's measured colours, light and dark", () => {
+  for (const [index, dark] of [false, true].entries()) {
+    const p = multicaPalette(dark) as unknown as Record<string, string>;
+    for (const [role, values] of Object.entries(MEASURED)) assert.equal(p[role], values[index], `${role} (${dark ? "dark" : "light"})`);
+  }
+  assert.equal(multicaPalette(false).status.done, "#0073d5");
+  assert.equal(multicaPalette(true).priority.high, "#f67f2f");
+});
+
+function contrast(a: string, b: string): number {
+  const [la, lb] = [luminance(a)!, luminance(b)!];
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+test("Multica's colours are readable: body text 4.5:1, other UI text 3:1, in both modes", () => {
+  for (const dark of [false, true]) {
+    const p = multicaPalette(dark);
+    for (const background of [p.page, p.surface]) {
+      assert.ok(contrast(p.text, background) >= 4.5, "text");
+      assert.ok(contrast(p.textMuted, background) >= 4.5, "muted text");
+      assert.ok(contrast(p.textFaint, background) >= 3, "faint text");
+      assert.ok(contrast(p.link, background) >= 4.5, "links");
+    }
+    assert.ok(contrast(p.primaryText, p.primary) >= 4.5, "primary button");
+    assert.ok(contrast(p.badgeText, p.badge) >= 3, "badge");
+    assert.ok(contrast(p.onDanger, p.danger) >= 3, "text on danger");
+    assert.ok(contrast(p.text, p.selected) >= 4.5, "text on a selected row");
+  }
 });

@@ -10,18 +10,19 @@ function statusLook(theme: PluginTheme, category: string): { icon: string; color
   const colors = paletteOf(theme);
   switch (category) {
     case "backlog":
-      return { icon: "CircleDashed", color: colors.textMuted };
+      return { icon: "CircleDashed", color: colors.status.backlog };
     case "in_progress":
-      return { icon: "Contrast", color: colors.warning };
+      return { icon: "Contrast", color: colors.status.in_progress };
     case "in_review":
-      return { icon: "CircleDot", color: colors.success };
+      return { icon: "CircleDot", color: colors.status.in_review };
     case "done":
       return { icon: "CircleCheck", color: colors.status.done };
     case "blocked":
+      return { icon: "CircleSlash", color: colors.status.blocked };
     case "cancelled":
-      return { icon: "CircleSlash", color: colors.danger };
+      return { icon: "CircleSlash", color: colors.status.cancelled };
     default:
-      return { icon: "Circle", color: colors.textMuted };
+      return { icon: "Circle", color: colors.status.todo };
   }
 }
 

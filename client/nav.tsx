@@ -233,7 +233,7 @@ export function Nav({ theme, compact, current, chatOpen = false, onNavigate, onN
         blurAfterPointerPress(event);
         onPress();
       }}
-      style={{ flexDirection: "row", alignItems: "center", gap: space[2.5], minHeight: rowHeight, paddingLeft: pad + indent, paddingRight: pad, marginHorizontal: space[2], borderRadius: radii.lg, backgroundColor: active ? colors.selected : "transparent" }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space[2.5], minHeight: rowHeight, paddingLeft: pad + indent, paddingRight: pad, marginHorizontal: space[2], borderRadius: radii.lg, backgroundColor: active ? colors.navActive : "transparent" }}
     >
       <Icon name={icon} size={iconSize.md} color={active ? colors.text : colors.textMuted} />
       <Text numberOfLines={1} style={{ flex: 1, color: active ? colors.text : colors.text, ...font.body, fontWeight: active ? weight.medium : weight.regular }}>
@@ -283,7 +283,7 @@ export function Nav({ theme, compact, current, chatOpen = false, onNavigate, onN
               "Folder",
               false,
               () => onNavigate({ section: "board", view: "all", hostId: source.hostId, selection: selectionKey({ kind: "project", id: project.id }) }),
-              pinned.includes(project.id) ? <StarIcon filled size={iconSize.xs} color={colors.warning} /> : count(project.issueCount),
+              pinned.includes(project.id) ? <StarIcon filled size={iconSize.xs} color={colors.star} /> : count(project.issueCount),
               space[4] + space[0.5],
               `Project ${project.title}`,
             ),
@@ -311,7 +311,7 @@ export function Nav({ theme, compact, current, chatOpen = false, onNavigate, onN
   });
 
   return (
-    <View style={{ flex: 1, backgroundColor: compact ? colors.page : colors.surface }}>
+    <View style={{ flex: 1, backgroundColor: compact ? colors.page : colors.sidebar }}>
       <HostButtons theme={theme} compact={compact} />
       <ConnectionSwitcher theme={theme} compact={compact} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[4], paddingTop: space[0.5] }}>

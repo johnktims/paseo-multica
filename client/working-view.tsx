@@ -49,7 +49,7 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
         return (
           <View key={`${hostId}/${connection ?? ""}:${item.id}`}>
           {heading ? (
-            <Text accessibilityRole="header" style={{ color: waiting ? colors.warning : colors.textMuted, ...font.caption, fontWeight: weight.medium, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[3], paddingBottom: space[1] }}>
+            <Text accessibilityRole="header" style={{ color: waiting ? colors.warningText : colors.textMuted, ...font.caption, fontWeight: weight.medium, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[3], paddingBottom: space[1] }}>
               {heading}
             </Text>
           ) : null}
@@ -58,7 +58,7 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
             accessibilityRole="button"
             accessibilityLabel={`${item.identifier}: ${item.title}`}
             onPress={() => (rememberTicketHint(item.id, { identifier: item.identifier, title: item.title }), onOpen({ hostId, connection, issueId: item.id, identifier: item.identifier, title: item.title }))}
-            style={{ gap: space[0.5], paddingHorizontal: compact ? space[3] : space[4], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.border }}
+            style={{ gap: space[0.5], paddingHorizontal: compact ? space[3] : space[4], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider }}
           >
             <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
               <StatusIcon theme={theme} category={item.statusCategory} label={item.statusName} />

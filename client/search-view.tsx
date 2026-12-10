@@ -237,12 +237,12 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
     paddingVertical: space[1.5],
     paddingHorizontal: pad,
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    borderBottomColor: colors.divider,
     backgroundColor: pressed || (showHighlight && key === current) ? colors.selected : colors.page,
   });
 
   const heading = (title: string, trailing?: ReactNode) => (
-    <View key={`h-${title}`} style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: pad, paddingTop: space[4], paddingBottom: space[1.5], borderBottomWidth: 1, borderBottomColor: colors.border }}>
+    <View key={`h-${title}`} style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: pad, paddingTop: space[4], paddingBottom: space[1.5], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
       <Text accessibilityRole="header" style={{ flex: 1, color: colors.textMuted, ...font.caption, fontWeight: weight.medium }}>
         {title}
       </Text>
@@ -487,7 +487,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
   }
 
   const searchBox = (
-    <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: inputFocused ? colors.focusRing : colors.border, backgroundColor: colors.surface }}>
+    <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: inputFocused ? colors.focusRing : colors.inputBorder, backgroundColor: colors.surface }}>
       <Icon name="Search" size={iconSize.md} color={colors.textMuted} />
       <TextInput
         ref={input}
@@ -531,7 +531,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
           </View>
         </ScreenBar>
       )}
-      <View style={{ paddingHorizontal: pad, paddingTop: compact ? space[2.5] : 0, paddingBottom: space[2], gap: space[2], borderBottomWidth: 1, borderBottomColor: colors.border, ...(compact ? {} : { maxWidth: WIDE_WIDTH, width: "100%", alignSelf: "center" as const }) }}>
+      <View style={{ paddingHorizontal: pad, paddingTop: compact ? space[2.5] : 0, paddingBottom: space[2], gap: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider, ...(compact ? {} : { maxWidth: WIDE_WIDTH, width: "100%", alignSelf: "center" as const }) }}>
         {compact ? <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>{searchBox}</View> : null}
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
           <Switch accessibilityLabel="Include closed tickets" value={includeClosed} onValueChange={setIncludeClosed} />

@@ -31,7 +31,7 @@ export function LineComposer({ theme, state, dispatch, file, hasPending, canComm
   const ready = state.body.trim().length > 0 && !canComment;
   const primaryPending = isLine;
   return (
-    <View style={{ gap: space[1.5], padding: space[2.5], borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface }}>
+    <View style={{ gap: space[1.5], padding: space[2.5], borderTopWidth: 1, borderTopColor: colors.divider, backgroundColor: colors.surface }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
         <Icon name={isLine ? "MessageSquarePlus" : "Reply"} size={iconSize.sm} color={colors.textMuted} />
         <Text numberOfLines={1} style={{ flex: 1, color: colors.text, fontWeight: weight.semibold, ...font.label }}>
@@ -42,7 +42,7 @@ export function LineComposer({ theme, state, dispatch, file, hasPending, canComm
           <Icon name="X" size={iconSize.md} color={colors.textMuted} />
         </Pressable>
       </View>
-      {canComment ? <Text style={{ color: colors.warning, ...font.caption }}>{canComment}</Text> : null}
+      {canComment ? <Text style={{ color: colors.warningText, ...font.caption }}>{canComment}</Text> : null}
       <TextInput
         accessibilityLabel={isLine ? "Line comment" : "Reply"}
         placeholder={isLine ? "Leave a comment" : "Write a reply"}
@@ -54,7 +54,7 @@ export function LineComposer({ theme, state, dispatch, file, hasPending, canComm
         canSend={ready && !(primaryPending && saving)}
         multiline
         autoFocus
-        style={{ ...font.body, minHeight: 64, maxHeight: 180, color: colors.text, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2], backgroundColor: colors.page }}
+        style={{ ...font.body, minHeight: 64, maxHeight: 180, color: colors.text, textAlignVertical: "top", borderWidth: 1, borderColor: colors.inputBorder, borderRadius: radii.md, padding: space[2], backgroundColor: colors.input }}
       />
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], justifyContent: "flex-end", alignItems: "center" }}>
         {isLine && target.selection.side === "RIGHT" && file && (
@@ -87,7 +87,7 @@ export function DraftNotes({ theme, drafts, dispatch }: { theme: PluginTheme; dr
   const colors = paletteOf(theme);
   if (!drafts.length) return null;
   return (
-    <View style={{ paddingHorizontal: space[2.5], paddingVertical: space[1], gap: space[0.5], borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface }}>
+    <View style={{ paddingHorizontal: space[2.5], paddingVertical: space[1], gap: space[0.5], borderTopWidth: 1, borderTopColor: colors.divider, backgroundColor: colors.surface }}>
       {drafts.map((draft) => (
         <View key={draft.id} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
           <Text numberOfLines={1} style={{ flex: 1, color: draft.status === "failed" ? colors.danger : colors.textMuted, ...font.caption }}>
@@ -111,7 +111,7 @@ export function PendingBar({ theme, count, saving, onFinish }: { theme: PluginTh
   return (
     <View
       accessibilityLabel={`Pending review with ${count} comment${count === 1 ? "" : "s"}`}
-      style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[3], paddingVertical: space[2], borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.control }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[3], paddingVertical: space[2], borderTopWidth: 1, borderTopColor: colors.divider, backgroundColor: colors.control }}
     >
       <Icon name="ClipboardList" size={iconSize.md} color={colors.warning} />
       <Text style={{ flex: 1, color: colors.text, ...font.label }}>
