@@ -1,10 +1,10 @@
 import { usePullRefresh } from "./pull-refresh";
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { useKey, useRpc, useSource } from "./source";
+import { sourceKey, useKey, useRpc, useSource } from "./source";
 import { Icon, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, RefreshControl, Switch, Text, View, type ScrollView } from "react-native";
 import { isOfflineError } from "./host-error";
 import { ListSkeleton } from "./skeleton";
@@ -22,7 +22,7 @@ import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { useLiveUpdates } from "./live";
 import { StarIcon } from "./star";
 import { statusForColumn } from "./statuses";
-import { COLUMN_LABELS } from "./board";
+import { BOARD_PAGE, BOARD_STEP, BOARD_TRICKLE, COLUMN_LABELS } from "./board";
 import { HostTag } from "./host-tag";
 import { useShownHosts } from "./hosts";
 import { parseSelection, Picker, projectIdsFor, selectionKey, selectionLabel, type Selection } from "./picker";
@@ -58,6 +58,10 @@ interface BoardSectionProps {
   onRequestsDone?(): void;
 }
 
+// Where each board was scrolled and how many cards a column drew, by host, selection and view, so
+// coming back from a ticket finds it as it was (issue #128). For this session only.
+const boardMemory = new Map<string, { y: number; x: number; limit: number }>();
+
 // The board of one host: the project picker, view and filter controls, and the columns. Navigation
 // (inbox, agents, other hosts) is the rail's, so the header carries none of it.
 export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onRequestsDone }: BoardSectionProps) {
@@ -85,6 +89,51 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
   // null: closed. category: the board column whose + opened it (null for the header +).
   const [creating, setCreating] = useState<{ category: string | null } | null>(null);
   const showTicket = onShowTicket;
+  // Paging and scroll memory (issue #128).
+  const memoryKey = `${sourceKey(source)}|${prefs.prefs.selection}|${prefs.prefs.boardView}`;
+  const remembered = useRef(boardMemory.get(memoryKey));
+  const [limit, setLimit] = useState(remembered.current?.limit ?? BOARD_PAGE);
+  const scrollY = useRef(remembered.current?.y ?? 0);
+  const scrollX = useRef(remembered.current?.x ?? 0);
+  const restoreY = useRef(remembered.current?.y ?? 0);
+  const moreRef = useRef<(() => void) | null>(null);
+  const askedAt = useRef(0);
+  const viewportHeight = useRef(0);
+  const limitRef = useRef(limit);
+  limitRef.current = limit;
+  useEffect(() => {
+    // Another selection or view starts at the top with one page per column.
+    const saved = boardMemory.get(memoryKey);
+    if (saved === remembered.current) return;
+    remembered.current = saved;
+    setLimit(saved?.limit ?? BOARD_PAGE);
+    limitRef.current = wanted.current = saved?.limit ?? BOARD_PAGE;
+    restoreY.current = saved?.y ?? 0;
+    scrollY.current = saved?.y ?? 0;
+    scrollX.current = saved?.x ?? 0;
+    if (!saved) scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [memoryKey]);
+  useEffect(() => () => void boardMemory.set(memoryKey, { y: scrollY.current, x: scrollX.current, limit: limitRef.current }), [memoryKey]);
+  // BOARD_STEP more per column, drawn BOARD_TRICKLE a frame, so scrolling keeps its frame rate.
+  const wanted = useRef(limit);
+  const pump = useRef<number | null>(null);
+  const showMore = useCallback(() => {
+    wanted.current = Math.max(wanted.current, limitRef.current) + BOARD_STEP;
+    if (pump.current !== null) return;
+    const step = () => {
+      const next = Math.min(wanted.current, limitRef.current + BOARD_TRICKLE);
+      limitRef.current = next;
+      setLimit(next);
+      pump.current = next < wanted.current ? requestAnimationFrame(step) : null;
+    };
+    pump.current = requestAnimationFrame(step);
+  }, []);
+  useEffect(
+    () => () => {
+      if (pump.current !== null) cancelAnimationFrame(pump.current);
+    },
+    [],
+  );
 
   const pins = useQuery({ queryKey: qk("pins"), queryFn: () => getPins({}), refetchInterval: poll });
   const pinnedIds = new Set(pins.data?.projectIds ?? []);
@@ -153,13 +202,22 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
     if (card) rememberTicketHint(issueId, { identifier: card.identifier, title: card.title });
     showTicket({ issueId, scope: selectionKey(selection), ...(card ? { identifier: card.identifier, title: card.title } : {}) });
   }
+  // Stable for the memoised cards.
+  const openRef = useRef(openIssue);
+  openRef.current = openIssue;
+  const onOpenIssue = useCallback((issueId: string) => openRef.current(issueId), []);
 
   function select(next: Selection) {
     updateViewPrefs({ selection: selectionKey(next), lastTicket: null });
   }
 
   const fabInset = useFabInset();
-  const refresh = () => Promise.all([tree.refetch(), active.refetch()]);
+  // A pull lists every ticket again on the host, not just what its copy says changed.
+  const refresh = () =>
+    Promise.all([
+      tree.refetch(),
+      projectIds === undefined ? active.refetch() : getIssues({ projectIds: projectIds ?? null, fresh: true }).then((fresh) => queryClient.setQueryData(qk("issues", selectionKey(selection)), fresh)),
+    ]);
   const pull = usePullRefresh(refresh);
 
   const newButton = (
@@ -277,6 +335,24 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
     <KeyboardAwareScrollView
       ref={scrollRef}
       style={{ flex: 1 }}
+      scrollEventThrottle={64}
+      onLayout={(event) => (viewportHeight.current = event.nativeEvent.layout.height)}
+      onScroll={(event) => {
+        const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
+        scrollY.current = contentOffset.y;
+        // Within a screen of the end: the next page of every column, once per length of the board.
+        if (contentOffset.y + layoutMeasurement.height * 2 >= contentSize.height && askedAt.current !== contentSize.height) {
+          askedAt.current = contentSize.height;
+          moreRef.current?.();
+        }
+      }}
+      onContentSizeChange={(_width, height) => {
+        // Back from a ticket: where it was, once the cards reach that far again.
+        if (restoreY.current > 0 && height >= restoreY.current + viewportHeight.current) {
+          scrollRef.current?.scrollTo({ y: restoreY.current, animated: false });
+          restoreY.current = 0;
+        }
+      }}
       contentContainerStyle={{ paddingHorizontal: layout.compact ? space[3] : space[4], paddingTop: layout.compact ? space[3] : 0, paddingBottom: Math.max(layout.compact ? space[3] : space[4], fabInset), gap: space[2] }}
       refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.textMuted} />}
     >
@@ -348,7 +424,12 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
             compact={layout.compact}
             issues={boardIssues}
             showDone={showDone}
-            onOpenIssue={openIssue}
+            limit={limit}
+            onShowMore={showMore}
+            moreRef={moreRef}
+            scrollX={scrollX.current}
+            onScrollX={(x) => (scrollX.current = x)}
+            onOpenIssue={onOpenIssue}
             onMoveToColumn={(issue, category) => void moveToColumn(issue, category)}
             onCreateInColumn={(category) => setCreating({ category })}
             switcherAccessory={workingChip}
