@@ -22,6 +22,17 @@ import { movedByPicker } from "./client/routing";
 import { ownHostId } from "./client/host-links";
 import { issueScreenTitle } from "./client/screen-title";
 import { ChatSidebarItem, SettingsChatRow } from "./client/chat-sidebar";
+import { usePaletteTheme } from "./client/palette";
+import type { PluginTheme } from "@getpaseo/plugin";
+
+// Every contribution's tree gets a theme that carries the plugin's palette (client/palette.ts), so a
+// change to the palette reaches every component under it at once.
+function themed<P extends { theme: PluginTheme }>(Component: ComponentType<P>): ComponentType<P> {
+  return function Themed(props: P) {
+    const theme = usePaletteTheme(props.theme);
+    return <Component {...props} theme={theme} />;
+  };
+}
 
 // Opens Multica. The first open of a session returns to the last ticket, opened by its own host's
 // copy of the plugin (routing.ts) so Paseo's header names that host.
@@ -53,32 +64,32 @@ export default function contribute(client: PluginClientContext) {
     id: "board",
     // A phone shows the title in its header bar: Search names itself.
     title: (params) => (params.section === "search" && !movedHere(params) ? "Search" : "Multica"),
-    Component: (props) => <MulticaScreen {...props} openScreen={client.openScreen} />,
+    Component: themed((props) => <MulticaScreen {...props} openScreen={client.openScreen} />),
   });
   client.addScreen({
     id: "issue",
     title: (params) => issueScreenTitle(params, { moved: movedHere(params), inboxList: isInboxScope(params.scope) }),
-    Component: (props) => <IssueScreen {...props} openScreen={client.openScreen} />,
+    Component: themed((props) => <IssueScreen {...props} openScreen={client.openScreen} />),
   });
   // A phone shows the title in its header bar, so it names the pull request ("checkout-web#101").
-  client.addScreen({ id: "pr", title: (params) => (movedHere(params) ? "Pull requests" : params.repo && params.number ? `${params.repo.split("/").pop()}#${params.number}` : "Pull request"), Component: (props) => <PrScreen {...props} openScreen={client.openScreen} /> });
+  client.addScreen({ id: "pr", title: (params) => (movedHere(params) ? "Pull requests" : params.repo && params.number ? `${params.repo.split("/").pop()}#${params.number}` : "Pull request"), Component: themed((props) => <PrScreen {...props} openScreen={client.openScreen} />) });
   client.addSidebarHeaderItem({ id: "board", title: "Multica", Component: MulticaItem });
   // Chat with an agent from anywhere in Paseo (issue #105): opens the Multica screen with the chat open.
-  client.addSidebarHeaderItem({ id: "chat", title: "Chat", Component: (props) => <ChatSidebarItem {...props} /> });
+  client.addSidebarHeaderItem({ id: "chat", title: "Chat", Component: themed((props) => <ChatSidebarItem {...props} />) });
   // Older apps have no sidebar views; the screen's rail covers them.
   if (typeof client.addSidebarView === "function") {
-    client.addSidebarView({ id: "navigation", title: "Multica", Component: (props) => <MulticaSidebarView {...props} openScreen={client.openScreen} /> });
+    client.addSidebarView({ id: "navigation", title: "Multica", Component: themed((props) => <MulticaSidebarView {...props} openScreen={client.openScreen} />) });
   }
   // Each settings tab starts with the Chat button (issue #105; client/chat-sidebar.tsx).
   const withChat = (Settings: ComponentType<PluginSurfaceProps>) =>
-    function SettingsWithChat(props: PluginSurfaceProps) {
+    themed(function SettingsWithChat(props: PluginSurfaceProps) {
       return (
         <>
           <SettingsChatRow theme={props.theme} host={props.host} openScreen={client.openScreen} />
           <Settings {...props} />
         </>
       );
-    };
+    });
   client.addSettingsScreen({ id: "notifications", title: "Notifications", icon: "Bell", Component: withChat(PushSettings) });
   client.addSettingsScreen({ id: "navigation", title: "Navigation", icon: "PanelLeft", Component: withChat(NavSettings) });
   client.addSettingsScreen({ id: "connections", title: "Connections", icon: "Database", Component: withChat(ConnectionSettings) });

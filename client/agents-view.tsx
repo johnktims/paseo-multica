@@ -3,6 +3,7 @@ import { Pressable, Text, View } from "react-native";
 import type { AgentSummary, Run } from "../shared/contracts";
 import { formatTime } from "./format";
 import { font, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 interface AgentsViewProps {
   theme: PluginTheme;
@@ -11,7 +12,7 @@ interface AgentsViewProps {
 }
 
 function RunRow({ theme, run, onOpenIssue }: { theme: PluginTheme; run: Run; onOpenIssue(id: string): void }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const label = `${run.issueIdentifier ?? "No issue"}${run.issueTitle ? ` ${run.issueTitle}` : ""}`;
   const meta = [run.status, run.startedAt ? formatTime(run.startedAt) : null].filter(Boolean).join(" · ");
   return (
@@ -21,34 +22,34 @@ function RunRow({ theme, run, onOpenIssue }: { theme: PluginTheme; run: Run; onO
       onPress={() => run.issueId && onOpenIssue(run.issueId)}
       style={{ paddingVertical: space[1] }}
     >
-      <Text numberOfLines={1} style={{ ...font.body, color: run.issueId ? colors.accent : colors.foreground }}>
+      <Text numberOfLines={1} style={{ ...font.body, color: run.issueId ? colors.link : colors.text }}>
         {label}
       </Text>
-      <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{meta}</Text>
+      <Text style={{ color: colors.textMuted, ...font.caption }}>{meta}</Text>
     </Pressable>
   );
 }
 
 function AgentCard({ theme, agent, onOpenIssue }: { theme: PluginTheme; agent: AgentSummary; onOpenIssue(id: string): void }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const state = agent.waiting ? "waiting on you" : agent.working ? `working (${agent.activeRuns.length})` : "idle";
   return (
-    <View style={{ padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: agent.waiting ? colors.statusWarning : colors.border, backgroundColor: colors.surface1, gap: space[1] }}>
+    <View style={{ padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: agent.waiting ? colors.warning : colors.border, backgroundColor: colors.surface, gap: space[1] }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-        <Text style={{ ...font.body, flex: 1, color: colors.foreground, fontWeight: weight.semibold }}>{agent.name}</Text>
-        {!agent.runtimeOnline && <Text style={{ color: colors.statusDanger, ...font.caption }}>offline</Text>}
-        <Text style={{ color: agent.waiting ? colors.statusWarning : agent.working ? colors.statusSuccess : colors.foregroundMuted, ...font.caption, fontWeight: agent.waiting ? weight.semibold : weight.regular }}>{state}</Text>
+        <Text style={{ ...font.body, flex: 1, color: colors.text, fontWeight: weight.semibold }}>{agent.name}</Text>
+        {!agent.runtimeOnline && <Text style={{ color: colors.danger, ...font.caption }}>offline</Text>}
+        <Text style={{ color: agent.waiting ? colors.warning : agent.working ? colors.success : colors.textMuted, ...font.caption, fontWeight: agent.waiting ? weight.semibold : weight.regular }}>{state}</Text>
       </View>
       {agent.activeRuns.map((run) => (
         <RunRow key={run.id} theme={theme} run={run} onOpenIssue={onOpenIssue} />
       ))}
       {!agent.working && agent.lastRun && (
         <>
-          <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Last run</Text>
+          <Text style={{ color: colors.textMuted, ...font.caption }}>Last run</Text>
           <RunRow theme={theme} run={agent.lastRun} onOpenIssue={onOpenIssue} />
         </>
       )}
-      {!agent.working && !agent.lastRun && <Text style={{ color: colors.foregroundMuted, ...font.caption }}>No runs yet.</Text>}
+      {!agent.working && !agent.lastRun && <Text style={{ color: colors.textMuted, ...font.caption }}>No runs yet.</Text>}
     </View>
   );
 }
@@ -57,7 +58,7 @@ function AgentCard({ theme, agent, onOpenIssue }: { theme: PluginTheme; agent: A
 // connection's rows (one per provider and model) are grouped under their provider, in the order the
 // server gives (the assignee picker's).
 export function AgentsView({ theme, agents, onOpenIssue }: AgentsViewProps) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const busy = (agent: AgentSummary) => (agent.waiting ? 2 : agent.working ? 1 : 0);
   const grouped = agents.some((agent) => agent.group);
   if (grouped) {
@@ -66,7 +67,7 @@ export function AgentsView({ theme, agents, onOpenIssue }: AgentsViewProps) {
       <View style={{ gap: space[3] }}>
         {groups.map((group) => (
           <View key={group} style={{ gap: space[2] }}>
-            <Text accessibilityRole="header" style={{ color: colors.foregroundMuted, ...font.caption, fontWeight: weight.semibold }}>
+            <Text accessibilityRole="header" style={{ color: colors.textMuted, ...font.caption, fontWeight: weight.semibold }}>
               {group}
             </Text>
             {agents

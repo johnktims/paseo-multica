@@ -12,6 +12,7 @@ import { sourceOf, sourceParams } from "./source";
 import { useOpener } from "./open-on";
 import { INBOX_TICKET_SCOPE } from "./ticket-queue";
 import { font } from "./tokens";
+import { paletteOf } from "./palette";
 
 export const LIST_WIDTH = 360;
 
@@ -27,7 +28,7 @@ interface InboxViewProps {
 // Wide layouts: the list on the left and the selected ticket on the right. Compact: the list, and a
 // tap pushes the ticket screen.
 export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const [filter, setFilterState] = useState<InboxFilter>(rememberedFilter);
   const [selected, setSelected] = useState<TicketRef | null>(null);
   const setFilter = (next: InboxFilter) => {
@@ -90,8 +91,8 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
             openScreen={openScreen}
           />
         ) : (
-          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface0 }}>
-            <Text style={{ ...font.body, color: colors.foregroundMuted }}>Select a notification to view details</Text>
+          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.page }}>
+            <Text style={{ ...font.body, color: colors.textMuted }}>Select a notification to view details</Text>
           </View>
         )}
       </View>

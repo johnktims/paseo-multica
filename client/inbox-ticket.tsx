@@ -14,6 +14,7 @@ import { HeaderButton, TicketPage } from "./ticket-page";
 import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 import { font, heights, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 interface InboxTicketProps {
   theme: PluginTheme;
@@ -41,7 +42,7 @@ export function InboxTicket(props: InboxTicketProps) {
 function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey }: InboxTicketProps) {
   const source = sourceOf(ticket);
   const { issueId } = ticket;
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const [panel, setPanel] = useState<"snooze" | null>(null);
   const hosts = useShownHosts();
   const opener = useOpener(openScreen);
@@ -118,10 +119,10 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
       onPress={onPress}
       hitSlop={8}
       // Multica's outline button: 28 high, 10 in, 13/18 medium.
-      style={{ height: heights.button, justifyContent: "center", paddingHorizontal: space[2.5], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: active ? colors.surface2 : colors.surface1 }}
+      style={{ height: heights.button, justifyContent: "center", paddingHorizontal: space[2.5], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: active ? colors.selected : colors.surface }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
-        <Text style={{ color: colors.foreground, ...font.label, fontWeight: weight.medium }}>{label}</Text>
+        <Text style={{ color: colors.text, ...font.label, fontWeight: weight.medium }}>{label}</Text>
         {shortcut ? <KeyHint action={shortcut} /> : null}
       </View>
     </Pressable>
@@ -154,7 +155,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
     ) : null;
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
+    <View style={{ flex: 1, backgroundColor: colors.page }}>
       <TicketPage
         key={key}
         theme={theme}
@@ -185,15 +186,15 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
 // "Archived LUM-6." with Undo, above the composer, for ten seconds after leaving a ticket.
 function UndoToastRow({ theme, compact }: { theme: PluginTheme; compact: boolean }) {
   const toast = useUndoToast();
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   if (!toast) return null;
   return (
     <View
       accessibilityLabel={toast.text}
       accessibilityLiveRegion="polite"
-      style={{ flexDirection: "row", alignItems: "center", gap: space[2], marginHorizontal: compact ? space[2] : space[6], marginBottom: space[1.5], paddingLeft: space[3], paddingRight: space[1], paddingVertical: space[1], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface2 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space[2], marginHorizontal: compact ? space[2] : space[6], marginBottom: space[1.5], paddingLeft: space[3], paddingRight: space[1], paddingVertical: space[1], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.control }}
     >
-      <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, ...font.label }}>
+      <Text numberOfLines={1} style={{ flex: 1, color: colors.text, ...font.label }}>
         {toast.text}
       </Text>
       <Pressable
@@ -204,9 +205,9 @@ function UndoToastRow({ theme, compact }: { theme: PluginTheme; compact: boolean
           toast.undo();
           dismissUndoToast();
         }}
-        style={({ pressed }) => ({ paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.md, backgroundColor: pressed ? colors.surface1 : "transparent" })}
+        style={({ pressed }) => ({ paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.md, backgroundColor: pressed ? colors.surface : "transparent" })}
       >
-        <Text style={{ color: colors.accent, ...font.label, fontWeight: weight.semibold }}>Undo</Text>
+        <Text style={{ color: colors.link, ...font.label, fontWeight: weight.semibold }}>Undo</Text>
       </Pressable>
     </View>
   );

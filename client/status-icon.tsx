@@ -4,23 +4,24 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { View } from "react-native";
+import { paletteOf } from "./palette";
 
 function statusLook(theme: PluginTheme, category: string): { icon: string; color: string } {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   switch (category) {
     case "backlog":
-      return { icon: "CircleDashed", color: colors.foregroundMuted };
+      return { icon: "CircleDashed", color: colors.textMuted };
     case "in_progress":
-      return { icon: "Contrast", color: colors.statusWarning };
+      return { icon: "Contrast", color: colors.warning };
     case "in_review":
-      return { icon: "CircleDot", color: colors.statusSuccess };
+      return { icon: "CircleDot", color: colors.success };
     case "done":
-      return { icon: "CircleCheck", color: colors.accent };
+      return { icon: "CircleCheck", color: colors.status.done };
     case "blocked":
     case "cancelled":
-      return { icon: "CircleSlash", color: colors.statusDanger };
+      return { icon: "CircleSlash", color: colors.danger };
     default:
-      return { icon: "Circle", color: colors.foregroundMuted };
+      return { icon: "Circle", color: colors.textMuted };
   }
 }
 
@@ -31,7 +32,7 @@ export function StatusIcon({ theme, category, label, size = 14 }: { theme: Plugi
   if (category === "done") {
     return (
       <View {...a11y} style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: look.color, alignItems: "center", justifyContent: "center" }}>
-        <Icon name="Check" size={Math.round(size * 0.7)} color={theme.colors.accentForeground} />
+        <Icon name="Check" size={Math.round(size * 0.7)} color={paletteOf(theme).statusDoneMark} />
       </View>
     );
   }

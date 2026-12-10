@@ -20,6 +20,7 @@ import { useIsLocal } from "./local";
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 import { failureText } from "./outbox";
 import { buttonBox, font, heights, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 type Mode = "agent" | "manual";
 
@@ -48,7 +49,7 @@ export function CreateTicketDialog({ theme, compact: compactLayout, open, projec
       <Modal.Content
         scrollable={!compact}
         contentContainerStyle={compact ? { padding: 0, gap: 0 } : undefined}
-        style={{ backgroundColor: theme.colors.surface0 }}
+        style={{ backgroundColor: paletteOf(theme).page }}
       >
         {open && (
           <KeyboardInHostSheet>
@@ -64,7 +65,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
   const phone = useCompactKeys();
   const updateViewPrefs = useUpdateViewPrefs();
   const qk = useKey();
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const toast = useToast();
   const queryClient = useQueryClient();
   const savedAgentId = useViewPrefs().prefs.quickCreateAgentId;
@@ -151,14 +152,14 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
   const canSubmit = ready && !send.isPending;
 
   const inputStyle = {
-    color: colors.foreground,
+    color: colors.text,
     ...font.body,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radii.md,
     paddingHorizontal: space[2.5],
     paddingVertical: space[2],
-    backgroundColor: colors.surface1,
+    backgroundColor: colors.surface,
   };
 
   function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress(): void }) {
@@ -173,11 +174,11 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
           paddingHorizontal: space[2.5],
           borderRadius: radii.full,
           borderWidth: 1,
-          borderColor: selected ? colors.accent : colors.border,
-          backgroundColor: selected ? colors.accent : colors.surface1,
+          borderColor: selected ? colors.primary : colors.border,
+          backgroundColor: selected ? colors.primary : colors.surface,
         }}
       >
-        <Text style={{ ...font.body, color: selected ? colors.accentForeground : colors.foreground }}>{label}</Text>
+        <Text style={{ ...font.body, color: selected ? colors.primaryText : colors.text }}>{label}</Text>
       </Pressable>
     );
   }
@@ -200,7 +201,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
           onPress={() => setChoosingProject(!choosingProject)}
         />
       </View>
-      {needsProject && !choosingProject && <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Pick a project: the ticket gets a workspace in it.</Text>}
+      {needsProject && !choosingProject && <Text style={{ color: colors.textMuted, ...font.caption }}>Pick a project: the ticket gets a workspace in it.</Text>}
       {choosingProject && (
         <ProjectOptions
           theme={theme}
@@ -213,9 +214,9 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
       )}
       {mode === "manual" && statusCategory && (
         <View accessibilityLabel={`Status ${COLUMN_LABELS[statusCategory] ?? statusCategory}`} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
-          <Text style={{ ...font.body, color: colors.foregroundMuted }}>Status</Text>
+          <Text style={{ ...font.body, color: colors.textMuted }}>Status</Text>
           <StatusIcon theme={theme} category={statusCategory} />
-          <Text style={{ ...font.body, color: colors.foreground }}>{COLUMN_LABELS[statusCategory] ?? statusCategory}</Text>
+          <Text style={{ ...font.body, color: colors.text }}>{COLUMN_LABELS[statusCategory] ?? statusCategory}</Text>
         </View>
       )}
       {mode === "agent" ? (
@@ -228,7 +229,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
           <TextInput
             accessibilityLabel="What the ticket is about"
             placeholder="What should the ticket cover?"
-            placeholderTextColor={colors.foregroundMuted}
+            placeholderTextColor={colors.textMuted}
             value={prompt}
             onChangeText={setPrompt}
             onSend={() => send.mutate()}
@@ -244,7 +245,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
             ref={titleRef as never}
             accessibilityLabel="Title"
             placeholder="Title"
-            placeholderTextColor={colors.foregroundMuted}
+            placeholderTextColor={colors.textMuted}
             value={title}
             onChangeText={setTitle}
             onSend={() => send.mutate()}
@@ -279,14 +280,14 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
               <Option theme={theme} label="Unassigned" selected={assigneeId === null} onPress={() => { setPickedAssignee(null); setChoosing(null); }} />
               {groupChoices(agents).map(({ group, items }) => (
                 <View key={group ?? ""} style={{ gap: space[0.5] }}>
-                  {group && <Text style={{ color: colors.foregroundMuted, ...font.caption, fontWeight: weight.semibold, paddingHorizontal: space[2.5], paddingTop: space[1.5] }}>{group}</Text>}
+                  {group && <Text style={{ color: colors.textMuted, ...font.caption, fontWeight: weight.semibold, paddingHorizontal: space[2.5], paddingTop: space[1.5] }}>{group}</Text>}
                   {items.map((candidate) => (
                     <Option key={candidate.id} theme={theme} label={candidate.name} accessibilityLabel={choiceLabel(candidate)} selected={candidate.id === assigneeId} onPress={() => { setPickedAssignee(candidate.id); setChoosing(null); }} />
                   ))}
                 </View>
               ))}
               {local && agents.length === 0 && (
-                <Text style={{ color: colors.foregroundMuted, ...font.caption, paddingHorizontal: space[2.5], paddingVertical: space[1.5] }}>No agent providers are on for this host. Turn one on in Paseo's Settings → Providers.</Text>
+                <Text style={{ color: colors.textMuted, ...font.caption, paddingHorizontal: space[2.5], paddingVertical: space[1.5] }}>No agent providers are on for this host. Turn one on in Paseo's Settings → Providers.</Text>
               )}
             </Options>
           )}
@@ -299,7 +300,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
           )}
           {lastCreated && (
             <View accessibilityLabel={`Created ${lastCreated.identifier}`} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-              <Text style={{ ...font.body, color: colors.foregroundMuted }}>Created {lastCreated.identifier}.</Text>
+              <Text style={{ ...font.body, color: colors.textMuted }}>Created {lastCreated.identifier}.</Text>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Open ${lastCreated.identifier}`}
@@ -309,14 +310,14 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
                 }}
                 hitSlop={8}
               >
-                <Text style={{ ...font.body, color: colors.accent, fontWeight: weight.semibold }}>Open</Text>
+                <Text style={{ ...font.body, color: colors.link, fontWeight: weight.semibold }}>Open</Text>
               </Pressable>
             </View>
           )}
           <TextInput
             accessibilityLabel="Description"
             placeholder="Description (optional)"
-            placeholderTextColor={colors.foregroundMuted}
+            placeholderTextColor={colors.textMuted}
             value={description}
             onChangeText={setDescription}
             onSend={() => send.mutate()}
@@ -334,7 +335,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
       {mode === "manual" && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
           <Switch accessibilityLabel="Create another" value={another} onValueChange={setAnother} />
-          <Text style={{ ...font.body, color: colors.foreground }}>Create another</Text>
+          <Text style={{ ...font.body, color: colors.text }}>Create another</Text>
         </View>
       )}
       <Pressable
@@ -343,10 +344,10 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
         disabled={!canSubmit}
         onPress={() => send.mutate()}
         // Multica's primary button (a phone, web sheet included, keeps a 44 pt target).
-        style={{ ...buttonBox(phone), backgroundColor: canSubmit ? colors.accent : colors.surface2 }}
+        style={{ ...buttonBox(phone), backgroundColor: canSubmit ? colors.primary : colors.primaryDisabled }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
-          <Text style={{ ...font.label, fontWeight: weight.medium, color: canSubmit ? colors.accentForeground : colors.foregroundMuted }}>
+          <Text style={{ ...font.label, fontWeight: weight.medium, color: canSubmit ? colors.primaryText : colors.textMuted }}>
             {send.isPending ? (local && assigneeId && statusCategory !== "backlog" ? "Starting..." : "Creating...") : local && assigneeId && statusCategory !== "backlog" ? "Start now" : "Create"}
           </Text>
           <KeyHint action="send" />

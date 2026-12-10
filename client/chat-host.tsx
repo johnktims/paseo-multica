@@ -21,6 +21,7 @@ import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { sourceParams, type Source } from "./source";
 import { updateViewSettings } from "./view-prefs";
 import { CHAT_PANEL_DEFAULTS } from "../shared/contracts";
+import { paletteOf } from "./palette";
 
 export interface ChatHostProps {
   theme: PluginTheme;
@@ -42,7 +43,7 @@ function updatePanel(action: PanelAction) {
 }
 
 export function ChatHost({ theme, compact, params, openScreen, viewHost: recordHost, children }: ChatHostProps & { children: ReactNode }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const hosts = useShownHosts();
   const lists = useChatLists(hosts.shown);
   const prefs = useChatPrefs();
@@ -156,7 +157,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
               </View>
             ) : null}
             {open ? (
-              <View accessibilityViewIsModal style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.surface0 }}>
+              <View accessibilityViewIsModal style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.page }}>
                 {home("screen")}
               </View>
             ) : null}
@@ -168,7 +169,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
 
   return (
     <ChatHostContext.Provider value={control}>
-      <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.surface0 }}>
+      <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.page }}>
         {/* Hidden, not unmounted, while the chat is expanded: the screen keeps its place. */}
         <View style={{ flex: 1, minWidth: 0, display: expanded ? "none" : "flex" }}>{children}</View>
         {open ? <View style={expanded ? { flex: 1, minWidth: 0 } : { width: CHAT_PANEL_WIDTH, borderLeftWidth: 1, borderLeftColor: colors.border }}>{home(expanded ? "full" : "panel")}</View> : null}
@@ -179,5 +180,5 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
 }
 
 function ChatDockPlaceholder({ theme }: { theme: PluginTheme }) {
-  return <View style={{ width: CHAT_DOCK_WIDTH, borderLeftWidth: 1, borderLeftColor: theme.colors.border }} />;
+  return <View style={{ width: CHAT_DOCK_WIDTH, borderLeftWidth: 1, borderLeftColor: paletteOf(theme).border }} />;
 }

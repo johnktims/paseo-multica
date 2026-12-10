@@ -16,13 +16,14 @@ import {
   type EditableField,
 } from "./field-editors";
 import { font, heights, panels, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 type Issue = (typeof issueRpc)["output"]["_output"];
 
 const STATUS_LABELS: Record<string, string> = { ...COLUMN_LABELS, cancelled: "Cancelled" };
 
 function Chip({ theme, label, color }: { theme: PluginTheme; label: string; color?: string }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   return (
     <View
       style={{
@@ -34,11 +35,11 @@ function Chip({ theme, label, color }: { theme: PluginTheme; label: string; colo
         borderRadius: radii.full,
         borderWidth: 1,
         borderColor: colors.border,
-        backgroundColor: colors.surface1,
+        backgroundColor: colors.surface,
       }}
     >
       {color && <View style={{ width: 8, height: 8, borderRadius: radii.sm, backgroundColor: color }} />}
-      <Text style={{ color: colors.foreground, ...font.caption }}>{label}</Text>
+      <Text style={{ color: colors.text, ...font.caption }}>{label}</Text>
     </View>
   );
 }
@@ -54,7 +55,7 @@ const DETAIL_FIELDS = new Set<string>(["priority", "labels", "dueDate", "project
 // `panel`: the ticket page's properties panel, which draws its own frame and "Created by" line.
 // `request`: a field a shortcut asked to edit (P, L, Shift+D, Shift+P); each new `at` opens its editor.
 export function TicketDetails({ theme, issue, wide, panel = false, request }: { theme: PluginTheme; issue: Issue; wide: boolean; panel?: boolean; request?: FieldRequest | null }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const [width, setWidth] = useState(0);
   const [editing, setEditing] = useState<EditableField | null>(null);
   // A local ticket can't move between projects, and has no parents or blockers.
@@ -65,8 +66,8 @@ export function TicketDetails({ theme, issue, wide, panel = false, request }: { 
   const { details } = issue;
   const twoColumns = wide && !panel && width > 520;
   const rows: [string, ReactNode, EditableField?][] = [];
-  const text = (value: string) => <Text style={{ color: colors.foreground, ...font.label }}>{value}</Text>;
-  const empty = (value: string) => <Text style={{ color: colors.foregroundMuted, ...font.label }}>{value}</Text>;
+  const text = (value: string) => <Text style={{ color: colors.text, ...font.label }}>{value}</Text>;
+  const empty = (value: string) => <Text style={{ color: colors.textMuted, ...font.label }}>{value}</Text>;
   const chips = (items: { label: string; color?: string }[]) => (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1] }}>
       {items.map((item) => (
@@ -116,7 +117,7 @@ export function TicketDetails({ theme, issue, wide, panel = false, request }: { 
         {rows.map(([label, value, field]) => (
           // Multica's property rows: 32 high, the label in a column of its own.
           <View key={label} style={{ width: twoColumns ? "47%" : "100%", minHeight: panel ? heights.row : undefined, flexDirection: "row", alignItems: panel ? "center" : "flex-start", gap: space[2] }}>
-            <Text style={{ width: panels.propertyLabel, color: colors.foregroundMuted, ...font.label }}>{label}</Text>
+            <Text style={{ width: panels.propertyLabel, color: colors.textMuted, ...font.label }}>{label}</Text>
             {field ? (
               <Pressable
                 accessibilityRole="button"
@@ -124,7 +125,7 @@ export function TicketDetails({ theme, issue, wide, panel = false, request }: { 
                 accessibilityState={{ expanded: editing === field }}
                 onPress={() => setEditing(editing === field ? null : field)}
                 hitSlop={4}
-                style={({ pressed }) => ({ flex: 1, borderRadius: radii.sm, backgroundColor: editing === field || pressed ? colors.surface2 : "transparent" })}
+                style={({ pressed }) => ({ flex: 1, borderRadius: radii.sm, backgroundColor: editing === field || pressed ? colors.pressed : "transparent" })}
               >
                 {value}
               </Pressable>
@@ -135,11 +136,11 @@ export function TicketDetails({ theme, issue, wide, panel = false, request }: { 
         ))}
       </View>
       {editing && (
-        <View style={{ gap: space[2], padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.accent }}>
+        <View style={{ gap: space[2], padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.selectedBorder }}>
           <View style={{ flexDirection: "row", alignItems: "center" }}>
-            <Text style={{ ...font.body, flex: 1, color: colors.foreground, fontWeight: weight.semibold }}>{editorLabel}</Text>
+            <Text style={{ ...font.body, flex: 1, color: colors.text, fontWeight: weight.semibold }}>{editorLabel}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel={`Close ${editorLabel?.toLowerCase()} editor`} onPress={() => setEditing(null)} hitSlop={8}>
-              <Text style={{ ...font.body, color: colors.accent }}>Done</Text>
+              <Text style={{ ...font.body, color: colors.link }}>Done</Text>
             </Pressable>
           </View>
           {editing === "priority" && <PriorityEditor {...editorProps} />}

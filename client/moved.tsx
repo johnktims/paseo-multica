@@ -11,6 +11,7 @@ import type { OpenScreen } from "./open-on";
 import { movedSection, ON_HOST } from "./routing";
 import { MulticaHome } from "./screen";
 import { ScreenRoot } from "./screen-root";
+import { paletteOf } from "./palette";
 
 interface MovedScreenProps extends PluginScreenProps {
   openScreen: OpenScreen;
@@ -27,7 +28,7 @@ export function MovedScreen({ screenId, label, draftKey, ...props }: MovedScreen
   const recordHost = params.host || params[ON_HOST];
   return (
     <ScreenRoot screenHost={props.host.id} keys={{ theme, compact: layout.compact }} chat={{ theme, compact: layout.compact, openScreen }}>
-      <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
+      <View style={{ flex: 1, backgroundColor: paletteOf(theme).page }}>
         <MovedNote theme={theme} compact={layout.compact} label={label} recordHost={recordHost} draft={draftKey !== null && hasDraft(draftKey)} openScreen={openScreen} back={{ screenId, params }} />
         <View style={{ flex: 1 }}>
           <MulticaHome theme={theme} layout={layout} openScreen={openScreen} params={{ section, [ON_HOST]: params[ON_HOST] }} />

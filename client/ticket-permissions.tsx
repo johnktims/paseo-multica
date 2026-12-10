@@ -9,6 +9,7 @@ import { permissionRespondRpc, type PermissionRequestView } from "../shared/cont
 import { ConfirmButtons } from "./pr-ui";
 import { useKey, useRpc } from "./source";
 import { font, iconSize, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 export function TicketPermissions({ theme, compact, issueId, permissions }: { theme: PluginTheme; compact: boolean; issueId: string; permissions: readonly PermissionRequestView[] }) {
   if (permissions.length === 0) return null;
@@ -22,7 +23,7 @@ export function TicketPermissions({ theme, compact, issueId, permissions }: { th
 }
 
 function PermissionCard({ theme, compact, issueId, request }: { theme: PluginTheme; compact: boolean; issueId: string; request: PermissionRequestView }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const qk = useKey();
   const respond = useRpc(permissionRespondRpc);
   const queryClient = useQueryClient();
@@ -38,16 +39,16 @@ function PermissionCard({ theme, compact, issueId, request }: { theme: PluginThe
   return (
     <View
       accessibilityLabel={`${request.agentName} is waiting for permission`}
-      style={{ gap: space[2], padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.statusWarning, backgroundColor: colors.surface1 }}
+      style={{ gap: space[2], padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.warning, backgroundColor: colors.surface }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-        <Icon name="ShieldAlert" size={iconSize.md} color={colors.statusWarning} />
-        <Text style={{ flex: 1, color: colors.foreground, ...font.label, fontWeight: weight.semibold }} numberOfLines={2}>
+        <Icon name="ShieldAlert" size={iconSize.md} color={colors.warning} />
+        <Text style={{ flex: 1, color: colors.text, ...font.label, fontWeight: weight.semibold }} numberOfLines={2}>
           {request.agentName} is waiting for permission: {request.title}
         </Text>
       </View>
       {request.description ? (
-        <Text style={{ color: colors.foregroundMuted, ...font.label }} numberOfLines={4}>
+        <Text style={{ color: colors.textMuted, ...font.label }} numberOfLines={4}>
           {request.description}
         </Text>
       ) : null}

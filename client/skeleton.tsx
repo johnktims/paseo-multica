@@ -2,9 +2,10 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { View } from "react-native";
 import { space } from "./tokens";
+import { paletteOf } from "./palette";
 
 function Bar({ theme, height, width, radius = 4 }: { theme: PluginTheme; height: number; width: number | `${number}%`; radius?: number }) {
-  return <View style={{ height, width, borderRadius: radius, backgroundColor: theme.colors.border }} />;
+  return <View style={{ height, width, borderRadius: radius, backgroundColor: paletteOf(theme).border }} />;
 }
 
 // A ticket: a 26 px title bar and two 14 px lines.

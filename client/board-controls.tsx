@@ -6,12 +6,13 @@ import { BOARD_VIEWS, type BoardViewName } from "../shared/contracts";
 import { Avatar } from "./avatar";
 import { VIEW_LABELS, workingChipText } from "./views";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 const VIEW_ICONS: Record<BoardViewName, string> = { all: "LayoutGrid", mine: "UserRound", working: "Activity" };
 
 // "All issues ▾": a small menu of the board's views, anchored under the button.
 export function ViewSwitcher({ theme, view, onChange }: { theme: PluginTheme; view: BoardViewName; onChange(view: BoardViewName): void }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const [open, setOpen] = useState(false);
   return (
     <View style={{ zIndex: 30 }}>
@@ -30,14 +31,14 @@ export function ViewSwitcher({ theme, view, onChange }: { theme: PluginTheme; vi
           paddingRight: space[1.5],
           borderRadius: radii.md,
           borderWidth: 1,
-          borderColor: open ? colors.accent : colors.border,
-          backgroundColor: pressed ? colors.surface2 : colors.surface1,
+          borderColor: open ? colors.selectedBorder : colors.border,
+          backgroundColor: pressed ? colors.pressed : colors.surface,
         })}
       >
-        <Text numberOfLines={1} style={{ color: colors.foreground, ...font.label, fontWeight: weight.semibold }}>
+        <Text numberOfLines={1} style={{ color: colors.text, ...font.label, fontWeight: weight.semibold }}>
           {VIEW_LABELS[view]}
         </Text>
-        <Icon name={open ? "ChevronUp" : "ChevronDown"} size={iconSize.sm} color={colors.foregroundMuted} />
+        <Icon name={open ? "ChevronUp" : "ChevronDown"} size={iconSize.sm} color={colors.textMuted} />
       </Pressable>
       {open && (
         <View
@@ -51,12 +52,8 @@ export function ViewSwitcher({ theme, view, onChange }: { theme: PluginTheme; vi
             borderRadius: radii.lg,
             borderWidth: 1,
             borderColor: colors.border,
-            backgroundColor: colors.surface1,
-            elevation: 6,
-            shadowColor: colors.foreground,
-            shadowOpacity: 0.12,
-            shadowRadius: 8,
-            shadowOffset: { width: 0, height: 2 },
+            backgroundColor: colors.popover,
+            ...colors.popoverShadow,
           }}
         >
           {BOARD_VIEWS.map((option) => {
@@ -77,12 +74,12 @@ export function ViewSwitcher({ theme, view, onChange }: { theme: PluginTheme; vi
                   gap: space[2],
                   paddingHorizontal: space[2.5],
                   paddingVertical: space[2],
-                  backgroundColor: pressed ? colors.surface2 : "transparent",
+                  backgroundColor: pressed ? colors.pressed : "transparent",
                 })}
               >
-                <Icon name={VIEW_ICONS[option]} size={iconSize.sm} color={colors.foregroundMuted} />
-                <Text style={{ flex: 1, color: colors.foreground, ...font.label }}>{VIEW_LABELS[option]}</Text>
-                {selected && <Icon name="Check" size={iconSize.sm} color={colors.accent} />}
+                <Icon name={VIEW_ICONS[option]} size={iconSize.sm} color={colors.textMuted} />
+                <Text style={{ flex: 1, color: colors.text, ...font.label }}>{VIEW_LABELS[option]}</Text>
+                {selected && <Icon name="Check" size={iconSize.sm} color={colors.checkMark} />}
               </Pressable>
             );
           })}
@@ -95,7 +92,7 @@ export function ViewSwitcher({ theme, view, onChange }: { theme: PluginTheme; vi
 // "N working" with the busiest agent's avatar; "1 waiting · 2 working" when an agent is waiting on
 // you (its count in the warning colour). Tapping it toggles the Working view.
 export function WorkingChip({ theme, count, waiting = 0, agentName, selected, onPress }: { theme: PluginTheme; count: number; waiting?: number; agentName?: string; selected: boolean; onPress(): void }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   if (count + waiting === 0) return null;
   const text = workingChipText(count, waiting);
   return (
@@ -114,21 +111,21 @@ export function WorkingChip({ theme, count, waiting = 0, agentName, selected, on
         paddingRight: space[2],
         borderRadius: radii.full,
         borderWidth: 1,
-        borderColor: selected ? colors.accent : waiting > 0 ? colors.statusWarning : colors.border,
-        backgroundColor: pressed || selected ? colors.surface2 : colors.surface1,
+        borderColor: selected ? colors.selectedBorder : waiting > 0 ? colors.warning : colors.border,
+        backgroundColor: pressed || selected ? colors.selected : colors.surface,
       })}
     >
       <Avatar theme={theme} name={agentName ?? "•"} size={18} />
       {waiting > 0 ? (
         <>
-          <Text style={{ color: colors.statusWarning, ...font.caption, fontWeight: weight.semibold }}>{waiting}</Text>
-          <Text style={{ color: colors.statusWarning, ...font.caption }}>{count > 0 ? "waiting ·" : "waiting"}</Text>
+          <Text style={{ color: colors.warning, ...font.caption, fontWeight: weight.semibold }}>{waiting}</Text>
+          <Text style={{ color: colors.warning, ...font.caption }}>{count > 0 ? "waiting ·" : "waiting"}</Text>
         </>
       ) : null}
       {count > 0 ? (
         <>
-          <Text style={{ color: colors.foreground, ...font.caption, fontWeight: weight.semibold }}>{count}</Text>
-          <Text style={{ color: colors.foregroundMuted, ...font.caption }}>working</Text>
+          <Text style={{ color: colors.text, ...font.caption, fontWeight: weight.semibold }}>{count}</Text>
+          <Text style={{ color: colors.textMuted, ...font.caption }}>working</Text>
         </>
       ) : null}
     </Pressable>

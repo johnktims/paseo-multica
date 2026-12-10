@@ -1,10 +1,10 @@
-import { MERGED } from "./fixed-colors";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc, useKey } from "./source";
 import { useQuery } from "@tanstack/react-query";
 import { Pressable, Text, View } from "react-native";
 import { ticketPrsRpc, type PrSummary } from "../shared/contracts";
 import { font, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 export function prStateLabel(pr: PrSummary): { label: string; tone: "open" | "draft" | "merged" | "closed" | "unknown" } {
   if (pr.error) return { label: "unavailable", tone: "unknown" };
@@ -14,28 +14,28 @@ export function prStateLabel(pr: PrSummary): { label: string; tone: "open" | "dr
 }
 
 export function ChecksBadge({ theme, checks }: { theme: PluginTheme; checks: PrSummary["checks"] }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   if (checks.passed + checks.skipped + checks.failed + checks.pending === 0) return null;
-  const color = checks.failed > 0 ? colors.statusDanger : checks.pending > 0 ? colors.statusWarning : colors.statusSuccess;
+  const color = checks.failed > 0 ? colors.danger : checks.pending > 0 ? colors.warning : colors.success;
   const lead = checks.failed > 0 ? `${checks.failed} failing` : checks.pending > 0 ? `${checks.pending} running` : `${checks.passed} passed`;
   return (
     <Text style={{ color, ...font.caption }}>
       ● {lead}
-      {checks.skipped > 0 ? <Text style={{ color: colors.foregroundMuted }}>{` · ${checks.skipped} skipped`}</Text> : null}
+      {checks.skipped > 0 ? <Text style={{ color: colors.textMuted }}>{` · ${checks.skipped} skipped`}</Text> : null}
     </Text>
   );
 }
 
 export function TicketPrs({ theme, issueId, onOpenPr }: { theme: PluginTheme; issueId: string; onOpenPr(repo: string, number: number): void }) {
   const qk = useKey();
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const getPrs = useRpc(ticketPrsRpc);
   const prs = useQuery({ queryKey: qk("ticket-prs", issueId), queryFn: () => getPrs({ issueId }), staleTime: 60_000 });
   if (!prs.data?.length) return null;
-  const toneColor = { open: colors.statusSuccess, draft: colors.foregroundMuted, merged: MERGED, closed: colors.statusDanger, unknown: colors.foregroundMuted };
+  const toneColor = { open: colors.success, draft: colors.textMuted, merged: colors.merged, closed: colors.danger, unknown: colors.textMuted };
   return (
     <View style={{ gap: space[1.5] }}>
-      <Text style={{ color: colors.foreground, ...font.heading, fontWeight: weight.semibold }}>Pull requests ({prs.data.length})</Text>
+      <Text style={{ color: colors.text, ...font.heading, fontWeight: weight.semibold }}>Pull requests ({prs.data.length})</Text>
       {prs.data.map((pr) => {
         const state = prStateLabel(pr);
         return (
@@ -49,19 +49,19 @@ export function TicketPrs({ theme, issueId, onOpenPr }: { theme: PluginTheme; is
               borderRadius: radii.lg,
               borderWidth: 1,
               borderColor: colors.border,
-              backgroundColor: pressed ? colors.surface2 : colors.surface1,
+              backgroundColor: pressed ? colors.pressed : colors.surface,
               gap: space[1],
             })}
           >
             <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
               <Text style={{ color: toneColor[state.tone], ...font.caption, fontWeight: weight.semibold }}>{state.label}</Text>
-              <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, ...font.caption }}>
+              <Text numberOfLines={1} style={{ flex: 1, color: colors.textMuted, ...font.caption }}>
                 {pr.repo.split("/")[1]}#{pr.number}
               </Text>
-              <Text style={{ color: colors.statusSuccess, ...font.caption }}>+{pr.additions}</Text>
-              <Text style={{ color: colors.statusDanger, ...font.caption }}>−{pr.deletions}</Text>
+              <Text style={{ color: colors.success, ...font.caption }}>+{pr.additions}</Text>
+              <Text style={{ color: colors.danger, ...font.caption }}>−{pr.deletions}</Text>
             </View>
-            <Text numberOfLines={2} style={{ ...font.body, color: colors.foreground }}>
+            <Text numberOfLines={2} style={{ ...font.body, color: colors.text }}>
               {pr.title}
             </Text>
             <ChecksBadge theme={theme} checks={pr.checks} />

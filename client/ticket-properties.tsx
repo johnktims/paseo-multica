@@ -13,16 +13,17 @@ import { ArchiveWorkspace } from "./ticket-heading";
 import { useIsLocal } from "./local";
 import { formatTokens, isActive, runDuration } from "./ticket-timeline";
 import { font, heights, iconSize, panels, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 type Issue = (typeof issueRpc)["output"]["_output"];
 
 const RUN_STATE_ICONS: Record<string, string> = { queued: "Clock", completed: "CircleCheck", failed: "CircleX", cancelled: "CircleSlash" };
 
 function Row({ theme, label, open, onPress, children }: { theme: PluginTheme; label: string; open: boolean; onPress(): void; children: ReactNode }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: heights.row }}>
-      <Text style={{ width: panels.propertyLabel, color: colors.foregroundMuted, ...font.label }}>{label}</Text>
+      <Text style={{ width: panels.propertyLabel, color: colors.textMuted, ...font.label }}>{label}</Text>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Change ${label.toLowerCase()}`}
@@ -38,7 +39,7 @@ function Row({ theme, label, open, onPress, children }: { theme: PluginTheme; la
           paddingHorizontal: space[1.5],
           marginLeft: -space[1.5],
           borderRadius: radii.md,
-          backgroundColor: open || pressed ? colors.surface2 : "transparent",
+          backgroundColor: open || pressed ? colors.pressed : "transparent",
         })}
       >
         {children}
@@ -50,7 +51,7 @@ function Row({ theme, label, open, onPress, children }: { theme: PluginTheme; la
 // Status, assignee and the ticket's fields, then the execution log and who created it. The ticket
 // page shows it as a side panel on wide layouts and as a collapsible section on phones.
 export function TicketProperties({ theme, compact = false, issue, runs, now, request }: { theme: PluginTheme; compact?: boolean; issue: Issue; runs: RunEntry[]; now: number; request?: FieldRequest | null }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const [open, setOpen] = useState<"status" | "assignee" | null>(null);
   // S and A open the status and assignee pickers; the other fields' shortcuts go to TicketDetails.
   useEffect(() => {
@@ -66,7 +67,7 @@ export function TicketProperties({ theme, compact = false, issue, runs, now, req
     <View style={{ gap: space[1] }}>
       <Row theme={theme} label="Status" open={open === "status"} onPress={() => toggle("status")}>
         <StatusIcon theme={theme} category={issue.statusCategory} size={iconSize.sm} />
-        <Text numberOfLines={1} style={{ color: colors.foreground, ...font.label }}>
+        <Text numberOfLines={1} style={{ color: colors.text, ...font.label }}>
           {issue.statusName}
         </Text>
       </Row>
@@ -75,12 +76,12 @@ export function TicketProperties({ theme, compact = false, issue, runs, now, req
         {issue.assigneeName ? (
           <>
             <Avatar theme={theme} name={issue.assigneeName} agent={issue.assigneeType === "agent"} size={iconSize.md} />
-            <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, ...font.label }}>
+            <Text numberOfLines={1} style={{ flex: 1, color: colors.text, ...font.label }}>
               {issue.assigneeName}
             </Text>
           </>
         ) : (
-          <Text style={{ color: colors.foregroundMuted, ...font.label }}>Unassigned</Text>
+          <Text style={{ color: colors.textMuted, ...font.label }}>Unassigned</Text>
         )}
       </Row>
       {open === "assignee" && (
@@ -96,8 +97,8 @@ export function TicketProperties({ theme, compact = false, issue, runs, now, req
       <TicketDetails theme={theme} issue={issue} wide={false} panel request={request} />
 
       <View style={{ height: 1, backgroundColor: colors.border, marginVertical: space[3] }} />
-      <Text style={{ color: colors.foreground, fontWeight: weight.medium, ...font.label, marginBottom: space[1] }}>Execution log</Text>
-      {newestFirst.length === 0 && <Text style={{ color: colors.foregroundMuted, ...font.label }}>No runs yet.</Text>}
+      <Text style={{ color: colors.text, fontWeight: weight.medium, ...font.label, marginBottom: space[1] }}>Execution log</Text>
+      {newestFirst.length === 0 && <Text style={{ color: colors.textMuted, ...font.label }}>No runs yet.</Text>}
       {newestFirst.map((run) => {
         const active = isActive(run);
         const duration = runDuration(run, now);
@@ -109,25 +110,25 @@ export function TicketProperties({ theme, compact = false, issue, runs, now, req
         return (
           <View key={run.id} accessibilityLabel={`${run.trigger}, ${run.agentName}, ${run.status}`} style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: heights.button }}>
             {active && run.status !== "queued" ? (
-              <ActivityIndicator size="small" color={colors.accent} style={{ width: iconSize.sm, height: iconSize.sm, transform: [{ scale: 0.7 }] }} />
+              <ActivityIndicator size="small" color={colors.working} style={{ width: iconSize.sm, height: iconSize.sm, transform: [{ scale: 0.7 }] }} />
             ) : (
-              <Icon name={RUN_STATE_ICONS[run.status] ?? "Circle"} size={iconSize.sm} color={run.status === "failed" ? colors.statusDanger : colors.foregroundMuted} />
+              <Icon name={RUN_STATE_ICONS[run.status] ?? "Circle"} size={iconSize.sm} color={run.status === "failed" ? colors.danger : colors.textMuted} />
             )}
-            <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, ...font.label }}>
+            <Text numberOfLines={1} style={{ flex: 1, color: colors.text, ...font.label }}>
               {run.trigger}
-              <Text style={{ color: colors.foregroundMuted }}> · {run.agentName}</Text>
+              <Text style={{ color: colors.textMuted }}> · {run.agentName}</Text>
             </Text>
-            {detail ? <Text style={{ color: colors.foregroundMuted, ...font.caption, fontVariant: ["tabular-nums"] }}>{detail}</Text> : null}
+            {detail ? <Text style={{ color: colors.textMuted, ...font.caption, fontVariant: ["tabular-nums"] }}>{detail}</Text> : null}
           </View>
         );
       })}
 
       <View style={{ height: 1, backgroundColor: colors.border, marginVertical: space[3] }} />
-      <Text style={{ color: colors.foregroundMuted, ...font.caption }}>
+      <Text style={{ color: colors.textMuted, ...font.caption }}>
         {issue.details.createdBy ? `Created by ${issue.details.createdBy} · ` : "Created "}
         {formatTime(issue.details.createdAt)}
       </Text>
-      <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Updated {formatTime(issue.details.updatedAt)}</Text>
+      <Text style={{ color: colors.textMuted, ...font.caption }}>Updated {formatTime(issue.details.updatedAt)}</Text>
       {local && !archived && <ArchiveWorkspace theme={theme} compact={compact} issueId={issue.id} identifier={issue.identifier} draft={draft} />}
     </View>
   );

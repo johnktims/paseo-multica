@@ -36,6 +36,7 @@ import { hostErrorMessage } from "./host-error";
 import { TicketSkeleton } from "./skeleton";
 import { ticketHint } from "./ticket-hint";
 import { font, heights, iconSize, panels, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 // Without the live stream: poll, faster while an agent works on the ticket.
 const ACTIVE_REFRESH_MS = 5_000;
@@ -93,7 +94,7 @@ export interface TicketMenuItem {
 }
 
 export function HeaderButton({ theme, compact, icon, label, onPress, active = false, disabled = false, tint }: { theme: PluginTheme; compact?: boolean; icon: string; label: string; onPress(): void; active?: boolean; disabled?: boolean; tint?: string }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   return (
     <Pressable
       accessibilityRole="button"
@@ -103,9 +104,9 @@ export function HeaderButton({ theme, compact, icon, label, onPress, active = fa
       onPress={onPress}
       // A phone gets a 44pt target: 16 + 2 × 8 padding (32 drawn) + 2 × 6 slop.
       hitSlop={6}
-      style={({ pressed }) => ({ padding: compact ? space[2] : space[1.5], borderRadius: radii.md, opacity: disabled ? 0.4 : 1, backgroundColor: pressed || active ? colors.surface2 : "transparent" })}
+      style={({ pressed }) => ({ padding: compact ? space[2] : space[1.5], borderRadius: radii.md, opacity: disabled ? 0.4 : 1, backgroundColor: pressed || active ? colors.selected : "transparent" })}
     >
-      <Icon name={icon} size={iconSize.md} color={tint ?? colors.foregroundMuted} />
+      <Icon name={icon} size={iconSize.md} color={tint ?? colors.textMuted} />
     </Pressable>
   );
 }
@@ -114,7 +115,7 @@ export function HeaderButton({ theme, compact, icon, label, onPress, active = fa
 // were scrolled up. It sits in its own strip just above the composer, on the left, not over the page,
 // so it never covers a button in the timeline.
 function JumpToLatest({ theme, compact, unseen, onPress }: { theme: PluginTheme; compact: boolean; unseen: boolean; onPress(): void }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   return (
     <Pressable
       accessibilityRole="button"
@@ -133,12 +134,12 @@ function JumpToLatest({ theme, compact, unseen, onPress }: { theme: PluginTheme;
         borderRadius: radii.full,
         borderWidth: 1,
         borderColor: colors.border,
-        backgroundColor: pressed ? colors.surface2 : colors.surface1,
+        backgroundColor: pressed ? colors.pressed : colors.surface,
       })}
     >
-      <Icon name="ArrowDown" size={iconSize.sm} color={colors.foreground} />
-      <Text style={{ color: colors.foreground, ...font.label }}>Latest</Text>
-      {unseen ? <View style={{ width: 7, height: 7, borderRadius: radii.sm, backgroundColor: colors.accent }} /> : null}
+      <Icon name="ArrowDown" size={iconSize.sm} color={colors.text} />
+      <Text style={{ color: colors.text, ...font.label }}>Latest</Text>
+      {unseen ? <View style={{ width: 7, height: 7, borderRadius: radii.sm, backgroundColor: colors.unread }} /> : null}
     </Pressable>
   );
 }
@@ -150,7 +151,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const qk = useKey();
   const source = useSource();
   const hosts = useOptionalShownHosts();
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const getIssue = useRpc(issueRpc);
   const getComments = useRpc(commentsRpc);
   const getActivity = useRpc(ticketActivityRpc);
@@ -357,7 +358,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const waitingOn = data?.activity?.state === "waiting" ? data.activity : null;
   const chip = waitingOn ? activityPhrase("waiting", waitingOn.agentName) : liveShown ? null : workingLabel(runs);
   const chipRun = runs.find((run) => isActive(run) && run.status !== "queued") ?? runs.find(isActive);
-  const chipRingColor = waitingOn ? colors.statusWarning : chipRun?.status === "queued" ? colors.border : colors.accent;
+  const chipRingColor = waitingOn ? colors.warning : chipRun?.status === "queued" ? colors.border : colors.working;
   const agents = comments.data?.agents ?? data?.agents ?? [];
 
   function refresh() {
@@ -389,10 +390,10 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const chipView = chip ? (
     <View
       accessibilityLabel={chip}
-      style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[2], paddingVertical: space[0.5], borderRadius: radii.full, backgroundColor: colors.surface2, flexShrink: compact ? 1 : 0, minWidth: 0 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[2], paddingVertical: space[0.5], borderRadius: radii.full, backgroundColor: colors.control, flexShrink: compact ? 1 : 0, minWidth: 0 }}
     >
-      {waitingOn ? <Icon name="ShieldAlert" size={iconSize.xs} color={colors.statusWarning} /> : chip.endsWith("queued") ? <Icon name="Clock" size={iconSize.xs} color={colors.foregroundMuted} /> : <ActivityIndicator size="small" color={colors.accent} style={{ transform: [{ scale: 0.6 }], width: 12, height: 12 }} />}
-      <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foreground, ...font.caption }}>
+      {waitingOn ? <Icon name="ShieldAlert" size={iconSize.xs} color={colors.warning} /> : chip.endsWith("queued") ? <Icon name="Clock" size={iconSize.xs} color={colors.textMuted} /> : <ActivityIndicator size="small" color={colors.working} style={{ transform: [{ scale: 0.6 }], width: 12, height: 12 }} />}
+      <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.text, ...font.caption }}>
         {chip}
       </Text>
     </View>
@@ -407,7 +408,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
         icon="ChevronRight"
         label={navigation.next?.label ?? (navigation.caughtUp ? "All caught up" : "Next ticket")}
         disabled={!navigation.next}
-        tint={navigation.next?.accent ? colors.accent : undefined}
+        tint={navigation.next?.accent ? colors.brand : undefined}
         onPress={() => navigation.next?.go()}
       />
     </>
@@ -427,10 +428,10 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
               if (item.checked === undefined) setMenuOpen(false);
             }}
             hitSlop={4}
-            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], minHeight: compact ? 36 : undefined, paddingHorizontal: space[3], paddingVertical: space[1.5], borderRadius: radii.md, borderWidth: 1, borderColor: item.checked ? colors.accent : colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface1 })}
+            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], minHeight: compact ? 36 : undefined, paddingHorizontal: space[3], paddingVertical: space[1.5], borderRadius: radii.md, borderWidth: 1, borderColor: item.checked ? colors.selectedBorder : colors.border, backgroundColor: pressed ? colors.pressed : colors.surface })}
           >
-            {item.checked === undefined ? null : <Icon name={item.checked ? "SquareCheck" : "Square"} size={iconSize.sm} color={item.checked ? colors.accent : colors.foregroundMuted} />}
-            <Text style={{ color: colors.foreground, ...font.label }}>{item.label}</Text>
+            {item.checked === undefined ? null : <Icon name={item.checked ? "SquareCheck" : "Square"} size={iconSize.sm} color={item.checked ? colors.checkMark : colors.textMuted} />}
+            <Text style={{ color: colors.text, ...font.label }}>{item.label}</Text>
           </Pressable>
         ))}
       </View>
@@ -444,7 +445,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     paddingVertical: compact ? space[0.5] : space[1.5],
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
-    backgroundColor: colors.surface0,
+    backgroundColor: colors.page,
   };
   // A phone: one context row under Paseo's title (which names the ticket): status, what is running,
   // then Archive / Snooze, ‹ › and "…" as 32pt icons.
@@ -463,7 +464,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           {hostShowsKey ? null : (
             // Paseo's title bar names the list ("Inbox", "Issues"), so this row names the ticket shown,
             // which stays right when archive or ‹ › change it in place.
-            <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: colors.foreground, ...font.label }}>
+            <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: colors.text, ...font.label }}>
               <Text style={{ fontWeight: weight.semibold }}>{data.identifier}</Text>
               {`  ${data.title}`}
             </Text>
@@ -501,16 +502,16 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[1.5] }}
         >
           <StatusIcon theme={theme} category={data.statusCategory} label={data.statusName} size={13} />
-          <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, ...font.label }}>
+          <Text numberOfLines={1} style={{ flex: 1, color: colors.text, ...font.label }}>
             {hostShowsKey ? null : <Text style={{ fontWeight: weight.semibold }}>{`${data.identifier}  `}</Text>}
             {data.title}
           </Text>
         </Pressable>
       ) : (
-        <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, ...font.label }}>
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.textMuted, ...font.label }}>
           {data?.details.project && !keyOnly ? `${data.details.project}  ›  ` : ""}
-          <Text style={{ color: colors.foreground, fontWeight: weight.semibold }}>{data?.identifier ?? ""}</Text>
-          {data && !keyOnly ? <Text style={{ color: colors.foreground }}>{`  ${data.title}`}</Text> : null}
+          <Text style={{ color: colors.text, fontWeight: weight.semibold }}>{data?.identifier ?? ""}</Text>
+          {data && !keyOnly ? <Text style={{ color: colors.text }}>{`  ${data.title}`}</Text> : null}
         </Text>
       )}
       {chipView}
@@ -531,17 +532,17 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
 
   if (!data) {
     return (
-      <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
+      <View style={{ flex: 1, backgroundColor: colors.page }}>
         {header}
         {rapid}
         {hint?.identifier || hint?.title ? (
           // What the opener knew: the key and title draw at once, the rest follows.
           <View accessibilityLabel={`${hint.identifier ?? ""} ${hint.title ?? ""}`.trim()} style={{ paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[3], gap: space[1] }}>
-            {hint.identifier ? <Text style={{ color: colors.foregroundMuted, ...font.label, fontWeight: weight.semibold }}>{hint.identifier}</Text> : null}
-            {hint.title ? <Text style={{ color: colors.foreground, ...font.title, fontWeight: weight.semibold }}>{hint.title}</Text> : null}
+            {hint.identifier ? <Text style={{ color: colors.textMuted, ...font.label, fontWeight: weight.semibold }}>{hint.identifier}</Text> : null}
+            {hint.title ? <Text style={{ color: colors.text, ...font.title, fontWeight: weight.semibold }}>{hint.title}</Text> : null}
           </View>
         ) : null}
-        {issue.error ? <Text style={{ ...font.body, padding: space[6], color: colors.statusDanger }}>{hostErrorMessage(issue.error.message, hosts?.label(source.hostId))}</Text> : <TicketSkeleton theme={theme} />}
+        {issue.error ? <Text style={{ ...font.body, padding: space[6], color: colors.danger }}>{hostErrorMessage(issue.error.message, hosts?.label(source.hostId))}</Text> : <TicketSkeleton theme={theme} />}
       </View>
     );
   }
@@ -573,12 +574,12 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
             onPress={() => setPropertiesOpen(!propertiesOpen)}
             style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: heights.tap, paddingHorizontal: space[3] }}
           >
-            <Text style={{ color: colors.foreground, ...font.label, fontWeight: weight.medium }}>Properties</Text>
+            <Text style={{ color: colors.text, ...font.label, fontWeight: weight.medium }}>Properties</Text>
             <StatusIcon theme={theme} category={data.statusCategory} size={iconSize.sm} />
-            <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, ...font.label }}>
+            <Text numberOfLines={1} style={{ flex: 1, color: colors.textMuted, ...font.label }}>
               {data.statusName} · {data.assigneeName ?? "Unassigned"}
             </Text>
-            <Icon name={propertiesOpen ? "ChevronUp" : "ChevronDown"} size={iconSize.md} color={colors.foregroundMuted} />
+            <Icon name={propertiesOpen ? "ChevronUp" : "ChevronDown"} size={iconSize.md} color={colors.textMuted} />
           </Pressable>
           {propertiesOpen && <View style={{ paddingHorizontal: space[3], paddingBottom: space[3] }}>{properties}</View>}
         </View>
@@ -586,7 +587,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
 
       {children.length > 0 && (
         <View style={{ gap: space[2] }}>
-          <Text style={{ color: colors.foreground, ...font.heading, fontWeight: weight.semibold }}>Sub-issues</Text>
+          <Text style={{ color: colors.text, ...font.heading, fontWeight: weight.semibold }}>Sub-issues</Text>
           <View style={{ borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border }}>
             {children.map((child, index) => (
               <Pressable
@@ -603,15 +604,15 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
                   paddingHorizontal: space[3],
                   borderTopWidth: index === 0 ? 0 : 1,
                   borderTopColor: colors.border,
-                  backgroundColor: pressed ? colors.surface2 : "transparent",
+                  backgroundColor: pressed ? colors.pressed : "transparent",
                 })}
               >
                 <StatusIcon theme={theme} category={child.statusCategory} label={child.statusName} size={iconSize.sm} />
-                <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{child.identifier}</Text>
-                <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, ...font.body }}>
+                <Text style={{ color: colors.textMuted, ...font.caption }}>{child.identifier}</Text>
+                <Text numberOfLines={1} style={{ flex: 1, color: colors.text, ...font.body }}>
                   {child.title}
                 </Text>
-                <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{child.statusName}</Text>
+                <Text style={{ color: colors.textMuted, ...font.caption }}>{child.statusName}</Text>
               </Pressable>
             ))}
           </View>
@@ -623,8 +624,8 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       <TicketCommand theme={theme} compact={compact} issueId={data.id} identifier={data.identifier} focusRequest={commandRequest} />
 
       {(comments.isPending || activity.isPending) && <TicketSkeleton theme={theme} />}
-      {comments.error && <Text style={{ ...font.body, color: colors.statusDanger }}>{comments.error.message}</Text>}
-      {activity.error && <Text style={{ ...font.body, color: colors.statusDanger }}>{activity.error.message}</Text>}
+      {comments.error && <Text style={{ ...font.body, color: colors.danger }}>{comments.error.message}</Text>}
+      {activity.error && <Text style={{ ...font.body, color: colors.danger }}>{activity.error.message}</Text>}
       {comments.data && activity.data && (
         <StopUnavailable.Provider value={activity.data.stop && !activity.data.stop.available ? activity.data.stop.reason : null}>
         <TicketActivity
@@ -667,7 +668,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   );
 
   return (
-    <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
+    <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.page }}>
       {header}
       {rapid}
       <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }} onLayout={(event) => setPageWidth(Math.round(event.nativeEvent.layout.width))}>
@@ -677,7 +678,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
               ref={scrollRef}
               style={{ flex: 1 }}
               contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[8], paddingTop: padTop, paddingBottom: space[6] }}
-              refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.foregroundMuted} />}
+              refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.textMuted} />}
               scrollEventThrottle={32}
               onScroll={(event) => {
                 geometry.current.y = event.nativeEvent.contentOffset.y;
@@ -710,9 +711,9 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           </ChatFabClearance>
         </View>
         {!compact && panelOpen && (
-          <View style={{ width: PANEL_WIDTH, borderLeftWidth: 1, borderLeftColor: colors.border, backgroundColor: colors.surface0 }}>
+          <View style={{ width: PANEL_WIDTH, borderLeftWidth: 1, borderLeftColor: colors.border, backgroundColor: colors.page }}>
             <KeyboardAwareScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: space[4], gap: space[1] }}>
-              <Text style={{ color: colors.foreground, ...font.label, fontWeight: weight.medium, minHeight: heights.button, paddingTop: space[1] }}>Properties</Text>
+              <Text style={{ color: colors.text, ...font.label, fontWeight: weight.medium, minHeight: heights.button, paddingTop: space[1] }}>Properties</Text>
               {properties}
             </KeyboardAwareScrollView>
           </View>

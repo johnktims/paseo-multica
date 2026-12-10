@@ -1,7 +1,7 @@
 // The plugin's type scale and metrics, measured from Multica's own web app (issue #102) with
 // getComputedStyle and getBoundingClientRect at 1440 × 900 and 390 × 844, so the plugin is as compact
 // as Multica. Every font size in client/*.tsx comes from here (client/tokens.test.ts checks it);
-// spacing, radii and heights on the main screens do too. Colours stay with theme.colors.
+// spacing, radii and heights on the main screens do too. Colours come from client/palette.ts.
 //
 // Multica draws the same sizes on a phone as on a desktop (only an editable description grows to
 // 16/26). Where a phone needs more, it is the tap area, not the drawing: keep the visual size from

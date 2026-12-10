@@ -5,6 +5,7 @@ import { activityText, type Activity } from "./activity";
 import { Avatar } from "./avatar";
 import { useStale } from "./host-down";
 import { font, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 // Multica's mobile app pulses a dot beside "Working": opacity 0.3 to 1.0 and back over 2 s.
 export const DOT_LOW = 0.3;
@@ -51,30 +52,30 @@ function PulsingDot({ theme }: { theme: PluginTheme }) {
   return (
     <Animated.View
       testID="activity-dot"
-      style={{ width: 6, height: 6, borderRadius: radii.xs, backgroundColor: theme.colors.accent, opacity }}
+      style={{ width: 6, height: 6, borderRadius: radii.xs, backgroundColor: paletteOf(theme).working, opacity }}
     />
   );
 }
 
 // How each state is drawn: its colour, and whether the dot pulses (only while working).
 function stateStyle(theme: PluginTheme, state: Activity["state"]): { color: string; strong: boolean; ring: string | null } {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   switch (state) {
     case "running":
-      return { color: colors.accent, strong: true, ring: colors.accent };
+      return { color: colors.working, strong: true, ring: colors.working };
     case "waiting":
-      return { color: colors.statusWarning, strong: true, ring: colors.statusWarning };
+      return { color: colors.warning, strong: true, ring: colors.warning };
     case "queued":
-      return { color: colors.foregroundMuted, strong: false, ring: null };
+      return { color: colors.textMuted, strong: false, ring: null };
     default:
-      return { color: colors.foregroundMuted, strong: false, ring: null };
+      return { color: colors.textMuted, strong: false, ring: null };
   }
 }
 
 // Agent avatar plus "Working" (with a pulsing dot), "Waiting on you" (warning colour, still) or a
 // muted, static "Queued". Renders nothing when idle, or when the row's host can't be reached.
 export function ActivityBadge({ theme, activity, showName = false, compact = false }: { theme: PluginTheme; activity: Activity | null | undefined; showName?: boolean; compact?: boolean }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   // A row from a host that can't be reached: its activity is no longer known to be true.
   const stale = useStale();
   if (!activity || stale) return null;
@@ -98,7 +99,7 @@ export function ActivityBadge({ theme, activity, showName = false, compact = fal
         activity.agentName && <Avatar theme={theme} name={activity.agentName} emoji={activity.agentEmoji} size={16} dim={!look.strong} />
       )}
       {showName && activity.agentName && (
-        <Text numberOfLines={1} style={{ color: look.strong ? colors.foreground : colors.foregroundMuted, ...font.caption, maxWidth: 120 }}>
+        <Text numberOfLines={1} style={{ color: look.strong ? colors.text : colors.textMuted, ...font.caption, maxWidth: 120 }}>
           {activity.agentName}
         </Text>
       )}

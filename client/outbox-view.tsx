@@ -11,20 +11,21 @@ import { discardEntry, dismissEntry, editEntry, retryEntry, useOutboxEntries, us
 import { transportFor } from "./host-links";
 import { parseSourceKey } from "./source-key";
 import { font, iconSize, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 function LinkButton({ theme, label, accessibilityLabel, onPress, danger }: { theme: PluginTheme; label: string; accessibilityLabel: string; onPress(): void; danger?: boolean }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   return (
     // About 23 tall: 11 of slop above and below makes 44.
-    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress} hitSlop={{ top: 11, bottom: 11, left: 6, right: 6 }} style={({ pressed }) => ({ paddingHorizontal: space[1.5], paddingVertical: 3, borderRadius: radii.md, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
-      <Text style={{ color: danger ? colors.statusDanger : colors.accent, ...font.label, fontWeight: weight.medium }}>{label}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress} hitSlop={{ top: 11, bottom: 11, left: 6, right: 6 }} style={({ pressed }) => ({ paddingHorizontal: space[1.5], paddingVertical: 3, borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : "transparent" })}>
+      <Text style={{ color: danger ? colors.danger : colors.link, ...font.label, fontWeight: weight.medium }}>{label}</Text>
     </Pressable>
   );
 }
 
 // The status line and, for a failed entry, its buttons.
 export function OutboxStatus({ theme, entry, all }: { theme: PluginTheme; entry: OutboxEntry; all: OutboxEntry[] }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const held = heldBy(all, entry.id);
   const reachable = transportFor(parseSourceKey(entry.source).hostId) !== null;
   const line = statusLine(entry, held, reachable);
@@ -33,15 +34,15 @@ export function OutboxStatus({ theme, entry, all }: { theme: PluginTheme; entry:
     <View style={{ gap: space[1] }}>
       <View accessibilityLabel={line} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
         {failed ? (
-          <Icon name="CircleAlert" size={iconSize.sm} color={colors.statusDanger} />
+          <Icon name="CircleAlert" size={iconSize.sm} color={colors.danger} />
         ) : entry.status === "sending" && !held && reachable ? (
-          <ActivityIndicator size="small" color={colors.foregroundMuted} style={{ transform: [{ scale: 0.6 }], width: 13, height: 13 }} />
+          <ActivityIndicator size="small" color={colors.textMuted} style={{ transform: [{ scale: 0.6 }], width: 13, height: 13 }} />
         ) : entry.status === "sent" ? (
-          <Icon name="Check" size={iconSize.sm} color={colors.foregroundMuted} />
+          <Icon name="Check" size={iconSize.sm} color={colors.textMuted} />
         ) : (
-          <Icon name="Clock" size={iconSize.sm} color={colors.foregroundMuted} />
+          <Icon name="Clock" size={iconSize.sm} color={colors.textMuted} />
         )}
-        <Text style={{ flex: 1, color: failed ? colors.statusDanger : colors.foregroundMuted, ...font.caption }}>{line}</Text>
+        <Text style={{ flex: 1, color: failed ? colors.danger : colors.textMuted, ...font.caption }}>{line}</Text>
       </View>
       {failed && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1], marginLeft: 13 }}>
@@ -78,13 +79,13 @@ export function useRecentlySent(entries: OutboxEntry[]): ReadonlySet<string> {
 
 // A comment of yours not yet in the ticket's comments: dimmed until Multica has it.
 export function PendingComment({ theme, entry, all, small }: { theme: PluginTheme; entry: OutboxEntry; all: OutboxEntry[]; small: boolean }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   return (
     <View accessibilityLabel={`Your ${isChatEntry(entry) ? "message" : "comment"}, ${entry.status === "failed" ? "not sent" : entry.status === "sent" ? "sent" : "sending"}`} style={{ flexDirection: "row", gap: space[2.5] }}>
       <Avatar theme={theme} name="You" size={small ? 22 : 26} dim={entry.status !== "sent"} />
       <View style={{ flex: 1, gap: space[1], minWidth: 0 }}>
-        <Text style={{ color: colors.foregroundMuted, ...font.label }}>
-          <Text style={{ color: colors.foreground, fontWeight: weight.semibold }}>You</Text>
+        <Text style={{ color: colors.textMuted, ...font.label }}>
+          <Text style={{ color: colors.text, fontWeight: weight.semibold }}>You</Text>
         </Text>
         <View style={{ opacity: entry.status === "sent" ? 1 : 0.7 }}>
           <Markdown>{entry.content}</Markdown>
@@ -97,9 +98,9 @@ export function PendingComment({ theme, entry, all, small }: { theme: PluginThem
 
 // A top-level comment waiting to go: a card of its own at the end of the timeline.
 export function PendingCard({ theme, entry, all }: { theme: PluginTheme; entry: OutboxEntry; all: OutboxEntry[] }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   return (
-    <View style={{ padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderStyle: entry.status === "sent" ? "solid" : "dashed", borderColor: entry.status === "failed" ? colors.statusDanger : colors.border, backgroundColor: colors.surface1 }}>
+    <View style={{ padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderStyle: entry.status === "sent" ? "solid" : "dashed", borderColor: entry.status === "failed" ? colors.danger : colors.border, backgroundColor: colors.surface }}>
       <PendingComment theme={theme} entry={entry} all={all} small={false} />
     </View>
   );
@@ -107,7 +108,7 @@ export function PendingCard({ theme, entry, all }: { theme: PluginTheme; entry: 
 
 // Failed sends for tickets not on screen, newest first; `onOpen` opens the ticket.
 export function OutboxAlert({ theme, compact, onOpen }: { theme: PluginTheme; compact: boolean; onOpen(entry: OutboxEntry): void }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const entries = useOutboxEntries();
   const shown = useShownLanes();
   // Chat messages show their failures in the chat and its list row, not here (this opens tickets).
@@ -120,11 +121,11 @@ export function OutboxAlert({ theme, compact, onOpen }: { theme: PluginTheme; co
     <View
       accessibilityLabel={text}
       accessibilityLiveRegion="polite"
-      style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space[2], marginHorizontal: compact ? space[3] : space[6], marginVertical: space[1.5], paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.statusDanger, backgroundColor: colors.surface1 }}
+      style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space[2], marginHorizontal: compact ? space[3] : space[6], marginVertical: space[1.5], paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.danger, backgroundColor: colors.surface }}
     >
-      <Icon name="CircleAlert" size={iconSize.md} color={colors.statusDanger} />
-      <Text style={{ ...font.body, flex: 1, minWidth: 160, color: colors.foreground }}>
-        {text} <Text style={{ color: colors.foregroundMuted }}>{entry.error ?? ""}</Text>
+      <Icon name="CircleAlert" size={iconSize.md} color={colors.danger} />
+      <Text style={{ ...font.body, flex: 1, minWidth: 160, color: colors.text }}>
+        {text} <Text style={{ color: colors.textMuted }}>{entry.error ?? ""}</Text>
       </Text>
       <LinkButton theme={theme} label="Open ticket" accessibilityLabel={`Open ${ticket}`} onPress={() => onOpen(entry)} />
       <LinkButton theme={theme} label="Dismiss" accessibilityLabel="Dismiss" onPress={() => failed.forEach((item) => dismissEntry(item.id))} />

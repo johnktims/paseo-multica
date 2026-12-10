@@ -10,6 +10,7 @@ import { whoamiRpc, type IssueCard } from "../shared/contracts";
 import { assigneeOptions, DEFAULT_ASSIGNEE_FILTER, matchesAssignees, selectedKeys, type Me } from "./assignee-filter";
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 import { font, heights, iconSize, radii, space } from "./tokens";
+import { paletteOf } from "./palette";
 
 export function useMe(): Me | undefined {
   const qk = useKey();
@@ -27,7 +28,7 @@ export function useAssigneeFilter(issues: IssueCard[] | undefined, me: Me | unde
 
 export function AssigneeChips({ theme, issues, me, onToggle, wrap = false }: { theme: PluginTheme; issues: IssueCard[]; me: Me; onToggle?(): void; wrap?: boolean }) {
   const updateViewPrefs = useUpdateViewPrefs();
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const { assignees } = useViewPrefs().prefs;
   const options = assigneeOptions(issues, me);
   const current = selectedKeys(assignees, options);
@@ -48,11 +49,11 @@ export function AssigneeChips({ theme, issues, me, onToggle, wrap = false }: { t
           paddingVertical: space[1.5],
           borderRadius: radii.full,
           borderWidth: 1,
-          borderColor: selected ? colors.accent : colors.border,
-          backgroundColor: selected ? colors.surface2 : colors.surface1,
+          borderColor: selected ? colors.selectedBorder : colors.border,
+          backgroundColor: selected ? colors.selected : colors.surface,
         }}
       >
-        <Text style={{ ...font.body, color: selected ? colors.foreground : colors.foregroundMuted }}>{option.label}</Text>
+        <Text style={{ ...font.body, color: selected ? colors.text : colors.textMuted }}>{option.label}</Text>
       </Pressable>
     );
   });
@@ -68,7 +69,7 @@ export function AssigneeChips({ theme, issues, me, onToggle, wrap = false }: { t
 // Marked with an accent dot while it hides someone.
 export function AssigneeFilterButton({ theme, issues, me }: { theme: PluginTheme; issues: IssueCard[]; me: Me }) {
   const updateViewPrefs = useUpdateViewPrefs();
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const [open, setOpen] = useState(false);
   const { assignees } = useViewPrefs().prefs;
   const options = assigneeOptions(issues, me);
@@ -78,9 +79,9 @@ export function AssigneeFilterButton({ theme, issues, me }: { theme: PluginTheme
     <Pressable
       accessibilityRole="button"
       onPress={onPress}
-      style={({ pressed }) => ({ paddingHorizontal: space[2.5], paddingVertical: space[1.5], borderRadius: radii.md, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+      style={({ pressed }) => ({ paddingHorizontal: space[2.5], paddingVertical: space[1.5], borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : "transparent" })}
     >
-      <Text style={{ ...font.body, color: colors.accent }}>{label}</Text>
+      <Text style={{ ...font.body, color: colors.link }}>{label}</Text>
     </Pressable>
   );
   return (
@@ -97,14 +98,14 @@ export function AssigneeFilterButton({ theme, issues, me }: { theme: PluginTheme
           justifyContent: "center",
           borderRadius: radii.md,
           borderWidth: 1,
-          borderColor: narrowed ? colors.accent : colors.border,
-          backgroundColor: pressed ? colors.surface2 : colors.surface1,
+          borderColor: narrowed ? colors.selectedBorder : colors.border,
+          backgroundColor: pressed ? colors.pressed : colors.surface,
         })}
       >
-        <Icon name="ListFilter" size={iconSize.md} color={narrowed ? colors.accent : colors.foregroundMuted} />
+        <Icon name="ListFilter" size={iconSize.md} color={narrowed ? colors.brand : colors.textMuted} />
       </Pressable>
-      <Modal title="Filter by assignee" icon={<Icon name="ListFilter" size={iconSize.lg} color={colors.foreground} />} open={open} onOpenChange={setOpen}>
-        <Modal.Content style={{ backgroundColor: colors.surface0 }}>
+      <Modal title="Filter by assignee" icon={<Icon name="ListFilter" size={iconSize.lg} color={colors.text} />} open={open} onOpenChange={setOpen}>
+        <Modal.Content style={{ backgroundColor: colors.page }}>
           <AssigneeChips theme={theme} issues={issues} me={me} wrap />
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[1] }}>
             {action("Everyone", () => updateViewPrefs({ assignees: null }))}

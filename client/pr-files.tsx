@@ -14,6 +14,7 @@ import { buildRows, fileIndex, longestLine, setViewed, viewedKey, type Row } fro
 import { ThreadCard } from "./pr-thread";
 import { Button, MONO, Pill, Tint } from "./pr-ui";
 import { font, iconSize, mono, radii, space } from "./tokens";
+import { paletteOf } from "./palette";
 
 const CHAR_WIDTH = 7.3;
 const GUTTER = 84;
@@ -40,7 +41,7 @@ function shiftHeld(event: GestureResponderEvent): boolean {
 const STATUS_LABEL: Record<PatchFile["status"], string | null> = { added: "added", deleted: "deleted", renamed: "renamed", modified: null };
 
 export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads, onResolve, onDeletePending, header }: PrFilesProps) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const prefs = usePrPrefs();
   const getLines = useRpc(prFileLinesRpc);
   const toast = useToast();
@@ -124,8 +125,8 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
           return <FileHeader theme={theme} row={item} width={width} onToggle={toggle} onViewed={markViewed} />;
         case "detached":
           return (
-            <View style={{ width, paddingVertical: space[1], backgroundColor: colors.surface0 }}>
-              <Text style={{ paddingHorizontal: space[3], paddingTop: space[1.5], color: colors.foregroundMuted, ...font.caption }}>Outdated, or outside the lines shown</Text>
+            <View style={{ width, paddingVertical: space[1], backgroundColor: colors.page }}>
+              <Text style={{ paddingHorizontal: space[3], paddingTop: space[1.5], color: colors.textMuted, ...font.caption }}>Outdated, or outside the lines shown</Text>
               {item.threads.map((thread) => (
                 <ThreadCard key={thread.id} theme={theme} thread={thread} file={null} busy={busyThreads} onReply={(t) => dispatch({ type: "reply", threadId: t.id, label: t.comments[0]?.author ?? "thread" })} onResolve={onResolve} onDeletePending={onDeletePending} />
               ))}
@@ -139,14 +140,14 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
           return <SplitRow theme={theme} file={byPath.get(item.path)!} left={item.left} right={item.right} selection={selection} wrap={wrap} dispatch={dispatch} />;
         case "threads":
           return (
-            <View style={{ width, backgroundColor: colors.surface0 }}>
+            <View style={{ width, backgroundColor: colors.page }}>
               {item.threads.map((thread) => (
                 <ThreadCard key={thread.id} theme={theme} thread={thread} file={byPath.get(item.path) ?? null} busy={busyThreads} onReply={(t) => dispatch({ type: "reply", threadId: t.id, label: t.comments[0]?.author ?? "thread" })} onResolve={onResolve} onDeletePending={onDeletePending} />
               ))}
             </View>
           );
         case "note":
-          return <Text style={{ width, padding: space[2.5], color: colors.foregroundMuted, ...font.caption }}>{item.text}</Text>;
+          return <Text style={{ width, padding: space[2.5], color: colors.textMuted, ...font.caption }}>{item.text}</Text>;
       }
     },
     [theme, colors, wrap, size.width, toggle, markViewed, expand, byPath, selection, dispatch, busyThreads, onResolve, onDeletePending],
@@ -159,16 +160,16 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
         <View key={file.path} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingVertical: space[1] }}>
           <ViewedBox theme={theme} path={file.path} viewed={viewed.has(file.path)} onChange={markViewed} />
           <Pressable accessibilityRole="button" accessibilityLabel={`Jump to ${file.path}`} onPress={() => jump(file.path)} style={{ flex: 1 }}>
-            <Text numberOfLines={1} style={{ color: viewed.has(file.path) ? colors.foregroundMuted : colors.foreground, fontFamily: MONO, ...mono.base }}>
+            <Text numberOfLines={1} style={{ color: viewed.has(file.path) ? colors.textMuted : colors.text, fontFamily: MONO, ...mono.base }}>
               {file.path.split("/").pop()}
             </Text>
-            <Text numberOfLines={1} style={{ color: colors.foregroundMuted, ...font.micro }}>
+            <Text numberOfLines={1} style={{ color: colors.textMuted, ...font.micro }}>
               {file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : " "}
             </Text>
           </Pressable>
-          {page.threads.some((t) => t.path === file.path && !t.isResolved) && <Icon name="MessageSquare" size={iconSize.xs} color={colors.foregroundMuted} />}
-          <Text style={{ color: colors.statusSuccess, ...font.micro }}>+{file.additions}</Text>
-          <Text style={{ color: colors.statusDanger, ...font.micro }}>−{file.deletions}</Text>
+          {page.threads.some((t) => t.path === file.path && !t.isResolved) && <Icon name="MessageSquare" size={iconSize.xs} color={colors.textMuted} />}
+          <Text style={{ color: colors.success, ...font.micro }}>+{file.additions}</Text>
+          <Text style={{ color: colors.danger, ...font.micro }}>−{file.deletions}</Text>
         </View>
       ))}
     </View>
@@ -192,8 +193,8 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
       }}
       style={wrap ? { flex: 1 } : { width: contentWidth, height: size.height }}
       ListHeaderComponent={header ? <>{header}</> : undefined}
-      ListEmptyComponent={<Text style={{ ...font.body, padding: space[4], color: colors.foregroundMuted }}>No file changes.</Text>}
-      ListFooterComponent={page.truncated ? <Text style={{ padding: space[3], color: colors.foregroundMuted, ...font.caption }}>This diff is very long. Some files are only on GitHub.</Text> : <View style={{ height: 24 }} />}
+      ListEmptyComponent={<Text style={{ ...font.body, padding: space[4], color: colors.textMuted }}>No file changes.</Text>}
+      ListFooterComponent={page.truncated ? <Text style={{ padding: space[3], color: colors.textMuted, ...font.caption }}>This diff is very long. Some files are only on GitHub.</Text> : <View style={{ height: 24 }} />}
     />
   );
 
@@ -201,9 +202,9 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
     <View style={{ flex: 1 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: compact ? space[2] : space[4], paddingVertical: space[1.5], borderBottomWidth: 1, borderBottomColor: colors.border }}>
         {compact && (
-          <Button theme={theme} small label={`Files ${files.length}`} accessibilityLabel="Show the file list" icon={<Icon name="ListTree" size={iconSize.sm} color={colors.foreground} />} onPress={() => setFileListOpen(true)} />
+          <Button theme={theme} small label={`Files ${files.length}`} accessibilityLabel="Show the file list" icon={<Icon name="ListTree" size={iconSize.sm} color={colors.text} />} onPress={() => setFileListOpen(true)} />
         )}
-        <Text accessibilityLabel={`${viewedCount} of ${files.length} files viewed`} style={{ color: colors.foregroundMuted, ...font.caption }}>
+        <Text accessibilityLabel={`${viewedCount} of ${files.length} files viewed`} style={{ color: colors.textMuted, ...font.caption }}>
           {viewedCount}/{files.length} viewed
         </Text>
         <View style={{ flex: 1 }} />
@@ -229,8 +230,8 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
         </View>
       </View>
       {compact && (
-        <Modal title="Files" icon={<Icon name="ListTree" size={iconSize.lg} color={colors.foreground} />} open={fileListOpen} onOpenChange={setFileListOpen}>
-          <Modal.Content style={{ backgroundColor: colors.surface0 }}>{fileList}</Modal.Content>
+        <Modal title="Files" icon={<Icon name="ListTree" size={iconSize.lg} color={colors.text} />} open={fileListOpen} onOpenChange={setFileListOpen}>
+          <Modal.Content style={{ backgroundColor: colors.page }}>{fileList}</Modal.Content>
         </Modal>
       )}
     </View>
@@ -238,7 +239,7 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
 }
 
 function ViewedBox({ theme, path, viewed, onChange }: { theme: PluginTheme; path: string; viewed: boolean; onChange(path: string, viewed: boolean): void }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   return (
     <Pressable
       accessibilityRole="checkbox"
@@ -246,44 +247,44 @@ function ViewedBox({ theme, path, viewed, onChange }: { theme: PluginTheme; path
       accessibilityLabel={`Viewed ${path}`}
       onPress={() => onChange(path, !viewed)}
       hitSlop={6}
-      style={{ width: 16, height: 16, borderRadius: radii.sm, borderWidth: 1, borderColor: viewed ? colors.accent : colors.border, backgroundColor: viewed ? colors.accent : "transparent", alignItems: "center", justifyContent: "center" }}
+      style={{ width: 16, height: 16, borderRadius: radii.sm, borderWidth: 1, borderColor: viewed ? colors.primary : colors.border, backgroundColor: viewed ? colors.primary : "transparent", alignItems: "center", justifyContent: "center" }}
     >
-      {viewed && <Icon name="Check" size={iconSize.xs} color={colors.accentForeground} />}
+      {viewed && <Icon name="Check" size={iconSize.xs} color={colors.primaryText} />}
     </Pressable>
   );
 }
 
 const FileHeader = memo(function FileHeader({ theme, row, width, onToggle, onViewed }: { theme: PluginTheme; row: Extract<Row, { type: "file" }>; width?: number; onToggle(path: string): void; onViewed(path: string, viewed: boolean): void }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const status = STATUS_LABEL[row.file.status];
   return (
-    <View style={{ width, flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[2.5], paddingVertical: space[2], marginTop: space[2], backgroundColor: colors.surface1, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border }}>
+    <View style={{ width, flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[2.5], paddingVertical: space[2], marginTop: space[2], backgroundColor: colors.surface, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border }}>
       <Pressable accessibilityRole="button" accessibilityLabel={`${row.collapsed ? "Expand" : "Collapse"} ${row.path}`} onPress={() => onToggle(row.path)} style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
-        <Icon name={row.collapsed ? "ChevronRight" : "ChevronDown"} size={iconSize.sm} color={colors.foregroundMuted} />
-        <Text numberOfLines={2} style={{ flexShrink: 1, color: colors.foreground, fontFamily: MONO, ...mono.base }}>
+        <Icon name={row.collapsed ? "ChevronRight" : "ChevronDown"} size={iconSize.sm} color={colors.textMuted} />
+        <Text numberOfLines={2} style={{ flexShrink: 1, color: colors.text, fontFamily: MONO, ...mono.base }}>
           {row.file.oldPath ? `${row.file.oldPath} → ` : ""}
           {row.path}
         </Text>
-        {status && <Pill theme={theme} label={status} color={colors.foregroundMuted} />}
+        {status && <Pill theme={theme} label={status} color={colors.textMuted} />}
       </Pressable>
       {row.threads > 0 && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[0.5] }}>
-          <Icon name="MessageSquare" size={iconSize.xs} color={colors.foregroundMuted} />
-          <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{row.threads}</Text>
+          <Icon name="MessageSquare" size={iconSize.xs} color={colors.textMuted} />
+          <Text style={{ color: colors.textMuted, ...font.caption }}>{row.threads}</Text>
         </View>
       )}
-      <Text style={{ color: colors.statusSuccess, ...font.caption }}>+{row.file.additions}</Text>
-      <Text style={{ color: colors.statusDanger, ...font.caption }}>−{row.file.deletions}</Text>
+      <Text style={{ color: colors.success, ...font.caption }}>+{row.file.additions}</Text>
+      <Text style={{ color: colors.danger, ...font.caption }}>−{row.file.deletions}</Text>
       <ViewedBox theme={theme} path={row.path} viewed={row.viewed} onChange={onViewed} />
     </View>
   );
 });
 
 const HunkRow = memo(function HunkRow({ theme, row, width, onExpand }: { theme: PluginTheme; row: Extract<Row, { type: "hunk" }>; width?: number; onExpand(path: string, hunk: number, gap: { start: number; end: number }): void }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const hidden = row.gap ? row.gap.end - row.gap.start + 1 : 0;
   return (
-    <View style={{ width, flexDirection: "row", alignItems: "center", backgroundColor: colors.surface1 }}>
+    <View style={{ width, flexDirection: "row", alignItems: "center", backgroundColor: colors.surface }}>
       {row.gap ? (
         <Pressable
           accessibilityRole="button"
@@ -292,12 +293,12 @@ const HunkRow = memo(function HunkRow({ theme, row, width, onExpand }: { theme: 
           hitSlop={4}
           style={{ width: GUTTER, paddingVertical: space[1], alignItems: "center" }}
         >
-          <Icon name="ChevronsUp" size={iconSize.sm} color={colors.accent} />
+          <Icon name="ChevronsUp" size={iconSize.sm} color={colors.link} />
         </Pressable>
       ) : (
         <View style={{ width: GUTTER }} />
       )}
-      <Text numberOfLines={1} style={{ flex: 1, paddingVertical: space[1], color: colors.foregroundMuted, fontFamily: MONO, ...mono.small }}>
+      <Text numberOfLines={1} style={{ flex: 1, paddingVertical: space[1], color: colors.textMuted, fontFamily: MONO, ...mono.small }}>
         {row.header}
         {row.gap ? `   (${hidden} hidden line${hidden === 1 ? "" : "s"})` : ""}
       </Text>
@@ -314,18 +315,18 @@ export function codeText(text: string, wrap: boolean): string {
 
 function Code({ theme, text, wrap }: { theme: PluginTheme; text: string; wrap: boolean }) {
   return (
-    <Text numberOfLines={wrap ? undefined : 1} style={{ flex: 1, color: theme.colors.foreground, fontFamily: MONO, ...mono.base, lineHeight: 18, paddingRight: space[2] }}>
+    <Text numberOfLines={wrap ? undefined : 1} style={{ flex: 1, color: paletteOf(theme).text, fontFamily: MONO, ...mono.base, lineHeight: 18, paddingRight: space[2] }}>
       {codeText(text, wrap)}
     </Text>
   );
 }
 
 function Num({ theme, value, width = 38 }: { theme: PluginTheme; value: number | null; width?: number }) {
-  return <Text style={{ width, textAlign: "right", paddingRight: space[1.5], color: theme.colors.foregroundMuted, fontFamily: MONO, ...mono.small, lineHeight: 18 }}>{value ?? ""}</Text>;
+  return <Text style={{ width, textAlign: "right", paddingRight: space[1.5], color: paletteOf(theme).textMuted, fontFamily: MONO, ...mono.small, lineHeight: 18 }}>{value ?? ""}</Text>;
 }
 
 const LineRow = memo(function LineRow({ theme, file, line, selected, wrap, dispatch }: { theme: PluginTheme; file: PatchFile; line: PatchLine; selected: boolean; wrap: boolean; dispatch: Dispatch<ReviewAction> }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const at = sideOf(line);
   const sign = line.kind === "add" ? "+" : line.kind === "del" ? "−" : " ";
   return (
@@ -335,20 +336,20 @@ const LineRow = memo(function LineRow({ theme, file, line, selected, wrap, dispa
       onPress={(event) => dispatch({ type: "tap", file, side: at.side, line: at.line, shift: shiftHeld(event) })}
       onLongPress={() => dispatch({ type: "longPress", file, side: at.side, line: at.line })}
       delayLongPress={350}
-      style={{ flexDirection: "row", backgroundColor: selected ? colors.surface2 : colors.surface0, borderLeftWidth: 3, borderLeftColor: selected ? colors.accent : "transparent" }}
+      style={{ flexDirection: "row", backgroundColor: selected ? colors.selected : colors.page, borderLeftWidth: 3, borderLeftColor: selected ? colors.brand : "transparent" }}
     >
-      {line.kind !== "ctx" && <Tint color={line.kind === "add" ? colors.statusSuccess : colors.statusDanger} />}
+      {line.kind !== "ctx" && <Tint color={line.kind === "add" ? colors.success : colors.danger} />}
       <Num theme={theme} value={line.old} />
       <Num theme={theme} value={line.new} />
-      <Text style={{ width: 14, color: colors.foregroundMuted, fontFamily: MONO, ...mono.base, lineHeight: 18 }}>{sign}</Text>
+      <Text style={{ width: 14, color: colors.textMuted, fontFamily: MONO, ...mono.base, lineHeight: 18 }}>{sign}</Text>
       <Code theme={theme} text={line.text} wrap={wrap} />
     </Pressable>
   );
 });
 
 function SplitHalf({ theme, file, line, side, selection, wrap, dispatch }: { theme: PluginTheme; file: PatchFile; line: PatchLine | null; side: Side; selection: LineSelection | null; wrap: boolean; dispatch: Dispatch<ReviewAction> }) {
-  const { colors } = theme;
-  if (!line) return <View style={{ flex: 1, flexBasis: 0, minWidth: 0, backgroundColor: colors.surface1 }} />;
+  const colors = paletteOf(theme);
+  if (!line) return <View style={{ flex: 1, flexBasis: 0, minWidth: 0, backgroundColor: colors.surface }} />;
   const no = side === "LEFT" ? line.old! : line.new!;
   const selected = isSelected(selection, file.path, side, no);
   return (
@@ -357,9 +358,9 @@ function SplitHalf({ theme, file, line, side, selection, wrap, dispatch }: { the
       accessibilityLabel={`${side === "LEFT" ? "Old" : "New"} line ${no} of ${file.path}`}
       onPress={(event) => dispatch({ type: "tap", file, side, line: no, shift: shiftHeld(event) })}
       onLongPress={() => dispatch({ type: "longPress", file, side, line: no })}
-      style={{ flex: 1, flexBasis: 0, minWidth: 0, overflow: "hidden", flexDirection: "row", backgroundColor: selected ? colors.surface2 : colors.surface0, borderLeftWidth: 3, borderLeftColor: selected ? colors.accent : "transparent" }}
+      style={{ flex: 1, flexBasis: 0, minWidth: 0, overflow: "hidden", flexDirection: "row", backgroundColor: selected ? colors.selected : colors.page, borderLeftWidth: 3, borderLeftColor: selected ? colors.brand : "transparent" }}
     >
-      {line.kind !== "ctx" && <Tint color={line.kind === "add" ? colors.statusSuccess : colors.statusDanger} />}
+      {line.kind !== "ctx" && <Tint color={line.kind === "add" ? colors.success : colors.danger} />}
       <Num theme={theme} value={no} />
       <Code theme={theme} text={line.text} wrap={wrap} />
     </Pressable>
@@ -370,7 +371,7 @@ const SplitRow = memo(function SplitRow({ theme, file, left, right, selection, w
   return (
     <View style={{ flexDirection: "row" }}>
       <SplitHalf theme={theme} file={file} line={left} side="LEFT" selection={selection} wrap={wrap} dispatch={dispatch} />
-      <View style={{ width: 1, backgroundColor: theme.colors.border }} />
+      <View style={{ width: 1, backgroundColor: paletteOf(theme).border }} />
       <SplitHalf theme={theme} file={file} line={right} side="RIGHT" selection={selection} wrap={wrap} dispatch={dispatch} />
     </View>
   );

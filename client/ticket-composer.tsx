@@ -14,6 +14,7 @@ import { TextInput } from "./keyboard";
 import { applyMention, mentionQuery, mentionSuggestions } from "./mention";
 import { queueComment } from "./outbox-store";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 interface ComposerProps {
   theme: PluginTheme;
@@ -46,7 +47,7 @@ interface ComposerProps {
 // A chat (issue #100) uses the same box: its `issueId` is the chat's outbox lane (outbox.ts
 // chatLane) and it passes no agents, which leaves out @ mentions.
 export function Composer({ theme, issueId, identifier, parentId, agents, placeholder, accessibilityLabel, onFocus, onQueued, onSent, focusRequest, sendLabel }: ComposerProps) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const source = sourceKey(useSource());
   // The text survives leaving the ticket (drafts.ts).
   const draftKey = ticketDraftPrefix(source, issueId) + (parentId ?? "");
@@ -88,10 +89,10 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
         onPress={() => setOpen(true)}
         // 28 tall: 8 of slop above and below makes 44.
         hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
-        style={({ pressed }) => ({ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: space[1.5], height: heights.button, paddingHorizontal: space[2], marginLeft: -space[2], borderRadius: radii.md, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+        style={({ pressed }) => ({ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: space[1.5], height: heights.button, paddingHorizontal: space[2], marginLeft: -space[2], borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : "transparent" })}
       >
-        <Icon name="Reply" size={iconSize.sm} color={colors.foregroundMuted} />
-        <Text style={{ color: colors.foregroundMuted, ...font.label, fontWeight: weight.medium }}>Reply</Text>
+        <Icon name="Reply" size={iconSize.sm} color={colors.textMuted} />
+        <Text style={{ color: colors.textMuted, ...font.label, fontWeight: weight.medium }}>Reply</Text>
       </Pressable>
     );
   }
@@ -104,8 +105,8 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
         paddingVertical: space[2],
         borderRadius: radii.lg,
         borderWidth: 1,
-        borderColor: focused ? colors.accent : colors.border,
-        backgroundColor: reply ? colors.surface0 : colors.surface1,
+        borderColor: focused ? colors.focusRing : colors.border,
+        backgroundColor: reply ? colors.page : colors.surface,
       }}
     >
       {suggestions.length > 0 && (
@@ -119,9 +120,9 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
                 setDraft(applyMention(draft, agent));
                 inputRef.current?.focus();
               }}
-              style={{ paddingHorizontal: space[2.5], height: heights.chip, justifyContent: "center", borderRadius: radii.full, backgroundColor: colors.surface2 }}
+              style={{ paddingHorizontal: space[2.5], height: heights.chip, justifyContent: "center", borderRadius: radii.full, backgroundColor: colors.control }}
             >
-              <Text style={{ color: colors.foreground, ...font.label }}>@{agent.name}</Text>
+              <Text style={{ color: colors.text, ...font.label }}>@{agent.name}</Text>
             </Pressable>
           ))}
         </View>
@@ -131,7 +132,7 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
           ref={inputRef}
           accessibilityLabel={accessibilityLabel}
           placeholder={placeholder}
-          placeholderTextColor={colors.foregroundMuted}
+          placeholderTextColor={colors.textMuted}
           value={draft}
           onChangeText={setDraft}
           onFocus={() => {
@@ -155,7 +156,7 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
             minHeight: reply ? 40 : 44,
             maxHeight: 180,
             paddingVertical: space[0.5],
-            color: colors.foreground,
+            color: colors.text,
             ...font.prose,
             textAlignVertical: "top",
             ...NO_OUTLINE,
@@ -172,10 +173,10 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
                 inputRef.current?.focus();
               }}
             >
-              <Icon name="AtSign" size={iconSize.md} color={colors.foregroundMuted} />
+              <Icon name="AtSign" size={iconSize.md} color={colors.textMuted} />
             </TapTarget>}
-            <TapTarget size={heights.button} label={sendLabel ?? (reply ? "Send reply" : "Send comment")} state={{ disabled: !canSend }} disabled={!canSend} onPress={send} face={() => ({ borderRadius: radii.full, backgroundColor: canSend ? colors.accent : colors.surface2 })}>
-              <Icon name="ArrowUp" size={iconSize.md} color={canSend ? colors.accentForeground : colors.foregroundMuted} />
+            <TapTarget size={heights.button} label={sendLabel ?? (reply ? "Send reply" : "Send comment")} state={{ disabled: !canSend }} disabled={!canSend} onPress={send} face={() => ({ borderRadius: radii.full, backgroundColor: canSend ? colors.primary : colors.primaryDisabled })}>
+              <Icon name="ArrowUp" size={iconSize.md} color={canSend ? colors.primaryText : colors.textMuted} />
             </TapTarget>
           </View>
         )}

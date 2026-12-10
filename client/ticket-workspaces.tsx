@@ -17,6 +17,7 @@ import { workspaceForDir, workspacesOnBranches, workspaceTitle, type WorkspaceDi
 import { hasPaseoHooks, usePaseoNav } from "./paseo-nav";
 import { useKey, useSource } from "./source";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 interface Match {
   ref: WorkspaceRef;
@@ -33,7 +34,7 @@ export function TicketWorkspaces(props: { theme: PluginTheme; compact: boolean; 
 }
 
 function Links({ theme, compact, issueId, identifier }: { theme: PluginTheme; compact: boolean; issueId: string; identifier: string }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const source = useSource();
   const hosts = useShownHosts();
   const qk = useKey();
@@ -70,7 +71,7 @@ function Links({ theme, compact, issueId, identifier }: { theme: PluginTheme; co
   if (matches.length === 0) return null;
   return (
     <View style={{ gap: space[1.5] }}>
-      <Text style={{ ...font.body, color: colors.foreground, fontWeight: weight.semibold }}>Paseo</Text>
+      <Text style={{ ...font.body, color: colors.text, fontWeight: weight.semibold }}>Paseo</Text>
       {matches.map((match) => (
         <MatchRow key={match.ref.key} theme={theme} compact={compact} match={match} identifier={identifier} tag={hosts.multi || match.ref.hostId !== source.hostId ? match.ref.hostId : null} />
       ))}
@@ -79,7 +80,7 @@ function Links({ theme, compact, issueId, identifier }: { theme: PluginTheme; co
 }
 
 function MatchRow({ theme, compact, match, identifier, tag }: { theme: PluginTheme; compact: boolean; match: Match; identifier: string; tag: string | null }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const nav = usePaseoNav();
   const hosts = useShownHosts();
   // On a local connection the ticket is the workspace, not a run that happened to work in it.
@@ -91,22 +92,22 @@ function MatchRow({ theme, compact, match, identifier, tag }: { theme: PluginThe
       accessibilityRole="button"
       accessibilityLabel={a11y}
       onPress={onPress}
-      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], height: compact ? heights.tap : heights.button, paddingHorizontal: space[2.5], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface0 })}
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], height: compact ? heights.tap : heights.button, paddingHorizontal: space[2.5], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.pressed : colors.page })}
     >
-      <Icon name={icon} size={iconSize.sm} color={colors.foreground} />
-      <Text style={{ color: colors.foreground, ...font.label, fontWeight: weight.medium }}>{label}</Text>
+      <Icon name={icon} size={iconSize.sm} color={colors.text} />
+      <Text style={{ color: colors.text, ...font.label, fontWeight: weight.medium }}>{label}</Text>
     </Pressable>
   );
   return (
-    <View style={{ padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, gap: space[2] }}>
+    <View style={{ padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, gap: space[2] }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-        <Icon name="Layers" size={iconSize.sm} color={colors.foregroundMuted} />
-        <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, ...font.label }}>
+        <Icon name="Layers" size={iconSize.sm} color={colors.textMuted} />
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.text, ...font.label }}>
           {name}
         </Text>
         {tag ? <HostTag theme={theme} label={hosts.label(tag)} hostId={tag} /> : null}
       </View>
-      <Text numberOfLines={2} style={{ color: colors.foregroundMuted, ...font.caption }}>
+      <Text numberOfLines={2} style={{ color: colors.textMuted, ...font.caption }}>
         {match.why === "run" ? `${local ? "This ticket's workspace" : "The agent's run directory"}${match.cwd ? `: ${match.cwd}` : ""}` : "On the pull request's branch"}
       </Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>

@@ -10,6 +10,7 @@ import { useJumpToNext } from "./rapid-view";
 import { CompactKeysContext, KeyHint, shortcutSupport, useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { shortcutsByGroup } from "./shortcuts";
 import { font, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 export function ShortcutLayer({ theme, compact, children }: { theme: PluginTheme; compact: boolean; children: ReactNode }) {
   return (
@@ -36,7 +37,7 @@ function ScreenKeys({ theme }: { theme: PluginTheme }) {
 
 // Every shortcut by group, with the keys this device uses (the user's own from Settings → Shortcuts).
 export function ShortcutsSheet({ theme, open, onOpenChange }: { theme: PluginTheme; open: boolean; onOpenChange(open: boolean): void }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const groups = shortcutsByGroup();
   return (
     <Modal title="Multica shortcuts" open={open} onOpenChange={onOpenChange}>
@@ -48,17 +49,17 @@ export function ShortcutsSheet({ theme, open, onOpenChange }: { theme: PluginThe
               if (rows.length === 0) return null;
               return (
                 <View key={group} accessibilityLabel={`${group} shortcuts`} style={{ gap: space[1] }}>
-                  <Text style={{ color: colors.foregroundMuted, ...font.micro, fontWeight: weight.semibold, letterSpacing: 0.5 }}>{group.toUpperCase()}</Text>
+                  <Text style={{ color: colors.textMuted, ...font.micro, fontWeight: weight.semibold, letterSpacing: 0.5 }}>{group.toUpperCase()}</Text>
                   {rows.map((row) => (
                     <View key={row.id} style={{ flexDirection: "row", alignItems: "center", gap: space[3], minHeight: 28 }}>
-                      <Text style={{ flex: 1, color: colors.foreground, ...font.label }}>{row.title}</Text>
+                      <Text style={{ flex: 1, color: colors.text, ...font.label }}>{row.title}</Text>
                       <KeyHint action={row.id} />
                     </View>
                   ))}
                 </View>
               );
             })}
-            <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Change any of them in Settings → Shortcuts. Press ? again for Paseo's own shortcuts.</Text>
+            <Text style={{ color: colors.textMuted, ...font.caption }}>Change any of them in Settings → Shortcuts. Press ? again for Paseo's own shortcuts.</Text>
           </ScrollView>
         </CompactKeysContext.Provider>
       </Modal.Content>
