@@ -16,7 +16,7 @@ import { contextBarShown, followOffset, initialScroll, latestItem, latestOffscre
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { ChatFabClearance, HeaderChatButton, useFabInset } from "./chat-panel";
 import { useLiveUpdates } from "./live";
-import { scrollToView } from "./scroll";
+import { anchorOffset, begin, cancel, IDLE, mayScroll, pickAnchor, scrolled, scrollEvent, settle, type AutoScroll } from "./auto-scroll";
 import { StopUnavailable, TicketActivity } from "./ticket-activity";
 import { activityPhrase } from "./activity";
 import { TicketPermissions } from "./ticket-permissions";
@@ -53,8 +53,24 @@ const PANEL_WIDTH = 300;
 const PANEL_MIN_COLUMN = 420;
 // How long the first scroll to the newest activity keeps up with the page laying out.
 const SETTLE_MS = 1500;
-// How long after the scroll to a comment you sent a later layout may still correct it.
+// How long after the scroll to a comment you sent a later layout may still correct it, and how long
+// the page waits for that comment to be laid out at all.
 const FOLLOW_SETTLE_MS = 800;
+const FOLLOW_MAX_MS = 5_000;
+// Opening at a highlighted comment (an inbox item): a frame's wait, a little room above it.
+const HIGHLIGHT_MS = 1_000;
+const HIGHLIGHT_MARGIN = 8;
+// The user has stopped scrolling this long: the page notes what they are reading.
+const ANCHOR_REST_MS = 200;
+
+type Measurable = { measureInWindow?(callback: (x: number, y: number, width: number, height: number) => void): void };
+
+function onScreen(node: Measurable | null): Promise<{ top: number; bottom: number } | null> {
+  return new Promise((resolve) => {
+    if (!node?.measureInWindow) return resolve(null);
+    node.measureInWindow((_x, y, _width, height) => resolve(height > 0 ? { top: y, bottom: y + height } : null));
+  });
+}
 
 export interface TicketPageProps {
   theme: PluginTheme;
@@ -193,12 +209,20 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const liveSpans = useRef(new Map<string, { top: number; bottom: number }>());
   const [liveShown, setLiveShown] = useState(false);
   const seenLatest = useRef<string | null>(null);
-  // The first scroll (to the newest activity, when that is where the ticket opens) happens once:
+  // The page scrolls on its own only to finish an explicit action (client/auto-scroll.ts): opening
+  // at the newest activity or at a highlighted comment, and showing a comment you sent. Any scroll of
+  // yours ends it at once; nothing else (a refresh, a row changing height, a reply box staying open)
+  // scrolls the page.
+  const auto = useRef<AutoScroll>(IDLE);
+  // The first scroll (to the newest activity, when that is where the ticket opens) is decided once:
   // never again after the user scrolls, nor when new activity arrives later.
-  // While the page is still laying out (comments, the run row, Markdown) the first scroll follows the
-  // newest activity for a moment ("settling"), unless the user scrolls.
-  const firstScroll = useRef<"pending" | "settling" | "done">("pending");
-  const programmatic = useRef(false);
+  const initialDone = useRef(false);
+  // Timeline items, and the one across the top edge of the view once the user stops scrolling: the
+  // page keeps it still when something above it changes height (a reply landing in an older thread).
+  const itemViews = useRef(new Map<string, View>());
+  const anchor = useRef<{ id: string; offset: number } | null>(null);
+  const anchorTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const userScrollAt = useRef(0);
 
   const hint = ticketHint(issueId) ?? (hostKey ? { identifier: hostKey } : undefined);
   const issue = useQuery({ queryKey: qk("issue", issueId), queryFn: () => getIssue({ id: issueId }) });
@@ -270,7 +294,6 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   // comment is out of view, so the page never jumps again (not when the send completes either).
   const [following, setFollowing] = useState<string | null>(null);
   const followRef = useRef<View>(null);
-  const followUntil = useRef(0);
   // Wait for the settings: opening at the top and then jumping would be the jarring part.
   const start = nav.status === "loading" ? null : initialScroll({ highlightCommentId, openAtLatest, hasLatest: latest !== null });
 
@@ -318,9 +341,8 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   }
 
   function scrollTo(y: number, animated: boolean) {
-    programmatic.current = true;
+    auto.current = scrolled(auto.current, Date.now(), animated);
     scrollRef.current?.scrollTo({ y, animated });
-    setTimeout(() => (programmatic.current = false), animated ? 600 : 150);
   }
 
   const jumpToLatest = (animated: boolean) => {
@@ -328,42 +350,100 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     scrollTo(latestOffset({ ...g, content: g.content || Number.POSITIVE_INFINITY }), animated);
   };
 
+  // A tap on Latest or the title: one scroll, which also ends whatever the page was finishing.
+  function scrollOnTap(y: number | "latest") {
+    initialDone.current = true;
+    auto.current = cancel(auto.current);
+    if (y === "latest") jumpToLatest(true);
+    else scrollTo(y, true);
+  }
+
   function measureLatest() {
     const target = latestRef.current;
     if (!target || !contentRef.current) return;
     target.measureLayout(contentRef.current, (_x, y) => {
       geometry.current.latestTop = y + padTop;
-      if (firstScroll.current !== "done" && start === "latest") {
-        if (firstScroll.current === "pending") {
-          firstScroll.current = "settling";
-          setTimeout(() => (firstScroll.current = "done"), SETTLE_MS);
-        }
-        jumpToLatest(false);
+      // While the page is still laying out (comments, the run row, Markdown) the first scroll follows
+      // the newest activity for a moment, unless the user scrolls.
+      if (!initialDone.current && start === "latest") {
+        initialDone.current = true;
+        auto.current = settle(begin(auto.current, "initial", Date.now(), SETTLE_MS), Date.now(), SETTLE_MS);
       }
+      if (mayScroll(auto.current, "initial", Date.now())) jumpToLatest(false);
       update();
     });
   }
 
   function startFollow(id: string) {
-    firstScroll.current = "done";
-    followUntil.current = Number.POSITIVE_INFINITY;
+    initialDone.current = true;
+    auto.current = begin(auto.current, "send", Date.now(), FOLLOW_MAX_MS);
     setFollowing(id);
   }
 
   function measureFollow() {
     const target = followRef.current;
-    if (!target || !contentRef.current || Date.now() > followUntil.current) return;
-    if (followUntil.current === Number.POSITIVE_INFINITY) followUntil.current = Date.now() + FOLLOW_SETTLE_MS;
+    if (!target || !contentRef.current || !mayScroll(auto.current, "send", Date.now())) return;
+    auto.current = settle(auto.current, Date.now(), FOLLOW_SETTLE_MS);
     target.measureLayout(contentRef.current, (_x, y, _width, height) => {
-      const g = geometry.current;
-      const offset = followOffset({ top: y + padTop, bottom: y + padTop + height }, g);
+      if (!mayScroll(auto.current, "send", Date.now())) return;
+      const offset = followOffset({ top: y + padTop, bottom: y + padTop + height }, geometry.current);
       if (offset !== null) scrollTo(offset, false);
     });
   }
 
+  // React calls a ref with null and then the view again on every render, so the anchor outlives a
+  // null; an item that is gone for good has no view to measure, and is left alone.
+  function itemRef(id: string, view: View | null) {
+    if (view) itemViews.current.set(id, view);
+    else itemViews.current.delete(id);
+  }
+
+  // Where the items are on screen, against the scroll view's own frame: measured as drawn, so a
+  // scroll the bookkeeping has not heard of yet (the browser's own anchoring) can't mislead it.
+  function measureOnScreen(ids: string[]) {
+    const scroll = scrollRef.current as unknown as Measurable | null;
+    return Promise.all([onScreen(scroll), ...ids.map((id) => onScreen((itemViews.current.get(id) ?? null) as unknown as Measurable | null))]).then(([frame, ...rects]) => {
+      if (!frame) return null;
+      const y = geometry.current.y;
+      const spans = new Map<string, { top: number; bottom: number }>();
+      ids.forEach((id, index) => {
+        const rect = rects[index];
+        if (rect) spans.set(id, { top: rect.top - frame.top + y, bottom: rect.bottom - frame.top + y });
+      });
+      return { y, spans };
+    });
+  }
+
+  // Once the user stops scrolling: which item is across the top edge, and where.
+  function captureAnchor() {
+    if (anchorTimer.current) clearTimeout(anchorTimer.current);
+    anchorTimer.current = setTimeout(() => {
+      void measureOnScreen([...itemViews.current.keys()]).then((measured) => {
+        if (measured) anchor.current = pickAnchor(measured.spans, measured.y);
+      });
+    }, ANCHOR_REST_MS);
+  }
+
+  // Something above the item the user was reading changed height: put it back where it was. Not
+  // while the page is finishing an action of yours, or while you scroll.
+  function keepAnchor() {
+    const held = anchor.current;
+    if (!held || auto.current.intent !== null || Date.now() - userScrollAt.current < ANCHOR_REST_MS) return;
+    void measureOnScreen([held.id]).then((measured) => {
+      const span = measured?.spans.get(held.id);
+      if (!measured || !span || anchor.current !== held || auto.current.intent !== null) return;
+      const offset = anchorOffset(held, { top: span.top, y: measured.y });
+      if (offset !== null) scrollTo(offset, false);
+    });
+  }
+
+  useEffect(() => () => {
+    if (anchorTimer.current) clearTimeout(anchorTimer.current);
+  }, []);
+
   // Data that arrives later (a comment, a run) only moves the dot, never the page.
   useEffect(() => {
-    if (start !== null && start !== "latest" && latest) firstScroll.current = "done";
+    if (start !== null && start !== "latest" && latest) initialDone.current = true;
     measureLatest();
   }, [latestKey, start]);
   // An agent waiting on you (a pending permission, issue #96) says so even beside the live run row,
@@ -383,8 +463,18 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   function scrollToHighlight(target: View) {
     if (highlighted.current) return;
     highlighted.current = true;
-    // Wait a frame so the cards above have their final height.
-    setTimeout(() => scrollToView(scrollRef, contentRef, target), 50);
+    initialDone.current = true;
+    auto.current = begin(auto.current, "highlight", Date.now(), HIGHLIGHT_MS);
+    // Wait a frame so the cards above have their final height; not if the user scrolled meanwhile.
+    setTimeout(() => {
+      const content = contentRef.current;
+      if (!content || !mayScroll(auto.current, "highlight", Date.now())) return;
+      target.measureLayout(content, (_x, y) => {
+        if (!mayScroll(auto.current, "highlight", Date.now())) return;
+        auto.current = cancel(auto.current);
+        scrollTo(Math.max(0, y + padTop - HIGHLIGHT_MARGIN), false);
+      });
+    }, 50);
   }
 
   // A phone's last activity scrolls clear of the floating chat button.
@@ -477,7 +567,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${data.identifier}: ${data.title}, ${data.statusName}. Scroll to the top`}
-          onPress={() => scrollTo(0, true)}
+          onPress={() => scrollOnTap(0)}
           hitSlop={8}
           style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], flexShrink: hostShowsKey ? 0 : 1, flex: hostShowsKey ? undefined : 1, minWidth: 0 }}
         >
@@ -524,7 +614,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${data.identifier}: ${data.title}, ${data.statusName}. Scroll to the top`}
-          onPress={() => scrollTo(0, true)}
+          onPress={() => scrollOnTap(0)}
           style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[1.5] }}
         >
           <StatusIcon theme={theme} category={data.statusCategory} label={data.statusName} size={13} />
@@ -675,6 +765,8 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           followId={following}
           followRef={followRef}
           onFollowLayout={measureFollow}
+          itemRef={itemRef}
+          onItemLayout={keepAnchor}
           onQueued={startFollow}
           liveRowRef={liveRowRef}
           onLiveLayout={measureLive}
@@ -710,12 +802,26 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
               refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.textMuted} />}
               scrollEventThrottle={32}
               onScroll={(event) => {
-                geometry.current.y = event.nativeEvent.contentOffset.y;
-                // The user scrolled before the first scroll: leave the page where they put it.
-                if (!programmatic.current && geometry.current.y > 4) firstScroll.current = "done";
+                const y = event.nativeEvent.contentOffset.y;
+                geometry.current.y = y;
+                const now = Date.now();
+                const result = scrollEvent(auto.current, now);
+                // A scroll of the user's (wheel, drag, keys, the browser keeping the caret in view)
+                // ends anything the page was finishing, at once. A scroll event at the very top while
+                // the page opens at the newest activity is the page laying out, not the user.
+                if (result.user && !(auto.current.intent === "initial" && y <= 4)) {
+                  auto.current = result.state;
+                  initialDone.current = true;
+                  userScrollAt.current = now;
+                }
+                captureAnchor();
                 update();
               }}
-              onScrollBeginDrag={() => (firstScroll.current = "done")}
+              onScrollBeginDrag={() => {
+                auto.current = cancel(auto.current);
+                initialDone.current = true;
+                userScrollAt.current = Date.now();
+              }}
               onLayout={(event) => {
                 geometry.current.viewport = event.nativeEvent.layout.height;
                 update();
@@ -726,6 +832,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
                 measureLatest();
                 measureLive();
                 measureFollow();
+                keepAnchor();
               }}
             >
               <View style={{ width: "100%", maxWidth: compact ? undefined : COLUMN_MAX_WIDTH, alignSelf: "center" }}>{column}</View>
@@ -735,7 +842,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           {/* The phone's floating chat button stays above all three (chat-host.tsx). */}
           <ChatFabClearance>
             <Fade show={floating.offscreen} appear>
-              <JumpToLatest theme={theme} compact={compact} unseen={floating.unseen} onPress={() => jumpToLatest(true)} />
+              <JumpToLatest theme={theme} compact={compact} unseen={floating.unseen} onPress={() => scrollOnTap("latest")} />
             </Fade>
             {footer}
             <View style={{ borderTopWidth: compact ? 1 : 0, borderTopColor: colors.divider }}>{composer}</View>

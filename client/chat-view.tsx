@@ -13,6 +13,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { Arrive, Fade, isHovered, Shimmer, Spinner, Spokes, useArrivals, useWebHover } from "./motion-views";
 import { period } from "./motion";
 import { chatArchiveRpc, chatCreateRpc, usableAgentsRpc, type ChatMessage, type ChatSummary } from "../shared/contracts";
+import { atChatEnd } from "./auto-scroll";
 import { Avatar } from "./avatar";
 import { choiceLabel, groupChoices } from "./assignee-picker";
 import { updateChatPrefs, useChat, useChatLists, useChatPrefs, useMarkRead } from "./chat-data";
@@ -391,6 +392,7 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
   const scrollRef = useRef<ScrollView>(null);
   const fabInset = useFabInset();
   const atEnd = useRef(true);
+  const lastY = useRef(0);
   const scrolled = useRef(false);
 
   const archive = useMutation({
@@ -519,10 +521,15 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
         contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[4], paddingBottom: Math.max(space[4], fabInset), width: "100%", maxWidth: mode === "full" && !compact ? panels.chat : undefined, alignSelf: "center" }}
         // Every scroll event: a throttled one can drop the last of a burst (a clamp, then the scroll
         // to the end), which would leave "at the end" wrong.
+        scrollEventThrottle={16}
         onScroll={(event) => {
           const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-          atEnd.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - 48;
+          const y = contentOffset.y;
+          atEnd.current = atChatEnd({ atEnd: atEnd.current, y: lastY.current }, { y, distance: contentSize.height - y - layoutMeasurement.height });
+          lastY.current = y;
         }}
+        // A drag of yours (a phone) stops the following before its first scroll event.
+        onScrollBeginDrag={() => (atEnd.current = false)}
         onContentSizeChange={() => {
           // Opens at the newest message; after that follows it only while you're at the end. Not
           // animated: an animation's scroll events land short of the end and would stop the following.

@@ -1933,6 +1933,180 @@ async function shootSend(page, label, compact) {
   if (!ok) throw new Error(`${label}: a sent comment was not left in view above the composer, or the page moved more than once`);
 }
 
+// Scrolling up with a box open (issue #113): the page stays where the user put it. For a thread's
+// reply box (in LUM-1's thread with Builder's run in flight), the main comment box and the chat
+// composer (Docs Bot's reply is in flight in the fake), it types a draft, scrolls up by 600 px (wheel,
+// or a touch drag on a phone) and samples the scroll position every 200 ms for 15 s while the run row
+// ticks and a live refresh brings a new comment: a move of more than 2 px fails. Then, scrolled to the
+// middle, a reply lands in the thread above the view: what is in view must stay put. Needs a fresh
+// daemon per size.
+function fakeMultica(args) {
+  return execFileSync(join(repo, "scripts", "fake-multica", "multica"), args, { encoding: "utf8", env: { ...process.env, FAKE_MULTICA_STATE: join(home, "fake-multica", "state.json"), FAKE_MULTICA_LOG: join(home, "fake-multica", "calls.log"), FAKE_MULTICA_WORKDIRS: join(home, "multica-runs") } });
+}
+
+async function markScroller(page, locator, mark) {
+  await locator.evaluate((node, name) => {
+    for (const old of document.querySelectorAll(`[data-scroll-check="${name}"]`)) old.removeAttribute("data-scroll-check");
+    for (let el = node; el; el = el.parentElement) {
+      const style = getComputedStyle(el);
+      if (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight) return el.setAttribute("data-scroll-check", name);
+    }
+    throw new Error("no scroll view");
+  }, mark);
+  return page.locator(`[data-scroll-check="${mark}"]`);
+}
+
+const scrollTopNow = (scroller) => scroller.evaluate((el) => Math.round(el.scrollTop));
+
+// Up by `distance`: the mouse wheel, or on a phone a slow touch drag held still before letting go,
+// so no fling carries on after the input.
+async function scrollUpBy(page, context, scroller, compact, distance = 600) {
+  const box = await scroller.boundingBox();
+  const x = Math.round(box.x + box.width / 2);
+  if (compact) {
+    const cdp = await context.newCDPSession(page);
+    const y0 = Math.round(box.y + 40);
+    const steps = Math.ceil(Math.min(distance, box.height - 80) / 20);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: y0 }] });
+    for (let i = 1; i <= steps; i++) {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y0 + i * 20 }] });
+      await page.waitForTimeout(16);
+    }
+    await page.waitForTimeout(400);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+  } else {
+    await page.mouse.move(x, Math.round(box.y + box.height / 2));
+    for (let moved = 0; moved < distance; moved += 100) {
+      await page.mouse.wheel(0, -100);
+      await page.waitForTimeout(30);
+    }
+  }
+  await page.waitForTimeout(600);
+}
+
+// 15 s of samples with no input; `during(ms)` runs once along the way (a live refresh's trigger).
+async function watchStill(scroller, ms = 15_000, during) {
+  const start = await scrollTopNow(scroller);
+  const moves = [];
+  const began = Date.now();
+  let last = start;
+  let fired = false;
+  while (Date.now() - began < ms) {
+    await new Promise((done) => setTimeout(done, 200));
+    if (during && !fired && Date.now() - began > 3000) {
+      fired = true;
+      during();
+    }
+    const y = await scrollTopNow(scroller);
+    if (Math.abs(y - last) > 2) moves.push({ at: Date.now() - began, from: last, to: y });
+    last = y;
+  }
+  return { start, end: last, moves };
+}
+
+async function shootScroll(page, context, label, compact) {
+  const failures = [];
+  const results = [];
+  const check = async (what, box, text, scroller, during) => {
+    const before = await scrollTopNow(scroller);
+    await scrollUpBy(page, context, scroller, compact);
+    const after = await scrollTopNow(scroller);
+    const watched = await watchStill(scroller, 15_000, during);
+    const focused = await box.evaluate((el) => document.activeElement === el);
+    const kept = await box.inputValue();
+    const latest = await page.getByRole("button", { name: /^Jump to latest/ }).filter({ visible: true }).count();
+    const result = { what, before, afterInput: after, ...watched, focused, kept: kept === text, latestPill: latest > 0 };
+    results.push(result);
+    console.log(`${label} ${what}: ${JSON.stringify(result)}`);
+    if (watched.moves.length) failures.push(`${what}: the page moved without input ${JSON.stringify(watched.moves)}`);
+    if (Math.abs(watched.end - watched.start) > 2) failures.push(`${what}: the page drifted ${watched.start} -> ${watched.end}`);
+    if (!focused || kept !== text) failures.push(`${what}: the box lost its ${focused ? "text" : "focus"}`);
+  };
+
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  const page1 = page.getByText("Understood, timeouts only", { exact: false }).first();
+
+  // A thread's reply box, in the thread whose run is in flight.
+  await page.getByRole("button", { name: /^Reply to Sam/ }).first().click();
+  const reply = page.getByRole("textbox", { name: /^Reply to Sam/ }).first();
+  await reply.waitFor({ timeout: 10_000 });
+  const draft = `Scroll check draft (${label})`;
+  await reply.pressSequentially(draft, { delay: 15 });
+  await settle(page, 500);
+  let scroller = await markScroller(page, page1, "ticket");
+  await check("thread reply, with a run in flight", reply, draft, scroller, () => fakeMultica(["issue", "comment", "add", "LUM-1", "--content", `Scroll check: a comment that arrives while you read (${label})`]));
+  await shoot(page, `${label}-scroll-reply`);
+
+  // The same box, empty and focused.
+  await reply.fill("");
+  await reply.focus();
+  await page.getByText("Understood, timeouts only", { exact: false }).first().scrollIntoViewIfNeeded();
+  await settle(page, 400);
+  await check("thread reply, empty", reply, "", scroller);
+  await reply.fill(draft);
+
+  // The main comment box, from the end of the page.
+  const comment = page.getByRole("textbox", { name: "Comment", exact: true });
+  await comment.click();
+  await comment.pressSequentially(draft, { delay: 15 });
+  // The scroll view's node has React Native's scrollTo(y, x, animated): set the offset directly.
+  await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await settle(page, 600);
+  await check("comment box", comment, draft, scroller);
+  await comment.fill("");
+
+  // Content above the view changes (a reply in the first thread): what is in view stays put. A few
+  // more comments first, so the page is long enough to scroll that thread out of view.
+  const filler = [1, 2, 3, 4].map((n) => `Scroll check filler ${n} (${label}): ${"a longer comment that takes a few lines on any screen, ".repeat(4)}`);
+  for (const text of filler) fakeMultica(["issue", "comment", "add", "LUM-1", "--content", text]);
+  await page.getByText(filler.at(-1), { exact: true }).first().waitFor({ state: "attached", timeout: 30_000 });
+  const thread = page.getByText("Only timeouts please", { exact: false }).first();
+  await thread.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await scroller.evaluate((el) => (el.scrollTop -= 40));
+  await settle(page, 600);
+  const seen = async () => Math.round((await thread.boundingBox()).y);
+  const at = await seen();
+  const above = (await page.getByText("First pass is done", { exact: false }).first().boundingBox()).y + 40 < (await scroller.boundingBox()).y;
+  if (!above) failures.push("content above the view: could not scroll the first thread out of view");
+  const added = `Scroll check: a reply above the view (${label})`;
+  fakeMultica(["issue", "comment", "add", "LUM-1", "--parent", "71000000-0000-4000-8000-000000000001", "--content", added]);
+  await page.getByText(added, { exact: true }).first().waitFor({ state: "attached", timeout: 30_000 });
+  await settle(page, 1500);
+  const moved = (await seen()) - at;
+  console.log(`${label} content above the view: what was in view moved ${moved} px`);
+  results.push({ what: "content above the view", moved });
+  if (Math.abs(moved) > 2) failures.push(`content above the view moved what was in view by ${moved} px`);
+
+  // The chat composer: the panel beside the ticket (wide) or the sheet (phone), on Builder's long
+  // chat, with a reply in flight for a minute.
+  await chatButtonOf(page, compact).click();
+  const row = page.getByRole("button", { name: /^Chat Why the retry test flakes on Mondays with Builder/ }).filter({ visible: true }).first();
+  await row.waitFor({ timeout: 15_000 });
+  await row.click();
+  const message = page.getByRole("textbox", { name: "Message", exact: true }).filter({ visible: true }).first();
+  await message.waitFor({ timeout: 15_000 });
+  chatControl({ replyMs: 60_000 });
+  try {
+    await message.fill(`Scroll check: does it fail on the first of the month too? (${label})`);
+    await page.getByRole("button", { name: "Send message", exact: true }).filter({ visible: true }).first().click();
+    const turn = page.getByText(/Builder is replying/).filter({ visible: true }).first();
+    await turn.waitFor({ timeout: 15_000 });
+    await settle(page, 800);
+    await message.click();
+    await message.pressSequentially(draft, { delay: 15 });
+    scroller = await markScroller(page, turn, "chat");
+    await check(compact ? "chat composer (sheet), reply in flight" : "chat composer (panel), reply in flight", message, draft, scroller);
+  } finally {
+    chatControl(null);
+  }
+  await shoot(page, `${label}-scroll-chat`);
+  await message.fill("");
+
+  console.log(JSON.stringify({ size: label, results }));
+  if (failures.length) throw new Error(`${label}: ${failures.join("; ")}`);
+}
+
 // Settings → Plugins → multica → Rapid review.
 async function shootRapidSettings(page, label) {
   await page.goto(`${url}settings`);
@@ -3488,7 +3662,7 @@ try {
     }
     const viewport = SIZES[label];
     const compact = label === "phone";
-    const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+    const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light", ...(only === "scroll" && compact ? { hasTouch: true } : {}) });
     const page = await context.newPage();
     await openApp(page, compact);
     await openBoard(page, compact);
@@ -3530,6 +3704,11 @@ try {
     }
     if (only === "keys") {
       await shootKeys(page, label, compact);
+      await context.close();
+      continue;
+    }
+    if (only === "scroll") {
+      await shootScroll(page, context, label, compact);
       await context.close();
       continue;
     }
