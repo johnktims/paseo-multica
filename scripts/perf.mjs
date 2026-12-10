@@ -23,8 +23,8 @@
 // PASEO_DEV_PERF=1 sets to <home>/perf.jsonl): RPC spans, `multica`/`gh` processes, HTTP requests
 // and bytes; and the bytes of plugin RPC replies and live events on the WebSocket.
 //
-// Against a real Multica (PASEO_DEV_REAL_MULTICA=1), set PERF_TICK_TICKET=<key> to the ticket the
-// tick step may retitle (and put back); without it the tick step is skipped there.
+// Against a real Multica (PASEO_DEV_REAL_MULTICA=1) the tick step only retitles (and puts back) a
+// ticket titled "[testbed] perf ..." on screen, or PERF_TICK_TICKET=<key>; search types PERF_SEARCH.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,6 +46,8 @@ const perfLog = join(home, "perf.jsonl");
 const CARD = /^[A-Z]+-\d+: /;
 const INBOX_ROW = /, (un)?read$/;
 const real = process.env.PASEO_DEV_REAL_MULTICA === "1";
+// What the search step types: a word many invented titles share (PERF_SEARCH to change it).
+const SEARCH = process.env.PERF_SEARCH || (real ? "testbed" : "cache");
 
 // Budgets at 500 tickets (issue #128) and the margin a run may exceed them by before it fails: the
 // measurement is noisy, a regression is not.
@@ -521,8 +523,10 @@ async function main() {
     if (steps.includes("idle")) await idle("idle");
 
     if (steps.includes("tick")) {
-      const key = real ? process.env.PERF_TICK_TICKET : await page.getByRole("button", { name: CARD }).filter({ visible: true }).first().getAttribute("aria-label").then((label) => label?.split(":")[0]);
-      if (!key) console.log("tick: skipped (set PERF_TICK_TICKET to a ticket the check may retitle)");
+      // A ticket on screen; on a real Multica only one titled "[testbed] perf" (or PERF_TICK_TICKET).
+      const onScreen = real ? page.getByRole("button", { name: /^[A-Z]+-\d+: \[testbed\] perf / }) : page.getByRole("button", { name: CARD });
+      const key = (real && process.env.PERF_TICK_TICKET) || (await onScreen.filter({ visible: true }).first().getAttribute("aria-label", { timeout: 5_000 }).catch(() => null))?.split(":")[0];
+      if (!key) console.log("tick: skipped (no ticket the check may retitle on screen: set PERF_TICK_TICKET)");
       else {
         const label = await page.getByRole("button", { name: new RegExp(`^${key}: `) }).first().getAttribute("aria-label");
         const original = label.slice(key.length + 2);
@@ -560,9 +564,9 @@ async function main() {
         const input = page.getByRole("textbox", { name: "Search Multica", exact: true }).filter({ visible: true }).first();
         await input.waitFor({ timeout: 30_000 });
         const t0 = Date.now();
-        await input.pressSequentially("cache", { delay: 60 });
+        await input.pressSequentially(SEARCH, { delay: 60 });
         await page.getByRole("button", { name: CARD }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
-        return { resultsMs: Date.now() - t0, typedMs: 5 * 60 };
+        return { resultsMs: Date.now() - t0, typedMs: SEARCH.length * 60 };
       });
     }
 
