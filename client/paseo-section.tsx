@@ -20,6 +20,7 @@ import { KeyHint } from "./shortcut-runtime";
 import { callOn, keyFor, type Source } from "./source";
 import { updateViewSettings, useViewSettings } from "./view-prefs";
 import { allIssuesKey } from "./working";
+import { font, heights, iconSize, radii, space, weight } from "./tokens";
 
 const WORKSPACES_PER_PROJECT = 5;
 const CHILDREN_PER_WORKSPACE = 3;
@@ -33,12 +34,13 @@ function rowStyle({ compact }: Sizes, indent: number, active = false, colors?: P
   return {
     flexDirection: "row" as const,
     alignItems: "center" as const,
-    gap: 8,
-    minHeight: compact ? 40 : 28,
-    paddingLeft: (compact ? 16 : 12) + indent,
-    paddingRight: compact ? 12 : 8,
-    marginHorizontal: 6,
-    borderRadius: 6,
+    gap: space[2],
+    // The Multica rows' 32 (44 to tap on a phone).
+    minHeight: compact ? heights.tap : heights.row,
+    paddingLeft: space[3] + indent,
+    paddingRight: space[2],
+    marginHorizontal: space[2],
+    borderRadius: radii.lg,
     backgroundColor: active && colors ? colors.surface2 : "transparent",
   };
 }
@@ -72,10 +74,10 @@ export function PaseoSection({ theme, compact }: Sizes) {
         accessibilityLabel={open ? "Hide Paseo workspaces" : "Show Paseo workspaces"}
         accessibilityState={{ expanded: open }}
         onPress={() => updateViewSettings((current) => ({ ...current, paseoOpen: !current.paseoOpen }))}
-        style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: (compact ? 16 : 12) + 6, paddingTop: 14, paddingBottom: 4 }}
+        style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[3] + space[2], paddingTop: space[4], paddingBottom: space[1.5] }}
       >
-        <Text style={{ color: colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.5 }}>PASEO</Text>
-        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={12} color={colors.foregroundMuted} />
+        <Text style={{ color: colors.foregroundMuted, ...font.caption, fontWeight: weight.medium }}>Paseo</Text>
+        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={iconSize.xs} color={colors.foregroundMuted} />
         <View style={{ flex: 1 }} />
         <KeyHint action="go.paseo" />
       </Pressable>
@@ -109,9 +111,9 @@ function HostBlock({ theme, compact, source }: Sizes & { source: Source }) {
   };
   const agentsBy: Groups = new Map(agents.map((group) => [group.key, group.items]));
   const heading = hosts.multi ? (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: (compact ? 16 : 12) + 12, paddingTop: 6, paddingBottom: 2 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingLeft: (compact ? 16 : 12) + 12, paddingTop: space[1.5], paddingBottom: space[0.5] }}>
       <HostPip color={hosts.tint(hostId, theme)} size={6} />
-      <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>{hosts.hostName(hostId)}</Text>
+      <Text style={{ color: colors.foregroundMuted, ...font.micro }}>{hosts.hostName(hostId)}</Text>
     </View>
   ) : null;
   const body = (terminalsBy: Groups | null, note: ReactNode) => (
@@ -149,7 +151,7 @@ function WithTerminals({ hostId, children }: { hostId: string; children(terminal
 }
 
 function Muted({ theme, compact, text }: Sizes & { text: string }) {
-  return <Text style={{ color: theme.colors.foregroundMuted, fontSize: compact ? 13 : 12, paddingLeft: (compact ? 16 : 12) + 12, paddingVertical: 4 }}>{text}</Text>;
+  return <Text style={{ color: theme.colors.foregroundMuted, ...font.caption, paddingLeft: (compact ? 16 : 12) + 12, paddingVertical: space[1] }}>{text}</Text>;
 }
 
 function ProjectGroup({ theme, compact, title, refs, agentsBy, terminalsBy, ticketsFor }: Sizes & { title: string; refs: readonly WorkspaceRef[]; agentsBy: Groups; terminalsBy: Groups | null; ticketsFor(key: string): string[] }) {
@@ -162,11 +164,11 @@ function ProjectGroup({ theme, compact, title, refs, agentsBy, terminalsBy, tick
     <View>
       <View style={rowStyle({ theme, compact }, 6)}>
         <Icon name="Folder" size={compact ? 16 : 14} color={colors.foregroundMuted} />
-        <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: compact ? 14 : 12, fontWeight: "600" }}>
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, ...font.caption, fontWeight: weight.medium }}>
           {title}
         </Text>
         {nav?.openProject && project ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={`New workspace in ${title}`} hitSlop={6} onPress={() => nav.openProject?.(project)} style={{ padding: 2 }}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`New workspace in ${title}`} hitSlop={6} onPress={() => nav.openProject?.(project)} style={{ padding: space[0.5] }}>
             <Icon name="Plus" size={compact ? 16 : 14} color={colors.foregroundMuted} />
           </Pressable>
         ) : null}
@@ -176,7 +178,7 @@ function ProjectGroup({ theme, compact, title, refs, agentsBy, terminalsBy, tick
       ))}
       {hidden > 0 ? (
         <Pressable accessibilityRole="button" accessibilityLabel={`Show all ${refs.length} workspaces in ${title}`} onPress={() => setExpanded(true)} style={rowStyle({ theme, compact }, 24)}>
-          <Text style={{ color: colors.foregroundMuted, fontSize: compact ? 13 : 12 }}>Show all ({refs.length})</Text>
+          <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Show all ({refs.length})</Text>
         </Pressable>
       ) : null}
     </View>
@@ -201,27 +203,27 @@ function WorkspaceRow({ theme, compact, workspace, agents, terminals, tickets }:
           accessibilityState={{ selected: active, disabled: !nav.openWorkspace }}
           disabled={!nav.openWorkspace}
           onPress={() => nav.openWorkspace?.(workspace)}
-          style={{ ...rowStyle({ theme, compact }, 18), flex: 1, marginHorizontal: 0, paddingRight: 6 }}
+          style={{ ...rowStyle({ theme, compact }, 18), flex: 1, marginHorizontal: 0, paddingRight: space[1.5] }}
         >
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: stateColor(theme, item.indicator === "needs_input" ? "needs_input" : item.indicator) }} />
-          <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontSize: compact ? 15 : 13, fontWeight: active ? "600" : "400" }}>
+          <View style={{ width: 8, height: 8, borderRadius: radii.sm, backgroundColor: stateColor(theme, item.indicator === "needs_input" ? "needs_input" : item.indicator) }} />
+          <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, ...font.body, fontWeight: active ? weight.medium : weight.regular }}>
             {item.title}
           </Text>
           {tickets.slice(0, 1).map((key) => (
-            <Text key={key} accessibilityLabel={`Ticket ${key} works here`} style={{ color: colors.foregroundMuted, fontSize: 11, borderWidth: 1, borderColor: colors.border, borderRadius: 4, paddingHorizontal: 4 }}>
+            <Text key={key} accessibilityLabel={`Ticket ${key} works here`} style={{ color: colors.foregroundMuted, ...font.micro, borderWidth: 1, borderColor: colors.border, borderRadius: radii.sm, paddingHorizontal: space[1] }}>
               {key}
             </Text>
           ))}
-          {tickets.length > 1 ? <Text accessibilityLabel={`${tickets.length - 1} more tickets work here`} style={{ color: colors.foregroundMuted, fontSize: 11 }}>+{tickets.length - 1}</Text> : null}
+          {tickets.length > 1 ? <Text accessibilityLabel={`${tickets.length - 1} more tickets work here`} style={{ color: colors.foregroundMuted, ...font.micro }}>+{tickets.length - 1}</Text> : null}
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={`New terminal in ${item.title}`} hitSlop={6} onPress={() => void nav.newTerminal({ workspace })} style={{ padding: 2 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`New terminal in ${item.title}`} hitSlop={6} onPress={() => void nav.newTerminal({ workspace })} style={{ padding: space[0.5] }}>
           <Icon name="SquareTerminal" size={compact ? 16 : 14} color={colors.foregroundMuted} />
         </Pressable>
       </View>
       {shown.map((kid) => (kid.kind === "agent" ? <AgentRow key={kid.ref.key} theme={theme} compact={compact} agent={kid.ref} /> : <TerminalRow key={kid.ref.key} theme={theme} compact={compact} terminal={kid.ref} />))}
       {hidden > 0 ? (
         <Pressable accessibilityRole="button" accessibilityLabel={`${hidden} more in ${item.title}`} disabled={!nav.openWorkspace} onPress={() => nav.openWorkspace?.(workspace)} style={rowStyle({ theme, compact }, 36)}>
-          <Text style={{ color: colors.foregroundMuted, fontSize: compact ? 13 : 12 }}>{hidden} more</Text>
+          <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{hidden} more</Text>
         </Pressable>
       ) : null}
     </View>
@@ -245,10 +247,10 @@ function AgentRow({ theme, compact, agent }: Sizes & { agent: AgentRef }) {
       style={rowStyle({ theme, compact }, 36, active, colors)}
     >
       <Icon name="Bot" size={compact ? 15 : 13} color={colors.foregroundMuted} />
-      <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontSize: compact ? 14 : 12 }}>
+      <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, ...font.label }}>
         {item.title}
       </Text>
-      <Text style={{ color: stateColor(theme, item.state), fontSize: 11, fontWeight: item.state === "idle" ? "400" : "600" }}>{label}</Text>
+      <Text style={{ color: stateColor(theme, item.state), ...font.micro, fontWeight: item.state === "idle" ? weight.regular : weight.semibold }}>{label}</Text>
     </Pressable>
   );
 }
@@ -261,7 +263,7 @@ function TerminalRow({ theme, compact, terminal }: Sizes & { terminal: TerminalR
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`Terminal ${title}`} onPress={() => nav.openTerminal(terminal)} style={rowStyle({ theme, compact }, 36)}>
       <Icon name="SquareTerminal" size={compact ? 15 : 13} color={colors.foregroundMuted} />
-      <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontSize: compact ? 14 : 12 }}>
+      <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, ...font.label }}>
         {title}
       </Text>
     </Pressable>

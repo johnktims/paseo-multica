@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { KeyHint } from "./shortcut-runtime";
 import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { prOpRunRpc, type PrOp } from "../shared/contracts";
+import { font, heights, radii, space, weight } from "./tokens";
 
 // Named fonts before the generic: on some Linux setups the generic "monospace" resolves to a font
 // with no Latin glyphs, and the text disappears.
@@ -24,8 +25,8 @@ export function Tint({ color, opacity = 0.14 }: { color: string; opacity?: numbe
 
 export function Pill({ theme, label, color, filled }: { theme: PluginTheme; label: string; color: string; filled?: boolean }) {
   return (
-    <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, borderWidth: 1, borderColor: color, backgroundColor: filled ? color : "transparent" }}>
-      <Text style={{ color: filled ? theme.colors.accentForeground : color, fontSize: 12, fontWeight: "600" }}>{label}</Text>
+    <View style={{ paddingHorizontal: space[2], paddingVertical: space[0.5], borderRadius: radii.full, borderWidth: 1, borderColor: color, backgroundColor: filled ? color : "transparent" }}>
+      <Text style={{ color: filled ? theme.colors.accentForeground : color, ...font.caption, fontWeight: weight.semibold }}>{label}</Text>
     </View>
   );
 }
@@ -57,18 +58,18 @@ export function Button({ theme, label, onPress, accessibilityLabel, tone = "plai
       accessibilityState={{ disabled: Boolean(disabled) }}
       disabled={disabled}
       onPress={onPress}
-      // At least a 44pt target either way: a small button is about 26pt tall, a normal one 36pt.
-      hitSlop={small ? 10 : 6}
+      // At least a 44pt target either way: a small button is 24pt tall, a normal one 28pt (Multica's).
+      hitSlop={small ? 10 : 8}
       style={({ pressed }) => [
         {
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "center",
-          gap: 6,
-          minHeight: tall ? 44 : undefined,
-          paddingHorizontal: small ? 8 : 12,
-          paddingVertical: small ? 4 : 7,
-          borderRadius: 6,
+          gap: space[1.5],
+          minHeight: tall ? heights.tap : small ? heights.chip : heights.button,
+          paddingHorizontal: small ? space[2] : space[2.5],
+          paddingVertical: space[0.5],
+          borderRadius: radii.md,
           borderWidth: 1,
           borderColor: fill && !disabled ? fill : colors.border,
           backgroundColor: disabled ? colors.surface1 : fill ?? (pressed ? colors.surface2 : colors.surface1),
@@ -78,7 +79,7 @@ export function Button({ theme, label, onPress, accessibilityLabel, tone = "plai
       ]}
     >
       {icon}
-      {label ? <Text style={{ color: text, fontSize: small ? 12 : 14, fontWeight: tone === "primary" ? "600" : "400" }}>{label}</Text> : null}
+      {label ? <Text style={{ color: text, ...(small ? font.caption : font.label), fontWeight: weight.medium }}>{label}</Text> : null}
       {shortcut ? <KeyHint action={shortcut} /> : null}
     </Pressable>
   );
@@ -107,7 +108,7 @@ export function ConfirmButtons({ theme, compact, cancel, confirm }: {
   confirm: { label: string; accessibilityLabel?: string; onPress(): void; destructive?: boolean; disabled?: boolean; icon?: ReactNode };
 }) {
   return (
-    <View style={{ flexDirection: "row", justifyContent: "flex-end", flexWrap: "wrap", gap: 8 }}>
+    <View style={{ flexDirection: "row", justifyContent: "flex-end", flexWrap: "wrap", gap: space[2] }}>
       <Button theme={theme} tall={compact} label={cancel.label} accessibilityLabel={cancel.accessibilityLabel} onPress={cancel.onPress} />
       <Button
         theme={theme}

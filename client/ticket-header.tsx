@@ -10,6 +10,7 @@ import { ValueDropdown } from "./value-dropdown";
 import { COLUMN_LABELS } from "./board";
 import { activityOf } from "./activity";
 import { ActivityBadge } from "./activity-badge";
+import { font, space, weight } from "./tokens";
 
 interface TicketHeaderProps {
   theme: PluginTheme;
@@ -31,18 +32,18 @@ export function TicketHeader({ theme, ticket }: TicketHeaderProps) {
     .filter(Boolean)
     .join(" · ");
   return (
-    <View style={{ gap: 10 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>
+    <View style={{ gap: space[2.5] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <Text style={{ flex: 1, color: colors.foregroundMuted, ...font.caption }}>
           {ticket.identifier}
           {live.priority !== "none" ? ` · ${live.priority}` : ""}
         </Text>
         <ActivityBadge theme={theme} activity={activityOf(live)} showName />
       </View>
-      <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 16, fontWeight: "600" }}>
+      <Text numberOfLines={2} style={{ color: colors.foreground, ...font.heading, fontWeight: weight.semibold }}>
         {ticket.title}
       </Text>
-      <View style={{ flexDirection: "row", gap: 8 }}>
+      <View style={{ flexDirection: "row", gap: space[2] }}>
         <ValueDropdown
           theme={theme}
           icon="CircleDot"

@@ -8,6 +8,7 @@ import { selectedText, type PatchFile } from "../shared/pr-diff";
 import { TextInput } from "./keyboard";
 import { composerLabel, type Draft, type ReviewAction, type ReviewState } from "./pr-review-state";
 import { Button } from "./pr-ui";
+import { font, iconSize, radii, space, weight } from "./tokens";
 
 interface ComposerProps {
   theme: PluginTheme;
@@ -29,18 +30,18 @@ export function LineComposer({ theme, state, dispatch, file, hasPending, canComm
   const ready = state.body.trim().length > 0 && !canComment;
   const primaryPending = isLine;
   return (
-    <View style={{ gap: 6, padding: 10, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface1 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <Icon name={isLine ? "MessageSquarePlus" : "Reply"} size={14} color={colors.foregroundMuted} />
-        <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontWeight: "600", fontSize: 13 }}>
+    <View style={{ gap: space[1.5], padding: space[2.5], borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface1 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+        <Icon name={isLine ? "MessageSquarePlus" : "Reply"} size={iconSize.sm} color={colors.foregroundMuted} />
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontWeight: weight.semibold, ...font.label }}>
           {composerLabel(target)}
         </Text>
-        {state.extending && <Text style={{ color: colors.accent, fontSize: 12 }}>Tap another line for a range</Text>}
+        {state.extending && <Text style={{ color: colors.accent, ...font.caption }}>Tap another line for a range</Text>}
         <Pressable accessibilityRole="button" accessibilityLabel="Cancel comment" onPress={() => dispatch({ type: "cancel" })} hitSlop={8}>
-          <Icon name="X" size={16} color={colors.foregroundMuted} />
+          <Icon name="X" size={iconSize.md} color={colors.foregroundMuted} />
         </Pressable>
       </View>
-      {canComment ? <Text style={{ color: colors.statusWarning, fontSize: 12 }}>{canComment}</Text> : null}
+      {canComment ? <Text style={{ color: colors.statusWarning, ...font.caption }}>{canComment}</Text> : null}
       <TextInput
         accessibilityLabel={isLine ? "Line comment" : "Reply"}
         placeholder={isLine ? "Leave a comment" : "Write a reply"}
@@ -52,11 +53,11 @@ export function LineComposer({ theme, state, dispatch, file, hasPending, canComm
         canSend={ready && !(primaryPending && saving)}
         multiline
         autoFocus
-        style={{ minHeight: 64, maxHeight: 180, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: 6, padding: 8, backgroundColor: colors.surface0 }}
+        style={{ ...font.body, minHeight: 64, maxHeight: 180, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2], backgroundColor: colors.surface0 }}
       />
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "flex-end", alignItems: "center" }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], justifyContent: "flex-end", alignItems: "center" }}>
         {isLine && target.selection.side === "RIGHT" && file && (
-          <Button theme={theme} small label="Suggest" accessibilityLabel="Insert a suggestion" icon={<Icon name="FilePen" size={13} color={colors.foreground} />} onPress={() => dispatch({ type: "suggest", lines: selectedText(file, target.selection) })} />
+          <Button theme={theme} small label="Suggest" accessibilityLabel="Insert a suggestion" icon={<Icon name="FilePen" size={iconSize.sm} color={colors.foreground} />} onPress={() => dispatch({ type: "suggest", lines: selectedText(file, target.selection) })} />
         )}
         <View style={{ flex: 1 }} />
         {isLine ? (
@@ -85,16 +86,16 @@ export function DraftNotes({ theme, drafts, dispatch }: { theme: PluginTheme; dr
   const { colors } = theme;
   if (!drafts.length) return null;
   return (
-    <View style={{ paddingHorizontal: 10, paddingVertical: 4, gap: 2, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface1 }}>
+    <View style={{ paddingHorizontal: space[2.5], paddingVertical: space[1], gap: space[0.5], borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface1 }}>
       {drafts.map((draft) => (
-        <View key={draft.id} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Text numberOfLines={1} style={{ flex: 1, color: draft.status === "failed" ? colors.statusDanger : colors.foregroundMuted, fontSize: 12 }}>
+        <View key={draft.id} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+          <Text numberOfLines={1} style={{ flex: 1, color: draft.status === "failed" ? colors.statusDanger : colors.foregroundMuted, ...font.caption }}>
             {draft.status === "failed" ? `Didn't send (${draft.error}): ` : draft.pending ? "Adding to your review: " : "Posting: "}
             {composerLabel(draft.target)} · {draft.body.split("\n")[0]}
           </Text>
           {draft.status === "failed" && (
             <Pressable accessibilityRole="button" accessibilityLabel="Dismiss failed comment" onPress={() => dispatch({ type: "dismissDraft", id: draft.id })}>
-              <Text style={{ color: colors.accent, fontSize: 12 }}>Dismiss</Text>
+              <Text style={{ color: colors.accent, ...font.caption }}>Dismiss</Text>
             </Pressable>
           )}
         </View>
@@ -109,11 +110,11 @@ export function PendingBar({ theme, count, saving, onFinish }: { theme: PluginTh
   return (
     <View
       accessibilityLabel={`Pending review with ${count} comment${count === 1 ? "" : "s"}`}
-      style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface2 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[3], paddingVertical: space[2], borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface2 }}
     >
-      <Icon name="ClipboardList" size={16} color={colors.statusWarning} />
-      <Text style={{ flex: 1, color: colors.foreground, fontSize: 13 }}>
-        Your review · <Text style={{ fontWeight: "600" }}>{count} pending comment{count === 1 ? "" : "s"}</Text>
+      <Icon name="ClipboardList" size={iconSize.md} color={colors.statusWarning} />
+      <Text style={{ flex: 1, color: colors.foreground, ...font.label }}>
+        Your review · <Text style={{ fontWeight: weight.semibold }}>{count} pending comment{count === 1 ? "" : "s"}</Text>
       </Text>
       <Button theme={theme} small tone="primary" label={saving ? "Saving…" : "Finish review"} accessibilityLabel="Finish review" disabled={saving} onPress={onFinish} />
     </View>

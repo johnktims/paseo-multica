@@ -7,21 +7,24 @@ import { Pressable, Text, View } from "react-native";
 import { StaleContext, unreachableMessage } from "./host-down";
 import { hostErrorMessage, isOfflineError } from "./host-error";
 import { useOptionalShownHosts } from "./hosts";
+import { buttonBox, buttonLabel, font, iconSize, radii, space, weight } from "./tokens";
+import { useCompactKeys } from "./shortcut-runtime";
 
 export function ListEmpty({ theme, title, hint, action }: { theme: PluginTheme; title: string; hint?: string; action?: { label: string; onPress(): void } }) {
+  const compact = useCompactKeys();
   const { colors } = theme;
   return (
-    <View accessibilityLabel={hint ? `${title} ${hint}` : title} style={{ alignItems: "center", gap: 6, paddingVertical: 48, paddingHorizontal: 24 }}>
-      <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "600", textAlign: "center" }}>{title}</Text>
-      {hint ? <Text style={{ color: colors.foregroundMuted, fontSize: 13, textAlign: "center", maxWidth: 460 }}>{hint}</Text> : null}
+    <View accessibilityLabel={hint ? `${title} ${hint}` : title} style={{ alignItems: "center", gap: space[1.5], paddingVertical: space[8], paddingHorizontal: space[6] }}>
+      <Text style={{ color: colors.foreground, ...font.body, fontWeight: weight.semibold, textAlign: "center" }}>{title}</Text>
+      {hint ? <Text style={{ color: colors.foregroundMuted, ...font.label, textAlign: "center", maxWidth: 460 }}>{hint}</Text> : null}
       {action ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={action.label}
           onPress={action.onPress}
-          style={{ marginTop: 10, minHeight: 36, paddingHorizontal: 14, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: colors.accent }}
+          style={{ marginTop: space[2.5], ...buttonBox(compact), backgroundColor: colors.accent }}
         >
-          <Text style={{ color: colors.accentForeground, fontWeight: "600" }}>{action.label}</Text>
+          <Text style={{ ...buttonLabel, color: colors.accentForeground }}>{action.label}</Text>
         </Pressable>
       ) : null}
     </View>
@@ -38,11 +41,11 @@ export function ListError({ theme, message: raw, where: rawWhere, host, onRetry 
   return (
     <View
       accessibilityLabel={`${where ? `${where}: ` : ""}${message}`}
-      style={{ flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: 12, marginVertical: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space[2], marginHorizontal: space[3], marginVertical: space[2], paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}
     >
-      <Icon name="CircleAlert" size={14} color={colors.statusDanger} />
-      <Text style={{ flex: 1, color: colors.foreground, fontSize: 13 }}>
-        {where ? <Text style={{ fontWeight: "600" }}>{`${where}: `}</Text> : null}
+      <Icon name="CircleAlert" size={iconSize.sm} color={colors.statusDanger} />
+      <Text style={{ flex: 1, color: colors.foreground, ...font.label }}>
+        {where ? <Text style={{ fontWeight: weight.semibold }}>{`${where}: `}</Text> : null}
         {message}
       </Text>
       {onRetry ? (
@@ -51,9 +54,9 @@ export function ListError({ theme, message: raw, where: rawWhere, host, onRetry 
           accessibilityLabel={rawWhere ? `Retry ${rawWhere}` : "Retry"}
           onPress={onRetry}
           hitSlop={10}
-          style={({ pressed }) => ({ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface0 })}
+          style={({ pressed }) => ({ paddingHorizontal: space[2.5], paddingVertical: space[1], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface0 })}
         >
-          <Text style={{ color: colors.foreground, fontSize: 13 }}>Retry</Text>
+          <Text style={{ color: colors.foreground, ...font.label }}>Retry</Text>
         </Pressable>
       ) : null}
     </View>
@@ -73,19 +76,19 @@ export function HostDownBanner({ theme, hostIds, onRetry }: { theme: PluginTheme
     <View
       accessibilityLabel={message}
       accessibilityRole="alert"
-      style={{ flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: 12, marginVertical: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space[2], marginHorizontal: space[3], marginVertical: space[1.5], paddingHorizontal: space[3], paddingVertical: space[1.5], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}
     >
-      <Icon name="CloudOff" size={14} color={colors.statusWarning} />
-      <Text numberOfLines={2} style={{ flex: 1, color: colors.foreground, fontSize: 13 }}>{message}</Text>
+      <Icon name="CloudOff" size={iconSize.sm} color={colors.statusWarning} />
+      <Text numberOfLines={2} style={{ flex: 1, color: colors.foreground, ...font.label }}>{message}</Text>
       {onRetry ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Retry unreachable hosts"
           onPress={onRetry}
           hitSlop={10}
-          style={({ pressed }) => ({ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface0 })}
+          style={({ pressed }) => ({ paddingHorizontal: space[2.5], paddingVertical: space[1], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface0 })}
         >
-          <Text style={{ color: colors.foreground, fontSize: 13 }}>Retry</Text>
+          <Text style={{ color: colors.foreground, ...font.label }}>Retry</Text>
         </Pressable>
       ) : null}
     </View>

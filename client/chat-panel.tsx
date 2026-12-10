@@ -8,6 +8,7 @@ import { createContext, useContext, useEffect, useId, type ReactNode } from "rea
 import { ActivityIndicator, Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import type { ChatButtonState } from "./chat-dock-model";
 import { KeyHint } from "./shortcut-runtime";
+import { font, radii, space, weight } from "./tokens";
 
 // The side panel's width on wide layouts: wider than the ticket's properties (300).
 export const CHAT_PANEL_WIDTH = 400;
@@ -66,15 +67,15 @@ export function UnreadBadge({ theme, count, ring = false }: { theme: PluginTheme
       style={{
         minWidth: 18,
         height: 18,
-        borderRadius: 9,
-        paddingHorizontal: 5,
+        borderRadius: radii.full,
+        paddingHorizontal: space[1],
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: colors.accent,
-        ...(ring ? { borderWidth: 2, borderColor: colors.surface0, minWidth: 22, height: 22, borderRadius: 11 } : {}),
+        ...(ring ? { borderWidth: 2, borderColor: colors.surface0, minWidth: 22, height: 22, borderRadius: radii.full } : {}),
       }}
     >
-      <Text style={{ color: colors.accentForeground, fontSize: 11, fontWeight: "700" }}>{count > 99 ? "99+" : count}</Text>
+      <Text style={{ color: colors.accentForeground, ...font.micro, fontWeight: weight.semibold }}>{count > 99 ? "99+" : count}</Text>
     </View>
   );
 }
@@ -98,7 +99,7 @@ export function ChatButton({ theme, variant, open, state, onPress }: { theme: Pl
       style={({ pressed }) => ({
         width: size,
         height: size,
-        borderRadius: fab ? size / 2 : 8,
+        borderRadius: fab ? size / 2 : radii.lg,
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: fab ? colors.accent : pressed || open ? colors.surface2 : "transparent",
@@ -117,7 +118,7 @@ export function ChatButton({ theme, variant, open, state, onPress }: { theme: Pl
           pointerEvents="none"
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
-          style={{ position: "absolute", bottom: fab ? -3 : -4, right: fab ? -3 : -5, width: 18, height: 18, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface0, borderWidth: 1, borderColor: colors.border }}
+          style={{ position: "absolute", bottom: fab ? -3 : -4, right: fab ? -3 : -5, width: 18, height: 18, borderRadius: radii.full, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface0, borderWidth: 1, borderColor: colors.border }}
         >
           <ActivityIndicator size="small" color={colors.foregroundMuted} style={{ transform: [{ scale: 0.55 }] }} />
         </View>
@@ -130,7 +131,7 @@ export function ChatButton({ theme, variant, open, state, onPress }: { theme: Pl
 export function ChatDock({ theme, open, state, onPress }: { theme: PluginTheme; open: boolean; state: ChatButtonState; onPress(): void }) {
   const { colors } = theme;
   return (
-    <View accessibilityLabel="Chat dock" style={{ width: CHAT_DOCK_WIDTH, alignItems: "center", gap: 4, paddingTop: 8, borderLeftWidth: 1, borderLeftColor: colors.border, backgroundColor: colors.surface0 }}>
+    <View accessibilityLabel="Chat dock" style={{ width: CHAT_DOCK_WIDTH, alignItems: "center", gap: space[1], paddingTop: space[2], borderLeftWidth: 1, borderLeftColor: colors.border, backgroundColor: colors.surface0 }}>
       <ChatButton theme={theme} variant="dock" open={open} state={state} onPress={onPress} />
       <View pointerEvents="none" style={{ transform: [{ scale: 0.85 }] }}>
         <KeyHint action="chat.toggle" />

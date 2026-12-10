@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Text } from "react-native";
 import { commandSettings, DEFAULT_COMMAND_CHIPS } from "../shared/contracts";
 import { updateCommandPrefs, useCommandPrefs } from "./command-prefs";
+import { font } from "./tokens";
 
 const CHIP_SLOTS = 5;
 
@@ -15,7 +16,7 @@ export function CommandSettings() {
   // Remounts the chip inputs after a reset (they only take an initial value).
   const [generation, setGeneration] = useState(0);
   if (settings.status === "loading") return null;
-  if (settings.status === "error") return <Text>{settings.error}</Text>;
+  if (settings.status === "error") return <Text style={{ ...font.body }}>{settings.error}</Text>;
   const host = settings.status === "ready" ? settings : null;
   const slots = Array.from({ length: CHIP_SLOTS }, (_, index) => prefs.chips[index] ?? "");
   const saveChip = (index: number, value: string) =>

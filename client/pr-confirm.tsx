@@ -9,6 +9,7 @@ import { Text, View } from "react-native";
 import { prOpPreviewRpc, prOpRunRpc, type PrOp } from "../shared/contracts";
 import { isStaleHead } from "../shared/pr-rules";
 import { Button, ConfirmButtons, MONO, prPageKey } from "./pr-ui";
+import { font, mono, radii, space } from "./tokens";
 
 interface ConfirmOpProps {
   theme: PluginTheme;
@@ -76,7 +77,7 @@ export function ConfirmOp({ theme, repo, number, op, label, tone = "primary", un
     else if (ready) execute.mutate();
   }, [trigger]);
 
-  if (unavailable) return <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{unavailable}</Text>;
+  if (unavailable) return <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{unavailable}</Text>;
   if (!shown) {
     return (
       <Button
@@ -91,12 +92,12 @@ export function ConfirmOp({ theme, repo, number, op, label, tone = "primary", un
     );
   }
   return (
-    <View style={{ gap: 8 }}>
-      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>This runs on the daemon machine as your GitHub user:</Text>
+    <View style={{ gap: space[2] }}>
+      <Text style={{ color: colors.foregroundMuted, ...font.caption }}>This runs on the daemon machine as your GitHub user:</Text>
       <Text
         selectable
         accessibilityLabel="Command to run"
-        style={{ color: command.error ? colors.statusDanger : colors.foreground, fontSize: 12, fontFamily: MONO, backgroundColor: colors.surface0, borderWidth: 1, borderColor: colors.border, padding: 8, borderRadius: 6 }}
+        style={{ color: command.error ? colors.statusDanger : colors.foreground, ...mono.base, fontFamily: MONO, backgroundColor: colors.surface0, borderWidth: 1, borderColor: colors.border, padding: space[2], borderRadius: radii.md }}
       >
         {command.isPending ? "Building the command…" : command.error ? command.error.message : command.data!.commands.join("\n")}
       </Text>

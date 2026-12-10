@@ -13,6 +13,7 @@ import type { ReviewAction } from "./pr-review-state";
 import { buildRows, fileIndex, longestLine, setViewed, viewedKey, type Row } from "./pr-rows";
 import { ThreadCard } from "./pr-thread";
 import { Button, MONO, Pill, Tint } from "./pr-ui";
+import { font, iconSize, mono, radii, space } from "./tokens";
 
 const CHAR_WIDTH = 7.3;
 const GUTTER = 84;
@@ -123,8 +124,8 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
           return <FileHeader theme={theme} row={item} width={width} onToggle={toggle} onViewed={markViewed} />;
         case "detached":
           return (
-            <View style={{ width, paddingVertical: 4, backgroundColor: colors.surface0 }}>
-              <Text style={{ paddingHorizontal: 12, paddingTop: 6, color: colors.foregroundMuted, fontSize: 12 }}>Outdated, or outside the lines shown</Text>
+            <View style={{ width, paddingVertical: space[1], backgroundColor: colors.surface0 }}>
+              <Text style={{ paddingHorizontal: space[3], paddingTop: space[1.5], color: colors.foregroundMuted, ...font.caption }}>Outdated, or outside the lines shown</Text>
               {item.threads.map((thread) => (
                 <ThreadCard key={thread.id} theme={theme} thread={thread} file={null} busy={busyThreads} onReply={(t) => dispatch({ type: "reply", threadId: t.id, label: t.comments[0]?.author ?? "thread" })} onResolve={onResolve} onDeletePending={onDeletePending} />
               ))}
@@ -145,7 +146,7 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
             </View>
           );
         case "note":
-          return <Text style={{ width, padding: 10, color: colors.foregroundMuted, fontSize: 12 }}>{item.text}</Text>;
+          return <Text style={{ width, padding: space[2.5], color: colors.foregroundMuted, ...font.caption }}>{item.text}</Text>;
       }
     },
     [theme, colors, wrap, size.width, toggle, markViewed, expand, byPath, selection, dispatch, busyThreads, onResolve, onDeletePending],
@@ -153,21 +154,21 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
 
   const viewedCount = page.files.filter((f) => viewed.has(f.path)).length;
   const fileList = (
-    <View style={{ gap: 2 }}>
+    <View style={{ gap: space[0.5] }}>
       {files.map((file) => (
-        <View key={file.path} style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4 }}>
+        <View key={file.path} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingVertical: space[1] }}>
           <ViewedBox theme={theme} path={file.path} viewed={viewed.has(file.path)} onChange={markViewed} />
           <Pressable accessibilityRole="button" accessibilityLabel={`Jump to ${file.path}`} onPress={() => jump(file.path)} style={{ flex: 1 }}>
-            <Text numberOfLines={1} style={{ color: viewed.has(file.path) ? colors.foregroundMuted : colors.foreground, fontFamily: MONO, fontSize: 12 }}>
+            <Text numberOfLines={1} style={{ color: viewed.has(file.path) ? colors.foregroundMuted : colors.foreground, fontFamily: MONO, ...mono.base }}>
               {file.path.split("/").pop()}
             </Text>
-            <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 11 }}>
+            <Text numberOfLines={1} style={{ color: colors.foregroundMuted, ...font.micro }}>
               {file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : " "}
             </Text>
           </Pressable>
-          {page.threads.some((t) => t.path === file.path && !t.isResolved) && <Icon name="MessageSquare" size={12} color={colors.foregroundMuted} />}
-          <Text style={{ color: colors.statusSuccess, fontSize: 11 }}>+{file.additions}</Text>
-          <Text style={{ color: colors.statusDanger, fontSize: 11 }}>−{file.deletions}</Text>
+          {page.threads.some((t) => t.path === file.path && !t.isResolved) && <Icon name="MessageSquare" size={iconSize.xs} color={colors.foregroundMuted} />}
+          <Text style={{ color: colors.statusSuccess, ...font.micro }}>+{file.additions}</Text>
+          <Text style={{ color: colors.statusDanger, ...font.micro }}>−{file.deletions}</Text>
         </View>
       ))}
     </View>
@@ -191,18 +192,18 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
       }}
       style={wrap ? { flex: 1 } : { width: contentWidth, height: size.height }}
       ListHeaderComponent={header ? <>{header}</> : undefined}
-      ListEmptyComponent={<Text style={{ padding: 16, color: colors.foregroundMuted }}>No file changes.</Text>}
-      ListFooterComponent={page.truncated ? <Text style={{ padding: 12, color: colors.foregroundMuted, fontSize: 12 }}>This diff is very long. Some files are only on GitHub.</Text> : <View style={{ height: 24 }} />}
+      ListEmptyComponent={<Text style={{ ...font.body, padding: space[4], color: colors.foregroundMuted }}>No file changes.</Text>}
+      ListFooterComponent={page.truncated ? <Text style={{ padding: space[3], color: colors.foregroundMuted, ...font.caption }}>This diff is very long. Some files are only on GitHub.</Text> : <View style={{ height: 24 }} />}
     />
   );
 
   return (
     <View style={{ flex: 1 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: compact ? 8 : 16, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: compact ? space[2] : space[4], paddingVertical: space[1.5], borderBottomWidth: 1, borderBottomColor: colors.border }}>
         {compact && (
-          <Button theme={theme} small label={`Files ${files.length}`} accessibilityLabel="Show the file list" icon={<Icon name="ListTree" size={14} color={colors.foreground} />} onPress={() => setFileListOpen(true)} />
+          <Button theme={theme} small label={`Files ${files.length}`} accessibilityLabel="Show the file list" icon={<Icon name="ListTree" size={iconSize.sm} color={colors.foreground} />} onPress={() => setFileListOpen(true)} />
         )}
-        <Text accessibilityLabel={`${viewedCount} of ${files.length} files viewed`} style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+        <Text accessibilityLabel={`${viewedCount} of ${files.length} files viewed`} style={{ color: colors.foregroundMuted, ...font.caption }}>
           {viewedCount}/{files.length} viewed
         </Text>
         <View style={{ flex: 1 }} />
@@ -213,7 +214,7 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
       </View>
       <View style={{ flex: 1, flexDirection: "row" }}>
         {!compact && (
-          <HostScrollView style={{ width: 260, flexGrow: 0, borderRightWidth: 1, borderRightColor: colors.border }} contentContainerStyle={{ padding: 10 }}>
+          <HostScrollView style={{ width: 260, flexGrow: 0, borderRightWidth: 1, borderRightColor: colors.border }} contentContainerStyle={{ padding: space[2.5] }}>
             {fileList}
           </HostScrollView>
         )}
@@ -228,7 +229,7 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
         </View>
       </View>
       {compact && (
-        <Modal title="Files" icon={<Icon name="ListTree" size={18} color={colors.foreground} />} open={fileListOpen} onOpenChange={setFileListOpen}>
+        <Modal title="Files" icon={<Icon name="ListTree" size={iconSize.lg} color={colors.foreground} />} open={fileListOpen} onOpenChange={setFileListOpen}>
           <Modal.Content style={{ backgroundColor: colors.surface0 }}>{fileList}</Modal.Content>
         </Modal>
       )}
@@ -245,9 +246,9 @@ function ViewedBox({ theme, path, viewed, onChange }: { theme: PluginTheme; path
       accessibilityLabel={`Viewed ${path}`}
       onPress={() => onChange(path, !viewed)}
       hitSlop={6}
-      style={{ width: 16, height: 16, borderRadius: 4, borderWidth: 1, borderColor: viewed ? colors.accent : colors.border, backgroundColor: viewed ? colors.accent : "transparent", alignItems: "center", justifyContent: "center" }}
+      style={{ width: 16, height: 16, borderRadius: radii.sm, borderWidth: 1, borderColor: viewed ? colors.accent : colors.border, backgroundColor: viewed ? colors.accent : "transparent", alignItems: "center", justifyContent: "center" }}
     >
-      {viewed && <Icon name="Check" size={12} color={colors.accentForeground} />}
+      {viewed && <Icon name="Check" size={iconSize.xs} color={colors.accentForeground} />}
     </Pressable>
   );
 }
@@ -256,23 +257,23 @@ const FileHeader = memo(function FileHeader({ theme, row, width, onToggle, onVie
   const { colors } = theme;
   const status = STATUS_LABEL[row.file.status];
   return (
-    <View style={{ width, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 8, marginTop: 8, backgroundColor: colors.surface1, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border }}>
-      <Pressable accessibilityRole="button" accessibilityLabel={`${row.collapsed ? "Expand" : "Collapse"} ${row.path}`} onPress={() => onToggle(row.path)} style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <Icon name={row.collapsed ? "ChevronRight" : "ChevronDown"} size={14} color={colors.foregroundMuted} />
-        <Text numberOfLines={2} style={{ flexShrink: 1, color: colors.foreground, fontFamily: MONO, fontSize: 12 }}>
+    <View style={{ width, flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[2.5], paddingVertical: space[2], marginTop: space[2], backgroundColor: colors.surface1, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`${row.collapsed ? "Expand" : "Collapse"} ${row.path}`} onPress={() => onToggle(row.path)} style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+        <Icon name={row.collapsed ? "ChevronRight" : "ChevronDown"} size={iconSize.sm} color={colors.foregroundMuted} />
+        <Text numberOfLines={2} style={{ flexShrink: 1, color: colors.foreground, fontFamily: MONO, ...mono.base }}>
           {row.file.oldPath ? `${row.file.oldPath} → ` : ""}
           {row.path}
         </Text>
         {status && <Pill theme={theme} label={status} color={colors.foregroundMuted} />}
       </Pressable>
       {row.threads > 0 && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-          <Icon name="MessageSquare" size={12} color={colors.foregroundMuted} />
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{row.threads}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[0.5] }}>
+          <Icon name="MessageSquare" size={iconSize.xs} color={colors.foregroundMuted} />
+          <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{row.threads}</Text>
         </View>
       )}
-      <Text style={{ color: colors.statusSuccess, fontSize: 12 }}>+{row.file.additions}</Text>
-      <Text style={{ color: colors.statusDanger, fontSize: 12 }}>−{row.file.deletions}</Text>
+      <Text style={{ color: colors.statusSuccess, ...font.caption }}>+{row.file.additions}</Text>
+      <Text style={{ color: colors.statusDanger, ...font.caption }}>−{row.file.deletions}</Text>
       <ViewedBox theme={theme} path={row.path} viewed={row.viewed} onChange={onViewed} />
     </View>
   );
@@ -289,14 +290,14 @@ const HunkRow = memo(function HunkRow({ theme, row, width, onExpand }: { theme: 
           accessibilityLabel={`Show ${Math.min(hidden, EXPAND_STEP)} hidden lines above in ${row.path}`}
           onPress={() => onExpand(row.path, row.hunkIndex, row.gap!)}
           hitSlop={4}
-          style={{ width: GUTTER, paddingVertical: 4, alignItems: "center" }}
+          style={{ width: GUTTER, paddingVertical: space[1], alignItems: "center" }}
         >
-          <Icon name="ChevronsUp" size={14} color={colors.accent} />
+          <Icon name="ChevronsUp" size={iconSize.sm} color={colors.accent} />
         </Pressable>
       ) : (
         <View style={{ width: GUTTER }} />
       )}
-      <Text numberOfLines={1} style={{ flex: 1, paddingVertical: 4, color: colors.foregroundMuted, fontFamily: MONO, fontSize: 11 }}>
+      <Text numberOfLines={1} style={{ flex: 1, paddingVertical: space[1], color: colors.foregroundMuted, fontFamily: MONO, ...mono.small }}>
         {row.header}
         {row.gap ? `   (${hidden} hidden line${hidden === 1 ? "" : "s"})` : ""}
       </Text>
@@ -313,14 +314,14 @@ export function codeText(text: string, wrap: boolean): string {
 
 function Code({ theme, text, wrap }: { theme: PluginTheme; text: string; wrap: boolean }) {
   return (
-    <Text numberOfLines={wrap ? undefined : 1} style={{ flex: 1, color: theme.colors.foreground, fontFamily: MONO, fontSize: 12, lineHeight: 18, paddingRight: 8 }}>
+    <Text numberOfLines={wrap ? undefined : 1} style={{ flex: 1, color: theme.colors.foreground, fontFamily: MONO, ...mono.base, lineHeight: 18, paddingRight: space[2] }}>
       {codeText(text, wrap)}
     </Text>
   );
 }
 
 function Num({ theme, value, width = 38 }: { theme: PluginTheme; value: number | null; width?: number }) {
-  return <Text style={{ width, textAlign: "right", paddingRight: 6, color: theme.colors.foregroundMuted, fontFamily: MONO, fontSize: 11, lineHeight: 18 }}>{value ?? ""}</Text>;
+  return <Text style={{ width, textAlign: "right", paddingRight: space[1.5], color: theme.colors.foregroundMuted, fontFamily: MONO, ...mono.small, lineHeight: 18 }}>{value ?? ""}</Text>;
 }
 
 const LineRow = memo(function LineRow({ theme, file, line, selected, wrap, dispatch }: { theme: PluginTheme; file: PatchFile; line: PatchLine; selected: boolean; wrap: boolean; dispatch: Dispatch<ReviewAction> }) {
@@ -339,7 +340,7 @@ const LineRow = memo(function LineRow({ theme, file, line, selected, wrap, dispa
       {line.kind !== "ctx" && <Tint color={line.kind === "add" ? colors.statusSuccess : colors.statusDanger} />}
       <Num theme={theme} value={line.old} />
       <Num theme={theme} value={line.new} />
-      <Text style={{ width: 14, color: colors.foregroundMuted, fontFamily: MONO, fontSize: 12, lineHeight: 18 }}>{sign}</Text>
+      <Text style={{ width: 14, color: colors.foregroundMuted, fontFamily: MONO, ...mono.base, lineHeight: 18 }}>{sign}</Text>
       <Code theme={theme} text={line.text} wrap={wrap} />
     </Pressable>
   );

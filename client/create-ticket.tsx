@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Platform, Pressable, Switch, Text, View } from "react-native";
 import { KeyboardAwareScrollView, KeyboardInHostSheet, TextInput } from "./keyboard";
-import { KeyHint } from "./shortcut-runtime";
+import { KeyHint, useCompactKeys } from "./shortcut-runtime";
 import { createIssueRpc, PRIORITIES, quickCreateRpc, statusesRpc, usableAgentsRpc } from "../shared/contracts";
 import { useMe } from "./assignee-chips";
 import { choiceLabel, groupChoices } from "./assignee-picker";
@@ -19,6 +19,7 @@ import { ValueDropdown } from "./value-dropdown";
 import { useIsLocal } from "./local";
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 import { failureText } from "./outbox";
+import { buttonBox, font, heights, radii, space, weight } from "./tokens";
 
 type Mode = "agent" | "manual";
 
@@ -60,6 +61,7 @@ export function CreateTicketDialog({ theme, compact: compactLayout, open, projec
 }
 
 function CreateTicketForm({ theme, compact, project, statusCategory, prefill, onClose, onCreated }: Omit<CreateTicketDialogProps, "open">) {
+  const phone = useCompactKeys();
   const updateViewPrefs = useUpdateViewPrefs();
   const qk = useKey();
   const { colors } = theme;
@@ -150,11 +152,12 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
 
   const inputStyle = {
     color: colors.foreground,
+    ...font.body,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    borderRadius: radii.md,
+    paddingHorizontal: space[2.5],
+    paddingVertical: space[2],
     backgroundColor: colors.surface1,
   };
 
@@ -165,15 +168,16 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
         accessibilityState={{ checked: selected }}
         onPress={onPress}
         style={{
-          paddingHorizontal: 10,
-          paddingVertical: 6,
-          borderRadius: 999,
+          height: heights.button,
+          justifyContent: "center",
+          paddingHorizontal: space[2.5],
+          borderRadius: radii.full,
           borderWidth: 1,
           borderColor: selected ? colors.accent : colors.border,
           backgroundColor: selected ? colors.accent : colors.surface1,
         }}
       >
-        <Text style={{ color: selected ? colors.accentForeground : colors.foreground }}>{label}</Text>
+        <Text style={{ ...font.body, color: selected ? colors.accentForeground : colors.foreground }}>{label}</Text>
       </Pressable>
     );
   }
@@ -181,7 +185,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
   const fields = (
     <>
       {!local && (
-        <View style={{ flexDirection: "row", gap: 6 }}>
+        <View style={{ flexDirection: "row", gap: space[1.5] }}>
           <Chip label="Agent writes it" selected={mode === "agent"} onPress={() => setMode("agent")} />
           <Chip label="Write it myself" selected={mode === "manual"} onPress={() => setMode("manual")} />
         </View>
@@ -196,7 +200,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
           onPress={() => setChoosingProject(!choosingProject)}
         />
       </View>
-      {needsProject && !choosingProject && <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Pick a project: the ticket gets a workspace in it.</Text>}
+      {needsProject && !choosingProject && <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Pick a project: the ticket gets a workspace in it.</Text>}
       {choosingProject && (
         <ProjectOptions
           theme={theme}
@@ -208,15 +212,15 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
         />
       )}
       {mode === "manual" && statusCategory && (
-        <View accessibilityLabel={`Status ${COLUMN_LABELS[statusCategory] ?? statusCategory}`} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Text style={{ color: colors.foregroundMuted }}>Status</Text>
+        <View accessibilityLabel={`Status ${COLUMN_LABELS[statusCategory] ?? statusCategory}`} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+          <Text style={{ ...font.body, color: colors.foregroundMuted }}>Status</Text>
           <StatusIcon theme={theme} category={statusCategory} />
-          <Text style={{ color: colors.foreground }}>{COLUMN_LABELS[statusCategory] ?? statusCategory}</Text>
+          <Text style={{ ...font.body, color: colors.foreground }}>{COLUMN_LABELS[statusCategory] ?? statusCategory}</Text>
         </View>
       )}
       {mode === "agent" ? (
         <>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>
             {agents.map((candidate) => (
               <Chip key={candidate.id} label={candidate.name} selected={candidate.id === agent?.id} onPress={() => setPickedAgentId(candidate.id)} />
             ))}
@@ -248,7 +252,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
             autoFocus
             style={inputStyle}
           />
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>
             <View style={{ flexGrow: 1, flexBasis: 150, flexDirection: "row" }}>
               <ValueDropdown
                 theme={theme}
@@ -274,15 +278,15 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
             <Options>
               <Option theme={theme} label="Unassigned" selected={assigneeId === null} onPress={() => { setPickedAssignee(null); setChoosing(null); }} />
               {groupChoices(agents).map(({ group, items }) => (
-                <View key={group ?? ""} style={{ gap: 2 }}>
-                  {group && <Text style={{ color: colors.foregroundMuted, fontSize: 12, fontWeight: "600", paddingHorizontal: 10, paddingTop: 6 }}>{group}</Text>}
+                <View key={group ?? ""} style={{ gap: space[0.5] }}>
+                  {group && <Text style={{ color: colors.foregroundMuted, ...font.caption, fontWeight: weight.semibold, paddingHorizontal: space[2.5], paddingTop: space[1.5] }}>{group}</Text>}
                   {items.map((candidate) => (
                     <Option key={candidate.id} theme={theme} label={candidate.name} accessibilityLabel={choiceLabel(candidate)} selected={candidate.id === assigneeId} onPress={() => { setPickedAssignee(candidate.id); setChoosing(null); }} />
                   ))}
                 </View>
               ))}
               {local && agents.length === 0 && (
-                <Text style={{ color: colors.foregroundMuted, fontSize: 12, paddingHorizontal: 10, paddingVertical: 6 }}>No agent providers are on for this host. Turn one on in Paseo's Settings → Providers.</Text>
+                <Text style={{ color: colors.foregroundMuted, ...font.caption, paddingHorizontal: space[2.5], paddingVertical: space[1.5] }}>No agent providers are on for this host. Turn one on in Paseo's Settings → Providers.</Text>
               )}
             </Options>
           )}
@@ -294,8 +298,8 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
             </Options>
           )}
           {lastCreated && (
-            <View accessibilityLabel={`Created ${lastCreated.identifier}`} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Text style={{ color: colors.foregroundMuted }}>Created {lastCreated.identifier}.</Text>
+            <View accessibilityLabel={`Created ${lastCreated.identifier}`} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+              <Text style={{ ...font.body, color: colors.foregroundMuted }}>Created {lastCreated.identifier}.</Text>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Open ${lastCreated.identifier}`}
@@ -305,7 +309,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
                 }}
                 hitSlop={8}
               >
-                <Text style={{ color: colors.accent, fontWeight: "600" }}>Open</Text>
+                <Text style={{ ...font.body, color: colors.accent, fontWeight: weight.semibold }}>Open</Text>
               </Pressable>
             </View>
           )}
@@ -326,11 +330,11 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
   );
 
   const submit = (
-    <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+    <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap", gap: space[3] }}>
       {mode === "manual" && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
           <Switch accessibilityLabel="Create another" value={another} onValueChange={setAnother} />
-          <Text style={{ color: colors.foreground }}>Create another</Text>
+          <Text style={{ ...font.body, color: colors.foreground }}>Create another</Text>
         </View>
       )}
       <Pressable
@@ -338,10 +342,11 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
         accessibilityState={{ disabled: !canSubmit }}
         disabled={!canSubmit}
         onPress={() => send.mutate()}
-        style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6, backgroundColor: canSubmit ? colors.accent : colors.surface2 }}
+        // Multica's primary button (a phone, web sheet included, keeps a 44 pt target).
+        style={{ ...buttonBox(phone), backgroundColor: canSubmit ? colors.accent : colors.surface2 }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Text style={{ color: canSubmit ? colors.accentForeground : colors.foregroundMuted }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+          <Text style={{ ...font.label, fontWeight: weight.medium, color: canSubmit ? colors.accentForeground : colors.foregroundMuted }}>
             {send.isPending ? (local && assigneeId && statusCategory !== "backlog" ? "Starting..." : "Creating...") : local && assigneeId && statusCategory !== "backlog" ? "Start now" : "Create"}
           </Text>
           <KeyHint action="send" />
@@ -352,13 +357,13 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
 
   return compact ? (
     <View style={{ flex: 1, minHeight: 0 }}>
-      <KeyboardAwareScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: 16, gap: 12 }}>
+      <KeyboardAwareScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: space[4], gap: space[3] }}>
         {fields}
       </KeyboardAwareScrollView>
-      <View style={{ paddingHorizontal: 16, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.border }}>{submit}</View>
+      <View style={{ paddingHorizontal: space[4], paddingVertical: space[2.5], borderTopWidth: 1, borderTopColor: colors.border }}>{submit}</View>
     </View>
   ) : (
-    <View style={{ gap: 12 }}>
+    <View style={{ gap: space[3] }}>
       {fields}
       {submit}
     </View>

@@ -11,6 +11,7 @@ import { InboxTicket } from "./inbox-ticket";
 import { sourceOf, sourceParams } from "./source";
 import { useOpener } from "./open-on";
 import { INBOX_TICKET_SCOPE } from "./ticket-queue";
+import { font } from "./tokens";
 
 export const LIST_WIDTH = 360;
 
@@ -90,7 +91,7 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
           />
         ) : (
           <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface0 }}>
-            <Text style={{ color: colors.foregroundMuted }}>Select a notification to view details</Text>
+            <Text style={{ ...font.body, color: colors.foregroundMuted }}>Select a notification to view details</Text>
           </View>
         )}
       </View>

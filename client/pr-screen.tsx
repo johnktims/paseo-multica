@@ -38,6 +38,7 @@ import { Button, MONO, Pill, prPageKey, usePrOp } from "./pr-ui";
 import { ChecksBadge } from "./ticket-prs";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
+import { font, iconSize, space, weight } from "./tokens";
 
 type Tab = "conversation" | "files" | "checks";
 
@@ -58,22 +59,22 @@ export function PrTitle({ theme, page, compact, ticketKey, hostTag, nav }: { the
   const { pr } = page;
   const look = stateLook(pr, colors);
   return (
-    <View style={{ gap: 4 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <View style={{ gap: space[1] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Pill theme={theme} label={look.label} color={look.color} filled />
         {/* A phone's header bar already names the repository and number. */}
-        <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, ...font.caption }}>
           {compact ? "" : `${pr.repo}#${pr.number}`}
-          {ticketKey ? <Text accessibilityLabel={`For ticket ${ticketKey}`} style={{ color: colors.foreground, fontWeight: "600" }}>{`${compact ? "" : "  ·  "}${ticketKey}`}</Text> : null}
+          {ticketKey ? <Text accessibilityLabel={`For ticket ${ticketKey}`} style={{ color: colors.foreground, fontWeight: weight.semibold }}>{`${compact ? "" : "  ·  "}${ticketKey}`}</Text> : null}
         </Text>
         {hostTag}
-        <Pressable accessibilityRole="link" accessibilityLabel="Open on GitHub" onPress={() => void openExternalUrl(pr.url)} hitSlop={6} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-          <Text style={{ color: colors.accent, fontSize: 12 }}>GitHub</Text>
-          <Icon name="ExternalLink" size={12} color={colors.accent} />
+        <Pressable accessibilityRole="link" accessibilityLabel="Open on GitHub" onPress={() => void openExternalUrl(pr.url)} hitSlop={6} style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+          <Text style={{ color: colors.accent, ...font.caption }}>GitHub</Text>
+          <Icon name="ExternalLink" size={iconSize.xs} color={colors.accent} />
         </Pressable>
         {nav}
       </View>
-      <Text numberOfLines={compact ? 2 : 3} style={{ color: colors.foreground, fontSize: compact ? 16 : 20, fontWeight: "700" }}>
+      <Text numberOfLines={compact ? 2 : 3} style={{ color: colors.foreground, ...(compact ? font.heading : font.title), fontWeight: weight.semibold }}>
         {pr.title}
       </Text>
     </View>
@@ -109,15 +110,15 @@ export function PrDetails({ theme, page }: { theme: PluginTheme; page: PrPage })
   );
   const decisionColor = pr.reviewDecision === "APPROVED" ? colors.statusSuccess : pr.reviewDecision === "CHANGES_REQUESTED" ? colors.statusDanger : colors.statusWarning;
   return (
-    <View style={{ gap: 6 }}>
-      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
-        <Text style={{ color: colors.foreground, fontWeight: "600" }}>{pr.author}</Text> {pr.state === "MERGED" ? "merged into" : pr.state === "CLOSED" ? "wanted to merge into" : "wants to merge into"} <Text style={{ fontFamily: MONO, color: colors.foreground }}>{pr.baseRef}</Text> from{" "}
+    <View style={{ gap: space[1.5] }}>
+      <Text style={{ color: colors.foregroundMuted, ...font.caption }}>
+        <Text style={{ color: colors.foreground, fontWeight: weight.semibold }}>{pr.author}</Text> {pr.state === "MERGED" ? "merged into" : pr.state === "CLOSED" ? "wanted to merge into" : "wants to merge into"} <Text style={{ fontFamily: MONO, color: colors.foreground }}>{pr.baseRef}</Text> from{" "}
         <Text style={{ fontFamily: MONO, color: colors.foreground }}>{pr.headRef}</Text>
       </Text>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <Text style={{ color: colors.statusSuccess, fontSize: 12 }}>+{pr.additions}</Text>
-        <Text style={{ color: colors.statusDanger, fontSize: 12 }}>−{pr.deletions}</Text>
-        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{pr.changedFiles} {pr.changedFiles === 1 ? "file" : "files"}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2.5], flexWrap: "wrap" }}>
+        <Text style={{ color: colors.statusSuccess, ...font.caption }}>+{pr.additions}</Text>
+        <Text style={{ color: colors.statusDanger, ...font.caption }}>−{pr.deletions}</Text>
+        <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{pr.changedFiles} {pr.changedFiles === 1 ? "file" : "files"}</Text>
         <ChecksBadge theme={theme} checks={checks} />
         {pr.state === "OPEN" && pr.reviewDecision ? <Pill theme={theme} label={DECISION[pr.reviewDecision] ?? pr.reviewDecision} color={decisionColor} /> : null}
         {pr.autoMergeMethod ? <Pill theme={theme} label={`Auto-merge (${pr.autoMergeMethod})`} color={colors.accent} /> : null}
@@ -139,9 +140,9 @@ function TabButton({ theme, tab, onTab, value, label }: { theme: PluginTheme; ta
       accessibilityState={{ selected }}
       accessibilityLabel={`Show ${label}`}
       onPress={() => onTab(value)}
-      style={{ paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: selected ? colors.accent : "transparent" }}
+      style={{ paddingHorizontal: space[3], paddingVertical: space[2], borderBottomWidth: 2, borderBottomColor: selected ? colors.accent : "transparent" }}
     >
-      <Text style={{ color: selected ? colors.foreground : colors.foregroundMuted, fontWeight: selected ? "600" : "400" }}>{label}</Text>
+      <Text style={{ ...font.body, color: selected ? colors.foreground : colors.foregroundMuted, fontWeight: selected ? weight.semibold : weight.regular }}>{label}</Text>
     </Pressable>
   );
 }
@@ -237,8 +238,8 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
 
   if (!page.data) {
     return (
-      <View style={{ flex: 1, padding: pad, gap: 12, backgroundColor: colors.surface0 }}>
-        {page.error ? <Text style={{ color: colors.statusDanger }}>{page.error.message}</Text> : <Loading />}
+      <View style={{ flex: 1, padding: pad, gap: space[3], backgroundColor: colors.surface0 }}>
+        {page.error ? <Text style={{ ...font.body, color: colors.statusDanger }}>{page.error.message}</Text> : <Loading />}
       </View>
     );
   }
@@ -300,10 +301,10 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
     : undefined;
   return (
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
-      <View style={{ gap: 8, paddingHorizontal: pad, paddingTop: compact ? 0 : 10, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+      <View style={{ gap: space[2], paddingHorizontal: pad, paddingTop: compact ? 0 : space[2.5], borderBottomWidth: 1, borderBottomColor: colors.border }}>
         {compact ? null : title}
         {!compact && <PrDetails theme={theme} page={data} />}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
           <View accessibilityRole="tablist" style={{ flexDirection: "row", flex: 1 }}>
             <TabButton theme={theme} tab={tab} onTab={setTab} value="conversation" label={compact ? "Conversation" : `Conversation ${data.comments.length + data.reviews.filter((r) => r.body || r.state !== "COMMENTED").length}`} />
             <TabButton theme={theme} tab={tab} onTab={setTab} value="files" label={`Files ${data.files.length}${openThreads && !compact ? ` · ${openThreads} open` : ""}`} />
@@ -316,20 +317,20 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
             label={saving ? "Saving…" : pending > 0 ? `${compact ? "Finish" : "Finish review"} (${pending})` : "Review"}
             accessibilityLabel={pending > 0 ? "Finish your review" : "Review changes"}
             disabled={saving || (!verdicts.review_comment.ok && !data.pendingReview)}
-            icon={<Icon name="ClipboardCheck" size={14} color={pending > 0 ? colors.accentForeground : colors.foreground} />}
+            icon={<Icon name="ClipboardCheck" size={iconSize.sm} color={pending > 0 ? colors.accentForeground : colors.foreground} />}
             shortcut="pr.approve"
             onPress={() => dispatch({ type: "sheet", open: true })}
           />
           {!compact && data.pr.state === "OPEN" ? (
-            <Button theme={theme} label="Merge" accessibilityLabel="Merge options" icon={<Icon name="GitMerge" size={14} color={colors.foreground} />} shortcut="pr.merge" onPress={() => setManage({ open: true, view: "merge" })} />
+            <Button theme={theme} label="Merge" accessibilityLabel="Merge options" icon={<Icon name="GitMerge" size={iconSize.sm} color={colors.foreground} />} shortcut="pr.merge" onPress={() => setManage({ open: true, view: "merge" })} />
           ) : null}
-          <Button theme={theme} small={compact} label="" accessibilityLabel="More pull request actions" icon={<Icon name="Ellipsis" size={16} color={colors.foreground} />} onPress={() => setManage({ open: true, view: "menu" })} />
+          <Button theme={theme} small={compact} label="" accessibilityLabel="More pull request actions" icon={<Icon name="Ellipsis" size={iconSize.md} color={colors.foreground} />} onPress={() => setManage({ open: true, view: "menu" })} />
         </View>
       </View>
       {unseen ? <HeadChangedNotice theme={theme} change={unseen} pad={pad} compact={compact} onFiles={() => setTab("files")} onDismiss={() => setSeen(data)} /> : null}
       {issueId && !compact ? (
         <RapidBar theme={theme} rapid={rapid} compact={compact}>
-          {!quick && <Button theme={theme} small label="Quick comment" accessibilityLabel="Quick comment to the PR and the agent" icon={<Icon name="MessageSquarePlus" size={13} color={colors.foreground} />} shortcut="pr.comment" onPress={() => setQuick(true)} />}
+          {!quick && <Button theme={theme} small label="Quick comment" accessibilityLabel="Quick comment to the PR and the agent" icon={<Icon name="MessageSquarePlus" size={iconSize.sm} color={colors.foreground} />} shortcut="pr.comment" onPress={() => setQuick(true)} />}
         </RapidBar>
       ) : null}
       {quick && issueId ? (
@@ -359,7 +360,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
             busyThreads={threadOp.isPending}
             onResolve={(thread, resolved) => threadOp.mutate({ kind: "resolve", threadId: thread.id, resolved })}
             onDeletePending={(commentId) => threadOp.mutate({ kind: "delete_pending_comment", commentId })}
-            header={compact ? <View style={{ paddingHorizontal: pad, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}>{title}</View> : undefined}
+            header={compact ? <View style={{ paddingHorizontal: pad, paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.border }}>{title}</View> : undefined}
           />
           <ChatFabClearance>
           <DraftNotes theme={theme} drafts={review.drafts} dispatch={dispatch} />
@@ -383,7 +384,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
         <KeyboardAwareScrollView
           refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.foregroundMuted} />}
           style={{ flex: 1 }}
-          contentContainerStyle={{ padding: pad, gap: 12 }}
+          contentContainerStyle={{ padding: pad, gap: space[3] }}
         >
           {compact ? title : null}
           {tab === "conversation" ? (
@@ -405,7 +406,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
               ))}
             </>
           ) : (
-            <Text style={{ color: colors.foregroundMuted }}>No checks on the latest commit.</Text>
+            <Text style={{ ...font.body, color: colors.foregroundMuted }}>No checks on the latest commit.</Text>
           )}
         </KeyboardAwareScrollView>
       )}
@@ -424,21 +425,21 @@ function HeadChangedNotice({ theme, change, pad, compact, onFiles, onDismiss }: 
   return (
     <View
       accessibilityLabel="New commits on this pull request"
-      style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: compact ? 6 : 12, paddingHorizontal: pad, paddingVertical: 8, backgroundColor: colors.surface1, borderBottomWidth: 1, borderBottomColor: colors.statusWarning }}
+      style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: compact ? space[1.5] : space[3], paddingHorizontal: pad, paddingVertical: space[2], backgroundColor: colors.surface1, borderBottomWidth: 1, borderBottomColor: colors.statusWarning }}
     >
-      <View style={{ flex: compact ? undefined : 1, gap: 2 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Icon name="GitCommitHorizontal" size={14} color={colors.statusWarning} />
-          <Text style={{ flex: 1, color: colors.foreground, fontSize: 13, fontWeight: "600" }}>
-            New commits since you loaded it: <Text style={{ fontFamily: MONO, fontWeight: "400" }}>{shortSha(change.from)} → {shortSha(change.to)}</Text>
+      <View style={{ flex: compact ? undefined : 1, gap: space[0.5] }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+          <Icon name="GitCommitHorizontal" size={iconSize.sm} color={colors.statusWarning} />
+          <Text style={{ flex: 1, color: colors.foreground, ...font.label, fontWeight: weight.semibold }}>
+            New commits since you loaded it: <Text style={{ fontFamily: MONO, fontWeight: weight.regular }}>{shortSha(change.from)} → {shortSha(change.to)}</Text>
           </Text>
         </View>
-        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+        <Text style={{ color: colors.foregroundMuted, ...font.caption }}>
           Changed: {shown.join(", ")}
           {more > 0 ? ` and ${more} more` : ""}. Review them before you approve or merge.
         </Text>
       </View>
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
         <Button theme={theme} small label="Show files" accessibilityLabel="Show the changed files" onPress={onFiles} />
         <Button theme={theme} small tone="primary" label="Got it" accessibilityLabel="Dismiss the new commits notice" onPress={onDismiss} />
       </View>

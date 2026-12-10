@@ -34,6 +34,7 @@ import { callOn, keyFor, parseSourceKey, sourceKey, SourceProvider, sourceOf, us
 import { CommentView } from "./ticket-activity";
 import { Composer } from "./ticket-composer";
 import { useNow } from "./use-now";
+import { avatarSize, font, heights, iconSize, panels, radii, space, weight } from "./tokens";
 
 export { CHAT_PANEL_WIDTH } from "./chat-panel";
 
@@ -96,7 +97,7 @@ export function ChatHome({ theme, compact, mode, newRequest, focusRequest, viewH
   ) : (
     <View style={{ flex: 1 }}>
       <Header theme={theme} compact={compact}>
-        <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontSize: compact ? 17 : 15, fontWeight: "600" }}>
+        <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, color: colors.foreground, ...font.heading, fontWeight: weight.semibold }}>
           Chat
         </Text>
         <HeadButton theme={theme} icon="SquarePen" label="New chat" onPress={() => setCreating(true)} hint="chat.new" />
@@ -124,7 +125,7 @@ export function ChatHome({ theme, compact, mode, newRequest, focusRequest, viewH
 
 function Header({ theme, compact, children }: { theme: PluginTheme; compact: boolean; children: ReactNode }) {
   const { colors } = theme;
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: compact ? 12 : 12, paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: colors.border }}>{children}</View>;
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], minHeight: 44, paddingHorizontal: compact ? space[3] : space[3], paddingVertical: space[1], borderBottomWidth: 1, borderBottomColor: colors.border }}>{children}</View>;
 }
 
 function HeadButton({ theme, icon, label, onPress, active = false, hint }: { theme: PluginTheme; icon: string; label: string; onPress(): void; active?: boolean; hint?: string }) {
@@ -137,9 +138,9 @@ function HeadButton({ theme, icon, label, onPress, active = false, hint }: { the
       onPress={onPress}
       // 16 drawn + 2 × 8 padding = 32, and 6 of slop all round makes 44.
       hitSlop={6}
-      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 4, padding: 8, borderRadius: 6, backgroundColor: pressed || active ? colors.surface2 : "transparent" })}
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1], padding: space[2], borderRadius: radii.md, backgroundColor: pressed || active ? colors.surface2 : "transparent" })}
     >
-      <Icon name={icon} size={16} color={colors.foregroundMuted} />
+      <Icon name={icon} size={iconSize.md} color={colors.foregroundMuted} />
       {hint ? <KeyHint action={hint} /> : null}
     </Pressable>
   );
@@ -152,7 +153,7 @@ function ChatList({ theme, compact, onOpen, onNew }: { theme: PluginTheme; compa
   const lists = useChatLists(hosts.shown);
   const supportedKeys = new Set(lists.supported.map(sourceKey));
   return (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 6 }}>
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: space[1.5] }}>
       <HostDownBanner theme={theme} onRetry={() => void lists.refetch()} />
       {lists.errors.map((error) => (
         <ListError key={error.hostId} theme={theme} message={error.message} where={hosts.multi ? hosts.label(error.hostId) : null} host={hosts.label(error.hostId)} onRetry={() => void lists.refetch()} />
@@ -180,16 +181,16 @@ function ArchivedChats({ theme, compact, onOpen }: { theme: PluginTheme; compact
   const { colors } = theme;
   const [open, setOpen] = useState(false);
   return (
-    <View style={{ marginTop: 8 }}>
+    <View style={{ marginTop: space[2] }}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={open ? "Hide archived chats" : "Show archived chats"}
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen(!open)}
-        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: compact ? 14 : 16, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], minHeight: compact ? heights.tap : heights.groupHeader, paddingHorizontal: compact ? space[3] : space[4], backgroundColor: pressed ? colors.surface2 : "transparent" })}
       >
-        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />
-        <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>Archived chats</Text>
+        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={iconSize.sm} color={colors.foregroundMuted} />
+        <Text style={{ color: colors.foregroundMuted, ...font.caption, fontWeight: weight.medium }}>Archived chats</Text>
       </Pressable>
       {open ? <ArchivedRows theme={theme} compact={compact} onOpen={onOpen} /> : null}
     </View>
@@ -200,7 +201,7 @@ function ArchivedRows({ theme, compact, onOpen }: { theme: PluginTheme; compact:
   const hosts = useShownHosts();
   const lists = useChatLists(hosts.shown, true);
   if (lists.rows.length === 0) {
-    return lists.loading ? <ListSkeleton theme={theme} rows={2} /> : <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, paddingHorizontal: compact ? 14 : 16, paddingVertical: 8 }}>No archived chats.</Text>;
+    return lists.loading ? <ListSkeleton theme={theme} rows={2} /> : <Text style={{ color: theme.colors.foregroundMuted, ...font.label, paddingHorizontal: compact ? space[3] : space[4], paddingVertical: space[2] }}>No archived chats.</Text>;
   }
   return (
     <>
@@ -221,30 +222,31 @@ function ChatRowView({ theme, compact, row, hostLabel, onPress }: { theme: Plugi
       accessibilityRole="button"
       accessibilityLabel={`Chat ${chat.title} with ${chat.agentName}${unread ? `, ${chat.unread} unread` : ""}${chat.replying ? ", replying" : ""}`}
       onPress={onPress}
-      style={({ pressed }) => ({ flexDirection: "row", gap: 10, paddingHorizontal: compact ? 14 : 12, paddingVertical: 10, marginHorizontal: compact ? 0 : 4, borderRadius: compact ? 0 : 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+      // Multica's chat rows: 56 high, a 32 px avatar, the title 14/20 and a 12/16 line under it.
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[3], minHeight: heights.chatRow, paddingHorizontal: space[2], paddingVertical: space[1.5], marginHorizontal: compact ? 0 : space[2], borderRadius: compact ? 0 : radii.md, backgroundColor: pressed ? colors.surface2 : "transparent" })}
     >
-      <Avatar theme={theme} name={chat.agentName} emoji={chat.agentEmoji} agent size={compact ? 34 : 28} />
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          {unread ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.accent }} /> : null}
-          <Text numberOfLines={1} style={{ flex: 1, color: unread ? colors.foreground : colors.foreground, fontSize: compact ? 15 : 14, fontWeight: unread ? "600" : "500" }}>
+      <Avatar theme={theme} name={chat.agentName} emoji={chat.agentEmoji} agent size={avatarSize.lg} />
+      <View style={{ flex: 1, minWidth: 0, gap: space[0.5] }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+          {unread ? <View style={{ width: 6, height: 6, borderRadius: radii.xs, backgroundColor: colors.accent }} /> : null}
+          <Text numberOfLines={1} style={{ flex: 1, color: unread ? colors.foreground : colors.foreground, ...font.body, fontWeight: unread ? weight.semibold : weight.medium }}>
             {chat.title}
           </Text>
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{chat.updatedAt ? timeAgo(chat.updatedAt) : ""}</Text>
+          <Text style={{ color: colors.foregroundMuted, ...font.micro }}>{chat.updatedAt ? timeAgo(chat.updatedAt) : ""}</Text>
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          {chat.replying ? <ActivityIndicator size="small" color={colors.foregroundMuted} style={{ transform: [{ scale: 0.6 }], width: 13, height: 13 }} /> : null}
-          {failedHere ? <Icon name="CircleAlert" size={13} color={colors.statusDanger} /> : null}
-          <Text numberOfLines={1} style={{ flex: 1, color: failedHere ? colors.statusDanger : colors.foregroundMuted, fontSize: 13 }}>
-            {failedHere ? "A message wasn't sent" : rowPreview(chat)}
-          </Text>
-          {unread ? <UnreadBadge theme={theme} count={chat.unread} /> : null}
-        </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+          {chat.replying ? <ActivityIndicator size="small" color={colors.foregroundMuted} style={{ transform: [{ scale: 0.6 }], width: iconSize.xs, height: iconSize.xs }} /> : null}
+          {failedHere ? <Icon name="CircleAlert" size={iconSize.xs} color={colors.statusDanger} /> : null}
+          {/* Multica's second line: the agent, then the last message. */}
+          <Text numberOfLines={1} style={{ flexShrink: 0, maxWidth: "40%", color: colors.foregroundMuted, ...font.caption, fontWeight: weight.medium }}>
             {chat.agentName}
           </Text>
+          <Text numberOfLines={1} style={{ flex: 1, color: failedHere ? colors.statusDanger : colors.foregroundMuted, ...font.caption }}>
+            {"· "}
+            {failedHere ? "A message wasn't sent" : rowPreview(chat)}
+          </Text>
           {hostLabel ? <HostTag theme={theme} label={hostLabel} hostId={row.hostId} /> : null}
+          {unread ? <UnreadBadge theme={theme} count={chat.unread} /> : null}
         </View>
       </View>
     </Pressable>
@@ -271,19 +273,19 @@ function NewChatDialog({ theme, open, onClose, onCreated }: { theme: PluginTheme
             <AgentChoices theme={theme} onCreated={(chat) => onCreated(source, chat)} />
           </SourceProvider>
         ) : choices.length === 0 ? (
-          <Text style={{ color: colors.foregroundMuted }}>{lists.loading ? "Loading…" : "None of the hosts on show has a Multica connection with chats."}</Text>
+          <Text style={{ ...font.body, color: colors.foregroundMuted }}>{lists.loading ? "Loading…" : "None of the hosts on show has a Multica connection with chats."}</Text>
         ) : (
-          <View style={{ gap: 4 }}>
-            <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>Which host's Multica?</Text>
+          <View style={{ gap: space[1] }}>
+            <Text style={{ color: colors.foregroundMuted, ...font.label }}>Which host's Multica?</Text>
             {choices.map((choice) => (
               <Pressable
                 key={sourceKey(choice)}
                 accessibilityRole="button"
                 accessibilityLabel={`New chat on ${hosts.label(choice.hostId)}`}
                 onPress={() => setPicked(choice)}
-                style={{ paddingVertical: 12, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: colors.border }}
+                style={{ paddingVertical: space[3], paddingHorizontal: space[1], borderBottomWidth: 1, borderBottomColor: colors.border }}
               >
-                <Text style={{ color: colors.foreground, fontSize: 15 }}>{hosts.label(choice.hostId)}</Text>
+                <Text style={{ color: colors.foreground, ...font.body }}>{hosts.label(choice.hostId)}</Text>
               </Pressable>
             ))}
           </View>
@@ -310,15 +312,15 @@ function AgentChoices({ theme, onCreated }: { theme: PluginTheme; onCreated(chat
     },
     onError: (error: Error) => toast.error(`Couldn't start the chat: ${error.message}`),
   });
-  if (agents.error) return <Text style={{ color: colors.statusDanger }}>{`Couldn't load the agents: ${agents.error.message}`}</Text>;
+  if (agents.error) return <Text style={{ ...font.body, color: colors.statusDanger }}>{`Couldn't load the agents: ${agents.error.message}`}</Text>;
   if (!agents.data) return <ActivityIndicator color={colors.foregroundMuted} />;
   return (
-    <View style={{ gap: 10 }}>
-      <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>Chat with which agent? It answers each message you send, one after another.</Text>
-      {agents.data.length === 0 ? <Text style={{ color: colors.foregroundMuted }}>No agents you can invoke here.</Text> : null}
+    <View style={{ gap: space[2.5] }}>
+      <Text style={{ color: colors.foregroundMuted, ...font.label }}>Chat with which agent? It answers each message you send, one after another.</Text>
+      {agents.data.length === 0 ? <Text style={{ ...font.body, color: colors.foregroundMuted }}>No agents you can invoke here.</Text> : null}
       {groupChoices(agents.data).map(({ group, items }) => (
-        <View key={group ?? ""} style={{ gap: 4 }}>
-          {group ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{group}</Text> : null}
+        <View key={group ?? ""} style={{ gap: space[1] }}>
+          {group ? <Text style={{ color: colors.foregroundMuted, ...font.caption, fontWeight: weight.semibold }}>{group}</Text> : null}
           <Options>
             {items.map((agent) => (
               <Option key={agent.id} theme={theme} label={agent.name} accessibilityLabel={`Chat with ${choiceLabel(agent)}`} selected={mutation.variables === agent.id && mutation.isPending} disabled={mutation.isPending} onPress={() => mutation.mutate(agent.id)} />
@@ -326,7 +328,7 @@ function AgentChoices({ theme, onCreated }: { theme: PluginTheme; onCreated(chat
           </Options>
         </View>
       ))}
-      {mutation.isPending ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Starting…</Text> : null}
+      {mutation.isPending ? <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Starting…</Text> : null}
     </View>
   );
 }
@@ -410,11 +412,11 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
         <HeadButton theme={theme} icon="ArrowLeft" label="All chats" onPress={onBack} />
         {chat ? <Avatar theme={theme} name={chat.agentName} emoji={chat.agentEmoji} agent size={22} /> : null}
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text accessibilityRole="header" numberOfLines={1} style={{ color: colors.foreground, fontSize: 14, fontWeight: "600" }}>
+          <Text accessibilityRole="header" numberOfLines={1} style={{ color: colors.foreground, ...font.body, fontWeight: weight.semibold }}>
             {chat?.title ?? "Chat"}
           </Text>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+            <Text numberOfLines={1} style={{ color: colors.foregroundMuted, ...font.caption }}>
               {chat ? `with ${chat.agentName}${chat.archived ? " · archived" : ""}` : ""}
             </Text>
             {hosts.multi ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null}
@@ -425,7 +427,7 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
         {windowButtons}
       </Header>
       {menuOpen ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "flex-end", paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5], justifyContent: "flex-end", paddingHorizontal: space[3], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.border }}>
           {menu.map((item) => (
             <Pressable
               key={item.label}
@@ -436,9 +438,9 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
                 item.onPress();
               }}
               hitSlop={4}
-              style={({ pressed }) => ({ minHeight: compact ? 36 : undefined, justifyContent: "center", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface1 })}
+              style={({ pressed }) => ({ minHeight: compact ? 36 : undefined, justifyContent: "center", paddingHorizontal: space[3], paddingVertical: space[1.5], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface1 })}
             >
-              <Text style={{ color: colors.foreground, fontSize: 13 }}>{item.label}</Text>
+              <Text style={{ color: colors.foreground, ...font.label }}>{item.label}</Text>
             </Pressable>
           ))}
         </View>
@@ -453,9 +455,9 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
     body = <ListSkeleton theme={theme} rows={3} />;
   } else {
     body = (
-      <View style={{ gap: 16 }}>
+      <View style={{ gap: space[4] }}>
         {data.messages.length === 0 && pending.length === 0 ? (
-          <Text style={{ color: colors.foregroundMuted, textAlign: "center", paddingVertical: 24 }}>{`Ask ${agentName} anything. Each message gets its own reply.`}</Text>
+          <Text style={{ ...font.body, color: colors.foregroundMuted, textAlign: "center", paddingVertical: space[6] }}>{`Ask ${agentName} anything. Each message gets its own reply.`}</Text>
         ) : null}
         {data.messages.map((message) => (
           <MessageView key={message.id} theme={theme} message={message} chat={data.chat} hint={messageHint(message, agentName, positions.get(message.id) ?? 1)} justSent={sent.has(message.id)} now={now} />
@@ -469,14 +471,14 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
   }
 
   const composer = chat?.archived ? (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12 }}>
-      <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13 }}>This chat is archived. Restore it to keep chatting.</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel="Restore chat" onPress={() => archive.mutate(false)} hitSlop={6} style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6, backgroundColor: colors.accent }}>
-        <Text style={{ color: colors.accentForeground, fontWeight: "600" }}>Restore</Text>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], padding: space[3] }}>
+      <Text style={{ flex: 1, color: colors.foregroundMuted, ...font.label }}>This chat is archived. Restore it to keep chatting.</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Restore chat" onPress={() => archive.mutate(false)} hitSlop={6} style={{ paddingHorizontal: space[3], paddingVertical: space[1.5], borderRadius: radii.md, backgroundColor: colors.accent }}>
+        <Text style={{ ...font.body, color: colors.accentForeground, fontWeight: weight.semibold }}>Restore</Text>
       </Pressable>
     </View>
   ) : (
-    <View style={{ paddingHorizontal: compact ? 8 : 12, paddingTop: 8, paddingBottom: compact ? 8 : 12 }}>
+    <View style={{ paddingHorizontal: compact ? space[2] : space[3], paddingTop: space[2], paddingBottom: compact ? space[2] : space[3] }}>
       <Composer
         theme={theme}
         issueId={lane}
@@ -500,7 +502,7 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
       <ScrollView
         ref={scrollRef}
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingHorizontal: compact ? 12 : 16, paddingVertical: 16, width: "100%", maxWidth: mode === "full" && !compact ? 760 : undefined, alignSelf: "center" }}
+        contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[4], paddingVertical: space[4], width: "100%", maxWidth: mode === "full" && !compact ? panels.chat : undefined, alignSelf: "center" }}
         // Every scroll event: a throttled one can drop the last of a burst (a clamp, then the scroll
         // to the end), which would leave "at the end" wrong.
         onScroll={(event) => {
@@ -541,9 +543,9 @@ function MessageView({ theme, message, chat, hint, justSent, now }: { theme: Plu
     <View accessibilityLabel={message.queued ? "Your message, queued" : undefined} style={{ opacity: message.queued ? 0.75 : 1 }}>
       <CommentView theme={theme} comment={comment} now={now} highlighted={false} small={false} hint={hint} justSent={justSent} emoji={message.fromAgent ? chat.agentEmoji : null} />
       {message.failure ? (
-        <View accessibilityLabel={`The reply failed: ${message.failure}`} style={{ flexDirection: "row", alignItems: "center", gap: 6, marginLeft: 36, marginTop: 4 }}>
-          <Icon name="CircleAlert" size={13} color={colors.statusDanger} />
-          <Text style={{ flex: 1, color: colors.statusDanger, fontSize: 12 }}>{`The reply failed: ${message.failure}`}</Text>
+        <View accessibilityLabel={`The reply failed: ${message.failure}`} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], marginLeft: avatarSize.md + space[2], marginTop: space[1] }}>
+          <Icon name="CircleAlert" size={iconSize.sm} color={colors.statusDanger} />
+          <Text style={{ flex: 1, color: colors.statusDanger, ...font.caption }}>{`The reply failed: ${message.failure}`}</Text>
         </View>
       ) : null}
     </View>
@@ -554,10 +556,10 @@ function MessageView({ theme, message, chat, hint, justSent, now }: { theme: Plu
 function TurnRow({ theme, chat, line }: { theme: PluginTheme; chat: ChatSummary; line: string }) {
   const { colors } = theme;
   return (
-    <View accessibilityLabel={line} accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-      <Avatar theme={theme} name={chat.agentName} emoji={chat.agentEmoji} agent size={26} />
+    <View accessibilityLabel={line} accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: space[2.5] }}>
+      <Avatar theme={theme} name={chat.agentName} emoji={chat.agentEmoji} agent size={avatarSize.md} />
       <ActivityIndicator size="small" color={colors.foregroundMuted} />
-      <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13 }}>{line}</Text>
+      <Text style={{ flex: 1, color: colors.foregroundMuted, ...font.label }}>{line}</Text>
     </View>
   );
 }

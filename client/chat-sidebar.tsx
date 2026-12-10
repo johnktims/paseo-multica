@@ -11,6 +11,7 @@ import { useChatLists } from "./chat-data";
 import { chatAvailability, chatButtonState } from "./chat-dock-model";
 import { useShownHosts } from "./hosts";
 import { ScreenRoot } from "./screen-root";
+import { font, space, weight } from "./tokens";
 
 export function ChatSidebarItem(props: PluginSidebarItemProps) {
   return (
@@ -31,7 +32,7 @@ function ChatRow({ theme, openScreen }: PluginSidebarItemProps) {
       icon="MessageCircle"
       label="Chat"
       onPress={() => openScreen({ screenId: "board", params: { chat: "open", at: String(Date.now()) } })}
-      trailing={unread ? <Text style={{ color: theme.colors.accent, fontSize: 12, fontWeight: "700", paddingRight: 8 }}>{unread}</Text> : undefined}
+      trailing={unread ? <Text style={{ color: theme.colors.accent, ...font.caption, fontWeight: weight.semibold, paddingRight: space[2] }}>{unread}</Text> : undefined}
     />
   );
 }
@@ -54,8 +55,8 @@ function SettingsChatButton({ theme, openScreen }: { theme: PluginTheme; openScr
   const state = chatButtonState(lists.rows);
   if (!available) return null;
   return (
-    <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 8, paddingBottom: 4 }}>
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>Chat with an agent</Text>
+    <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space[2], paddingBottom: space[1] }}>
+      <Text style={{ color: theme.colors.foregroundMuted, ...font.caption }}>Chat with an agent</Text>
       <ChatButton theme={theme} variant="dock" open={false} state={state} onPress={() => openScreen({ screenId: "board", params: { chat: "open", at: String(Date.now()) } })} />
     </View>
   );

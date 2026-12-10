@@ -9,6 +9,7 @@ import { Modal } from "./modal";
 import { useJumpToNext } from "./rapid-view";
 import { CompactKeysContext, KeyHint, shortcutSupport, useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { shortcutsByGroup } from "./shortcuts";
+import { font, space, weight } from "./tokens";
 
 export function ShortcutLayer({ theme, compact, children }: { theme: PluginTheme; compact: boolean; children: ReactNode }) {
   return (
@@ -41,23 +42,23 @@ export function ShortcutsSheet({ theme, open, onOpenChange }: { theme: PluginThe
     <Modal title="Multica shortcuts" open={open} onOpenChange={onOpenChange}>
       <Modal.Content>
         <CompactKeysContext.Provider value={false}>
-          <ScrollView style={{ maxHeight: 560 }} contentContainerStyle={{ gap: 16, paddingBottom: 8 }}>
+          <ScrollView style={{ maxHeight: 560 }} contentContainerStyle={{ gap: space[4], paddingBottom: space[2] }}>
             {groups.map(({ group, items }) => {
               const rows = items.map((item) => ({ id: item.id, title: item.title }));
               if (rows.length === 0) return null;
               return (
-                <View key={group} accessibilityLabel={`${group} shortcuts`} style={{ gap: 4 }}>
-                  <Text style={{ color: colors.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.5 }}>{group.toUpperCase()}</Text>
+                <View key={group} accessibilityLabel={`${group} shortcuts`} style={{ gap: space[1] }}>
+                  <Text style={{ color: colors.foregroundMuted, ...font.micro, fontWeight: weight.semibold, letterSpacing: 0.5 }}>{group.toUpperCase()}</Text>
                   {rows.map((row) => (
-                    <View key={row.id} style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 28 }}>
-                      <Text style={{ flex: 1, color: colors.foreground, fontSize: 13 }}>{row.title}</Text>
+                    <View key={row.id} style={{ flexDirection: "row", alignItems: "center", gap: space[3], minHeight: 28 }}>
+                      <Text style={{ flex: 1, color: colors.foreground, ...font.label }}>{row.title}</Text>
                       <KeyHint action={row.id} />
                     </View>
                   ))}
                 </View>
               );
             })}
-            <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Change any of them in Settings → Shortcuts. Press ? again for Paseo's own shortcuts.</Text>
+            <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Change any of them in Settings → Shortcuts. Press ? again for Paseo's own shortcuts.</Text>
           </ScrollView>
         </CompactKeysContext.Provider>
       </Modal.Content>

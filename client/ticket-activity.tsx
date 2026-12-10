@@ -15,6 +15,7 @@ import { PendingCard, PendingComment, useRecentlySent } from "./outbox-view";
 import { timeAgo } from "./format";
 import { Avatar } from "./avatar";
 import { TapTarget } from "./tap-target";
+import { avatarSize, font, iconSize, mono, radii, space, weight } from "./tokens";
 
 // Named fonts first on web: a bare `monospace` can resolve to a font with no Latin glyphs on Linux.
 const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace' });
@@ -96,9 +97,9 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
   // Your newest waiting comment is the newest thing on the page.
   const latest = loose.length ? loose[loose.length - 1]!.id : latestId;
   return (
-    <View style={{ gap: 14 }}>
-      <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "600" }}>Activity</Text>
-      {items.length === 0 && loose.length === 0 && <Text style={{ color: colors.foregroundMuted }}>No activity yet.</Text>}
+    <View style={{ gap: space[3] }}>
+      <Text style={{ color: colors.foreground, ...font.heading, fontWeight: weight.semibold }}>Activity</Text>
+      {items.length === 0 && loose.length === 0 && <Text style={{ ...font.body, color: colors.foregroundMuted }}>No activity yet.</Text>}
       {items.map((item) => {
         const node = activityItem(item);
         return item.id === latest && latestRef ? (
@@ -153,7 +154,7 @@ function LinesGroup({ theme, issueId, lines, startCollapsed, now }: { theme: Plu
   const { colors } = theme;
   const [open, setOpen] = useState(!startCollapsed);
   return (
-    <View style={{ gap: 8, paddingHorizontal: 4 }}>
+    <View style={{ gap: space[2], paddingHorizontal: space[1] }}>
       {startCollapsed && (
         <Pressable
           accessibilityRole="button"
@@ -161,10 +162,10 @@ function LinesGroup({ theme, issueId, lines, startCollapsed, now }: { theme: Plu
           accessibilityState={{ expanded: open }}
           onPress={() => setOpen(!open)}
           hitSlop={4}
-          style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" }}
+          style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], alignSelf: "flex-start" }}
         >
-          <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />
-          <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>{lines.length} activities</Text>
+          <Icon name={open ? "ChevronDown" : "ChevronRight"} size={iconSize.sm} color={colors.foregroundMuted} />
+          <Text style={{ color: colors.foregroundMuted, ...font.label }}>{lines.length} activities</Text>
         </Pressable>
       )}
       {open && lines.map((line) => <Line key={line.id} theme={theme} issueId={issueId} line={line} now={now} />)}
@@ -180,18 +181,18 @@ function Line({ theme, issueId, line, now }: { theme: PluginTheme; issueId: stri
   const actor = line.kind === "event" ? line.event.actorName : line.run.agentName;
   const text = line.kind === "event" ? line.event.text : runOutcome(line.run);
   const body = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <Icon name={icon} size={14} color={tint} />
-      <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13 }}>
-        <Text style={{ color: colors.foreground, fontWeight: "500" }}>{actor}</Text> {text}
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+      <Icon name={icon} size={iconSize.sm} color={tint} />
+      <Text style={{ flex: 1, color: colors.foregroundMuted, ...font.label }}>
+        <Text style={{ color: colors.foreground, fontWeight: weight.medium }}>{actor}</Text> {text}
         <Text> · {timeAgo(line.at, { now, ago: true })}</Text>
       </Text>
-      {line.kind === "run" && <Icon name={transcript ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />}
+      {line.kind === "run" && <Icon name={transcript ? "ChevronDown" : "ChevronRight"} size={iconSize.sm} color={colors.foregroundMuted} />}
     </View>
   );
   if (line.kind === "event") return body;
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: space[2] }}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${transcript ? "Hide" : "Show"} transcript of ${line.run.agentName}'s run`}
@@ -208,11 +209,12 @@ function Line({ theme, issueId, line, now }: { theme: PluginTheme; issueId: stri
 export function CommentView({ theme, comment, now, highlighted, small, hint, justSent, emoji }: { theme: PluginTheme; comment: Comment; now: number; highlighted: boolean; small: boolean; hint: string | null; justSent: boolean; emoji?: string | null }) {
   const { colors } = theme;
   return (
-    <View style={{ flexDirection: "row", gap: 10, padding: highlighted ? 6 : 0, margin: highlighted ? -6 : 0, borderRadius: 6, backgroundColor: highlighted ? colors.surface2 : "transparent" }}>
-      <Avatar theme={theme} name={comment.authorName} emoji={emoji} agent={comment.authorIsAgent} size={small ? 22 : 26} />
-      <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
-        <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>
-          <Text style={{ color: colors.foreground, fontWeight: "600" }}>{comment.authorName}</Text> · {timeAgo(comment.createdAt, { now, ago: true })}
+    <View style={{ flexDirection: "row", gap: space[2], padding: highlighted ? space[1.5] : 0, margin: highlighted ? -space[1.5] : 0, borderRadius: radii.md, backgroundColor: highlighted ? colors.surface2 : "transparent" }}>
+      <Avatar theme={theme} name={comment.authorName} emoji={emoji} agent={comment.authorIsAgent} size={small ? avatarSize.sm : avatarSize.md} />
+      <View style={{ flex: 1, gap: space[1], minWidth: 0 }}>
+        {/* Multica's comment header: the name 14/20 medium, then the time 13/18 muted. */}
+        <Text style={{ color: colors.foregroundMuted, ...font.label, minHeight: small ? avatarSize.sm : avatarSize.md, paddingTop: small ? 0 : space[0.5] }}>
+          <Text style={{ color: colors.foreground, ...font.body, fontWeight: weight.medium }}>{comment.authorName}</Text> · {timeAgo(comment.createdAt, { now, ago: true })}
           {/* For a moment after your comment is sent: a quiet check on the line it already has, so the
               row keeps its height when it goes. */}
           {justSent ? <Text accessibilityLabel="Sent">{"  ✓ Sent"}</Text> : null}
@@ -220,9 +222,9 @@ export function CommentView({ theme, comment, now, highlighted, small, hint, jus
         <Markdown>{comment.content}</Markdown>
         {hint ? (
           // What Multica did with the comment: the run it queued for an agent, as `issue runs` shows it.
-          <View accessibilityLabel={hint} style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
-            <Icon name={hint.startsWith("Queued") ? "Clock" : "Bot"} size={13} color={colors.foregroundMuted} />
-            <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>{hint}</Text>
+          <View accessibilityLabel={hint} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], marginTop: space[0.5] }}>
+            <Icon name={hint.startsWith("Queued") ? "Clock" : "Bot"} size={iconSize.sm} color={colors.foregroundMuted} />
+            <Text style={{ flex: 1, color: colors.foregroundMuted, ...font.caption }}>{hint}</Text>
           </View>
         ) : null}
       </View>
@@ -257,20 +259,21 @@ function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, 
   const local = useIsLocal();
   const comments = [thread.root, ...thread.replies];
   return (
-    <View style={{ gap: 12, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}>
+    // Multica's comment card: 12 above and below, 16 at the sides, 12 px corners.
+    <View style={{ gap: space[3], paddingVertical: space[3], paddingHorizontal: space[4], borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}>
       {comments.map((comment, index) => {
         const highlighted = comment.id === highlightCommentId;
         return (
           <View
             key={comment.id}
             ref={highlighted ? (view) => void (view && onHighlightLayout?.(view)) : undefined}
-            style={index > 0 ? { marginLeft: 12, paddingLeft: 12, borderLeftWidth: 2, borderLeftColor: colors.border } : undefined}
+            style={index > 0 ? { marginLeft: space[3], paddingLeft: space[3], borderLeftWidth: 2, borderLeftColor: colors.border } : undefined}
           >
             <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs, local)} justSent={sent.has(comment.id)} />
             {live
               .filter((run) => run.triggerCommentId === comment.id)
               .map((run) => (
-                liveRow(run, <LiveRunRow theme={theme} compact={compact} issueId={issueId} run={run} now={now} />, run.id, { marginTop: 8 })
+                liveRow(run, <LiveRunRow theme={theme} compact={compact} issueId={issueId} run={run} now={now} />, run.id, { marginTop: space[2] })
               ))}
           </View>
         );
@@ -279,7 +282,7 @@ function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, 
         <View key={entry.id}>
           {follow(
             entry,
-            <View style={{ marginLeft: 12, paddingLeft: 12, borderLeftWidth: 2, borderLeftColor: colors.border }}>
+            <View style={{ marginLeft: space[3], paddingLeft: space[3], borderLeftWidth: 2, borderLeftColor: colors.border }}>
               <PendingComment theme={theme} entry={entry} all={outbox} small />
             </View>,
           )}
@@ -315,8 +318,8 @@ function LiveRunRow({ theme, compact, issueId, run, now }: { theme: PluginTheme;
         numberOfLines={1}
         style={{
           color: model.state === "queued" ? colors.foregroundMuted : colors.foreground,
-          fontFamily: model.state === "queued" || !run.latestStep ? undefined : MONO,
-          fontSize: 13,
+          ...font.label,
+          ...(model.state === "queued" || !run.latestStep ? {} : { fontFamily: MONO }),
         }}
       >
         {model.step}
@@ -326,27 +329,27 @@ function LiveRunRow({ theme, compact, issueId, run, now }: { theme: PluginTheme;
   return (
     <View
       accessibilityLabel={`${run.agentName} ${model.state === "queued" ? "queued" : "is working"}`}
-      style={{ gap: 8, padding: 10, borderRadius: 10, borderWidth: 1, borderColor: model.state === "queued" ? colors.border : colors.accent, backgroundColor: colors.surface1 }}
+      style={{ gap: space[2], padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: model.state === "queued" ? colors.border : colors.accent, backgroundColor: colors.surface1 }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Avatar theme={theme} name={run.agentName} agent size={24} />
-        <Text style={{ color: colors.foreground, fontWeight: "600" }}>{run.agentName}</Text>
+        <Text style={{ ...font.body, color: colors.foreground, fontWeight: weight.semibold }}>{run.agentName}</Text>
         {model.state === "queued" ? (
-          <Icon name="Clock" size={14} color={colors.foregroundMuted} />
+          <Icon name="Clock" size={iconSize.sm} color={colors.foregroundMuted} />
         ) : (
           <ActivityIndicator size="small" color={colors.accent} />
         )}
         {compact ? <View style={{ flex: 1 }} /> : step}
-        {model.elapsed && <Text style={{ color: colors.foregroundMuted, fontSize: 13, fontVariant: ["tabular-nums"] }}>{model.elapsed}</Text>}
+        {model.elapsed && <Text style={{ color: colors.foregroundMuted, ...font.label, fontVariant: ["tabular-nums"] }}>{model.elapsed}</Text>}
         {/* 26 × 26 drawn, 44 × 44 to tap (tap-target.tsx); the 18 between them keeps the two apart. */}
         <TapTarget
           size={26}
           label={transcript ? "Hide transcript" : "Show transcript"}
           state={{ expanded: transcript }}
           onPress={() => setTranscript(!transcript)}
-          face={(pressed) => ({ borderRadius: 6, backgroundColor: transcript || pressed ? colors.surface2 : "transparent" })}
+          face={(pressed) => ({ borderRadius: radii.md, backgroundColor: transcript || pressed ? colors.surface2 : "transparent" })}
         >
-          <Icon name="ScrollText" size={16} color={colors.foregroundMuted} />
+          <Icon name="ScrollText" size={iconSize.md} color={colors.foregroundMuted} />
         </TapTarget>
         <TapTarget
           size={26}
@@ -354,9 +357,9 @@ function LiveRunRow({ theme, compact, issueId, run, now }: { theme: PluginTheme;
           state={cantStop ? { disabled: true } : undefined}
           onPress={() => (cantStop ? toast.show(cantStop) : setConfirming(true))}
           style={{ marginLeft: 18 - 9 }}
-          face={(pressed) => ({ borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent", opacity: cantStop ? 0.4 : 1 })}
+          face={(pressed) => ({ borderRadius: radii.md, backgroundColor: pressed ? colors.surface2 : "transparent", opacity: cantStop ? 0.4 : 1 })}
         >
-          <Icon name="Square" size={15} color={cantStop ? colors.foregroundMuted : colors.statusDanger} />
+          <Icon name="Square" size={iconSize.md} color={cantStop ? colors.foregroundMuted : colors.statusDanger} />
         </TapTarget>
       </View>
       {compact && step}
@@ -385,7 +388,7 @@ function StopRunDialog({ theme, compact, issueId, run, open, onClose }: { theme:
   return (
     <Modal title="Stop this run?" open={open} onOpenChange={(next) => !next && onClose()}>
       <Modal.Content>
-        <Text style={{ color: colors.foreground }}>
+        <Text style={{ ...font.body, color: colors.foreground }}>
           {run.status === "queued"
             ? `${run.agentName}'s queued run is cancelled before it starts.`
             : `${run.agentName} stops working on this ticket right away. Work it has not saved or posted is lost.`}
@@ -414,13 +417,13 @@ function Transcript({ theme, issueId, runId, live }: { theme: PluginTheme; issue
   const entries = transcript.data ?? [];
   const shown = all ? entries : entries.slice(-TRANSCRIPT_SHOWN);
   return (
-    <View style={{ gap: 6, padding: 10, borderRadius: 8, backgroundColor: colors.surface0, borderWidth: 1, borderColor: colors.border }}>
+    <View style={{ gap: space[1.5], padding: space[2.5], borderRadius: radii.lg, backgroundColor: colors.surface0, borderWidth: 1, borderColor: colors.border }}>
       {transcript.isPending && <Loading />}
-      {transcript.error && <Text style={{ color: colors.statusDanger }}>{transcript.error.message}</Text>}
-      {transcript.data?.length === 0 && <Text style={{ color: colors.foregroundMuted }}>No messages yet.</Text>}
+      {transcript.error && <Text style={{ ...font.body, color: colors.statusDanger }}>{transcript.error.message}</Text>}
+      {transcript.data?.length === 0 && <Text style={{ ...font.body, color: colors.foregroundMuted }}>No messages yet.</Text>}
       {shown.length < entries.length && (
         <Pressable accessibilityRole="button" accessibilityLabel="Show earlier messages" onPress={() => setAll(true)}>
-          <Text style={{ color: colors.accent, fontSize: 13 }}>Show {entries.length - shown.length} earlier messages</Text>
+          <Text style={{ color: colors.accent, ...font.label }}>Show {entries.length - shown.length} earlier messages</Text>
         </Pressable>
       )}
       {shown.map((entry) =>
@@ -429,15 +432,15 @@ function Transcript({ theme, issueId, runId, live }: { theme: PluginTheme; issue
             <Markdown>{entry.text}</Markdown>
           </View>
         ) : entry.kind === "tool" ? (
-          <View key={entry.seq} style={{ flexDirection: "row", gap: 6, alignItems: "flex-start" }}>
-            <Icon name="ChevronRight" size={14} color={colors.accent} />
-            <Text style={{ flex: 1, color: colors.foreground, fontSize: 12, fontFamily: MONO }}>
-              <Text style={{ fontWeight: "600" }}>{entry.tool ?? "Tool"}</Text>
+          <View key={entry.seq} style={{ flexDirection: "row", gap: space[1.5], alignItems: "flex-start" }}>
+            <Icon name="ChevronRight" size={iconSize.sm} color={colors.accent} />
+            <Text style={{ flex: 1, color: colors.foreground, ...mono.base, fontFamily: MONO }}>
+              <Text style={{ fontWeight: weight.semibold }}>{entry.tool ?? "Tool"}</Text>
               {entry.text ? `  ${entry.text}` : ""}
             </Text>
           </View>
         ) : (
-          <Text key={entry.seq} numberOfLines={4} style={{ marginLeft: 20, color: colors.foregroundMuted, fontSize: 12, fontFamily: MONO }}>
+          <Text key={entry.seq} numberOfLines={4} style={{ marginLeft: space[5], color: colors.foregroundMuted, ...mono.base, fontFamily: MONO }}>
             {entry.text || "(no output)"}
           </Text>
         ),

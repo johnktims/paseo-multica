@@ -6,6 +6,7 @@ import { TextInput } from "./keyboard";
 import type { ProjectSummary, Tree } from "../shared/contracts";
 import { searchTree } from "./fuzzy";
 import { StarIcon } from "./star";
+import { font, heights, iconSize, radii, space, weight } from "./tokens";
 
 export type Selection = { kind: "all" } | { kind: "folder"; id: string } | { kind: "project"; id: string };
 
@@ -100,7 +101,7 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
         accessibilityRole="button"
         accessibilityLabel={`${pinned ? "Unfavorite" : "Favorite"} ${label}`}
         onPress={() => onTogglePin(projectId)}
-        style={{ paddingHorizontal: 8, paddingVertical: 8 }}
+        style={{ paddingHorizontal: space[2], paddingVertical: space[2] }}
       >
         <StarIcon filled={pinned} size={16} color={pinned ? colors.statusWarning : colors.foregroundMuted} />
       </Pressable>
@@ -120,12 +121,12 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
         accessibilityRole="button"
         accessibilityState={{ selected: active }}
         onPress={onPress}
-        style={{ flex: 1, flexDirection: "row", paddingVertical: 8, paddingLeft: 8 + depth * INDENT_PER_LEVEL, paddingRight: 8 }}
+        style={{ flex: 1, flexDirection: "row", paddingVertical: space[2], paddingLeft: 8 + depth * INDENT_PER_LEVEL, paddingRight: space[2] }}
       >
-        <Text numberOfLines={1} style={{ flex: 1, color: active ? colors.accent : colors.foreground }}>
+        <Text numberOfLines={1} style={{ ...font.body, flex: 1, color: active ? colors.accent : colors.foreground }}>
           {label}
         </Text>
-        {count !== undefined && <Text style={{ color: colors.foregroundMuted }}>{count}</Text>}
+        {count !== undefined && <Text style={{ ...font.body, color: colors.foregroundMuted }}>{count}</Text>}
       </Pressable>
     );
   }
@@ -147,7 +148,7 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
 
   function SearchResults() {
     const results = tree ? searchTree(tree, query) : [];
-    if (results.length === 0) return <Text style={{ color: colors.foregroundMuted, padding: 8 }}>No matches</Text>;
+    if (results.length === 0) return <Text style={{ ...font.body, color: colors.foregroundMuted, padding: space[2] }}>No matches</Text>;
     return (
       <>
         {results.map((result) => (
@@ -155,15 +156,15 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
             <Pressable
               accessibilityRole="button"
               onPress={() => choose({ kind: result.kind, id: result.id })}
-              style={{ flex: 1, paddingVertical: 6, paddingHorizontal: 8 }}
+              style={{ flex: 1, paddingVertical: space[1.5], paddingHorizontal: space[2] }}
             >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <Icon name={result.kind === "folder" ? "Folder" : "FileText"} size={14} color={colors.foregroundMuted} />
-                <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+                <Icon name={result.kind === "folder" ? "Folder" : "FileText"} size={iconSize.sm} color={colors.foregroundMuted} />
+                <Text numberOfLines={1} style={{ ...font.body, flex: 1, color: colors.foreground }}>
                   {result.label}
                 </Text>
               </View>
-              {result.path && <Text style={{ color: colors.foregroundMuted, fontSize: 12, marginLeft: 20 }}>{result.path}</Text>}
+              {result.path && <Text style={{ color: colors.foregroundMuted, ...font.caption, marginLeft: space[5] }}>{result.path}</Text>}
             </Pressable>
             {result.kind === "project" && <Star projectId={result.id} label={result.label} />}
           </View>
@@ -186,9 +187,9 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
                     accessibilityRole="button"
                     accessibilityLabel={`${isOpen ? "Collapse" : "Expand"} ${folder.name}`}
                     onPress={() => toggle(folder.id)}
-                    style={{ paddingVertical: 8, paddingLeft: 8 + depth * INDENT_PER_LEVEL }}
+                    style={{ paddingVertical: space[2], paddingLeft: 8 + depth * INDENT_PER_LEVEL }}
                   >
-                    <Icon name={isOpen ? "ChevronDown" : "ChevronRight"} size={16} color={colors.foregroundMuted} />
+                    <Icon name={isOpen ? "ChevronDown" : "ChevronRight"} size={iconSize.md} color={colors.foregroundMuted} />
                   </Pressable>
                   <Row
                     label={folder.name}
@@ -216,7 +217,7 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
 
   return (
     <View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Choose project or folder"
@@ -226,31 +227,31 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
           minWidth: 0,
           flexDirection: "row",
           alignItems: "center",
-          gap: 8,
-          paddingHorizontal: 10,
-          height: 36,
+          gap: space[2],
+          paddingHorizontal: space[2.5],
+          height: heights.row,
           borderWidth: 1,
           borderColor: colors.border,
-          borderRadius: 8,
+          borderRadius: radii.lg,
           backgroundColor: colors.surface1,
         }}
       >
-        <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontWeight: "600" }}>
+        <Text numberOfLines={1} style={{ ...font.body, flex: 1, color: colors.foreground, fontWeight: weight.semibold }}>
           {selectionLabel(tree, selection)}
         </Text>
-        <Icon name={open ? "ChevronUp" : "ChevronDown"} size={16} color={colors.foregroundMuted} />
+        <Icon name={open ? "ChevronUp" : "ChevronDown"} size={iconSize.md} color={colors.foregroundMuted} />
       </Pressable>
       {accessory}
       </View>
       {open && tree && (
         <View
           style={{
-            marginTop: 4,
+            marginTop: space[1],
             borderWidth: 1,
             borderColor: colors.border,
-            borderRadius: 8,
+            borderRadius: radii.lg,
             backgroundColor: colors.surface1,
-            paddingVertical: 4,
+            paddingVertical: space[1],
           }}
         >
           <TextInput
@@ -261,11 +262,11 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
             onChangeText={setQuery}
             autoCorrect={false}
             autoCapitalize="none"
-            style={{
-              marginHorizontal: 8,
-              marginVertical: 4,
-              padding: 8,
-              borderRadius: 6,
+            style={{ ...font.body,
+              marginHorizontal: space[2],
+              marginVertical: space[1],
+              padding: space[2],
+              borderRadius: radii.md,
               borderWidth: 1,
               borderColor: colors.border,
               color: colors.foreground,
@@ -279,7 +280,7 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
             <>
           <Row label="All projects" depth={0} active={selection.kind === "all"} onPress={() => choose({ kind: "all" })} />
           {tree.foldersError && (
-            <Text style={{ color: colors.statusWarning, paddingHorizontal: 8, paddingVertical: 4 }}>
+            <Text style={{ ...font.body, color: colors.statusWarning, paddingHorizontal: space[2], paddingVertical: space[1] }}>
               Folders unavailable: {tree.foldersError}
             </Text>
           )}
@@ -289,10 +290,10 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
               accessibilityRole="button"
               accessibilityLabel={`${unfiledOpen ? "Collapse" : "Expand"} unfiled projects`}
               onPress={() => toggle("unfiled")}
-              style={{ flexDirection: "row", alignItems: "center", gap: 4, padding: 8 }}
+              style={{ flexDirection: "row", alignItems: "center", gap: space[1], padding: space[2] }}
             >
-              <Icon name={unfiledOpen ? "ChevronDown" : "ChevronRight"} size={16} color={colors.foregroundMuted} />
-              <Text style={{ color: colors.foregroundMuted }}>Unfiled ({tree.unfiled.length})</Text>
+              <Icon name={unfiledOpen ? "ChevronDown" : "ChevronRight"} size={iconSize.md} color={colors.foregroundMuted} />
+              <Text style={{ ...font.body, color: colors.foregroundMuted }}>Unfiled ({tree.unfiled.length})</Text>
             </Pressable>
           )}
           {unfiledOpen && tree.unfiled.map((project) => <ProjectRow key={project.id} project={project} depth={2} />)}

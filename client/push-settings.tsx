@@ -2,6 +2,7 @@ import { useSettings } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsSection, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { Text } from "react-native";
 import { ALL_PUSH_KINDS, DEFAULT_PUSH_KINDS, PUSH_KINDS, pushSettings, type PushKind, type PushPrefs } from "../shared/contracts";
+import { font } from "./tokens";
 
 const sameKinds = (a: PushKind[], b: PushKind[]) => a.length === b.length && b.every((kind) => a.includes(kind));
 
@@ -10,7 +11,7 @@ const sameKinds = (a: PushKind[], b: PushKind[]) => a.length === b.length && b.e
 export function PushSettings() {
   const settings = useSettings(pushSettings);
   if (settings.status === "loading") return null;
-  if (settings.status === "error") return <Text>{settings.error}</Text>;
+  if (settings.status === "error") return <Text style={{ ...font.body }}>{settings.error}</Text>;
   const ready = settings.status === "ready" ? settings : null;
   const values: PushPrefs = ready?.values ?? { enabled: true, kinds: DEFAULT_PUSH_KINDS };
   const busy = !ready || settings.saving;

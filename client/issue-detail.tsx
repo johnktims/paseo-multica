@@ -8,6 +8,7 @@ import { formatTime } from "./format";
 import { IssueChat, type BackgroundSending } from "./issue-chat";
 import { TicketDetails } from "./ticket-details";
 import { TicketPrs } from "./ticket-prs";
+import { font, radii, space, weight } from "./tokens";
 
 interface IssueDetailProps {
   theme: PluginTheme;
@@ -26,24 +27,24 @@ export function IssueDetail({ theme, issueId, onRevealComposer, onScrollToView, 
   const issue = query.data;
 
   return (
-    <View style={{ gap: 12 }}>
+    <View style={{ gap: space[3] }}>
       {query.isPending && <Loading />}
-      {query.error && <Text style={{ color: colors.statusDanger }}>{query.error.message}</Text>}
+      {query.error && <Text style={{ ...font.body, color: colors.statusDanger }}>{query.error.message}</Text>}
       {issue && (
         <>
           <TicketDetails theme={theme} issue={issue} wide={true} />
           <TicketPrs theme={theme} issueId={issue.id} onOpenPr={onOpenPr} />
           {issue.description ? <Markdown>{issue.description}</Markdown> : null}
-          <Text style={{ color: colors.foreground, fontWeight: "600" }}>Recent runs</Text>
-          {issue.runs.length === 0 && <Text style={{ color: colors.foregroundMuted }}>No runs yet.</Text>}
+          <Text style={{ ...font.body, color: colors.foreground, fontWeight: weight.semibold }}>Recent runs</Text>
+          {issue.runs.length === 0 && <Text style={{ ...font.body, color: colors.foregroundMuted }}>No runs yet.</Text>}
           {issue.runs.map((run) => (
-            <View key={run.id} style={{ padding: 8, borderRadius: 6, backgroundColor: colors.surface1, gap: 2 }}>
-              <Text style={{ color: colors.foreground }}>
+            <View key={run.id} style={{ padding: space[2], borderRadius: radii.md, backgroundColor: colors.surface1, gap: space[0.5] }}>
+              <Text style={{ ...font.body, color: colors.foreground }}>
                 {run.agentName} · {run.status}
                 {run.startedAt ? ` · ${formatTime(run.startedAt)}` : ""}
               </Text>
               {run.summary ? (
-                <Text numberOfLines={2} style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+                <Text numberOfLines={2} style={{ color: colors.foregroundMuted, ...font.caption }}>
                   {run.summary}
                 </Text>
               ) : null}

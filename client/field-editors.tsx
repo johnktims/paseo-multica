@@ -8,6 +8,8 @@ import { Pressable, Text, View } from "react-native";
 import { TextInput } from "./keyboard";
 import { labelsRpc, PRIORITIES, searchRpc, treeRpc, updateIssueRpc, type IssueChange, type issueRpc } from "../shared/contracts";
 import { fuzzyScore } from "./fuzzy";
+import { buttonBox, buttonLabel, font, iconSize, radii, space } from "./tokens";
+import { useCompactKeys } from "./shortcut-runtime";
 
 type Issue = (typeof issueRpc)["output"]["_output"];
 
@@ -78,19 +80,19 @@ export function Option({
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
-        paddingHorizontal: 10,
-        paddingVertical: 6,
-        borderRadius: 999,
+        gap: space[1.5],
+        paddingHorizontal: space[2.5],
+        paddingVertical: space[1.5],
+        borderRadius: radii.full,
         borderWidth: 1,
         borderColor: selected ? colors.accent : colors.border,
         backgroundColor: selected ? colors.surface2 : colors.surface1,
         opacity: disabled ? 0.5 : 1,
       }}
     >
-      {color && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} />}
-      <Text style={{ color: colors.foreground }}>{label}</Text>
-      {selected && <Icon name="Check" size={14} color={colors.accent} />}
+      {color && <View style={{ width: 8, height: 8, borderRadius: radii.sm, backgroundColor: color }} />}
+      <Text style={{ ...font.body, color: colors.foreground }}>{label}</Text>
+      {selected && <Icon name="Check" size={iconSize.sm} color={colors.accent} />}
     </Pressable>
   );
 }
@@ -107,13 +109,13 @@ function FilterInput({ theme, value, onChange, placeholder }: { theme: PluginThe
       autoFocus
       autoCapitalize="none"
       autoCorrect={false}
-      style={{
+      style={{ ...font.body,
         color: colors.foreground,
         borderWidth: 1,
         borderColor: colors.border,
-        borderRadius: 6,
-        paddingHorizontal: 10,
-        paddingVertical: 8,
+        borderRadius: radii.md,
+        paddingHorizontal: space[2.5],
+        paddingVertical: space[2],
         backgroundColor: colors.surface1,
       }}
     />
@@ -121,7 +123,7 @@ function FilterInput({ theme, value, onChange, placeholder }: { theme: PluginThe
 }
 
 export function Options({ children }: { children: ReactNode }) {
-  return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{children}</View>;
+  return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>{children}</View>;
 }
 
 export function PriorityEditor({ theme, issue, onDone }: EditorProps) {
@@ -151,7 +153,7 @@ export function LabelsEditor({ theme, issue }: EditorProps) {
   const applied = new Set(issue.details.labels.map((label) => label.id));
   const matches = rankByName(labels.data ?? [], query, (label) => label.name).slice(0, MAX_SUGGESTIONS * 2);
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: space[2] }}>
       <FilterInput theme={theme} value={query} onChange={setQuery} placeholder="Filter labels" />
       <Options>
         {matches.map((label) => {
@@ -169,7 +171,7 @@ export function LabelsEditor({ theme, issue }: EditorProps) {
           );
         })}
       </Options>
-      {labels.data && matches.length === 0 && <Text style={{ color: theme.colors.foregroundMuted }}>No labels match.</Text>}
+      {labels.data && matches.length === 0 && <Text style={{ ...font.body, color: theme.colors.foregroundMuted }}>No labels match.</Text>}
     </View>
   );
 }
@@ -198,13 +200,13 @@ export function ProjectOptions({
   const local = useIsLocal();
   if (projects.length === 0) {
     return (
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+      <Text style={{ color: theme.colors.foregroundMuted, ...font.caption }}>
         {local ? "No projects on this host yet. Add one with Add project in Paseo's sidebar; it shows up here." : "No projects yet."}
       </Text>
     );
   }
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: space[2] }}>
       <FilterInput theme={theme} value={query} onChange={setQuery} placeholder="Find a project" />
       <Options>
         {matches.map((project) => (
@@ -269,7 +271,7 @@ function IssueResults({
 }) {
   const { colors } = theme;
   return (
-    <View style={{ gap: 4 }}>
+    <View style={{ gap: space[1] }}>
       {matches.map((match) => (
         <Pressable
           key={match.id}
@@ -277,10 +279,10 @@ function IssueResults({
           accessibilityLabel={`${match.identifier} ${match.title}`}
           disabled={disabled}
           onPress={() => onPick(match.id)}
-          style={({ pressed }) => ({ flexDirection: "row", gap: 8, paddingVertical: 6, paddingHorizontal: 8, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+          style={({ pressed }) => ({ flexDirection: "row", gap: space[2], paddingVertical: space[1.5], paddingHorizontal: space[2], borderRadius: radii.md, backgroundColor: pressed ? colors.surface2 : "transparent" })}
         >
-          <Text style={{ color: colors.foregroundMuted }}>{match.identifier}</Text>
-          <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground }}>
+          <Text style={{ ...font.body, color: colors.foregroundMuted }}>{match.identifier}</Text>
+          <Text numberOfLines={1} style={{ ...font.body, flex: 1, color: colors.foreground }}>
             {match.title}
           </Text>
         </Pressable>
@@ -293,7 +295,7 @@ export function ParentEditor({ theme, issue, onDone }: EditorProps) {
   const change = useIssueChange(issue.id, onDone);
   const search = useIssueSearch([issue.id, issue.details.parent?.id ?? ""]);
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: space[2] }}>
       <FilterInput theme={theme} value={search.text} onChange={search.change} placeholder="Search tickets by title or ID" />
       <IssueResults theme={theme} matches={search.matches} disabled={change.isPending} onPick={(parentId) => change.mutate({ kind: "parent", parentId })} />
       {issue.details.parent && !search.text && (
@@ -310,7 +312,7 @@ export function BlockedByEditor({ theme, issue }: EditorProps) {
   const change = useIssueChange(issue.id);
   const search = useIssueSearch([issue.id, ...issue.details.blockedBy.map((blocker) => blocker.id)]);
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: space[2] }}>
       {issue.details.blockedBy.length > 0 && (
         <Options>
           {issue.details.blockedBy.map((blocker) =>
@@ -321,14 +323,14 @@ export function BlockedByEditor({ theme, issue }: EditorProps) {
                 accessibilityLabel={`Remove blocker ${blocker.identifier}`}
                 disabled={change.isPending}
                 onPress={() => change.mutate({ kind: "removeBlocker", issueId: blocker.id })}
-                style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}
+                style={{ flexDirection: "row", alignItems: "center", gap: space[1], paddingHorizontal: space[2.5], paddingVertical: space[1.5], borderRadius: radii.full, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}
               >
-                <Text style={{ color: colors.foreground }}>{blocker.identifier}</Text>
-                <Icon name="X" size={14} color={colors.foregroundMuted} />
+                <Text style={{ ...font.body, color: colors.foreground }}>{blocker.identifier}</Text>
+                <Icon name="X" size={iconSize.sm} color={colors.foregroundMuted} />
               </Pressable>
             ) : (
-              <View key={blocker.id} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: colors.border }}>
-                <Text style={{ color: colors.foregroundMuted }}>{blocker.identifier} · from stage</Text>
+              <View key={blocker.id} style={{ paddingHorizontal: space[2.5], paddingVertical: space[1.5], borderRadius: radii.full, borderWidth: 1, borderColor: colors.border }}>
+                <Text style={{ ...font.body, color: colors.foregroundMuted }}>{blocker.identifier} · from stage</Text>
               </View>
             ),
           )}
@@ -347,6 +349,7 @@ function calendarDay(offsetDays: number): string {
 }
 
 export function DateEditor({ theme, issue, onDone, field }: EditorProps & { field: "startDate" | "dueDate" }) {
+  const compact = useCompactKeys();
   const { colors } = theme;
   const current = field === "dueDate" ? issue.details.dueDate : issue.details.startDate;
   const change = useIssueChange(issue.id, onDone);
@@ -354,14 +357,14 @@ export function DateEditor({ theme, issue, onDone, field }: EditorProps & { fiel
   const valid = /^\d{4}-\d{2}-\d{2}$/.test(text.trim()) && !Number.isNaN(Date.parse(text.trim()));
   const save = (value: string | null) => change.mutate({ kind: field, value });
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: space[2] }}>
       <Options>
         <Option theme={theme} label="Today" selected={false} disabled={change.isPending} onPress={() => save(calendarDay(0))} />
         <Option theme={theme} label="Tomorrow" selected={false} disabled={change.isPending} onPress={() => save(calendarDay(1))} />
         <Option theme={theme} label="In a week" selected={false} disabled={change.isPending} onPress={() => save(calendarDay(7))} />
         {current && <Option theme={theme} label="Clear" selected={false} disabled={change.isPending} onPress={() => save(null)} />}
       </Options>
-      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+      <View style={{ flexDirection: "row", gap: space[2], alignItems: "center" }}>
         <View style={{ flex: 1 }}>
           <FilterInput theme={theme} value={text} onChange={setText} placeholder="YYYY-MM-DD" />
         </View>
@@ -370,9 +373,9 @@ export function DateEditor({ theme, issue, onDone, field }: EditorProps & { fiel
           accessibilityState={{ disabled: !valid || change.isPending }}
           disabled={!valid || change.isPending}
           onPress={() => save(text.trim())}
-          style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6, backgroundColor: valid ? colors.accent : colors.surface2 }}
+          style={{ ...buttonBox(compact), backgroundColor: valid ? colors.accent : colors.surface2 }}
         >
-          <Text style={{ color: valid ? colors.accentForeground : colors.foregroundMuted }}>Set</Text>
+          <Text style={{ ...buttonLabel, color: valid ? colors.accentForeground : colors.foregroundMuted }}>Set</Text>
         </Pressable>
       </View>
     </View>

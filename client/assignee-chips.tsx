@@ -9,6 +9,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { whoamiRpc, type IssueCard } from "../shared/contracts";
 import { assigneeOptions, DEFAULT_ASSIGNEE_FILTER, matchesAssignees, selectedKeys, type Me } from "./assignee-filter";
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
+import { font, heights, iconSize, radii, space } from "./tokens";
 
 export function useMe(): Me | undefined {
   const qk = useKey();
@@ -43,21 +44,21 @@ export function AssigneeChips({ theme, issues, me, onToggle, wrap = false }: { t
           onToggle?.();
         }}
         style={{
-          paddingHorizontal: 10,
-          paddingVertical: 6,
-          borderRadius: 999,
+          paddingHorizontal: space[2.5],
+          paddingVertical: space[1.5],
+          borderRadius: radii.full,
           borderWidth: 1,
           borderColor: selected ? colors.accent : colors.border,
           backgroundColor: selected ? colors.surface2 : colors.surface1,
         }}
       >
-        <Text style={{ color: selected ? colors.foreground : colors.foregroundMuted }}>{option.label}</Text>
+        <Text style={{ ...font.body, color: selected ? colors.foreground : colors.foregroundMuted }}>{option.label}</Text>
       </Pressable>
     );
   });
-  if (wrap) return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{chips}</View>;
+  if (wrap) return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>{chips}</View>;
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space[1.5] }}>
       {chips}
     </ScrollView>
   );
@@ -77,9 +78,9 @@ export function AssigneeFilterButton({ theme, issues, me }: { theme: PluginTheme
     <Pressable
       accessibilityRole="button"
       onPress={onPress}
-      style={({ pressed }) => ({ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+      style={({ pressed }) => ({ paddingHorizontal: space[2.5], paddingVertical: space[1.5], borderRadius: radii.md, backgroundColor: pressed ? colors.surface2 : "transparent" })}
     >
-      <Text style={{ color: colors.accent }}>{label}</Text>
+      <Text style={{ ...font.body, color: colors.accent }}>{label}</Text>
     </Pressable>
   );
   return (
@@ -90,22 +91,22 @@ export function AssigneeFilterButton({ theme, issues, me }: { theme: PluginTheme
         onPress={() => setOpen(true)}
         hitSlop={4}
         style={({ pressed }) => ({
-          width: 30,
-          height: 30,
+          width: heights.button,
+          height: heights.button,
           alignItems: "center",
           justifyContent: "center",
-          borderRadius: 6,
+          borderRadius: radii.md,
           borderWidth: 1,
           borderColor: narrowed ? colors.accent : colors.border,
           backgroundColor: pressed ? colors.surface2 : colors.surface1,
         })}
       >
-        <Icon name="ListFilter" size={15} color={narrowed ? colors.accent : colors.foregroundMuted} />
+        <Icon name="ListFilter" size={iconSize.md} color={narrowed ? colors.accent : colors.foregroundMuted} />
       </Pressable>
-      <Modal title="Filter by assignee" icon={<Icon name="ListFilter" size={18} color={colors.foreground} />} open={open} onOpenChange={setOpen}>
+      <Modal title="Filter by assignee" icon={<Icon name="ListFilter" size={iconSize.lg} color={colors.foreground} />} open={open} onOpenChange={setOpen}>
         <Modal.Content style={{ backgroundColor: colors.surface0 }}>
           <AssigneeChips theme={theme} issues={issues} me={me} wrap />
-          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 4 }}>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[1] }}>
             {action("Everyone", () => updateViewPrefs({ assignees: null }))}
             {action("Reset", () => updateViewPrefs({ assignees: DEFAULT_ASSIGNEE_FILTER }))}
           </View>

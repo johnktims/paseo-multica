@@ -3,6 +3,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import { initials } from "./activity";
+import { weight } from "./tokens";
 
 export function Avatar({
   theme,
@@ -40,7 +41,7 @@ export function Avatar({
       {mark === null ? (
         <Icon name="Bot" size={Math.round(size * 0.6)} color={colors.foregroundMuted} />
       ) : (
-        <Text numberOfLines={1} style={{ color: emoji ? colors.foreground : colors.foregroundMuted, fontSize: Math.round(size * (emoji ? 0.55 : 0.42)), fontWeight: "600", lineHeight: Math.round(size * 0.9) }}>
+        <Text numberOfLines={1} style={{ color: emoji ? colors.foreground : colors.foregroundMuted, fontSize: Math.round(size * (emoji ? 0.55 : 0.42)), fontWeight: weight.semibold, lineHeight: Math.round(size * 0.9) }}>
           {mark}
         </Text>
       )}

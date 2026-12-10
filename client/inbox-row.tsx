@@ -9,6 +9,7 @@ import { HostPip, HostTag } from "./host-tag";
 import { useOptionalShownHosts } from "./hosts";
 import { StatusIcon } from "./status-icon";
 import { Avatar } from "./avatar";
+import { avatarSize, font, iconSize, radii, space, weight } from "./tokens";
 
 interface InboxRowViewProps {
   theme: PluginTheme;
@@ -84,32 +85,32 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
           onPress={onArchive}
           style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: SWIPE_REVEAL, alignItems: "center", justifyContent: "center", backgroundColor: colors.statusDanger }}
         >
-          <Text style={{ color: colors.accentForeground, fontWeight: "600" }}>Archive</Text>
+          <Text style={{ ...font.body, color: colors.accentForeground, fontWeight: weight.semibold }}>Archive</Text>
         </Pressable>
       )}
       <Animated.View
         {...(swipeable ? pan.panHandlers : {})}
-        style={{ transform: [{ translateX: x }], backgroundColor: selected ? colors.surface2 : colors.surface0, flexDirection: "row", alignItems: "flex-start", paddingLeft: 12, paddingRight: compact ? 12 : 4 }}
+        style={{ transform: [{ translateX: x }], backgroundColor: selected ? colors.surface2 : colors.surface0, flexDirection: "row", alignItems: "flex-start", paddingLeft: space[3], paddingRight: compact ? space[3] : space[1] }}
       >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${row.title}, ${row.unread ? "unread" : "read"}`}
           accessibilityState={{ selected }}
           {...rowPressHandlers({ swiped: () => swiped.current, swipeOpen, onOpen, onMenu, onSwipeOpen })}
-          style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10 }}
+          style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space[2.5], paddingVertical: space[2] }}
         >
-          <Avatar theme={theme} name={row.actorName} emoji={row.emoji} size={32} />
-          <View style={{ flex: 1, gap: 3 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              {row.unread && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.accent }} />}
-              <Text numberOfLines={1} style={{ flex: 1, color: titleColor, fontSize: 15, fontWeight: row.unread ? "600" : "400" }}>
+          <Avatar theme={theme} name={row.actorName} emoji={row.emoji} size={avatarSize.lg} />
+          <View style={{ flex: 1, gap: space[0.5] }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+              {row.unread && <View style={{ width: 6, height: 6, borderRadius: radii.xs, backgroundColor: colors.accent }} />}
+              <Text numberOfLines={1} style={{ flex: 1, color: titleColor, ...font.body, fontWeight: row.unread ? weight.medium : weight.regular }}>
                 {row.title}
               </Text>
-              <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{row.age}</Text>
+              <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{row.age}</Text>
             </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
               <ActivityBadge theme={theme} activity={row.activity} compact />
-              <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13 }}>
+              <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, ...font.caption }}>
                 {row.preview}
               </Text>
               {!compact && <PrChips theme={theme} issueId={row.issueId} max={1} />}
@@ -119,7 +120,7 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
                   <HostPip color={hostTint ?? colors.foregroundMuted} size={8} />
                 </View>
               ) : null}
-              {row.status && <StatusIcon theme={theme} category={row.status.category} label={row.status.name} size={compact ? 12 : undefined} />}
+              {row.status && <StatusIcon theme={theme} category={row.status.category} label={row.status.name} size={iconSize.xs} />}
             </View>
             {compact && hasPrs && (
               <View style={{ flexDirection: "row" }}>
@@ -133,9 +134,9 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
           accessibilityRole="button"
           accessibilityLabel={`Actions for ${row.title}`}
           onPress={onMenu}
-          style={{ padding: 10, borderRadius: 6, marginTop: 2 }}
+          style={{ padding: space[1.5], borderRadius: radii.md, marginTop: space[2] }}
         >
-          <Icon name="Ellipsis" size={18} color={colors.foregroundMuted} />
+          <Icon name="Ellipsis" size={iconSize.md} color={colors.foregroundMuted} />
         </Pressable>
         )}
       </Animated.View>

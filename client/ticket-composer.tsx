@@ -13,6 +13,7 @@ const NO_OUTLINE = (Platform.OS === "web" ? { outlineStyle: "none", outlineWidth
 import { TextInput } from "./keyboard";
 import { applyMention, mentionQuery, mentionSuggestions } from "./mention";
 import { queueComment } from "./outbox-store";
+import { font, heights, iconSize, radii, space, weight } from "./tokens";
 
 interface ComposerProps {
   theme: PluginTheme;
@@ -87,10 +88,10 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
         onPress={() => setOpen(true)}
         // 28 tall: 8 of slop above and below makes 44.
         hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
-        style={({ pressed }) => ({ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6, height: 28, paddingHorizontal: 8, marginLeft: -8, borderRadius: 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+        style={({ pressed }) => ({ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: space[1.5], height: heights.button, paddingHorizontal: space[2], marginLeft: -space[2], borderRadius: radii.md, backgroundColor: pressed ? colors.surface2 : "transparent" })}
       >
-        <Icon name="Reply" size={14} color={colors.foregroundMuted} />
-        <Text style={{ color: colors.foregroundMuted, fontSize: 13, fontWeight: "500" }}>Reply</Text>
+        <Icon name="Reply" size={iconSize.sm} color={colors.foregroundMuted} />
+        <Text style={{ color: colors.foregroundMuted, ...font.label, fontWeight: weight.medium }}>Reply</Text>
       </Pressable>
     );
   }
@@ -98,17 +99,17 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
   return (
     <View
       style={{
-        gap: 8,
-        paddingHorizontal: 10,
-        paddingVertical: 8,
-        borderRadius: 8,
+        gap: space[2],
+        paddingHorizontal: space[3],
+        paddingVertical: space[2],
+        borderRadius: radii.lg,
         borderWidth: 1,
         borderColor: focused ? colors.accent : colors.border,
         backgroundColor: reply ? colors.surface0 : colors.surface1,
       }}
     >
       {suggestions.length > 0 && (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>
           {suggestions.map((agent) => (
             <Pressable
               key={agent.id}
@@ -118,14 +119,14 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
                 setDraft(applyMention(draft, agent));
                 inputRef.current?.focus();
               }}
-              style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: colors.surface2 }}
+              style={{ paddingHorizontal: space[2.5], height: heights.chip, justifyContent: "center", borderRadius: radii.full, backgroundColor: colors.surface2 }}
             >
-              <Text style={{ color: colors.foreground }}>@{agent.name}</Text>
+              <Text style={{ color: colors.foreground, ...font.label }}>@{agent.name}</Text>
             </Pressable>
           ))}
         </View>
       )}
-      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: space[2] }}>
         <TextInput
           ref={inputRef}
           accessibilityLabel={accessibilityLabel}
@@ -153,28 +154,28 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
             flex: 1,
             minHeight: reply ? 40 : 44,
             maxHeight: 180,
-            paddingVertical: 2,
+            paddingVertical: space[0.5],
             color: colors.foreground,
-            fontSize: 14,
+            ...font.prose,
             textAlignVertical: "top",
             ...NO_OUTLINE,
           }}
         />
         {expanded && (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            {/* 28 and 30 drawn, 44 × 44 to tap (tap-target.tsx). */}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+            {/* 28 drawn, 44 × 44 to tap (tap-target.tsx). */}
             {agents.length > 0 && <TapTarget
-              size={28}
+              size={heights.button}
               label="Mention an agent"
               onPress={() => {
                 setDraft(`${draft}${draft && !/\s$/.test(draft) ? " " : ""}@`);
                 inputRef.current?.focus();
               }}
             >
-              <Icon name="AtSign" size={16} color={colors.foregroundMuted} />
+              <Icon name="AtSign" size={iconSize.md} color={colors.foregroundMuted} />
             </TapTarget>}
-            <TapTarget size={30} label={sendLabel ?? (reply ? "Send reply" : "Send comment")} state={{ disabled: !canSend }} disabled={!canSend} onPress={send} face={() => ({ borderRadius: 15, backgroundColor: canSend ? colors.accent : colors.surface2 })}>
-              <Icon name="ArrowUp" size={16} color={canSend ? colors.accentForeground : colors.foregroundMuted} />
+            <TapTarget size={heights.button} label={sendLabel ?? (reply ? "Send reply" : "Send comment")} state={{ disabled: !canSend }} disabled={!canSend} onPress={send} face={() => ({ borderRadius: radii.full, backgroundColor: canSend ? colors.accent : colors.surface2 })}>
+              <Icon name="ArrowUp" size={iconSize.md} color={canSend ? colors.accentForeground : colors.foregroundMuted} />
             </TapTarget>
           </View>
         )}

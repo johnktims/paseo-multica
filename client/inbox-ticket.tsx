@@ -13,6 +13,7 @@ import { useOpener } from "./open-on";
 import { HeaderButton, TicketPage } from "./ticket-page";
 import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
+import { font, heights, radii, space, weight } from "./tokens";
 
 interface InboxTicketProps {
   theme: PluginTheme;
@@ -116,10 +117,11 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
       accessibilityState={{ expanded: active }}
       onPress={onPress}
       hitSlop={8}
-      style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: active ? colors.surface2 : colors.surface1 }}
+      // Multica's outline button: 28 high, 10 in, 13/18 medium.
+      style={{ height: heights.button, justifyContent: "center", paddingHorizontal: space[2.5], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: active ? colors.surface2 : colors.surface1 }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <Text style={{ color: colors.foreground, fontSize: 13 }}>{label}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+        <Text style={{ color: colors.foreground, ...font.label, fontWeight: weight.medium }}>{label}</Text>
         {shortcut ? <KeyHint action={shortcut} /> : null}
       </View>
     </Pressable>
@@ -146,7 +148,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
   ];
   const actionsPanel =
     row && panel ? (
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "flex-end", paddingHorizontal: compact ? 12 : 16, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5], justifyContent: "flex-end", paddingHorizontal: compact ? space[3] : space[4], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.border }}>
         {INBOX_SNOOZES.map((option) => button(option.label, () => leave("snooze", option.until), `Snooze for ${option.label}`))}
       </View>
     ) : null;
@@ -189,9 +191,9 @@ function UndoToastRow({ theme, compact }: { theme: PluginTheme; compact: boolean
     <View
       accessibilityLabel={toast.text}
       accessibilityLiveRegion="polite"
-      style={{ flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: compact ? 8 : 24, marginBottom: 6, paddingLeft: 12, paddingRight: 4, paddingVertical: 4, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface2 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space[2], marginHorizontal: compact ? space[2] : space[6], marginBottom: space[1.5], paddingLeft: space[3], paddingRight: space[1], paddingVertical: space[1], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface2 }}
     >
-      <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontSize: 13 }}>
+      <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, ...font.label }}>
         {toast.text}
       </Text>
       <Pressable
@@ -202,9 +204,9 @@ function UndoToastRow({ theme, compact }: { theme: PluginTheme; compact: boolean
           toast.undo();
           dismissUndoToast();
         }}
-        style={({ pressed }) => ({ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 6, backgroundColor: pressed ? colors.surface1 : "transparent" })}
+        style={({ pressed }) => ({ paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.md, backgroundColor: pressed ? colors.surface1 : "transparent" })}
       >
-        <Text style={{ color: colors.accent, fontSize: 13, fontWeight: "600" }}>Undo</Text>
+        <Text style={{ color: colors.accent, ...font.label, fontWeight: weight.semibold }}>Undo</Text>
       </Pressable>
     </View>
   );

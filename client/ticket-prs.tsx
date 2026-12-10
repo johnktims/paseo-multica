@@ -4,6 +4,7 @@ import { useRpc, useKey } from "./source";
 import { useQuery } from "@tanstack/react-query";
 import { Pressable, Text, View } from "react-native";
 import { ticketPrsRpc, type PrSummary } from "../shared/contracts";
+import { font, radii, space, weight } from "./tokens";
 
 export function prStateLabel(pr: PrSummary): { label: string; tone: "open" | "draft" | "merged" | "closed" | "unknown" } {
   if (pr.error) return { label: "unavailable", tone: "unknown" };
@@ -18,7 +19,7 @@ export function ChecksBadge({ theme, checks }: { theme: PluginTheme; checks: PrS
   const color = checks.failed > 0 ? colors.statusDanger : checks.pending > 0 ? colors.statusWarning : colors.statusSuccess;
   const lead = checks.failed > 0 ? `${checks.failed} failing` : checks.pending > 0 ? `${checks.pending} running` : `${checks.passed} passed`;
   return (
-    <Text style={{ color, fontSize: 12 }}>
+    <Text style={{ color, ...font.caption }}>
       ● {lead}
       {checks.skipped > 0 ? <Text style={{ color: colors.foregroundMuted }}>{` · ${checks.skipped} skipped`}</Text> : null}
     </Text>
@@ -33,8 +34,8 @@ export function TicketPrs({ theme, issueId, onOpenPr }: { theme: PluginTheme; is
   if (!prs.data?.length) return null;
   const toneColor = { open: colors.statusSuccess, draft: colors.foregroundMuted, merged: MERGED, closed: colors.statusDanger, unknown: colors.foregroundMuted };
   return (
-    <View style={{ gap: 6 }}>
-      <Text style={{ color: colors.foreground, fontWeight: "600" }}>Pull requests ({prs.data.length})</Text>
+    <View style={{ gap: space[1.5] }}>
+      <Text style={{ color: colors.foreground, ...font.heading, fontWeight: weight.semibold }}>Pull requests ({prs.data.length})</Text>
       {prs.data.map((pr) => {
         const state = prStateLabel(pr);
         return (
@@ -44,23 +45,23 @@ export function TicketPrs({ theme, issueId, onOpenPr }: { theme: PluginTheme; is
             accessibilityLabel={`Open pull request ${pr.repo} number ${pr.number}`}
             onPress={() => onOpenPr(pr.repo, pr.number)}
             style={({ pressed }) => ({
-              padding: 10,
-              borderRadius: 8,
+              padding: space[2.5],
+              borderRadius: radii.lg,
               borderWidth: 1,
               borderColor: colors.border,
               backgroundColor: pressed ? colors.surface2 : colors.surface1,
-              gap: 3,
+              gap: space[1],
             })}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Text style={{ color: toneColor[state.tone], fontSize: 12, fontWeight: "600" }}>{state.label}</Text>
-              <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+              <Text style={{ color: toneColor[state.tone], ...font.caption, fontWeight: weight.semibold }}>{state.label}</Text>
+              <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, ...font.caption }}>
                 {pr.repo.split("/")[1]}#{pr.number}
               </Text>
-              <Text style={{ color: colors.statusSuccess, fontSize: 12 }}>+{pr.additions}</Text>
-              <Text style={{ color: colors.statusDanger, fontSize: 12 }}>−{pr.deletions}</Text>
+              <Text style={{ color: colors.statusSuccess, ...font.caption }}>+{pr.additions}</Text>
+              <Text style={{ color: colors.statusDanger, ...font.caption }}>−{pr.deletions}</Text>
             </View>
-            <Text numberOfLines={2} style={{ color: colors.foreground }}>
+            <Text numberOfLines={2} style={{ ...font.body, color: colors.foreground }}>
               {pr.title}
             </Text>
             <ChecksBadge theme={theme} checks={pr.checks} />

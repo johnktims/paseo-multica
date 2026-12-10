@@ -16,6 +16,7 @@ import { bulkNeedsConfirm, EMPTY_TEXT, FILTER_LABELS, menuActions, ROW_ACTION_LA
 import { InboxRowView } from "./inbox-row";
 import { SourceProvider, sourceOf } from "./source";
 import { KeyHint } from "./shortcut-runtime";
+import { font, heights, iconSize, radii, space, weight } from "./tokens";
 
 interface InboxListProps {
   theme: PluginTheme;
@@ -64,10 +65,10 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       onPress={onPress}
-      style={{ paddingVertical: 12, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: colors.border }}
+      style={{ paddingVertical: space[3], paddingHorizontal: space[1], borderBottomWidth: 1, borderBottomColor: colors.border }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Text style={{ flex: 1, color: danger ? colors.statusDanger : colors.foreground, fontSize: 15 }}>{label}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <Text style={{ flex: 1, color: danger ? colors.statusDanger : colors.foreground, ...font.body }}>{label}</Text>
         {shortcut ? <KeyHint action={shortcut} /> : null}
       </View>
     </Pressable>
@@ -109,8 +110,8 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
     }
     if (menu.stage === "confirm") {
       return (
-        <View style={{ gap: 12 }}>
-          <Text style={{ color: colors.foreground, fontSize: 15 }}>
+        <View style={{ gap: space[3] }}>
+          <Text style={{ color: colors.foreground, ...font.body }}>
             Archive all {rows.length} {rows.length === 1 ? "notification" : "notifications"}? Snoozed tickets stay as they are.
           </Text>
           <ConfirmButtons
@@ -139,14 +140,14 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          paddingLeft: compact ? 8 : 12,
-          paddingRight: 4,
-          paddingVertical: 6,
+          paddingLeft: compact ? space[2] : space[3],
+          paddingRight: space[1],
+          paddingVertical: compact ? 0 : space[2],
           borderBottomWidth: 1,
           borderBottomColor: colors.border,
         }}
       >
-        <View style={{ flexDirection: "row", gap: 2 }}>
+        <View style={{ flexDirection: "row", gap: space[0.5] }}>
           {INBOX_FILTERS.map((value) => {
             const selected = filter === value;
             return (
@@ -159,17 +160,20 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
                   onFilter(value);
                   setSwiped(null);
                 }}
-                style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, backgroundColor: selected ? colors.surface2 : "transparent" }}
+                // Multica's inbox tabs: 28 high, 14/20 semibold; a phone taps a 44 pt band around them.
+                style={{ height: compact ? heights.tap : heights.button, justifyContent: "center" }}
               >
-                <Text style={{ color: selected ? colors.foreground : colors.foregroundMuted, fontWeight: selected ? "600" : "400" }}>{FILTER_LABELS[value]}</Text>
-                {value === "inbox" && unread > 0 && <Text style={{ color: colors.accent, fontWeight: "700" }}>{unread}</Text>}
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], height: heights.button, paddingHorizontal: space[2], borderRadius: radii.md, backgroundColor: selected ? colors.surface2 : "transparent" }}>
+                  <Text style={{ color: selected ? colors.foreground : colors.foregroundMuted, ...font.body, fontWeight: weight.semibold }}>{FILTER_LABELS[value]}</Text>
+                  {value === "inbox" && unread > 0 && <Text style={{ color: colors.accent, ...font.body, fontWeight: weight.semibold }}>{unread}</Text>}
+                </View>
               </Pressable>
             );
           })}
         </View>
         {filter === "inbox" && (
-          <Pressable accessibilityRole="button" accessibilityLabel="Inbox actions" onPress={() => setMenu({ kind: "header", stage: "main" })} style={{ padding: 10, borderRadius: 6 }}>
-            <Icon name="Ellipsis" size={18} color={colors.foregroundMuted} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Inbox actions" onPress={() => setMenu({ kind: "header", stage: "main" })} style={{ padding: compact ? (heights.tap - iconSize.md) / 2 : space[1.5], borderRadius: radii.md }}>
+            <Icon name="Ellipsis" size={iconSize.md} color={colors.foregroundMuted} />
           </Pressable>
         )}
       </View>
@@ -179,7 +183,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
         style={{ flex: 1 }}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.foregroundMuted} />}
-        contentContainerStyle={{ paddingBottom: 24, minHeight: keep.minHeight }}
+        contentContainerStyle={{ paddingBottom: space[6], minHeight: keep.minHeight }}
         scrollEventThrottle={32}
         onScroll={keep.onScroll}
         onLayout={keep.onViewport}
@@ -225,10 +229,10 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
               resetOrder(listId);
               keep.toTop();
             }}
-            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: pressed ? colors.surface2 : colors.surface1, borderWidth: 1, borderColor: colors.border })}
+            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[3], paddingVertical: space[1.5], borderRadius: radii.bubble, backgroundColor: pressed ? colors.surface2 : colors.surface1, borderWidth: 1, borderColor: colors.border })}
           >
-            <Icon name="ArrowUp" size={14} color={colors.accent} />
-            <Text style={{ color: colors.accent, fontSize: 13, fontWeight: "600" }}>{keep.fresh} new</Text>
+            <Icon name="ArrowUp" size={iconSize.sm} color={colors.accent} />
+            <Text style={{ color: colors.accent, ...font.label, fontWeight: weight.semibold }}>{keep.fresh} new</Text>
           </Pressable>
         </View>
       ) : null}
