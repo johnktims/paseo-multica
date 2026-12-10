@@ -518,16 +518,17 @@ async function shoot(page, name) {
   console.log(path);
 }
 
-// Running cards carry an avatar + "Working" badge whose dot pulses; titles are never faded.
-// Takes two board frames half a dot cycle apart and checks the dot's opacity moved while
-// every title stayed at full opacity (the product of its own and its ancestors' opacity).
+// Running cards carry an avatar + "Working" badge with Multica's shimmer (a light crossing the word
+// every 2.5 s, issue #104); titles are never faded. Takes two board frames 600 ms apart and checks the
+// shimmer's band moved while every title stayed at full opacity (the product of its own and its
+// ancestors' opacity).
 async function shootActivity(page, label) {
   const card = (name) => page.getByRole("button", { name }).first();
   const running = card(/^LUM-1: /);
-  await running.getByText("Working", { exact: true }).waitFor({ timeout: 10_000 });
-  const badges = await page.getByText("Working", { exact: true }).count();
+  const shimmer = running.getByTestId("working-shimmer");
+  await shimmer.waitFor({ timeout: 10_000 });
+  const badges = await page.getByTestId("working-shimmer").count();
   if (badges < 1) throw new Error(`${label}: no Working badge on the board`);
-  const dot = running.getByTestId("activity-dot");
   const opacity = (locator) =>
     locator.evaluate((el) => {
       let value = 1;
@@ -544,26 +545,20 @@ async function shootActivity(page, label) {
     }
     return values;
   };
-  await dot.evaluate(
-    (el) =>
-      new Promise((done) => {
-        const check = () => (Number(getComputedStyle(el).opacity) >= 0.97 ? done() : requestAnimationFrame(check));
-        check();
-      }),
-  );
-  const first = await opacity(dot);
+  // The band's window: the shimmer's second child, moved by a transform.
+  const band = () => shimmer.evaluate((el) => getComputedStyle(el.children[1]).transform);
+  const first = await band();
   const firstTitles = await titleOpacities();
   await shoot(page, `${label}-board-running-1`);
-  await page.waitForTimeout(1000);
-  const second = await opacity(dot);
+  await page.waitForTimeout(600);
+  const second = await band();
   const secondTitles = await titleOpacities();
   await shoot(page, `${label}-board-running-2`);
-  console.log(`${label}: ${badges} Working badges; LUM-1 dot opacity ${first.toFixed(2)} -> ${second.toFixed(2)}; ${firstTitles.length} titles, min opacity ${Math.min(...firstTitles, ...secondTitles)}`);
-  if (!(first >= 0.97 && second < 0.6)) throw new Error(`${label}: the Working dot does not pulse`);
+  console.log(`${label}: ${badges} Working badges; LUM-1 shimmer ${first} -> ${second}; ${firstTitles.length} titles, min opacity ${Math.min(...firstTitles, ...secondTitles)}`);
+  if (first === second) throw new Error(`${label}: the Working shimmer does not move`);
   if ([...firstTitles, ...secondTitles].some((value) => value !== 1)) throw new Error(`${label}: a card title is faded`);
 }
 
-// Swipes a row left with the mouse, the way a finger would drag it.
 async function swipeLeft(page, locator, distance = 110) {
   // After a sheet has been opened and closed, the web build's responder needs one click on an empty spot
   // before it takes a mouse drag again (finger input is not affected).
@@ -710,6 +705,311 @@ async function measureTaps(page, compact) {
 }
 
 // Settings → Plugins → multica: the phone push switches.
+// Motion (issue #104). A PNG can't move, so each animation is shot as a filmstrip: a few frames of it in
+// a row, one row per animation. In the page, a requestAnimationFrame loop samples the animated
+// element's opacity, transform and height every frame, which gives each transition's measured length
+// and checks it ends where it should. Then the same steps with reduced motion emulated must not
+// animate at all. Archives and opens a chat for real: a fresh daemon per size.
+async function sampleFrames(page, selector, ms) {
+  return page.evaluate(
+    ({ selector, ms }) =>
+      new Promise((done) => {
+        const samples = [];
+        const start = performance.now();
+        const tick = () => {
+          const el = document.querySelector(selector);
+          if (el) {
+            const style = getComputedStyle(el);
+            samples.push({ t: Math.round(performance.now() - start), opacity: Number(style.opacity), transform: style.transform, height: Math.round(el.getBoundingClientRect().height) });
+          } else samples.push({ t: Math.round(performance.now() - start), gone: true });
+          if (performance.now() - start < ms) requestAnimationFrame(tick);
+          else done(samples);
+        };
+        requestAnimationFrame(tick);
+      }),
+    { selector, ms },
+  );
+}
+
+// How long a sampled transition ran: from the first frame that differs from the first sample to the
+// last frame that differs from the final one.
+function transitionLength(samples, key) {
+  const present = samples.filter((sample) => !sample.gone);
+  if (present.length < 2) return 0;
+  const first = present[0][key];
+  const last = present[present.length - 1][key];
+  const moving = present.filter((sample) => sample[key] !== last);
+  const start = present.find((sample) => sample[key] !== first);
+  if (!start || moving.length === 0) return 0;
+  return moving[moving.length - 1].t - start.t + 16;
+}
+
+async function grab(page, clip, count, gap) {
+  const frames = [];
+  for (let i = 0; i < count; i++) {
+    frames.push(await page.screenshot({ clip }));
+    if (i < count - 1) await page.waitForTimeout(gap);
+  }
+  return frames;
+}
+
+// The frames Chromium actually draws while `action` runs and for `ms` after (a DevTools screencast),
+// as { t, png } with t in ms from the action. Screenshots are too slow to catch a 150 ms transition.
+async function recordFrames(page, action, ms) {
+  const cdp = await page.context().newCDPSession(page);
+  const frames = [];
+  let start = null;
+  cdp.on("Page.screencastFrame", (frame) => {
+    const at = frame.metadata.timestamp * 1000;
+    frames.push({ at, png: Buffer.from(frame.data, "base64") });
+    void cdp.send("Page.screencastFrameAck", { sessionId: frame.sessionId }).catch(() => {});
+  });
+  const viewport = page.viewportSize();
+  await cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1, maxWidth: viewport.width, maxHeight: viewport.height });
+  await page.waitForTimeout(150);
+  start = Date.now();
+  await action();
+  await page.waitForTimeout(ms);
+  await cdp.send("Page.stopScreencast");
+  await cdp.detach();
+  return frames.filter((frame) => frame.at >= start - 20).map((frame) => ({ t: Math.round(frame.at - start), png: frame.png }));
+}
+
+// The recorded frames nearest to each of `times`.
+function pick(frames, times) {
+  return times.map((time) => frames.reduce((best, frame) => (Math.abs(frame.t - time) < Math.abs(best.t - time) ? frame : best), frames[0]));
+}
+
+// Part of a full-page frame (`crop` in page px), scaled to `width`.
+function cropped(png, crop, width, pageWidth) {
+  const scale = Math.min(1, width / crop.width);
+  return `<div style="width:${Math.round(crop.width * scale)}px;height:${Math.round(crop.height * scale)}px;overflow:hidden;border:1px solid #ccc"><img style="display:block;width:${pageWidth}px;max-width:none;transform-origin:0 0;transform:scale(${scale}) translate(${-crop.x}px,${-crop.y}px)" src="data:image/png;base64,${png.toString("base64")}"></div>`;
+}
+
+// Rows of frames, each row with its caption, drawn by the browser into one PNG.
+async function filmstrip(context, name, rows) {
+  const page = await context.newPage();
+  const html = rows
+    .map(
+      (row) =>
+        `<div style="font:13px Inter, Lato, 'DejaVu Sans', Arial;margin:12px 12px 4px">${row.caption}</div><div style="display:flex;gap:8px;margin:0 12px">${row.frames
+          .map((png, index) => `<div>${row.crop ? cropped(png, row.crop, row.width ?? 340, row.pageWidth) : `<img style="display:block;border:1px solid #ccc;max-width:${row.width ?? 340}px" src="data:image/png;base64,${png.toString("base64")}">`}<div style="font:11px Inter, Lato, 'DejaVu Sans', Arial;color:#666">${row.times?.[index] ?? ""}</div></div>`)
+          .join("")}</div>`,
+    )
+    .join("");
+  await page.setContent(`<body style="margin:0;padding-bottom:12px;background:#fff">${html}</body>`);
+  await page.waitForTimeout(300);
+  const path = join(out, `${name}.png`);
+  await page.screenshot({ path, fullPage: true });
+  await page.close();
+  console.log(path);
+}
+
+async function scrollAllToTop(page) {
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll("*")) if (el.scrollHeight > el.clientHeight + 50 && getComputedStyle(el).overflowY !== "visible") el.scrollTop = 0;
+  });
+  await page.waitForTimeout(800);
+}
+
+function addInboxRow(identifier) {
+  const path = join(home, "fake-multica", "state.json");
+  const state = JSON.parse(readFileSync(path, "utf8"));
+  const issue = state.issues.find((candidate) => candidate.identifier === identifier);
+  const actor = state.notifications[0];
+  state.notifications.push({ ...actor, id: `91000000-0000-4000-8000-${String(Date.now()).slice(-12)}`, issue_id: issue.id, summary: "Picked this up; a first pass is on the branch.", read: false, archived: false, snoozed_until: null, created_at: new Date().toISOString() });
+  writeFileSync(path, JSON.stringify(state));
+}
+
+async function shootMotion(context, page, label, compact) {
+  const working = [];
+  const moving = [];
+  const timings = [];
+  // The board's Working badge: the light crossing "Working".
+  const card = page.getByRole("button", { name: /^LUM-1: / }).first();
+  const shimmer = card.getByTestId("working-shimmer");
+  await shimmer.waitFor({ timeout: 15_000 });
+  const badge = await shimmer.boundingBox();
+  const badgeClip = { x: Math.max(0, badge.x - 90), y: badge.y - 8, width: 160, height: badge.height + 16 };
+  const bands = [];
+  const badgeFrames = [];
+  for (let i = 0; i < 4; i++) {
+    bands.push(await shimmer.evaluate((el) => getComputedStyle(el.children[1]).transform));
+    badgeFrames.push(await page.screenshot({ clip: badgeClip }));
+    await page.waitForTimeout(250);
+  }
+  if (new Set(bands).size < 2) throw new Error(`${label}: the Working shimmer did not move`);
+  working.push({ caption: "Board card: \"Working\" shimmer (2.5 s, linear)", frames: badgeFrames, times: ["0 ms", "250 ms", "500 ms", "750 ms"], width: 240 });
+
+  // The ticket: the header chip's beam, then the live run row's spinner.
+  await page.getByRole("button", { name: /^LUM-1: / }).first().click();
+  await page.getByText("Understood, timeouts only", { exact: false }).first().waitFor({ timeout: 30_000 });
+  await scrollAllToTop(page);
+  const beam = page.getByTestId("beam").filter({ visible: true }).first();
+  await beam.waitFor({ timeout: 15_000 });
+  const beamBox = await beam.boundingBox();
+  const beamTurn = () => beam.evaluate((el) => getComputedStyle(el.children[0]).transform);
+  const turns = [await beamTurn()];
+  const beamFrames = await grab(page, { x: Math.max(0, beamBox.x - 12), y: Math.max(0, beamBox.y - 8), width: Math.min(beamBox.width + 24, 300), height: beamBox.height + 16 }, 4, 400);
+  turns.push(await beamTurn());
+  if (turns[0] === turns[1]) throw new Error(`${label}: the working chip's beam is not turning`);
+  working.push({ caption: "Ticket header: working chip, beam round the edge (3.2 s a turn, linear)", frames: beamFrames, times: ["0 ms", "400 ms", "800 ms", "1200 ms"], width: 300 });
+  const runRow = page.getByLabel("Builder is working", { exact: true }).filter({ visible: true }).last();
+  await runRow.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(600);
+  const spinner = runRow.getByTestId("spinner").first();
+  const spin = () => spinner.evaluate((el) => getComputedStyle(el.children[0]).transform);
+  const spins = [await spin()];
+  const runBox = await runRow.boundingBox();
+  const runFrames = await grab(page, { x: runBox.x, y: runBox.y, width: Math.min(runBox.width, 340), height: runBox.height }, 4, 150);
+  spins.push(await spin());
+  if (spins[0] === spins[1]) throw new Error(`${label}: the run row's spinner is still`);
+  working.push({ caption: "Live run row: loader turning (900 ms a turn), elapsed time ticking", frames: runFrames, times: ["0 ms", "150 ms", "300 ms", "450 ms"] });
+  await filmstrip(context, `${label}-motion-working`, working);
+  if (compact) await page.goBack();
+  else await page.getByRole("button", { name: "Back to board" }).click();
+  await settle(page, 500);
+
+  // The inbox: a new notification rises in (no list jump); then archive one and its row folds away.
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await settle(page, 1000);
+  const firstRow = page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).first();
+  const before = await firstRow.boundingBox();
+  addInboxRow("LUM-17");
+  const arrived = page.getByRole("button", { name: /^Tidy up the shared drive, unread$/ }).filter({ visible: true }).first();
+  await arrived.waitFor({ timeout: 20_000 });
+  const listClip = (box) => ({ x: compact ? 0 : Math.max(0, box.x - 12), y: Math.max(0, box.y - 50), width: compact ? 390 : 440, height: 170 });
+  const arriveFrames = await grab(page, listClip(before), 3, 60);
+  console.log(`${label}: a new inbox row arrived`);
+  const target = page.getByRole("button", { name: /^Rank exact title matches.*, (un)?read$/ }).filter({ visible: true }).first();
+  await target.waitFor({ timeout: 15_000 });
+  const targetBox = await target.boundingBox();
+  const archiveClip = listClip(targetBox);
+  // Archive two rows: the first with only the frame sampler running (its timing), the second while
+  // the frames are shot (screenshots stall the page, so they would skew the timing).
+  // The Archive button for a row (a phone's swipe reveals it; wide layouts open the row's menu).
+  const archiveButton = async (title) => {
+    if (compact) {
+      await swipeLeft(page, page.getByRole("button", { name: new RegExp(`^${title}.*, (un)?read$`) }).first());
+      return page.getByRole("button", { name: new RegExp(`^Archive ${title}`) }).first();
+    }
+    await page.getByRole("button", { name: new RegExp(`^Actions for ${title}`) }).first().click();
+    return page.getByRole("button", { name: "Archive", exact: true }).filter({ visible: true }).last();
+  };
+  // Two archives: the first sampled frame by frame for its timing, the second recorded.
+  const firstButton = await archiveButton("Rank exact title matches");
+  await firstButton.waitFor();
+  const [archiveSamples] = await Promise.all([sampleFrames(page, '[data-testid="leaving-row"]', 700), firstButton.click()]);
+  const heights = archiveSamples.filter((sample) => !sample.gone).map((sample) => sample.height);
+  if (heights.length < 2 || !(heights[heights.length - 1] < heights[0])) throw new Error(`${label}: the archived row did not fold away (${heights.join(",")})`);
+  await target.waitFor({ state: "hidden", timeout: 5_000 });
+  timings.push(`archive: row folds away over ${transitionLength(archiveSamples, "height")} ms`);
+  const second = page.getByRole("button", { name: /^Push notifications arrive twice.*, (un)?read$/ }).filter({ visible: true }).first();
+  const clip = listClip(await second.boundingBox());
+  let undoCrop = null;
+  let undoFrames = [];
+  let archiveFrames;
+  const archiveTimes = [0, 60, 120, 200];
+  if (compact) {
+    const button = await archiveButton("Push notifications arrive twice");
+    await button.waitFor();
+    archiveFrames = pick(await recordFrames(page, () => button.click(), 400), archiveTimes);
+  } else {
+    // Wide: from the open ticket's Archive, so the list row folds away beside it and the Undo row
+    // slides up over its composer, with no menu closing over either.
+    await second.click();
+    const button = page.getByRole("button", { name: "Archive this ticket", exact: true }).filter({ visible: true }).first();
+    await button.waitFor({ timeout: 15_000 });
+    await settle(page, 800);
+    const [recorded, undoSamples] = await Promise.all([recordFrames(page, () => button.click(), 900), sampleFrames(page, '[data-testid="undo-row"]', 1000)]);
+    archiveFrames = pick(recorded, archiveTimes);
+    // The Undo row comes once the next ticket shows: frames from its first sample on.
+    const undoStart = recorded.length ? undoSamples.find((sample) => !sample.gone)?.t ?? 0 : 0;
+    undoFrames = pick(recorded, [0, 100, 200, 400].map((offset) => undoStart + offset));
+    timings.push(`undo row slides in over ${transitionLength(undoSamples, "opacity")} ms`);
+    const undo = await page.getByTestId("undo-row").boundingBox();
+    if (!undo) throw new Error(`${label}: no Undo row after archiving`);
+    undoCrop = { x: undo.x - 8, y: undo.y - 24, width: Math.min(undo.width + 16, 520), height: undo.height + 32 };
+  }
+  const pageWidth = page.viewportSize().width;
+  moving.push({ caption: "Inbox: a notification arrives above the rows in view; the list holds still and \"1 new\" fades in", frames: arriveFrames, times: ["0", "60 ms", "120 ms"], width: compact ? 300 : 420 });
+  const frameTimes = archiveFrames.map((frame) => `${frame.t} ms`);
+  moving.push({ caption: `Inbox: archive, the row folds away (height + opacity, measured ${transitionLength(archiveSamples, "height")} ms)`, frames: archiveFrames.map((frame) => frame.png), times: frameTimes, width: compact ? 300 : 420, crop: clip, pageWidth });
+  if (undoCrop) moving.push({ caption: "Undo row sliding up into place (400 ms)", frames: undoFrames.map((frame) => frame.png), times: undoFrames.map((frame) => `${frame.t} ms`), width: 420, crop: undoCrop, pageWidth });
+
+  // The chat: the panel (wide) or sheet (phone) slides in and fades; a reply in flight.
+  const chatButton = chatButtonOf(page, compact);
+  const panelId = compact ? "chat-sheet" : "chat-panel";
+  const panelClip = compact ? { x: 0, y: 0, width: 390, height: 844 } : { x: 860, y: 0, width: 580, height: 600 };
+  // Open it twice: once sampled for its timing, once shot frame by frame.
+  const panelSampling = sampleFrames(page, `[data-testid="${panelId}"]`, 600);
+  await chatButton.click();
+  const panelSamples = await panelSampling;
+  await page.getByRole("button", { name: "Close chat", exact: true }).filter({ visible: true }).first().click();
+  await page.getByTestId(panelId).waitFor({ state: "detached", timeout: 5_000 });
+  const panelFrames = pick(await recordFrames(page, () => chatButton.click(), 300), [0, 50, 100, 200]);
+  const opacities = panelSamples.filter((sample) => !sample.gone).map((sample) => sample.opacity);
+  if (!(opacities.some((value) => value < 1) && opacities[opacities.length - 1] === 1)) throw new Error(`${label}: the chat panel did not fade in (${opacities.join(",")})`);
+  timings.push(`chat ${compact ? "sheet" : "panel"} open: ${transitionLength(panelSamples, "opacity")} ms`);
+  const docsBot = page.getByRole("button", { name: /with Docs Bot/ }).filter({ visible: true }).first();
+  await docsBot.click();
+  const turn = page.getByTestId("replying-shimmer").filter({ visible: true }).first();
+  await turn.waitFor({ timeout: 15_000 });
+  const turnBox = await turn.boundingBox();
+  const spokes = page.getByTestId("spokes").filter({ visible: true }).first();
+  const spokeOpacity = () => spokes.evaluate((el) => [...el.querySelectorAll("div > div")].map((d) => getComputedStyle(d).opacity).join(","));
+  const spokeStates = [await spokeOpacity()];
+  const turnFrames = await grab(page, { x: Math.max(0, turnBox.x - 40), y: turnBox.y - 10, width: 300, height: turnBox.height + 20 }, 4, 200);
+  spokeStates.push(await spokeOpacity());
+  if (spokeStates[0] === spokeStates[1]) throw new Error(`${label}: the replying spokes are still`);
+  moving.push({ caption: `Chat ${compact ? "sheet" : "panel"} opening (fade + slide, measured ${transitionLength(panelSamples, "opacity")} ms)`, frames: panelFrames.map((frame) => frame.png), times: panelFrames.map((frame) => `${frame.t} ms`), width: compact ? 170 : 300, crop: panelClip, pageWidth });
+  moving.push({ caption: "Chat: reply in flight, spokes fading in turn (800 ms) and shimmer", frames: turnFrames, times: ["0", "200 ms", "400 ms", "600 ms"], width: 300 });
+  await page.getByRole("button", { name: "Close chat", exact: true }).filter({ visible: true }).first().click().catch(() => {});
+  await settle(page, 400);
+
+  // Skeletons: nothing for 200 ms, then a pulse.
+  commentControl({ readDelayMs: 3000 });
+  try {
+    await page.reload();
+    await passOnboarding(page, compact);
+    await navTo(page, compact, /^Inbox/);
+    const skeleton = page.getByLabel("Loading", { exact: true }).first();
+    await skeleton.waitFor({ timeout: 10_000 });
+    const pulse = await sampleFrames(page, '[aria-label="Loading"] > div', 1400);
+    const values = pulse.filter((sample) => !sample.gone).map((sample) => sample.opacity);
+    if (!(Math.min(...values) < 0.9 && Math.max(...values) > 0.9)) throw new Error(`${label}: the skeleton doesn't pulse (${values.join(",")})`);
+    const box = await skeleton.boundingBox();
+    moving.push({ caption: "Skeleton: held 200 ms, then pulsing (2 s)", frames: await grab(page, { x: box.x, y: box.y, width: Math.min(box.width, 340), height: Math.min(box.height, 120) }, 3, 450), times: ["", "+450 ms", "+900 ms"] });
+  } finally {
+    commentControl(null);
+  }
+  await filmstrip(context, `${label}-motion-transitions`, moving);
+  for (const line of timings) console.log(`${label}: ${line}`);
+}
+
+// Reduced motion emulated: no shimmer band, a still beam and spinner, and the chat opens at once.
+async function checkReducedMotion(browser, label, compact) {
+  const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light", reducedMotion: "reduce" });
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await openBoard(page, compact);
+  const shimmer = page.getByRole("button", { name: /^LUM-1: / }).first().getByTestId("working-shimmer");
+  await shimmer.waitFor({ timeout: 15_000 });
+  const children = await shimmer.evaluate((el) => el.children.length);
+  if (children !== 1) throw new Error(`${label}: reduced motion still draws the shimmer band`);
+  const box = await page.getByRole("button", { name: /^LUM-1: / }).first().boundingBox();
+  const still = [await page.screenshot({ clip: box })];
+  const chatButton = chatButtonOf(page, compact);
+  await chatButton.click();
+  const samples = await sampleFrames(page, `[data-testid="${compact ? "chat-sheet" : "chat-panel"}"]`, 300);
+  const partial = samples.filter((sample) => !sample.gone && sample.opacity > 0 && sample.opacity < 1);
+  if (partial.length) throw new Error(`${label}: with reduced motion the chat still fades (${partial.map((sample) => sample.opacity).join(",")})`);
+  still.push(await page.screenshot({ clip: compact ? { x: 0, y: 0, width: 390, height: 500 } : { x: 900, y: 0, width: 540, height: 500 } }));
+  await filmstrip(context, `${label}-motion-reduced`, [{ caption: "Reduced motion: the card's Working stands still; the chat opens without a fade", frames: still, width: compact ? 260 : 420 }]);
+  console.log(`${label}: reduced motion: no shimmer band, the chat opens at once`);
+  await context.close();
+}
+
 // Rapid review (#21) against the fakes: the switch, the banner with Stay, next / previous, the PR
 // screen's quick comment jumping to the next ticket, archive from the inbox with Undo, and the setting.
 async function shootRapid(page, label, compact) {
@@ -2350,7 +2650,7 @@ async function shootLocalWaiting(context, label, compact) {
     // The agent runs its tool call now (15 s): the Working list has it as working, no waiting group.
     await navTo(page, compact, /^Working, /);
     const working = page.getByRole("button", { name: new RegExp(`: ${title}$`) }).filter({ visible: true }).first();
-    await working.getByText("Working", { exact: true }).waitFor({ timeout: 5000 });
+    await working.getByText("Working", { exact: true }).first().waitFor({ timeout: 5000 });
     if (await visible("Waiting on you").isVisible().catch(() => false)) throw new Error("the Working list still has a waiting group");
     console.log(`${label}: the Working list has it working ${Date.now() - clicked} ms after Allow`);
     // Past the "Allowed" toast.
@@ -3083,6 +3383,12 @@ try {
     const page = await context.newPage();
     await openApp(page, compact);
     await openBoard(page, compact);
+    if (only === "motion") {
+      await shootMotion(context, page, label, compact);
+      await context.close();
+      await checkReducedMotion(browser, label, compact);
+      continue;
+    }
     if (only === "latest") {
       await shootLatest(page, label, compact);
       await context.close();

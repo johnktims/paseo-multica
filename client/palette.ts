@@ -128,6 +128,8 @@ export interface Palette {
   host: Record<HostTint, string>;
 
   // A card's shadow, where the look has one (null: the border alone), and a menu's.
+  // The light running round a working agent's chip (issue #104), in order round the ring.
+  beam: readonly string[];
   cardShadow: ViewStyle | null;
   popoverShadow: ViewStyle;
 }
@@ -136,6 +138,9 @@ export interface Palette {
 // which reads as "open". This purple keeps enough contrast on light and dark surfaces.
 // (Formerly client/fixed-colors.ts: the one colour no theme token says.)
 const MERGED_PURPLE = "#8250df";
+// Multica's beam, a conic gradient from warm to blue: its mark for "an agent is on it", the same in
+// light and dark, so no theme token stands for it.
+const BEAM = ["#ffbe7b", "#ff777f", "#ff8ab4", "#a07cfe", "#5b9dff"] as const;
 
 // Relative luminance (WCAG) of a CSS colour: hex (#rgb, #rrggbb, #rrggbbaa) or rgb()/rgba().
 // Null when it can't be read.
@@ -243,6 +248,7 @@ export function paseoPalette(colors: ThemeColors): Palette {
       statusSuccess: colors.statusSuccess,
       foregroundMuted: colors.foregroundMuted,
     },
+    beam: BEAM,
     cardShadow: null,
     popoverShadow: { elevation: 6, shadowColor: colors.foreground, shadowOpacity: 0.12, shadowRadius: 8, shadowOffset: { width: 0, height: 2 } },
   };

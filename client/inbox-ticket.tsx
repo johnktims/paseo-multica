@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { INBOX_SNOOZES } from "../shared/contracts";
 import { useInboxActions, useInboxRows, type TicketRef, type Until } from "./inbox-data";
@@ -13,8 +13,10 @@ import { useOpener } from "./open-on";
 import { HeaderButton, TicketPage } from "./ticket-page";
 import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
-import { font, heights, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { font, heights, radii, space, weight } from "./tokens";
+import { SlideIn, useWebHover } from "./motion-views";
+import { distance, duration } from "./motion";
 
 interface InboxTicketProps {
   theme: PluginTheme;
@@ -184,11 +186,17 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
 }
 
 // "Archived LUM-6." with Undo, above the composer, for ten seconds after leaving a ticket.
+// It slides up into place and back down as it goes, as Multica's toasts do (400 ms).
 function UndoToastRow({ theme, compact }: { theme: PluginTheme; compact: boolean }) {
-  const toast = useUndoToast();
+  const current = useUndoToast();
+  const last = useRef(current);
+  if (current) last.current = current;
+  const toast = current ?? last.current;
+  const hover = useWebHover();
   const colors = paletteOf(theme);
   if (!toast) return null;
   return (
+    <SlideIn testID="undo-row" show={Boolean(current)} appear from="bottom" by={distance.toast} enterMs={duration.toast} exitMs={duration.fast}>
     <View
       accessibilityLabel={toast.text}
       accessibilityLiveRegion="polite"
@@ -205,10 +213,11 @@ function UndoToastRow({ theme, compact }: { theme: PluginTheme; compact: boolean
           toast.undo();
           dismissUndoToast();
         }}
-        style={({ pressed }) => ({ paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.md, backgroundColor: pressed ? colors.surface : "transparent" })}
+        style={({ pressed }) => ({ paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.md, backgroundColor: pressed ? colors.surface : "transparent", ...hover })}
       >
         <Text style={{ color: colors.link, ...font.label, fontWeight: weight.semibold }}>Undo</Text>
       </Pressable>
     </View>
+    </SlideIn>
   );
 }

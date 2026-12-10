@@ -5,7 +5,9 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Spinner } from "./motion-views";
+import { period } from "./motion";
 import { FAB_GAP, FAB_SIZE, type ChatButtonState } from "./chat-dock-model";
 import { KeyHint } from "./shortcut-runtime";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
@@ -140,7 +142,7 @@ export function ChatButton({ theme, variant, open, state, onPress }: { theme: Pl
           importantForAccessibility="no-hide-descendants"
           style={{ position: "absolute", bottom: fab ? -3 : -6, right: fab ? -3 : -7, width: 18, height: 18, borderRadius: radii.full, alignItems: "center", justifyContent: "center", backgroundColor: colors.page, borderWidth: 1, borderColor: colors.border }}
         >
-          <ActivityIndicator size="small" color={colors.textMuted} style={{ transform: [{ scale: 0.55 }] }} />
+          <Spinner size={12} color={colors.textMuted} ms={period.spinChat} />
         </View>
       ) : null}
       {hover ? (

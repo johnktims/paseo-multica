@@ -9,7 +9,9 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
+import { Arrive, Fade, isHovered, Shimmer, Spinner, Spokes, useArrivals, useWebHover } from "./motion-views";
+import { period } from "./motion";
 import { chatArchiveRpc, chatCreateRpc, usableAgentsRpc, type ChatMessage, type ChatSummary } from "../shared/contracts";
 import { Avatar } from "./avatar";
 import { choiceLabel, groupChoices } from "./assignee-picker";
@@ -216,6 +218,7 @@ function ArchivedRows({ theme, compact, onOpen }: { theme: PluginTheme; compact:
 
 function ChatRowView({ theme, compact, row, hostLabel, onPress }: { theme: PluginTheme; compact: boolean; row: ChatRow; hostLabel: string | null; onPress(): void }) {
   const colors = paletteOf(theme);
+  const hover = useWebHover();
   const { chat } = row;
   const failedHere = useOutboxEntries().some((entry) => entry.source === sourceKey(sourceOf(row)) && entry.issueId === chatLane(chat.id) && entry.status === "failed");
   const unread = chat.unread > 0;
@@ -225,7 +228,7 @@ function ChatRowView({ theme, compact, row, hostLabel, onPress }: { theme: Plugi
       accessibilityLabel={`Chat ${chat.title} with ${chat.agentName}${unread ? `, ${chat.unread} unread` : ""}${chat.replying ? ", replying" : ""}`}
       onPress={onPress}
       // Multica's chat rows: 56 high, a 32 px avatar, the title 14/20 and a 12/16 line under it.
-      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[3], minHeight: heights.chatRow, paddingHorizontal: space[2], paddingVertical: space[1.5], marginHorizontal: compact ? 0 : space[2], borderRadius: compact ? 0 : radii.md, backgroundColor: pressed ? colors.pressed : "transparent" })}
+      style={(state) => ({ flexDirection: "row", alignItems: "center", gap: space[3], minHeight: heights.chatRow, paddingHorizontal: space[2], paddingVertical: space[1.5], marginHorizontal: compact ? 0 : space[2], borderRadius: compact ? 0 : radii.md, backgroundColor: state.pressed ? colors.pressed : isHovered(state) ? colors.hover : "transparent", ...hover })}
     >
       <Avatar theme={theme} name={chat.agentName} emoji={chat.agentEmoji} agent size={avatarSize.lg} />
       <View style={{ flex: 1, minWidth: 0, gap: space[0.5] }}>
@@ -237,7 +240,7 @@ function ChatRowView({ theme, compact, row, hostLabel, onPress }: { theme: Plugi
           <Text style={{ color: colors.textMuted, ...font.micro }}>{chat.updatedAt ? timeAgo(chat.updatedAt) : ""}</Text>
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
-          {chat.replying ? <ActivityIndicator size="small" color={colors.textMuted} style={{ transform: [{ scale: 0.6 }], width: iconSize.xs, height: iconSize.xs }} /> : null}
+          {chat.replying ? <Spinner size={iconSize.xs} color={colors.textMuted} ms={period.spinChat} /> : null}
           {failedHere ? <Icon name="CircleAlert" size={iconSize.xs} color={colors.danger} /> : null}
           {/* Multica's second line: the agent, then the last message. */}
           <Text numberOfLines={1} style={{ flexShrink: 0, maxWidth: "40%", color: colors.textMuted, ...font.caption, fontWeight: weight.medium }}>
@@ -315,7 +318,7 @@ function AgentChoices({ theme, onCreated }: { theme: PluginTheme; onCreated(chat
     onError: (error: Error) => toast.error(`Couldn't start the chat: ${error.message}`),
   });
   if (agents.error) return <Text style={{ ...font.body, color: colors.danger }}>{`Couldn't load the agents: ${agents.error.message}`}</Text>;
-  if (!agents.data) return <ActivityIndicator color={colors.textMuted} />;
+  if (!agents.data) return <Spinner size={iconSize.md} color={colors.textMuted} />;
   return (
     <View style={{ gap: space[2.5] }}>
       <Text style={{ color: colors.textMuted, ...font.label }}>Chat with which agent? It answers each message you send, one after another.</Text>
@@ -364,6 +367,8 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
   const known = new Set((data?.messages ?? []).map((message) => message.id));
   const pending = pendingFor(outbox, sourceKey(source), chatId, known);
   const sent = useRecentlySent(mine);
+  // A reply that comes in while the chat is open fades and rises into place (issue #104).
+  const arrivedMessages = useArrivals((data?.messages ?? []).map((message) => message.id), Boolean(data), chatId);
   useShownTicket(`${sourceKey(source)}:${lane}`);
   useMarkRead(chatId, data?.chat.unread);
   // A sent message the chat now shows is drawn as itself and leaves the outbox.
@@ -463,9 +468,15 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
           <Text style={{ ...font.body, color: colors.textMuted, textAlign: "center", paddingVertical: space[6] }}>{`Ask ${agentName} anything. Each message gets its own reply.`}</Text>
         ) : null}
         {data.messages.map((message) => (
-          <MessageView key={message.id} theme={theme} message={message} chat={data.chat} hint={messageHint(message, agentName, positions.get(message.id) ?? 1)} justSent={sent.has(message.id)} now={now} />
+          <Arrive key={message.id} animate={arrivedMessages.has(message.id) && !sent.has(message.id)}>
+            <MessageView theme={theme} message={message} chat={data.chat} hint={messageHint(message, agentName, positions.get(message.id) ?? 1)} justSent={sent.has(message.id)} now={now} />
+          </Arrive>
         ))}
-        {data.turn ? <TurnRow theme={theme} chat={data.chat} line={turnLine(agentName, data.turn, now)} /> : null}
+        {data.turn ? (
+          <Fade show appear>
+            <TurnRow theme={theme} chat={data.chat} line={turnLine(agentName, data.turn, now)} />
+          </Fade>
+        ) : null}
         {pending.map((entry) => (
           <PendingComment key={entry.id} theme={theme} entry={entry} all={outbox} small={false} />
         ))}
@@ -555,14 +566,22 @@ function MessageView({ theme, message, chat, hint, justSent, now }: { theme: Plu
   );
 }
 
-// The agent's turn in flight: its avatar, a spinner and how long it has been at it.
+// The agent's turn in flight, as Multica draws it under your message: eight spokes fading in turn,
+// "<agent> is replying" with a light passing over it, and how long it has been at it. A turn still
+// waiting for the agent is still, with a clock.
 function TurnRow({ theme, chat, line }: { theme: PluginTheme; chat: ChatSummary; line: string }) {
   const colors = paletteOf(theme);
+  const queued = !line.includes(" is replying");
+  const [label, ...rest] = line.split(" · ");
   return (
-    <View accessibilityLabel={line} accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: space[2.5] }}>
-      <Avatar theme={theme} name={chat.agentName} emoji={chat.agentEmoji} agent size={avatarSize.md} />
-      <ActivityIndicator size="small" color={colors.textMuted} />
-      <Text style={{ flex: 1, color: colors.textMuted, ...font.label }}>{line}</Text>
+    <View accessibilityLabel={line} accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingLeft: space[1] }}>
+      {queued ? <Icon name="Clock" size={iconSize.sm} color={colors.textMuted} /> : <Spokes size={iconSize.sm} color={colors.text} />}
+      {queued ? (
+        <Text style={{ flexShrink: 1, color: colors.textMuted, ...font.caption }}>{label}</Text>
+      ) : (
+        <Shimmer testID="replying-shimmer" text={label!} style={font.caption} color={colors.textMuted} highlight={colors.text} />
+      )}
+      {rest.length ? <Text style={{ color: colors.textMuted, ...font.caption, fontVariant: ["tabular-nums"] }}>{`· ${rest.join(" · ")}`}</Text> : null}
     </View>
   );
 }

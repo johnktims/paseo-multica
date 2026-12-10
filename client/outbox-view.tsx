@@ -4,7 +4,8 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
+import { Spinner } from "./motion-views";
 import { Avatar } from "./avatar";
 import { heldBy, isChatEntry, laneOf, statusLine, type OutboxEntry } from "./outbox";
 import { discardEntry, dismissEntry, editEntry, retryEntry, useOutboxEntries, useShownLanes } from "./outbox-store";
@@ -36,7 +37,7 @@ export function OutboxStatus({ theme, entry, all }: { theme: PluginTheme; entry:
         {failed ? (
           <Icon name="CircleAlert" size={iconSize.sm} color={colors.danger} />
         ) : entry.status === "sending" && !held && reachable ? (
-          <ActivityIndicator size="small" color={colors.textMuted} style={{ transform: [{ scale: 0.6 }], width: 13, height: 13 }} />
+          <Spinner size={iconSize.sm} color={colors.textMuted} />
         ) : entry.status === "sent" ? (
           <Icon name="Check" size={iconSize.sm} color={colors.textMuted} />
         ) : (

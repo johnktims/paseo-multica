@@ -16,6 +16,8 @@ import { bulkNeedsConfirm, EMPTY_TEXT, FILTER_LABELS, menuActions, ROW_ACTION_LA
 import { InboxRowView } from "./inbox-row";
 import { SourceProvider, sourceOf } from "./source";
 import { KeyHint } from "./shortcut-runtime";
+import { duration } from "./motion";
+import { Arrive, Collapse, Fade, useArrivals, useLeaving, useWebHover } from "./motion-views";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 import { useFabInset } from "./chat-panel";
@@ -55,6 +57,12 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
   const unread = filter === "inbox" ? unreadCount(rows) : counts.total;
   const { act, bulk } = useInboxActions();
   const keep = useKeptPlace(listId, rows.map((row) => row.key), list.loading);
+  // Motion (issue #104): a row you archive or snooze folds away where it was (150 ms, as Multica's); a row that arrives
+  // later (a new notification, Undo bringing one back) fades and rises in. The 10 s refresh brings
+  // the same keys back, so it animates nothing.
+  const shownRows = useLeaving(listId, rows, (row) => row.key);
+  const arrived = useArrivals(rows.map((row) => row.key), !list.loading, listId);
+  const hover = useWebHover();
 
   function open(row: HostRow) {
     rememberTicketHint(row.issueId, { identifier: row.identifier, title: row.title });
@@ -166,7 +174,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
                 // Multica's inbox tabs: 28 high, 14/20 semibold; a phone taps a 44 pt band around them.
                 style={{ height: compact ? heights.tap : heights.button, justifyContent: "center" }}
               >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], height: heights.button, paddingHorizontal: space[2], borderRadius: radii.md, backgroundColor: selected ? colors.selected : "transparent" }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], height: heights.button, paddingHorizontal: space[2], borderRadius: radii.md, backgroundColor: selected ? colors.selected : "transparent", ...hover }}>
                   <Text style={{ color: selected ? colors.text : colors.textMuted, ...font.body, fontWeight: weight.semibold }}>{FILTER_LABELS[value]}</Text>
                   {value === "inbox" && unread > 0 && <Text style={{ color: colors.unread, ...font.body, fontWeight: weight.semibold }}>{unread}</Text>}
                 </View>
@@ -198,9 +206,11 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
         ))}
         {list.loading && rows.length === 0 && <ListSkeleton theme={theme} />}
         {!list.loading && rows.length === 0 && list.errors.length < Math.max(1, hosts.shown.length) && <ListEmpty theme={theme} title={empty.title} hint={empty.hint} />}
-        {rows.map((row) => (
+        {shownRows.rows.map(({ item: row, leaving }) => (
           // Each row reads its own host's data (its PR chips).
-          <View key={row.key} onLayout={(event) => keep.onRow(row.key, event.nativeEvent.layout.y, event.nativeEvent.layout.height)}>
+          <Collapse key={row.key} testID={leaving ? "leaving-row" : undefined} open={!leaving} ms={duration.base} onClosed={() => shownRows.gone(row.key)}>
+          <Arrive animate={arrived.has(row.key)}>
+          <View onLayout={leaving ? undefined : (event) => keep.onRow(row.key, event.nativeEvent.layout.y, event.nativeEvent.layout.height)} pointerEvents={leaving ? "none" : "auto"}>
           <SourceProvider source={sourceOf(row)}>
           <StaleRow stale={hosts.isStale(row.hostId)}>
           <InboxRowView
@@ -220,10 +230,12 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
           </StaleRow>
           </SourceProvider>
           </View>
+          </Arrive>
+          </Collapse>
         ))}
       </ScrollView>
-      {keep.fresh > 0 ? (
-        <View pointerEvents="box-none" style={{ position: "absolute", top: 8, left: 0, right: 0, alignItems: "center" }}>
+      <Fade show={keep.fresh > 0} appear pointerEvents="box-none" style={{ position: "absolute", top: 8, left: 0, right: 0, alignItems: "center" }}>
+        <View pointerEvents="box-none" style={{ alignItems: "center" }}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Show ${keep.fresh} new ${keep.fresh === 1 ? "notification" : "notifications"}`}
@@ -232,13 +244,13 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
               resetOrder(listId);
               keep.toTop();
             }}
-            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[3], paddingVertical: space[1.5], borderRadius: radii.bubble, backgroundColor: pressed ? colors.pressed : colors.surface, borderWidth: 1, borderColor: colors.border })}
+            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[3], paddingVertical: space[1.5], borderRadius: radii.bubble, backgroundColor: pressed ? colors.pressed : colors.surface, borderWidth: 1, borderColor: colors.border, ...hover })}
           >
             <Icon name="ArrowUp" size={iconSize.sm} color={colors.link} />
-            <Text style={{ color: colors.link, ...font.label, fontWeight: weight.semibold }}>{keep.fresh} new</Text>
+            <Text style={{ color: colors.link, ...font.label, fontWeight: weight.semibold }}>{Math.max(1, keep.fresh)} new</Text>
           </Pressable>
         </View>
-      ) : null}
+      </Fade>
       </View>
       <Modal title={menu?.kind === "row" ? menu.row.title : "Inbox"} open={menu !== null} onOpenChange={(isOpen) => !isOpen && setMenu(null)}>
         <Modal.Content>{menuBody()}</Modal.Content>
