@@ -2415,6 +2415,105 @@ async function shootLinks(context, page, label, compact) {
   await tapChip("chat", "Open pull request lumen-demo/checkout-web number 101 in Multica", 0, page.getByRole("link", { name: "Open on GitHub", exact: true }).filter({ visible: true }).first(), `${label}-links-chat`);
   await tapChip("chat", "Open ticket LUM-1 in Multica", 0, ticketScreen("Retry failed card payments once before showing an error"), null);
 
+  // Copy link (issue #127): the chat's and the tickets' "…" menus and a comment's link button copy
+  // Multica's own addresses, confirmed in place; pasted into a comment here, each opens in the plugin.
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(url).origin });
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  // The "…" menu holding the item: beside a ticket the chat panel has its own "More actions" too.
+  const copyFromMenu = async (item, confirmation, shotName) => {
+    const buttons = page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true });
+    const entry = page.getByRole("button", { name: item, exact: true }).filter({ visible: true }).last();
+    for (let i = 0, n = await buttons.count(); i < n; i++) {
+      await buttons.nth(i).click();
+      if (await entry.waitFor({ timeout: 2_000 }).then(() => true, () => false)) break;
+      await buttons.nth(i).click();
+    }
+    await entry.click();
+    await page.getByText(confirmation, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+    if (shotName) await shoot(page, shotName);
+    const text = await clipboard();
+    await page.getByText(confirmation, { exact: true }).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 10_000 });
+    return text;
+  };
+  const chatHeader = (title) => page.getByRole("heading", { name: title, exact: true }).filter({ visible: true }).first();
+  // The Reviewer chat's link; then back to the Builder chat, so the panel remembers another one.
+  // The section reopens the chat last read; its back arrow leads to the list.
+  const openChat = async (row) => {
+    await page.goto(url);
+    await passOnboarding(page, compact);
+    await openMultica(page, compact);
+    await openChatSection(page, compact);
+    const target = page.getByRole("button", { name: row }).filter({ visible: true }).first();
+    const back = page.getByRole("button", { name: "All chats", exact: true }).filter({ visible: true }).first();
+    await target.or(back).first().waitFor({ timeout: 30_000 });
+    if (!(await target.isVisible())) await back.click();
+    await target.click();
+  };
+  await openChat(/^Chat What to check in a payments PR with Reviewer/);
+  await chatHeader("What to check in a payments PR").waitFor({ timeout: 30_000 });
+  await settle(page, 600);
+  const chatLink = await copyFromMenu("Copy link", "Link copied", `${label}-links-copy-chat`);
+  if (!/^https:\/\/app\.multica\.test\/lumen\/chat\?session=[0-9a-f-]{36}$/.test(chatLink)) failures.push(`chat Copy link gave ${chatLink}`);
+  await openChat(/^Chat Why the retry test flakes on Mondays with Builder/);
+  await chatHeader("Why the retry test flakes on Mondays").waitFor({ timeout: 30_000 });
+  // A ticket's link, key and Markdown (LUM-16).
+  await page.goto(ticketUrl.replace("000000000018", "000000000016").replace("LUM-18", "LUM-16"));
+  await passOnboarding(page, compact);
+  await ticketScreen("Write a getting started guide for new contributors").waitFor({ timeout: 30_000 });
+  await settle(page, 1000);
+  const ticketLink = await copyFromMenu("Copy link", "Link copied", `${label}-links-copy-ticket`);
+  const key = await copyFromMenu("Copy key LUM-16", "Key copied", null);
+  const markdown = await copyFromMenu("Copy as Markdown", "Markdown copied", null);
+  const copies = { ticketLink, key, markdown, chatLink };
+  if (ticketLink !== "https://app.multica.test/lumen/issues/LUM-16") failures.push(`Copy link gave ${ticketLink}`);
+  if (key !== "LUM-16") failures.push(`Copy key gave ${key}`);
+  if (markdown !== "[LUM-16 Write a getting started guide for new contributors](https://app.multica.test/lumen/issues/LUM-16)") failures.push(`Copy as Markdown gave ${markdown}`);
+  // The shortcut (wide layouts with a keyboard): Mod+Shift+, copies the link, confirmed in the same place.
+  if (!compact) {
+    await page.evaluate(() => navigator.clipboard.writeText(""));
+    await page.getByText("Write a getting started guide for new contributors", { exact: true }).filter({ visible: true }).first().click();
+    await page.keyboard.press("ControlOrMeta+Shift+Comma");
+    await page.getByText("Link copied", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+    copies.shortcut = await clipboard();
+    if (copies.shortcut !== ticketLink) failures.push(`Mod+Shift+, copied ${copies.shortcut}`);
+  }
+  // A comment's link (Sam's on LUM-18).
+  await openGlossary();
+  const commentButton = page.getByRole("button", { name: "Copy link to Sam Okafor's comment", exact: true }).filter({ visible: true }).first();
+  await commentButton.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await commentButton.click();
+  await page.getByText("Link copied", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+  await shoot(page, `${label}-links-copy-comment`);
+  copies.comment = await clipboard();
+  if (!/^https:\/\/app\.multica\.test\/lumen\/issues\/LUM-18#comment-[0-9a-f-]{36}$/.test(copies.comment)) failures.push(`comment link ${copies.comment}`);
+  console.log(`${label}: copied ${JSON.stringify(copies)}`);
+  // Round trip: both links pasted into a comment open here.
+  const box = page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first();
+  await box.fill(`Round trip: ${ticketLink} and ${chatLink}`);
+  await page.getByRole("button", { name: "Send comment", exact: true }).filter({ visible: true }).first().click();
+  await page.getByText("Round trip:", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 1500);
+  const pastedChips = page.getByLabel("Links in this text", { exact: true }).filter({ has: page.getByRole("link", { name: /^Open chat / }) }).last();
+  await pastedChips.waitFor({ timeout: 30_000 });
+  const roundTrip = await pastedChips.getByRole("link").allTextContents();
+  console.log(`${label}: pasted links became ${JSON.stringify(roundTrip)}`);
+  await tapChip("pasted ticket link", "Open ticket LUM-16 in Multica", 1, ticketScreen("Write a getting started guide for new contributors"), `${label}-links-round-trip`);
+  // Beside a ticket the panel may already show the Reviewer chat: switch it to Builder first.
+  const panelBack = page.getByRole("button", { name: "All chats", exact: true }).filter({ visible: true });
+  if (!compact && (await panelBack.count())) {
+    await panelBack.first().click();
+    await page.getByRole("button", { name: /^Chat Why the retry test flakes on Mondays with Builder/ }).filter({ visible: true }).first().click();
+    await chatHeader("Why the retry test flakes on Mondays").waitFor({ timeout: 15_000 });
+  }
+  if (await chatHeader("What to check in a payments PR").isVisible()) failures.push("the Reviewer chat was open before its link was tapped");
+  const chatChip = pastedChips.getByRole("link", { name: /^Open chat / }).first();
+  await chatChip.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await chatChip.click();
+  await chatHeader("What to check in a payments PR").waitFor({ timeout: 15_000 });
+  await settle(page, 800);
+  await shoot(page, `${label}-links-round-trip-chat`);
+  if (context.pages().length !== 1) failures.push("the chat link opened a tab");
+
   // The setting, then off: no chips, and the PR link in the description opens the browser again.
   await page.goto(`${url}settings`);
   await page.getByText("Plugins", { exact: true }).first().click();

@@ -14,7 +14,11 @@ import { Icon, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
-import { linkScopeRpc, navSettings, searchRpc, type PrSummary } from "../shared/contracts";
+import { CHAT_PANEL_DEFAULTS, linkScopeRpc, navSettings, searchRpc, type PrSummary } from "../shared/contracts";
+import { ChatHostContext } from "./chat-panel";
+import { rememberChat } from "./chat-dock-model";
+import { updateViewSettings } from "./view-prefs";
+import { ticketWebUrl } from "../shared/web-links";
 import { findReferences, referenceId, referenceLabel, type LinkScope, type PrReference, type Reference, type TicketReference } from "./links";
 import { useOpenOn } from "./open-on";
 import { paletteOf } from "./palette";
@@ -55,12 +59,6 @@ export function useLinkScope(source: Source | null): LinkScope {
   return scope.data ?? NO_SCOPE;
 }
 
-// Where a ticket opens in the browser: Multica's own page for it, when the app is known.
-export function ticketWebUrl(scope: LinkScope, keyOrId: string | null | undefined): string | null {
-  if (!scope.appUrl || !scope.workspaceSlug || !keyOrId) return null;
-  return `${scope.appUrl}/${encodeURIComponent(scope.workspaceSlug)}/issues/${encodeURIComponent(keyOrId)}`;
-}
-
 export function useOpenLinksInPlugin(): boolean {
   const settings = useSettings(navSettings);
   return settings.status === "ready" ? settings.values.openLinksInPlugin : true;
@@ -88,7 +86,7 @@ export function LinkChips({ theme, text }: { theme: PluginTheme; text: string })
   const seen = new Set<string>();
   const chips = refs.flatMap((ref) => {
     const known = lookUp(cache, source, ref);
-    const ids = ref.kind === "pr" ? [referenceId(ref)] : [known.issueId, known.identifier ?? ref.key].filter((id): id is string => Boolean(id));
+    const ids = ref.kind === "ticket" ? [known.issueId, known.identifier ?? ref.key].filter((id): id is string => Boolean(id)) : [referenceId(ref)];
     if (ids.some((id) => seen.has(id))) return [];
     for (const id of ids) seen.add(id);
     return [{ ref, known }];
@@ -111,13 +109,16 @@ interface Known {
   issueId: string | null;
   statusCategory: string | null;
   pr: PrSummary | null;
+  // A chat's agent (its title is `title`).
+  agentName: string | null;
 }
 
 function lookUp(cache: QueryClient, source: Source, ref: Reference): Known {
-  const known: Known = { title: null, identifier: ref.kind === "ticket" ? ref.key : null, issueId: ref.kind === "ticket" ? ref.issueId : null, statusCategory: null, pr: null };
+  const known: Known = { title: null, identifier: ref.kind === "ticket" ? ref.key : null, issueId: ref.kind === "ticket" ? ref.issueId : null, statusCategory: null, pr: null, agentName: null };
   const repo = ref.kind === "pr" ? `${ref.owner}/${ref.repo}`.toLowerCase() : "";
   const matches = (value: Record<string, unknown>): boolean => {
     if (ref.kind === "pr") return typeof value.repo === "string" && value.repo.toLowerCase() === repo && value.number === ref.number && typeof value.state === "string";
+    if (ref.kind === "chat") return value.id === ref.chatId && typeof value.agentName === "string";
     if (typeof value.title !== "string") return false;
     return ref.key ? value.identifier === ref.key : value.id === ref.issueId && typeof value.identifier === "string";
   };
@@ -143,8 +144,9 @@ function lookUp(cache: QueryClient, source: Source, ref: Reference): Known {
   const hit = found as Record<string, unknown> | null;
   if (!hit) return known;
   if (ref.kind === "pr") return { ...known, pr: hit as unknown as PrSummary, title: typeof hit.title === "string" ? hit.title : null };
+  if (ref.kind === "chat") return { ...known, title: typeof hit.title === "string" && hit.title ? hit.title : null, agentName: hit.agentName as string };
   const status = typeof hit.statusCategory === "string" ? hit.statusCategory : typeof hit.status_category === "string" ? hit.status_category : null;
-  return { title: hit.title as string, identifier: typeof hit.identifier === "string" ? hit.identifier : known.identifier, issueId: typeof hit.id === "string" ? hit.id : known.issueId, statusCategory: status, pr: null };
+  return { title: hit.title as string, identifier: typeof hit.identifier === "string" ? hit.identifier : known.identifier, issueId: typeof hit.id === "string" ? hit.id : known.issueId, statusCategory: status, pr: null, agentName: null };
 }
 
 function Chip({ theme, reference, known, source, scope, open }: { theme: PluginTheme; reference: Reference; known: Known; source: Source; scope: LinkScope; open: LinkOpen }) {
@@ -153,12 +155,23 @@ function Chip({ theme, reference, known, source, scope, open }: { theme: PluginT
   const openOn = useOpenOn(open.openScreen, open.screenHost);
   const [busy, setBusy] = useState(false);
   const label = reference.kind === "ticket" && known.identifier ? known.identifier : referenceLabel(reference);
-  const webUrl = reference.kind === "pr" ? reference.url : (reference.url ?? ticketWebUrl(scope, reference.key ?? reference.issueId));
+  const chatHost = useContext(ChatHostContext);
+  const webUrl = reference.kind === "ticket" ? (reference.url ?? ticketWebUrl(scope, reference.key ?? reference.issueId)) : reference.url;
+
+  // A chat opens in the chat panel (wide) or sheet (phone) of this screen, on that conversation; a
+  // screen without one, or a host whose chats aren't shown, opens Multica's page instead.
+  const openChat = (chatId: string) => {
+    if (!chatHost?.available) return void openExternalUrl(webUrl!);
+    const place = { source: sourceKey(source), chatId };
+    updateViewSettings((current) => ({ ...current, chat: rememberChat(current.chat ?? CHAT_PANEL_DEFAULTS, place, null) }));
+    chatHost.openChat();
+  };
 
   const openPr = (ref: PrReference) =>
     openOn(source.hostId, { screenId: "pr", params: { repo: `${ref.owner}/${ref.repo}`, number: String(ref.number), ...sourceParams(source), ...(ref.tab ? { tab: ref.tab } : {}), ...(ref.anchor ? { anchor: ref.anchor } : {}) } });
+  const comment: Record<string, string> = reference.kind === "ticket" && reference.commentId ? { comment: reference.commentId } : {};
   const openTicket = (issueId: string, identifier: string | null) =>
-    openOn(source.hostId, { screenId: "issue", params: { issueId, scope: "all", ...sourceParams(source), ...(identifier ? { identifier } : {}), ...(open.compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } });
+    openOn(source.hostId, { screenId: "issue", params: { issueId, scope: "all", ...sourceParams(source), ...(identifier ? { identifier } : {}), ...comment, ...(open.compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } });
 
   // A key is looked up on the text's own connection; a key it doesn't have opens the browser when
   // the text gave a link, else says so.
@@ -179,10 +192,10 @@ function Chip({ theme, reference, known, source, scope, open }: { theme: PluginT
     }
   };
 
-  const press = () => (reference.kind === "pr" ? openPr(reference) : void resolveTicket(reference));
+  const press = () => (reference.kind === "pr" ? openPr(reference) : reference.kind === "chat" ? openChat(reference.chatId) : void resolveTicket(reference));
   const prTone = known.pr ? prStateLabel(known.pr) : null;
   const toneColor = prTone ? { open: colors.success, draft: colors.textMuted, merged: colors.merged, closed: colors.danger, unknown: colors.textMuted }[prTone.tone] : colors.textMuted;
-  const kind = reference.kind === "pr" ? `pull request ${reference.owner}/${reference.repo} number ${reference.number}` : `ticket ${known.identifier ?? known.title ?? "link"}`;
+  const kind = reference.kind === "pr" ? `pull request ${reference.owner}/${reference.repo} number ${reference.number}` : reference.kind === "chat" ? `chat ${known.title ?? (known.agentName ? `with ${known.agentName}` : "link")}` : `ticket ${known.identifier ?? known.title ?? "link"}`;
   return (
     <Pressable
       accessibilityRole="link"
@@ -210,6 +223,8 @@ function Chip({ theme, reference, known, source, scope, open }: { theme: PluginT
     >
       {reference.kind === "pr" ? (
         <Icon name="GitPullRequest" size={iconSize.xs} color={toneColor} />
+      ) : reference.kind === "chat" ? (
+        <Icon name="MessageCircle" size={iconSize.xs} color={colors.textMuted} />
       ) : known.statusCategory ? (
         <StatusIcon theme={theme} category={known.statusCategory} size={iconSize.xs} />
       ) : (
@@ -218,7 +233,8 @@ function Chip({ theme, reference, known, source, scope, open }: { theme: PluginT
       <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.link, ...font.caption, fontWeight: weight.medium }}>
         {label}
         {prTone ? <Text style={{ color: toneColor, fontWeight: weight.regular }}>{` · ${prTone.label}`}</Text> : null}
-        {known.title && reference.kind === "ticket" ? <Text style={{ color: colors.textMuted, fontWeight: weight.regular }}>{` · ${known.title}`}</Text> : null}
+        {known.title && reference.kind !== "pr" ? <Text style={{ color: colors.textMuted, fontWeight: weight.regular }}>{` · ${known.title}`}</Text> : null}
+        {reference.kind === "chat" && known.agentName ? <Text style={{ color: colors.textMuted, fontWeight: weight.regular }}>{` with ${known.agentName}`}</Text> : null}
       </Text>
     </Pressable>
   );

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findReferences, maskCode, parsePrUrl, parseTicketUrl, referenceId, referenceLabel, trimUrl, type LinkScope } from "./links.ts";
+import { findReferences, maskCode, parseChatUrl, parsePrUrl, parseTicketUrl, referenceId, referenceLabel, trimUrl, type LinkScope } from "./links.ts";
 
 const SCOPE: LinkScope = { appUrl: "https://multica.lumen.test", workspaceSlug: "lumen", prefixes: ["LUM"] };
 const ID = "e1000000-0000-4000-8000-000000000002";
@@ -94,4 +94,24 @@ test("in order of appearance, once each", () => {
   assert.deepEqual(refs.map(referenceId), ["ticket:LUM-2", "pr:lumen-demo/checkout-web#101", "ticket:LUM-3"]);
   assert.equal(refs[1].kind === "pr" && refs[1].tab, "files", "the first mention's tab");
   assert.deepEqual(findReferences("", SCOPE), []);
+});
+
+test("chat URLs of the connection's app (issue #127), and what the copy helpers make round-trips", async () => {
+  const CHAT = "c2000000-0000-4000-8000-000000000001";
+  assert.deepEqual(parseChatUrl(`https://multica.lumen.test/lumen/chat?session=${CHAT}`, SCOPE), { kind: "chat", chatId: CHAT, url: `https://multica.lumen.test/lumen/chat?session=${CHAT}` });
+  assert.equal(parseChatUrl("https://multica.lumen.test/lumen/chat", SCOPE), null);
+  assert.equal(parseChatUrl(`https://multica.lumen.test/ops/chat?session=${CHAT}`, SCOPE), null);
+  assert.equal(parseChatUrl(`https://elsewhere.test/lumen/chat?session=${CHAT}`, SCOPE), null);
+  const { chatWebUrl, commentWebUrl, ticketMarkdown, ticketWebUrl } = await import("../shared/web-links.ts");
+  assert.equal(ticketWebUrl(SCOPE, "LUM-12"), "https://multica.lumen.test/lumen/issues/LUM-12");
+  assert.equal(ticketWebUrl({ appUrl: null, workspaceSlug: "lumen" }, "LUM-12"), null);
+  assert.equal(commentWebUrl(SCOPE, "LUM-12", "c1"), "https://multica.lumen.test/lumen/issues/LUM-12#comment-c1");
+  assert.equal(ticketMarkdown("LUM-12", "Fix [the] retry", "https://x.test/a"), "[LUM-12 Fix \\[the\\] retry](https://x.test/a)");
+  const pasted = `Ticket ${commentWebUrl(SCOPE, "LUM-12", "c1")} and chat ${chatWebUrl(SCOPE, CHAT)}.`;
+  assert.deepEqual(findReferences(pasted, SCOPE).map(referenceId), ["ticket:LUM-12", `chat:${CHAT}`]);
+});
+
+test("a ticket URL's #comment- anchor is kept, to scroll to that comment", () => {
+  assert.equal(parseTicketUrl("https://multica.lumen.test/lumen/issues/LUM-12#comment-71000000-0000-4000-8000-000000000001", SCOPE)?.commentId, "71000000-0000-4000-8000-000000000001");
+  assert.equal(parseTicketUrl("https://multica.lumen.test/lumen/issues/LUM-12#other", SCOPE)?.commentId, undefined);
 });

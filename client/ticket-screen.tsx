@@ -19,6 +19,7 @@ interface TicketScreenProps {
   issueId: string;
   // The ticket key the host shows in its title (phone), so the page need not repeat it.
   hostKey?: string;
+  highlightCommentId?: string;
   issues: IssueCard[] | undefined;
   onBack?(): void;
   backLabel?: string;
@@ -27,7 +28,7 @@ interface TicketScreenProps {
 
 // A ticket opened from the board or search: the ticket page, with previous / next through the same
 // selection (the saved status chips and assignee filter, ordered by status then newest activity).
-export function TicketScreen({ theme, compact, scope, issueId, hostKey, issues, onBack, backLabel, openScreen }: TicketScreenProps) {
+export function TicketScreen({ theme, compact, scope, issueId, hostKey, highlightCommentId, issues, onBack, backLabel, openScreen }: TicketScreenProps) {
   const source = useSource();
   const opener = useOpener(openScreen);
   const updateViewPrefs = useUpdateViewPrefs();
@@ -64,6 +65,7 @@ export function TicketScreen({ theme, compact, scope, issueId, hostKey, issues, 
       compact={compact}
       issueId={current}
       hostKey={hostKey}
+      {...(highlightCommentId && current === issueId ? { highlightCommentId } : {})}
       onBack={onBack}
       {...(backLabel ? { backLabel } : {})}
       navigation={ticketNavigation(rapid, index >= 0 && queue.length > 1 ? { previous: () => move(-1), next: () => move(1) } : null)}

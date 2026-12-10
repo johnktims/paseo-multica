@@ -8,7 +8,8 @@
 //
 // Recognised: GitHub pull request URLs (with /files, /commits, /checks and comment or thread
 // anchors), the connection's Multica ticket URLs (`<app>/<workspace>/issues/<id or key>`), Multica
-// issue mentions (`mention://issue/<id>`) and bare ticket keys whose prefix the connection uses
+// issue mentions (`mention://issue/<id>`), the app's chat URLs (`<app>/<workspace>/chat?session=<id>`)
+// and bare ticket keys whose prefix the connection uses
 // ("LUM-12"). Never inside code blocks or inline code; a key inside a link or a URL is that link's.
 // GitHub issue URLs and every other link stay as they are (the browser).
 
@@ -42,9 +43,18 @@ export interface TicketReference {
   issueId: string | null;
   // Where it opens in the browser, when the text gave one.
   url: string | null;
+  // A comment the URL points at (`#comment-<id>`, issue #127).
+  commentId?: string;
 }
 
-export type Reference = PrReference | TicketReference;
+// A Multica chat (issue #127: a "Copy link" from a chat, pasted somewhere): `<app>/<workspace>/chat?session=<id>`.
+export interface ChatReference {
+  kind: "chat";
+  chatId: string;
+  url: string;
+}
+
+export type Reference = PrReference | TicketReference | ChatReference;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const KEY = /^([A-Z][A-Z0-9]{0,9})-(\d{1,7})$/;
@@ -92,7 +102,30 @@ export function parseTicketUrl(raw: string, scope: LinkScope): TicketReference |
   // <workspace>/issues/<id or key>[/...]
   if (parts.length < 3 || parts[1] !== "issues") return null;
   if (scope.workspaceSlug && parts[0] !== scope.workspaceSlug) return null;
-  return ticketOf(parts[2], url.href);
+  const ticket = ticketOf(parts[2], url.href);
+  const comment = /^#comment-([A-Za-z0-9-]{1,100})$/.exec(url.hash);
+  return ticket && comment ? { ...ticket, commentId: comment[1] } : ticket;
+}
+
+// A chat URL of the connection's app, or null.
+export function parseChatUrl(raw: string, scope: LinkScope): ChatReference | null {
+  if (!scope.appUrl) return null;
+  let url: URL;
+  let app: URL;
+  try {
+    url = new URL(raw);
+    app = new URL(scope.appUrl);
+  } catch {
+    return null;
+  }
+  if (url.origin !== app.origin) return null;
+  const base = app.pathname.replace(/\/+$/, "");
+  if (base && !url.pathname.startsWith(`${base}/`)) return null;
+  const parts = url.pathname.slice(base.length).split("/").filter(Boolean).map(decodeSafe);
+  if (parts.length !== 2 || parts[1] !== "chat") return null;
+  if (scope.workspaceSlug && parts[0] !== scope.workspaceSlug) return null;
+  const chatId = url.searchParams.get("session") ?? "";
+  return UUID.test(chatId) ? { kind: "chat", chatId: chatId.toLowerCase(), url: url.href } : null;
 }
 
 function ticketOf(value: string, url: string | null): TicketReference | null {
@@ -113,12 +146,14 @@ function decodeSafe(value: string): string {
 // One id per target, so a PR or ticket named twice gets one chip.
 export function referenceId(ref: Reference): string {
   if (ref.kind === "pr") return `pr:${ref.owner.toLowerCase()}/${ref.repo.toLowerCase()}#${ref.number}`;
+  if (ref.kind === "chat") return `chat:${ref.chatId}`;
   return ref.key ? `ticket:${ref.key}` : `ticket-id:${ref.issueId}`;
 }
 
 // "lumen-demo/checkout-web#101", "LUM-12".
 export function referenceLabel(ref: Reference): string {
   if (ref.kind === "pr") return `${ref.owner}/${ref.repo}#${ref.number}`;
+  if (ref.kind === "chat") return "Chat";
   return ref.key ?? "Ticket";
 }
 
@@ -227,7 +262,7 @@ export function findReferences(text: string, scope: LinkScope): Reference[] {
   let masked = maskCode(text);
   const found: Found[] = [];
   const consider = (at: number, raw: string) => {
-    const ref = parsePrUrl(raw) ?? parseTicketUrl(raw, scope);
+    const ref = parsePrUrl(raw) ?? parseTicketUrl(raw, scope) ?? parseChatUrl(raw, scope);
     if (ref) found.push({ at, ref });
   };
   // A span already read (a link, a URL) is blanked so nothing inside it is read again.

@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc, useKey } from "./source";
+import { useRpc, useKey, useSource } from "./source";
 import { ConfirmButtons } from "./pr-ui";
 import { Icon, Loading, useToast } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
@@ -18,9 +18,12 @@ import { PendingCard, PendingComment, useRecentlySent } from "./outbox-view";
 import { timeAgo } from "./format";
 import { Avatar } from "./avatar";
 import { TapTarget } from "./tap-target";
-import { avatarSize, font, iconSize, mono, radii, space, weight } from "./tokens";
+import { avatarSize, font, heights, iconSize, mono, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 import { LinkedMarkdown } from "./link-chips";
+import { useLinkScope } from "./link-chips";
+import { commentWebUrl } from "../shared/web-links";
+import { canCopy, copy, useFlash } from "./share";
 
 // Named fonts first on web: a bare `monospace` can resolve to a font with no Latin glyphs on Linux.
 const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace' });
@@ -234,19 +237,30 @@ function Line({ theme, issueId, line, now }: { theme: PluginTheme; issueId: stri
   );
 }
 
-export function CommentView({ theme, comment, now, highlighted, small, hint, justSent, emoji }: { theme: PluginTheme; comment: Comment; now: number; highlighted: boolean; small: boolean; hint: string | null; justSent: boolean; emoji?: string | null }) {
+export function CommentView({ theme, comment, now, highlighted, small, hint, justSent, emoji, link }: { theme: PluginTheme; comment: Comment; now: number; highlighted: boolean; small: boolean; hint: string | null; justSent: boolean; emoji?: string | null; link?: string | null }) {
   const colors = paletteOf(theme);
+  // "Copy link to comment" (issue #127): Multica's address for the comment, its ticket's with
+  // #comment-<id>. The confirmation takes the place of the time's line end, like "Sent".
+  const copied = useFlash();
   return (
     <View style={{ flexDirection: "row", gap: space[2], padding: highlighted ? space[1.5] : 0, margin: highlighted ? -space[1.5] : 0, borderRadius: radii.md, backgroundColor: highlighted ? colors.selected : "transparent" }}>
       <Avatar theme={theme} name={comment.authorName} emoji={emoji} agent={comment.authorIsAgent} size={small ? avatarSize.sm : avatarSize.md} />
       <View style={{ flex: 1, gap: space[1], minWidth: 0 }}>
         {/* Multica's comment header: the name 14/20 medium, then the time 13/18 muted. */}
-        <Text style={{ color: colors.textMuted, ...font.label, minHeight: small ? avatarSize.sm : avatarSize.md, paddingTop: small ? 0 : space[0.5] }}>
+        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2] }}>
+        <Text style={{ flex: 1, color: colors.textMuted, ...font.label, minHeight: small ? avatarSize.sm : avatarSize.md, paddingTop: small ? 0 : space[0.5] }}>
           <Text style={{ color: colors.text, ...font.body, fontWeight: weight.medium }}>{comment.authorName}</Text> · {timeAgo(comment.createdAt, { now, ago: true })}
           {/* For a moment after your comment is sent: a quiet check on the line it already has, so the
               row keeps its height when it goes. */}
           {justSent ? <Text accessibilityLabel="Sent">{"  ✓ Sent"}</Text> : null}
+          {copied.shown ? <Text accessibilityLabel={copied.shown}>{`  ✓ ${copied.shown}`}</Text> : null}
         </Text>
+        {link ? (
+          <TapTarget size={heights.iconButton} label={`Copy link to ${comment.authorName}'s comment`} onPress={() => void copy(link).then((done) => copied.flash(done ? "Link copied" : "Couldn't copy"))} face={(pressed) => ({ borderRadius: radii.sm, backgroundColor: pressed ? colors.pressed : "transparent" })}>
+            <Icon name="Link" size={iconSize.sm} color={colors.textMuted} />
+          </TapTarget>
+        ) : null}
+        </View>
         <LinkedMarkdown theme={theme}>{comment.content}</LinkedMarkdown>
         {hint ? (
           // What Multica did with the comment: the run it queued for an agent, as `issue runs` shows it.
@@ -287,6 +301,7 @@ function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, 
   const colors = paletteOf(theme);
   // Queued comments on a local connection reach the agent together (commentRunHint).
   const local = useIsLocal();
+  const linkScope = useLinkScope(useSource());
   const comments = [thread.root, ...thread.replies];
   return (
     // Multica's comment card: 12 above and below, 16 at the sides, 12 px corners.
@@ -300,7 +315,7 @@ function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, 
             style={index > 0 ? { marginLeft: space[3], paddingLeft: space[3], borderLeftWidth: 2, borderLeftColor: colors.divider } : undefined}
           >
             <Arrive animate={index > 0 && Boolean(arrived?.has(comment.id)) && !sent.has(comment.id)}>
-              <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs, local)} justSent={sent.has(comment.id)} />
+              <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs, local)} justSent={sent.has(comment.id)} link={canCopy ? commentWebUrl(linkScope, identifier, comment.id) : null} />
             </Arrive>
             {live
               .filter((run) => run.triggerCommentId === comment.id)
