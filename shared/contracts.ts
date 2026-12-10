@@ -848,13 +848,19 @@ export const outboxSettings = defineSettings({
   schema: z.object({ entries: z.array(outboxEntrySchema).catch([]).default([]) }),
 });
 
-// Keyboard (issue #49), per device: Enter sends a comment and Shift+Enter types a new line, in every
-// comment box, on a hardware keyboard. Off: Enter types a new line and Mod+Enter sends.
+// Keyboard (issues #49, #121), per device: the key that sends a comment, on a hardware keyboard.
+// `sendKey` "paseo" (the default) follows Paseo: Enter sends and Shift+Enter types a new line;
+// "enter" is the same, chosen; "mod-enter" makes Enter type a new line and Cmd/Ctrl+Enter send.
+// Mod+Enter sends in every mode but the last needs it. `enterSends` is the setting before #121: a
+// device that saved it keeps its choice (client/composer-keys.ts resolveSendKey).
 export const keyboardSettings = defineSettings({
   id: "keyboard",
   scope: "device",
   version: 1,
-  schema: z.object({ enterSends: z.boolean().default(false) }),
+  schema: z.object({
+    sendKey: z.enum(["paseo", "enter", "mod-enter"]).optional(),
+    enterSends: z.boolean().optional(),
+  }),
 });
 
 // Phone push for new inbox items, chosen per host (the daemon sends the pushes): a master switch

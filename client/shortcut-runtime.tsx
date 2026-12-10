@@ -12,7 +12,13 @@
 import * as sdkClient from "@getpaseo/plugin/client";
 import * as sdkUi from "@getpaseo/plugin/client/ui";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
+import type { PluginTheme } from "@getpaseo/plugin";
 import { createContext, useContext, type ComponentType } from "react";
+import { Text } from "react-native";
+import { enterSendsFor } from "./composer-keys";
+import { useSendKey } from "./send-key";
+import { paletteOf } from "./palette";
+import { font, radii, space } from "./tokens";
 import { SHORTCUTS, type ShortcutDef, type ShortcutRun, type ShortcutScope } from "./shortcuts";
 import { detectShortcutSupport, NO_SHORTCUTS, type ShortcutHost, type ShortcutSupport } from "./shortcut-support";
 
@@ -124,9 +130,20 @@ export function useCompactKeys(): boolean {
 
 // The action's keys as Paseo draws them, with the user's changes. Nothing on a phone layout, on a
 // device without a hardware keyboard, or on an app without shortcuts.
-export function KeyHint({ action }: { action: string }) {
+export function KeyHint({ action, theme, onPrimary }: { action: string; theme?: PluginTheme; onPrimary?: boolean }) {
   const compact = useCompactKeys();
+  const sendKey = useSendKey();
   if (!support.hints || compact || !ui.Shortcut) return null;
+  // The Send button's hint names the key that sends: Paseo draws Mod+Enter, the key of the `send`
+  // action, so with Enter sending the plugin draws that badge itself (issue #121).
+  if (action === "send" && enterSendsFor(sendKey) && theme) {
+    const colors = paletteOf(theme);
+    return (
+      <Text accessibilityLabel="Enter sends" style={{ ...font.caption, color: onPrimary ? colors.primaryText : colors.textMuted, borderWidth: 1, borderColor: onPrimary ? colors.primaryText : colors.border, borderRadius: radii.sm, paddingHorizontal: space[1] }}>
+        Enter
+      </Text>
+    );
+  }
   const Shortcut = ui.Shortcut;
   return <Shortcut action={action} />;
 }

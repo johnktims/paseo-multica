@@ -81,7 +81,7 @@ export function Button({ theme, label, onPress, accessibilityLabel, tone = "plai
     >
       {icon}
       {label ? <Text style={{ color: text, ...(small ? font.caption : font.label), fontWeight: weight.medium }}>{label}</Text> : null}
-      {shortcut ? <KeyHint action={shortcut} /> : null}
+      {shortcut ? <KeyHint action={shortcut} theme={theme} /> : null}
     </Pressable>
   );
 }
