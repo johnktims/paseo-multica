@@ -32,6 +32,14 @@ export const COLUMN_LABELS: Record<string, string> = {
   done: "Done",
 };
 
+// Cards drawn per board column at first (issue #128): Multica's own board loads 50 a column; 30 fill
+// more than three screens. Scrolling near the end draws BOARD_STEP more per column at a time, small
+// enough that adding them doesn't hold up a frame for long.
+export const BOARD_PAGE = 30;
+export const BOARD_STEP = 10;
+// ...drawn a couple per column per frame, so no frame waits on a batch of new cards.
+export const BOARD_TRICKLE = 2;
+
 export function groupByCategory(issues: IssueCard[], showDone: boolean): { category: string; issues: IssueCard[] }[] {
   return COLUMNS.filter((category) => showDone || category !== "done").map((category) => ({
     category,

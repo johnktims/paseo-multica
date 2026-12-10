@@ -5,6 +5,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { callOn, keyFor, useKey, useRpc, useSource, type Source } from "./source";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useShownHosts } from "./hosts";
 import { ListSkeleton } from "./skeleton";
@@ -56,10 +57,37 @@ function toneColor(theme: PluginTheme, tone: ReviewTone) {
   return tone === "success" ? colors.success : tone === "danger" ? colors.danger : tone === "warning" ? colors.warningText : colors.textMuted;
 }
 
+const NO_PRS: PrListRow[] = [];
+
+// Every ticket's open PRs from the shared list, by ticket, built once per list (a board passes each
+// card its own, instead of one query observer per card). An unchanged list gives the same map, and
+// a ticket without PRs always the same empty array, so memoised cards don't redraw.
+export function usePrsByIssue(): (issueId: string) => PrListRow[] {
+  const data = usePrList().data;
+  const byIssue = useMemo(() => {
+    const map = new Map<string, PrListRow[]>();
+    for (const row of data?.rows ?? []) {
+      const list = map.get(row.issueId);
+      if (list) list.push(row);
+      else map.set(row.issueId, [row]);
+    }
+    return map;
+  }, [data]);
+  return useCallback((issueId: string) => byIssue.get(issueId) ?? NO_PRS, [byIssue]);
+}
+
 // "#101" with a PR icon, coloured by failing checks first, then review state. Display only: it sits
-// inside the card's own pressable.
-export function PrChips({ theme, issueId, max = 2 }: { theme: PluginTheme; issueId: string; max?: number }) {
-  const rows = usePrsFor(issueId);
+// inside the card's own pressable. `rows` when the caller has them (usePrsByIssue), else the ticket's
+// are looked up.
+export function PrChips({ theme, issueId, rows: given, max = 2 }: { theme: PluginTheme; issueId: string; rows?: PrListRow[]; max?: number }) {
+  return given ? <PrChipRow theme={theme} rows={given} max={max} /> : <LookedUpPrChips theme={theme} issueId={issueId} max={max} />;
+}
+
+function LookedUpPrChips({ theme, issueId, max }: { theme: PluginTheme; issueId: string; max: number }) {
+  return <PrChipRow theme={theme} rows={usePrsFor(issueId)} max={max} />;
+}
+
+function PrChipRow({ theme, rows, max }: { theme: PluginTheme; rows: PrListRow[]; max: number }) {
   if (!rows.length) return null;
   return (
     <View style={{ flexDirection: "row", gap: space[1], flexWrap: "wrap" }}>
