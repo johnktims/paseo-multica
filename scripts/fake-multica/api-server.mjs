@@ -9,7 +9,7 @@ import { PROFILES } from "./fixtures.mjs";
 import { createServer } from "node:http";
 import { parseArgs } from "node:util";
 import { createIssue, load, mutate, nextId, notify, selectWorkspace } from "./store.mjs";
-import { advance, allPending, bareSession, DEFAULT_REPLY_MS, listSessions, pendingTask, readChatControl, sendMessage, takeSendControl, visibleMessages } from "./chat.mjs";
+import { advance, allPending, DEFAULT_REPLY_MS, bareSession, listSessions, pendingTask, readChatControl, sendMessage, takeSendControl, visibleMessages } from "./chat.mjs";
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 

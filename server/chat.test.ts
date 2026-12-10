@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError, ApiTimeoutError } from "./api.ts";
-import { buildConversation, sendFailure, sendChat, sortChats, submissionId, toChatSummary, type RawChatMessage } from "./chat.ts";
+import { buildConversation, sendFailure, sendChat, sortChats, submissionId, toChatSummary, turnFailure, type RawChatMessage } from "./chat.ts";
 import { chatSignature, diffTopics, type Snapshot } from "./watch/diff.ts";
 
 const agents = new Map([["agent-1", { name: "Builder", emoji: "🛠️" }]]);
@@ -102,4 +102,15 @@ test("the watcher announces a chat whose newest message, unread count or status 
   assert.deepEqual(diffTopics(before, { ...base, chats: { a: row("1"), b: row("1"), c: row("3") } }), ["chat:c", "chats"]);
   // Without a chat list on either side (a server without chats), nothing.
   assert.deepEqual(diffTopics(base, { ...base, chats: { a: row("1") } }), []);
+});
+
+test("a failed turn: Multica's reason code in words, the runtime's own text stays the content", () => {
+  assert.equal(turnFailure("agent_error.provider_quota_limit"), "the model provider's usage limit was reached");
+  assert.equal(turnFailure("agent_error.runtime_offline"), "runtime offline");
+  assert.equal(turnFailure("The run stopped."), "The run stopped.");
+  assert.equal(turnFailure("  "), null);
+  assert.equal(turnFailure(null), null);
+  const [reply] = buildConversation([{ id: "m1", role: "assistant", content: "Usage limit reached; try again later.", created_at: "2026-01-01T00:00:00Z", failure_reason: "agent_error.provider_quota_limit", elapsed_ms: 3000 }], null).messages;
+  assert.equal(reply!.content, "Usage limit reached; try again later.");
+  assert.equal(reply!.failure, "the model provider's usage limit was reached");
 });

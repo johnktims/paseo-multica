@@ -13,7 +13,8 @@
 //   PATCH  /api/chat/sessions/<id>/archive       archive or restore
 //
 // The types below are this plugin's own reading of those responses (Multica 0.14.1), keeping only
-// the fields it uses. The mapping is pure, so it is tested; the handlers at the end call the routes.
+// the fields it uses, checked against a running Multica 0.14.1 server. The mapping is pure, so it is
+// tested; the handlers at the end call the routes.
 import { createHash } from "node:crypto";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { ChatMessage, ChatSummary, chatArchiveRpc, chatCreateRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc } from "../shared/contracts.ts";
@@ -100,13 +101,27 @@ export function sortChats(chats: ChatSummary[]): ChatSummary[] {
   return [...chats].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
+// A failed turn's reason comes as a code ("agent_error.provider_quota_limit"); what the agent's
+// runtime said, if anything, is the reply's content. The code, said in words.
+const FAILURE_WORDS: Record<string, string> = {
+  provider_quota_limit: "the model provider's usage limit was reached",
+};
+
+export function turnFailure(reason: string | null | undefined): string | null {
+  const text = reason?.trim();
+  if (!text) return null;
+  if (!/^[a-z0-9_]+(\.[a-z0-9_]+)*$/.test(text)) return text;
+  const code = text.split(".").at(-1)!;
+  return FAILURE_WORDS[code] ?? code.replace(/_/g, " ");
+}
+
 export function toChatMessage(raw: RawChatMessage): ChatMessage {
   return {
     id: raw.id,
     fromAgent: raw.role === "assistant",
     content: raw.content ?? "",
     at: raw.created_at,
-    failure: raw.failure_reason?.trim() || null,
+    failure: turnFailure(raw.failure_reason),
     elapsedMs: typeof raw.elapsed_ms === "number" ? raw.elapsed_ms : null,
     queued: false,
   };
@@ -173,12 +188,14 @@ export async function getChat({ chatId }: RpcInput<typeof chatRpc>, api: Api = m
     api("GET", `${path}/messages`) as Promise<RawChatMessage[] | null>,
     api("GET", `${path}/pending-task`) as Promise<RawPendingTask | null>,
     loadAgents(),
-    // The list row carries the unread count and last message the single chat leaves out.
+    // The single chat has the list row's fields, but Multica only fills in the unread count and last
+    // message on the list (the single chat says 0 and null), so they come from there.
     (api("GET", "/api/chat/sessions?status=all") as Promise<RawChatSession[] | null>).catch(() => null),
   ]);
   const conversation = buildConversation(messages ?? [], pending);
   const row = list?.find((item) => item.id === chatId);
-  const chat = toChatSummary({ ...session, ...(row ? { unread_count: row.unread_count, last_message: row.last_message } : {}) }, agents, new Set(conversation.turn ? [chatId] : []));
+  const merged = row ? { ...session, unread_count: row.unread_count, has_unread: row.has_unread, last_message: row.last_message } : session;
+  const chat = toChatSummary(merged, agents, new Set(conversation.turn ? [chatId] : []));
   return { chat, ...conversation };
 }
 

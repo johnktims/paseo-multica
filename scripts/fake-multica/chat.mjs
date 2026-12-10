@@ -67,6 +67,13 @@ const CHATS = [
 // show which host a row came from.
 const OPS_TITLES = { 1: "Why the nightly export stalls on Sundays", 2: "What to check before a failover", 3: "Incident summary for the status page" };
 
+// The title Multica gives a chat from its first message: the message on one line, or its first 29
+// characters and "…" when it is longer than 30.
+export function chatTitle(text) {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > 30 ? `${flat.slice(0, 29).trimEnd()}…` : flat;
+}
+
 // The reply the scripted agent writes for a message.
 export function scriptedReply(text) {
   const quoted = text.replace(/\s+/g, " ").trim();
@@ -185,10 +192,11 @@ export function advance(state, now = Date.now()) {
       id: task.id.replace(/^c4/, "c5"),
       chat_session_id: task.chat_session_id,
       role: "assistant",
-      content: task.fail ? "" : scriptedReply(task.content),
+      // Like Multica: the failure's reason is a code, and the runtime's own words are the content.
+      content: task.fail ? "The model provider refused the run: usage limit reached. Try again later. (fake multica)" : scriptedReply(task.content),
       task_id: task.id,
       created_at: task.ends_at,
-      failure_reason: task.fail ? "The agent's run failed before it could answer (fake multica)." : null,
+      failure_reason: task.fail ? "agent_error.provider_quota_limit" : null,
       elapsed_ms: Date.parse(task.ends_at) - Date.parse(task.created_at),
       message_kind: "message",
     });
@@ -228,6 +236,12 @@ export function sessionRow(state, session) {
   };
 }
 
+// One chat as Multica answers it outside the list (GET, POST, PATCH archive): the list row's fields,
+// but the unread count and last message are only worked out for the list, so they say 0 and null.
+export function bareSession(state, session) {
+  return { ...sessionRow(state, session), has_unread: false, unread_count: 0, last_message: null };
+}
+
 export function listSessions(state, all) {
   ensure(state);
   return state.chatSessions
@@ -236,10 +250,6 @@ export function listSessions(state, all) {
     .sort((a, b) => (b.last_message?.created_at ?? b.updated_at).localeCompare(a.last_message?.created_at ?? a.updated_at));
 }
 
-export function bareSession(state, session) {
-  const { has_unread: _h, unread_count: _u, last_message: _l, ...rest } = sessionRow(state, session);
-  return rest;
-}
 
 // The visible messages: everything except a message whose turn is queued behind another one.
 export function visibleMessages(state, sessionId) {
@@ -254,12 +264,13 @@ export function visibleMessages(state, sessionId) {
 export function pendingTask(state, sessionId) {
   const [head, ...rest] = pendingTasks(state, sessionId);
   if (!head) return { supports_queue: true, can_supplement: false };
+  // Multica says a running turn can take more input; this plugin doesn't use it.
   return {
     task_id: head.id,
     status: head.status,
     created_at: head.created_at,
     supports_queue: true,
-    can_supplement: false,
+    can_supplement: head.status === "running",
     ...(rest.length ? { queued_tasks: rest.map((task) => ({ task_id: task.id, status: "queued", created_at: task.created_at, message_id: task.message_id, content: task.content })) } : {}),
   };
 }
@@ -296,8 +307,8 @@ export function sendMessage(state, session, { content, submissionId }, nextId, r
     fail: content.includes("[fail]"),
   });
   state.chatMessages.push({ id: messageId, chat_session_id: session.id, role: "user", content, task_id: taskId, created_at: createdAt, failure_reason: null, elapsed_ms: null, message_kind: "message" });
-  // Multica names an untitled chat from its first message.
-  if (!session.title) session.title = content.replace(/\s+/g, " ").trim().slice(0, 60);
+  // Multica names an untitled chat from its first message as soon as it is sent.
+  if (!session.title) session.title = chatTitle(content);
   session.updated_at = createdAt;
   const response = { message_id: messageId, task_id: taskId, supports_queue: true, queued: ahead.length > 0, message_task_id: taskId, message_created_at: createdAt, created_at: createdAt, attachment_ids: null };
   if (key) state.chatSubmissions[key] = { content, response };
