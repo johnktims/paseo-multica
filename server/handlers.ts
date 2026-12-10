@@ -9,8 +9,9 @@ import { emojiAvatar, previewText } from "../shared/inbox-text.ts";
 import { buildThreads } from "./comments.ts";
 import { buildDetails, type RawDetailsIssue } from "./details.ts";
 import { latestStep, runsNeedingSteps, toActivityEvents, toRunEntries, toTranscript, type RawActivity, type RawRunDetail, type RawRunMessage } from "./runs.ts";
-import { projectInfo, createArgs, duplicateRefusal, updateArgs, assignArgs, fromSnoozed, groupInbox, inboxBulkArgs, inboxActionArgs, inboxListArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification, type RawSnoozed } from "./issues.ts";
+import { createArgs, duplicateRefusal, updateArgs, assignArgs, fromSnoozed, groupInbox, inboxBulkArgs, inboxActionArgs, inboxListArgs, searchArgs, toCard, type RawIssue, type RawNotification, type RawSnoozed } from "./issues.ts";
 import { loadRuns } from "./task-snapshot.ts";
+import { currentRuns, forgetRuns, issueRows, names, touchIssues, type Names } from "./issue-store.ts";
 import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
 import { issueTopic, TOPICS } from "./watch/diff.ts";
 import { publish } from "./watch/hub.ts";
@@ -29,25 +30,28 @@ interface RawComment {
   content: string;
 }
 
-interface RawMember {
-  id: string;
-  user_id: string;
-  name: string;
-}
-
 const RUNS_IN_ISSUE_DETAIL = 5;
 
-function agentEmojis(agents: RawAgent[]): Map<string, string> {
-  const emojis = new Map<string, string>();
-  for (const agent of agents) {
-    const emoji = emojiAvatar(agent.avatar_url);
-    if (emoji) emojis.set(agent.id, emoji);
-  }
-  return emojis;
+// After a write through the plugin: the server's ticket copy asks Multica for what changed before
+// its next answer (issue-store.ts), then the clients are told.
+function announce(topics: string[]) {
+  touchIssues();
+  if (topics.includes(TOPICS.runs)) forgetRuns();
+  publish(topics);
 }
+
 
 async function listAgents(): Promise<RawAgent[]> {
   return (await runMultica(["agent", "list"])) as RawAgent[];
+}
+
+// The agent list from the names cache (issue-store.ts): at most a minute old.
+async function knownAgents(): Promise<RawAgent[]> {
+  return (await names()).agents as unknown as RawAgent[];
+}
+
+async function knownPeople(): Promise<Map<string, string>> {
+  return (await names()).people;
 }
 
 // Per connection: each profile is its own user.
@@ -70,19 +74,6 @@ async function mentionableAgents(agentList: Promise<RawAgent[]>): Promise<{ id: 
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function loadPeople(agentList: Promise<RawAgent[]> = listAgents()): Promise<Map<string, string>> {
-  const [agents, members] = await Promise.all([
-    agentList,
-    runMultica(["workspace", "member", "list"]) as Promise<RawMember[]>,
-  ]);
-  const people = new Map<string, string>();
-  for (const agent of agents) people.set(agent.id, agent.name);
-  for (const member of members) {
-    people.set(member.id, member.name);
-    people.set(member.user_id, member.name);
-  }
-  return people;
-}
 
 export async function getTree(_: RpcInput<typeof treeRpc>): Promise<RpcOutput<typeof treeRpc>> {
   const [projects, folders] = await Promise.all([
@@ -96,43 +87,38 @@ export async function getTree(_: RpcInput<typeof treeRpc>): Promise<RpcOutput<ty
   return buildTree(projects, raw, error);
 }
 
-// Active run per ticket, from GET /api/agent-task-snapshot (or `agent tasks` per agent if that
-// fails). Never per ticket. A failure only costs the pulse, not the board.
-async function loadActivity(agentList: Promise<RawAgent[]>): Promise<Map<string, IssueActivity>> {
+// Active run per ticket, from the watcher's latest poll or GET /api/agent-task-snapshot
+// (issue-store.ts). Never per ticket. A failure only costs the pulse.
+async function loadActivity(): Promise<Map<string, IssueActivity>> {
   try {
-    const [{ runs }, agents] = await Promise.all([
-      loadRuns((path) => multicaApi("GET", path), runMultica, () => agentList),
-      agentList.catch(() => [] as RawAgent[]),
-    ]);
-    return issueActivity(runs, new Map(agents.map((agent) => [agent.id, agent.name])), agentEmojis(agents));
+    const [runs, known] = await Promise.all([currentRuns(), names()]);
+    return issueActivity(runs, known.people, known.emojis);
   } catch {
     return new Map();
   }
 }
 
-export async function getIssues({ projectIds }: RpcInput<typeof issuesRpc>): Promise<RpcOutput<typeof issuesRpc>> {
-  const agentList = listAgents();
-  const [people, emojis, active, projects, pages] = await Promise.all([
-    loadPeople(agentList),
-    agentList.then(agentEmojis, () => new Map<string, string>()),
-    loadActivity(agentList),
-    // One call for every card's project name and icon; a failure only costs the project chips.
-    (runMultica(["project", "list"]) as Promise<RawProject[]>).then(projectInfo, () => new Map()),
-    projectIds === null
-      ? listIssues(runMultica, null).then((issues) => [issues])
-      : Promise.all(projectIds.map((id) => listIssues(runMultica, id))),
+// From the server's copy of the workspace's tickets (issue-store.ts): no `multica` process per read.
+export async function getIssues({ projectIds, fresh }: RpcInput<typeof issuesRpc>): Promise<RpcOutput<typeof issuesRpc>> {
+  const [rows, known, runs] = await Promise.all([
+    issueRows({ fresh }),
+    names(),
+    // A failure only costs the pulse, not the board.
+    currentRuns().catch(() => [] as RawRun[]),
   ]);
-  return pages.flat().map((issue) => toCard(issue, people, active.get(issue.id), projects, emojis));
+  const active = issueActivity(runs, known.people, known.emojis);
+  const wanted = projectIds === null ? null : new Set(projectIds);
+  return rows.filter((issue) => !wanted || (issue.project_id !== null && wanted.has(issue.project_id))).map((issue) => toCard(issue, known.people, active.get(issue.id), known.projects, known.emojis));
 }
 
 export async function getIssue({ id }: RpcInput<typeof issueRpc>): Promise<RpcOutput<typeof issueRpc>> {
-  const agentList = listAgents();
+  const agentList = knownAgents();
   const issueRequest = runMultica(["issue", "get", id]) as Promise<RawIssue & RawDetailsIssue & { parent_issue_id: string | null }>;
   const optional = <T,>(request: Promise<T>, fallback: T) => request.catch(() => fallback);
   const [issue, runs, people, agents, children, propertyDefinitions, parent, project] = await Promise.all([
     issueRequest,
     runMultica(["issue", "runs", id]) as Promise<RawRun[] | null>,
-    loadPeople(agentList),
+    knownPeople(),
     mentionableAgents(agentList),
     optional(runMultica(["issue", "children", id]) as Promise<{ total?: number }>, { total: 0 }),
     optional(runMultica(["property", "list"]) as Promise<{ id: string; name: string }[]>, []),
@@ -168,7 +154,7 @@ export async function getAgents(_: RpcInput<typeof agentsRpc>): Promise<RpcOutpu
   const [agents, runtimes, issues, { runs: allRuns }] = await Promise.all([
     agentList,
     runMultica(["runtime", "list"]) as Promise<{ id: string; status: string }[]>,
-    listIssues(runMultica, null),
+    issueRows(),
     // One snapshot call for every agent's runs, or `agent tasks` per agent if that route fails.
     loadRuns((path) => multicaApi("GET", path), runMultica, () => agentList),
   ]);
@@ -188,10 +174,9 @@ export async function getAgents(_: RpcInput<typeof agentsRpc>): Promise<RpcOutpu
 }
 
 export async function getComments({ issueId }: RpcInput<typeof commentsRpc>): Promise<RpcOutput<typeof commentsRpc>> {
-  const agentList = listAgents();
   const [agents, people, comments, activeRuns] = await Promise.all([
-    mentionableAgents(agentList),
-    loadPeople(agentList),
+    mentionableAgents(knownAgents()),
+    knownPeople(),
     runMultica(["issue", "comment", "list", issueId]) as Promise<RawComment[] | null>,
     runMultica(["issue", "runs", issueId, "--active"]) as Promise<RawRun[] | null>,
   ]);
@@ -240,7 +225,7 @@ export async function addComment({ issueId, content, parentId, clientId, retry, 
       result = await postUnkeyed();
     }
   } else result = await postUnkeyed();
-  publish([issueTopic(issueId)]);
+  announce([issueTopic(issueId)]);
   return result;
 
   // Without a key, a retry first looks for what an earlier attempt may have posted.
@@ -280,13 +265,13 @@ export async function setPin({ projectId, pinned }: RpcInput<typeof setPinRpc>):
 
 export async function assignIssue({ issueId, agentId }: RpcInput<typeof assignRpc>): Promise<RpcOutput<typeof assignRpc>> {
   await runMultica(assignArgs(issueId, agentId));
-  publish([TOPICS.issues, issueTopic(issueId)]);
-  const [issue, people] = await Promise.all([runMultica(["issue", "get", issueId]) as Promise<RawIssue>, loadPeople()]);
+  announce([TOPICS.issues, issueTopic(issueId)]);
+  const [issue, people] = await Promise.all([runMultica(["issue", "get", issueId]) as Promise<RawIssue>, knownPeople()]);
   return { assigneeName: toCard(issue, people).assigneeName };
 }
 
 export async function whoami(_: RpcInput<typeof whoamiRpc>): Promise<RpcOutput<typeof whoamiRpc>> {
-  const [userId, agents] = await Promise.all([currentUserId(), listAgents()]);
+  const [userId, agents] = await Promise.all([currentUserId(), knownAgents()]);
   return { userId, agentIds: agents.filter((agent) => agent.owner_id === userId).map((agent) => agent.id) };
 }
 
@@ -313,7 +298,7 @@ export async function listStatuses({ projectId }: RpcInput<typeof statusesRpc>):
 
 export async function setStatus({ issueId, status }: RpcInput<typeof setStatusRpc>): Promise<RpcOutput<typeof setStatusRpc>> {
   await runMultica(["issue", "status", issueId, status]);
-  publish([TOPICS.issues, issueTopic(issueId)]);
+  announce([TOPICS.issues, issueTopic(issueId)]);
   return { ok: true };
 }
 
@@ -324,33 +309,14 @@ interface RawSearchHit extends RawIssue {
   matched_description_snippet?: string | null;
 }
 
-// Search runs on every (debounced) keystroke, so the names it shows (people, agents' emojis and
-// projects) are looked up once a minute per connection, not per search. A failed lookup only costs
-// the names.
-const NAMES_TTL_MS = 60_000;
-type SearchNames = { people: Map<string, string>; emojis: Map<string, string>; projects: Map<string, { title: string; icon: string | null }> };
-const searchNames = perConnection<{ at: number; names: Promise<SearchNames> }>();
-
-function namesForSearch(): Promise<SearchNames> {
-  const cached = searchNames.get();
-  if (cached && Date.now() - cached.at < NAMES_TTL_MS) return cached.names;
-  const agentList = listAgents();
-  const names = Promise.all([
-    loadPeople(agentList).catch(() => new Map<string, string>()),
-    agentList.then(agentEmojis, () => new Map<string, string>()),
-    (runMultica(["project", "list"]) as Promise<RawProject[]>).then(projectInfo, () => new Map()),
-  ]).then(([people, emojis, projects]) => ({ people, emojis, projects }));
-  searchNames.set({ at: Date.now(), names });
-  return names;
-}
-
 export async function searchIssues({ query, includeClosed, limit }: RpcInput<typeof searchRpc>): Promise<RpcOutput<typeof searchRpc>> {
-  const [result, names] = await Promise.all([
+  const [result, known] = await Promise.all([
     runMultica(searchArgs(query.trim(), { includeClosed, limit })) as Promise<{ issues: RawSearchHit[] } | null>,
-    namesForSearch(),
+    // Looked up once a minute per connection (issue-store.ts), not per keystroke.
+    names().catch((): Names => ({ agents: [], people: new Map(), emojis: new Map(), projects: new Map() })),
   ]);
   return (result?.issues ?? []).map((issue) => {
-    const card = toCard(issue, names.people, null, names.projects, names.emojis);
+    const card = toCard(issue, known.people, null, known.projects, known.emojis);
     const snippet = issue.match_source === "comment" ? issue.matched_comment_snippet : issue.match_source === "description" ? issue.matched_description_snippet : null;
     return {
       id: issue.id,
@@ -372,26 +338,19 @@ export async function searchIssues({ query, includeClosed, limit }: RpcInput<typ
 }
 
 const INBOX_LIST_LIMIT = 60;
-const STATUS_FIELDS = "id,identifier,title,status,status_name,status_category";
-const STATUS_PAGES = 5;
 
 interface TicketFacts {
   title: string;
   status: { name: string; category: string };
 }
 
-// Titles and statuses for the tickets in view. A few `issue list` pages (100 tickets each, stopping
-// as soon as every ticket is found) instead of one `issue get` per row; only tickets the list
-// does not return (closed ones, say) fall back to `issue get`.
+// Titles and statuses for the tickets in view, from the server's ticket copy (issue-store.ts); only
+// tickets it doesn't have (gone from the list since) fall back to `issue get`.
 async function loadTicketFacts(issueIds: string[]): Promise<Map<string, TicketFacts>> {
-  const wanted = new Set(issueIds);
   const facts = new Map<string, TicketFacts>();
   const note = (issue: RawIssue) => facts.set(issue.id, { title: issue.title, status: { name: issue.status_name || issue.status, category: issue.status_category } });
-  for (let offset = 0; wanted.size > facts.size && offset < STATUS_PAGES * 100; offset += 100) {
-    const page = (await runMultica(["issue", "list", "--limit", "100", "--offset", String(offset), "--fields", STATUS_FIELDS])) as { issues: RawIssue[]; has_more: boolean };
-    for (const issue of page.issues) if (wanted.has(issue.id)) note(issue);
-    if (!page.has_more || page.issues.length === 0) break;
-  }
+  const wanted = new Set(issueIds);
+  for (const issue of await issueRows()) if (wanted.has(issue.id)) note(issue);
   const missing = issueIds.filter((id) => !facts.has(id));
   const fetched = await Promise.all(missing.map((id) => (runMultica(["issue", "get", id]) as Promise<RawIssue>).catch(() => null)));
   for (const issue of fetched) if (issue) note(issue);
@@ -399,12 +358,12 @@ async function loadTicketFacts(issueIds: string[]): Promise<Map<string, TicketFa
 }
 
 export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): Promise<RpcOutput<typeof inboxListRpc>> {
-  const agentList = listAgents();
+  const agentList = knownAgents();
   // The Working mark only matters on the Inbox tab.
   const [rawNotifications, agents, activity] = await Promise.all([
     runMultica(inboxListArgs(filter)) as Promise<(RawNotification & RawSnoozed)[] | null>,
     agentList.catch(() => [] as RawAgent[]),
-    filter === "inbox" ? loadActivity(agentList) : Promise.resolve(new Map<string, IssueActivity>()),
+    filter === "inbox" ? loadActivity() : Promise.resolve(new Map<string, IssueActivity>()),
   ]);
   const raw = rawNotifications ?? [];
   const entries = groupInbox(filter === "snoozed" ? fromSnoozed(raw) : raw).slice(0, INBOX_LIST_LIMIT);
@@ -454,12 +413,12 @@ export async function getInboxCount(_: RpcInput<typeof inboxCountRpc>): Promise<
 }
 
 export function getUsableAgents(_: RpcInput<typeof usableAgentsRpc>): Promise<RpcOutput<typeof usableAgentsRpc>> {
-  return mentionableAgents(listAgents());
+  return mentionableAgents(knownAgents());
 }
 
 export async function quickCreate({ agentId, prompt, projectId }: RpcInput<typeof quickCreateRpc>): Promise<RpcOutput<typeof quickCreateRpc>> {
   await multicaApi("POST", "/api/issues/quick-create", { agent_id: agentId, prompt, ...(projectId ? { project_id: projectId } : {}) });
-  publish([TOPICS.issues]);
+  announce([TOPICS.issues]);
   return { ok: true };
 }
 
@@ -471,14 +430,14 @@ export async function createIssue({ title, description, projectId, status, assig
   } catch (error) {
     throw new Error(duplicateRefusal((error as Error).message) ?? (error as Error).message);
   }
-  publish([TOPICS.issues]);
+  announce([TOPICS.issues]);
   return { id: issue.id, identifier: issue.identifier };
 }
 
 export async function updateIssue({ issueId, change }: RpcInput<typeof updateIssueRpc>): Promise<RpcOutput<typeof updateIssueRpc>> {
   if (change.kind === "description") await runMulticaWithStdin(updateArgs(issueId, change), change.value);
   else await runMultica(updateArgs(issueId, change));
-  publish([TOPICS.issues, issueTopic(issueId)]);
+  announce([TOPICS.issues, issueTopic(issueId)]);
   return { ok: true };
 }
 
@@ -493,7 +452,7 @@ export async function getTicketActivity({ issueId }: RpcInput<typeof ticketActiv
   const [activities, runs, people, statuses, children] = await Promise.all([
     optional(runMultica(["issue", "timeline", issueId, "--activity-only"]) as Promise<RawActivity[] | null>, []),
     runMultica(["issue", "runs", issueId]) as Promise<RawRunDetail[] | null>,
-    loadPeople(),
+    knownPeople(),
     optional(runMultica(["issue-status", "list"]) as Promise<{ key: string; name: string; category: string }[]>, []),
     optional(runMultica(["issue", "children", issueId]) as Promise<RawChildren | null>, null),
   ]);
@@ -532,7 +491,7 @@ export async function getRunTranscript({ issueId, runId }: RpcInput<typeof runTr
 
 export async function cancelRun({ issueId, runId }: RpcInput<typeof cancelRunRpc>): Promise<RpcOutput<typeof cancelRunRpc>> {
   await runMultica(["issue", "cancel-task", runId, "--issue", issueId]);
-  publish([TOPICS.runs, issueTopic(issueId)]);
+  announce([TOPICS.runs, issueTopic(issueId)]);
   return { ok: true };
 }
 

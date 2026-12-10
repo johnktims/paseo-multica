@@ -1,17 +1,17 @@
-// The Pull requests list: open PRs linked to Multica tickets. Multica is asked once for the ticket
-// list (descriptions included), then only tickets that changed since the last look are asked for
-// their linked PRs and comments. GitHub is asked once per 50 PRs, with aliases in one query.
+// The Pull requests list: open PRs linked to Multica tickets. The ticket list (descriptions
+// included) is the server's copy (issue-store.ts), then only tickets that changed since the last
+// look are asked for their linked PRs and comments (two HTTP requests each). GitHub is asked once
+// per 50 PRs, with aliases in one query.
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PrListRow, prListRpc } from "../shared/contracts.ts";
-import { runMultica } from "./cli.ts";
 import { connectionKey } from "./connection.ts";
-import { listIssues } from "./issues.ts";
+import { issueRows } from "./issue-store.ts";
 import { extractPrRefs, summarizeChecks, type PrRef, type RawCheck } from "./pr-refs.ts";
 import { fetchPrs, ticketPrRefs } from "./prs.ts";
 
 const CACHE_MS = 60_000;
 const BATCH = 50;
-const PARALLEL = 6;
+const PARALLEL = 8;
 // Statuses where an agent may have opened a PR. Backlog and closed tickets are left out.
 const LOOK_CLOSER = new Set(["in_progress", "in_review", "blocked", "todo"]);
 
@@ -94,7 +94,7 @@ export function toRow(ticket: Pick<ListTicket, "id" | "identifier" | "title">, p
 
 async function build(): Promise<RpcOutput<typeof prListRpc>> {
   const errors: string[] = [];
-  const tickets = ((await listIssues(runMultica, null, "id,identifier,title,status_category,description,updated_at")) as unknown as ListTicket[]).filter(
+  const tickets = ((await issueRows()) as unknown as ListTicket[]).filter(
     (ticket) => ticket.status_category !== "done" && ticket.status_category !== "cancelled",
   );
   const refs = new Map<string, { ref: PrRef; tickets: ListTicket[] }>();
@@ -112,7 +112,7 @@ async function build(): Promise<RpcOutput<typeof prListRpc>> {
     const known = refsByTicket.get(prefix + ticket.id);
     if (known && known.updatedAt === ticket.updated_at) return;
     try {
-      refsByTicket.set(prefix + ticket.id, { updatedAt: ticket.updated_at, refs: await ticketPrRefs(ticket.id) });
+      refsByTicket.set(prefix + ticket.id, { updatedAt: ticket.updated_at, refs: await ticketPrRefs(ticket.id, ticket.description ?? null) });
     } catch (error) {
       errors.push(`${ticket.identifier}: ${(error as Error).message}`);
     }

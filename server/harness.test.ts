@@ -231,19 +231,26 @@ test("a row has the actor, text, ticket status and no severity", async () => {
   assert.equal(list.find((entry) => entry.identifier === "LUM-3")?.activity, null);
 });
 
-test("opening the inbox costs one inbox list, one issue list, one agent list and one task snapshot", async () => {
+test("opening the inbox costs one inbox list; the tickets and names come from the server's copy (issue #128)", async () => {
   const { readFileSync, writeFileSync } = await import("node:fs");
   const log = process.env.FAKE_MULTICA_LOG!;
-  writeFileSync(log, "");
-  await handlers.getInboxList({ filter: "inbox" });
-  const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => line.replace(/^\S+ multica /, ""));
-  const count = (prefix: string) => calls.filter((call) => call.startsWith(prefix)).length;
-  assert.equal(count("inbox list"), 1);
-  assert.equal(count("issue list"), 1);
-  assert.equal(count("issue get"), 0);
-  assert.equal(count("agent list"), 1);
-  assert.equal(count("agent tasks"), 0);
-  assert.equal(count("workspace member list"), 0);
+  const open = async () => {
+    writeFileSync(log, "");
+    await handlers.getInboxList({ filter: "inbox" });
+    const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => line.replace(/^\S+ (multica|api) /, ""));
+    return (prefix: string) => calls.filter((call) => call.startsWith(prefix)).length;
+  };
+  const first = await open();
+  assert.equal(first("inbox list"), 1);
+  assert.equal(first("issue list"), 0, "no CLI listing: GET /api/issues");
+  assert.ok(first("GET /api/issues?") <= 1);
+  assert.equal(first("issue get"), 0);
+  assert.equal(first("agent tasks"), 0);
+  const again = await open();
+  assert.equal(again("inbox list"), 1);
+  assert.equal(again("GET /api/issues"), 0);
+  assert.equal(again("agent list"), 0);
+  assert.equal(again("workspace member list"), 0);
 });
 
 test("inbox list shows read items and the snoozed and archived filters", async () => {
@@ -692,7 +699,9 @@ test("connections: every command family gets --profile and --workspace-id as fla
   writeFileSync(parsed, "");
   await withConnection(ops, async () => {
     await handlers.getTree({});
+    // The ticket list comes over GET /api/issues (issue #128), which picks the workspace by its header.
     const issues = await handlers.getIssues({ projectIds: null });
+    assert.ok(issues.length > 0 && issues.every((issue) => issue.identifier.startsWith("OPS-")));
     const ticket = issues.find((issue) => issue.identifier === "OPS-1")!;
     await handlers.getIssues({ projectIds: [ticket.projectId!] });
     await handlers.getIssue({ id: ticket.id });
@@ -729,7 +738,7 @@ test("connections: every command family gets --profile and --workspace-id as fla
   });
   const calls = readFileSync(parsed, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { command: string[]; profile: string | null; workspaceId: string | null; output: string | null });
   const families = new Set(calls.map((call) => call.command.join(" ")));
-  for (const family of ["daemon status", "project list", "issue list", "issue get", "issue search", "issue comment", "issue status", "issue assign", "issue create", "issue update", "issue label", "issue runs", "issue timeline", "inbox list", "inbox read", "agent list", "label list", "user profile", "workspace member"]) {
+  for (const family of ["daemon status", "project list", "issue get", "issue search", "issue comment", "issue status", "issue assign", "issue create", "issue update", "issue label", "issue runs", "issue timeline", "inbox list", "inbox read", "agent list", "label list", "user profile", "workspace member"]) {
     assert.ok(families.has(family), `${family} was exercised`);
   }
   for (const call of calls) {
@@ -822,15 +831,33 @@ test("PR list cache: a build in flight during a change isn't cached, every conne
   await list.getPrList({});
   await withConnection(ops, () => list.getPrList({}));
   list.forgetPrList();
-  const opsLists = () => readFileSync(join(dir, "parsed.log"), "utf8").split("\n").filter((line) => line.includes('"issue","list"') && line.includes('"profile":"ops"')).length;
-  const opsBefore = opsLists();
+  // (Its tickets come from the server's copy, issue #128: the rebuild shows as a new GitHub lookup.)
+  const opsBefore = await summaries();
   await withConnection(ops, () => list.getPrList({}));
-  assert.ok(opsLists() > opsBefore, "the ops list was rebuilt after a change made on the default connection");
+  assert.ok((await summaries()) > opsBefore, "the ops list was rebuilt after a change made on the default connection");
   // The refs map holds only tickets that can still have PRs.
   const all = await handlers.getIssues({ projectIds: null });
   const opsAll = await withConnection(ops, () => handlers.getIssues({ projectIds: null }));
   const open = [...all, ...opsAll].filter((issue) => ["in_progress", "in_review", "blocked", "todo"].includes(issue.statusCategory)).length;
   assert.ok(list.rememberedRefs() <= open, `${list.rememberedRefs()} <= ${open}`);
+});
+
+test("PR list: tickets from the server's copy, each ticket's comments and links over HTTP, nothing per ticket from the CLI (issue #128)", async () => {
+  const { list } = await prs();
+  const { readFileSync, writeFileSync } = await import("node:fs");
+  const log = process.env.FAKE_MULTICA_LOG!;
+  list.forgetPrList();
+  // Forget the remembered refs too: a fresh process asks every open ticket.
+  const { withConnection } = await import("./connection.ts");
+  await withConnection({ id: "fresh-pr-list", label: "Fresh", profile: null, workspaceId: null }, async () => {
+    writeFileSync(log, "");
+    const result = await list.getPrList({ refresh: true });
+    assert.ok(result.rows.length > 0);
+  });
+  const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => line.replace(/^\S+ (multica|api) /, ""));
+  assert.equal(calls.filter((call) => /^issue (get|comment list|pull-requests|list)/.test(call)).length, 0, calls.filter((call) => !call.startsWith("GET")).join("\n"));
+  assert.ok(calls.some((call) => /^GET \/api\/issues\/[^/]+\/comments/.test(call)));
+  assert.ok(calls.some((call) => /^GET \/api\/issues\/[^/]+\/pull-requests/.test(call)));
 });
 
 // The comment outbox's sends (issue #68), against the fake's latency and failure switches

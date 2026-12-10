@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WORKSPACES } from "./fixtures.mjs";
-import { createIssue, findIssue, load, mutate, nextId, selectWorkspace } from "./store.mjs";
+import { createIssue, findIssue, issueView, load, mutate, nextId, selectWorkspace } from "./store.mjs";
 
 const BOOLEAN_FLAGS = new Set([
   "active", "unread", "include-closed", "no-start", "unassign", "content-stdin", "description-stdin", "archived", "snoozed", "activity-only", "all", "read", "completed", "yes",
@@ -107,18 +107,6 @@ function readStdin() {
   }
 }
 
-function issueView(state, issue) {
-  const statusOf = (other) => state.issues.find((item) => item.id === other.id);
-  const blockedBy = issue.blocked_by.map((item) => {
-    const other = statusOf(item);
-    return { ...item, identifier: other?.identifier ?? "?", status: other?.status ?? "todo" };
-  });
-  const blocking = state.issues
-    .filter((other) => other.blocked_by.some((item) => item.id === issue.id))
-    .map((other) => ({ id: other.id, identifier: other.identifier, status: other.status }));
-  const openBlockers = blockedBy.filter((item) => item.status !== "done" && item.status !== "cancelled").length;
-  return { ...issue, blocked_by: blockedBy, blocking, blocked_count: openBlockers };
-}
 
 // An activity record like the ones `issue timeline` returns, written by the logged-in user.
 function recordActivity(state, issue, action, details) {

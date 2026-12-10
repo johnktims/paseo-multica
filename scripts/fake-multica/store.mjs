@@ -145,3 +145,18 @@ export function createIssue(state, { title, description, projectId, creatorId, c
   state.issues.push(issue);
   return issue;
 }
+
+// A ticket as `issue get`, `issue list` and GET /api/issues show it: its blockers with their keys and
+// statuses, the tickets it blocks and how many open blockers it has.
+export function issueView(state, issue) {
+  const statusOf = (other) => state.issues.find((item) => item.id === other.id);
+  const blockedBy = issue.blocked_by.map((item) => {
+    const other = statusOf(item);
+    return { ...item, identifier: other?.identifier ?? "?", status: other?.status ?? "todo" };
+  });
+  const blocking = state.issues
+    .filter((other) => other.blocked_by.some((item) => item.id === issue.id))
+    .map((other) => ({ id: other.id, identifier: other.identifier, status: other.status }));
+  const openBlockers = blockedBy.filter((item) => item.status !== "done" && item.status !== "cancelled").length;
+  return { ...issue, blocked_by: blockedBy, blocking, blocked_count: openBlockers };
+}
