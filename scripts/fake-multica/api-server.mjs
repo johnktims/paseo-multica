@@ -8,7 +8,10 @@ import { dirname, join } from "node:path";
 import { PROFILES } from "./fixtures.mjs";
 import { createServer } from "node:http";
 import { parseArgs } from "node:util";
-import { createIssue, load, mutate, notify, selectWorkspace } from "./store.mjs";
+import { createIssue, load, mutate, nextId, notify, selectWorkspace } from "./store.mjs";
+import { advance, allPending, bareSession, DEFAULT_REPLY_MS, listSessions, pendingTask, readChatControl, sendMessage, takeSendControl, visibleMessages } from "./chat.mjs";
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 const { values } = parseArgs({ options: { config: { type: "string" }, port: { type: "string", default: "0" } } });
 if (!values.config) {
@@ -32,9 +35,16 @@ async function route(request) {
   const url = new URL(request.url ?? "/", "http://localhost");
   const method = request.method;
   // The body is read first, so nothing awaits between choosing the workspace and using it.
-  const body = method === "POST" ? await readBody(request) : null;
+  const body = method === "POST" || method === "PATCH" ? await readBody(request) : null;
+  // Chat latency (chat-control.json) is waited out here too, before the workspace is chosen.
+  const chat = url.pathname.startsWith("/api/chat/");
+  const sending = chat && method === "POST" && /\/messages$/.test(url.pathname);
+  const control = sending ? takeSendControl() : chat ? readChatControl() : {};
+  const wait = sending ? control.delayMs : control.readDelayMs;
+  if (wait) await sleep(wait);
   // Every route reads the workspace the request names, like the real server.
   selectWorkspace({ workspaceId: request.headers["x-workspace-id"] || null });
+  if (chat) return chatRoute(method, url, body, control);
   if (method === "GET" && url.pathname === "/api/project-folders") {
     const state = load();
     return [200, { folders: state.folders, filed: state.filed }];
@@ -92,11 +102,64 @@ async function route(request) {
   return [404, { error: `fake multica API has no ${method} ${url.pathname}` }];
 }
 
+// Multica's Chat routes (chat.mjs has the model). Each read first writes the replies of turns that
+// have ended, so the scripted agent answers without a timer.
+function chatRoute(method, url, body, control) {
+  const path = url.pathname;
+  const replyMs = Number(control.replyMs ?? readChatControl().replyMs ?? DEFAULT_REPLY_MS);
+  return mutate((state) => {
+    advance(state);
+    const me = state.me;
+    if (path === "/api/chat/sessions" || path === "/api/chat/sessions/") {
+      if (method === "GET") return [200, listSessions(state, url.searchParams.get("status") === "all")];
+      if (method === "POST") {
+        const agent = state.agents.find((item) => item.id === body.agent_id);
+        if (!agent) return [404, { error: "agent not found" }];
+        if (agent.archived_at) return [400, { error: "agent is archived" }];
+        const now = new Date().toISOString();
+        const session = { id: nextId(state, "c2"), agent_id: agent.id, creator_id: me, title: body.title ?? "", status: "active", pinned: false, last_read_at: now, created_at: now, updated_at: now };
+        state.chatSessions.push(session);
+        return [201, bareSession(state, session)];
+      }
+    }
+    if (method === "GET" && path === "/api/chat/pending-tasks") return [200, allPending(state)];
+    const match = path.match(/^\/api\/chat\/sessions\/([^/]+)(\/[a-z-]+)?$/);
+    const session = match && state.chatSessions.find((item) => item.id === decodeURIComponent(match[1]));
+    if (!session) return [404, { error: "chat session not found" }];
+    const rest = match[2] ?? "";
+    if (method === "GET" && rest === "") return [200, bareSession(state, session)];
+    if (method === "GET" && rest === "/messages") return [200, visibleMessages(state, session.id)];
+    if (method === "GET" && rest === "/pending-task") return [200, pendingTask(state, session.id)];
+    if (method === "POST" && rest === "/read") {
+      session.last_read_at = new Date().toISOString();
+      return [204, undefined];
+    }
+    if (method === "PATCH" && rest === "/archive") {
+      session.status = body.archived ? "archived" : "active";
+      session.updated_at = new Date().toISOString();
+      return [200, bareSession(state, session)];
+    }
+    if (method === "POST" && rest === "/messages") {
+      if (control.fail === "before") return [503, { error: "could not reach the agent queue (fake multica: chat-control fail before)" }];
+      if (typeof body.content !== "string" || !body.content) return [400, { error: "content is required" }];
+      if (session.status !== "active") return [400, { error: "chat session is archived" }];
+      const sent = sendMessage(state, session, { content: body.content, submissionId: body.submission_id ?? null }, (kind) => nextId(state, kind), replyMs);
+      if (sent.replayed) console.error(`fake multica: chat message ${sent.body.message_id} was already posted under this submission id`);
+      // Posted, then the connection drops: the caller can't tell it went through.
+      if (control.fail === "after") return [0, sent.body];
+      return [sent.status, sent.body];
+    }
+    return [404, { error: `fake multica API has no ${method} ${path}` }];
+  });
+}
+
 const server = createServer(async (request, response) => {
   if (process.env.FAKE_MULTICA_LOG) appendFileSync(process.env.FAKE_MULTICA_LOG, `${new Date().toISOString()} api ${request.method} ${request.url}\n`);
   if (request.headers.authorization !== `Bearer ${token}`) return send(response, 401, { error: "bad token" });
   try {
     const [status, body] = await route(request);
+    // Status 0: the request was carried out, but the answer never arrives (a dropped connection).
+    if (status === 0) return request.socket.destroy();
     send(response, status, body);
   } catch (error) {
     send(response, 500, { error: error.message });

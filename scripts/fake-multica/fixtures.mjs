@@ -1,6 +1,7 @@
 // Invented data for the fake multica CLI. Nothing here comes from a real Multica workspace.
 // Times are written as minutes before "now" and resolved when the state file is seeded, so
 // relative labels ("5m ago") look the same on every run.
+import { seedChats } from "./chat.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -276,6 +277,7 @@ const VARIANTS = {
 export function seed(now = Date.now(), variant = process.env.FAKE_MULTICA_FIXTURES) {
   const state = seedDefault(now);
   const alt = VARIANTS[variant ?? ""];
+  Object.assign(state, seedChats(now, ids, ids.me, alt ? "ops" : "default"));
   setWorkDirs(state, alt ? "ops" : "lumen");
   if (!alt) return state;
   state.workspace_name = alt.workspaceName;

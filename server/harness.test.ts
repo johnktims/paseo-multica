@@ -1001,3 +1001,152 @@ test("fake agent: a pending permission is 'waiting' on the ticket until it is al
     await connection.close();
   }
 });
+
+// Chat with an agent outside any ticket (issue #100): every route the plugin calls, against the fake
+// API server's chats (scripts/fake-multica/chat.mjs) and its chat-control.json switches.
+function chatControl(value: Record<string, unknown> | null) {
+  const path = join(dir, "chat-control.json");
+  if (value) writeFileSync(path, JSON.stringify(value));
+  else rmSync(path, { force: true });
+}
+
+async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, ms = 5_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = await read();
+    if (done(value) || Date.now() > end) return value;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+test("chat: the list has each chat's agent, unread count, last message and whether a reply is coming", async () => {
+  const chat = await import("./chat.ts");
+  const { supported, chats } = await chat.listChats({});
+  assert.equal(supported, true);
+  assert.deepEqual(chats.map((item) => item.agentName), ["Docs Bot", "Reviewer", "Builder"]);
+  const [docs, reviewer, builder] = chats;
+  assert.equal(docs!.replying, true);
+  assert.equal(docs!.lastMessage?.fromAgent, false);
+  assert.equal(reviewer!.unread, 1);
+  assert.equal(reviewer!.agentEmoji, "🔍");
+  assert.equal(builder!.unread, 0);
+  assert.ok(chats.every((item) => !item.archived && item.title));
+  const open = await chat.getChat({ chatId: docs!.id });
+  assert.equal(open.turn?.state, "running");
+  assert.equal(open.messages.length, 1);
+  const read = await chat.getChat({ chatId: builder!.id });
+  assert.equal(read.turn, null);
+  assert.deepEqual(read.messages.map((message) => message.fromAgent), [false, true, false, true]);
+  assert.ok(read.messages.every((message) => !message.queued));
+  assert.equal(read.messages[1]!.elapsedMs, 60_000);
+  // The list costs one sessions call, one pending-tasks call and one agent list.
+  const calls = readFileSync(process.env.FAKE_MULTICA_LOG!, "utf8");
+  assert.match(calls, /api GET \/api\/chat\/pending-tasks/);
+});
+
+test("chat: start one, send, the agent's reply arrives; a message sent meanwhile queues behind it", async () => {
+  const chat = await import("./chat.ts");
+  chatControl({ replyMs: 600 });
+  try {
+    const agents = await handlers.getUsableAgents({});
+    const started = await chat.createChat({ agentId: agents.find((agent) => agent.name === "Builder")!.id });
+    assert.equal(started.title, "New chat");
+    assert.equal(started.lastMessage, null);
+    assert.ok((await chat.listChats({})).chats.some((item) => item.id === started.id));
+    const first = await chat.sendChat({ chatId: started.id, content: "Which flags does the build take?", clientId: "chat-test-0001" });
+    assert.equal(first.queued, false);
+    const second = await chat.sendChat({ chatId: started.id, content: "And which are deprecated?", clientId: "chat-test-0002" });
+    assert.equal(second.queued, true);
+    const during = await chat.getChat({ chatId: started.id });
+    assert.equal(during.turn?.state, "running");
+    // The queued message is at the end, marked queued (Multica leaves it out of the messages).
+    assert.deepEqual(during.messages.map((message) => [message.id, message.queued]), [[first.id, false], [second.id, true]]);
+    // Multica names the chat from its first message.
+    assert.equal(during.chat.title, "Which flags does the build take?");
+    const done = await until(() => chat.getChat({ chatId: started.id }), (view) => view.turn === null && view.messages.length === 4);
+    // Message, reply, message, reply: the queued one moved to after the first reply.
+    assert.deepEqual(done.messages.map((message) => (message.fromAgent ? "agent" : message.id)), [first.id, "agent", second.id, "agent"]);
+    assert.ok(done.messages.every((message) => !message.queued));
+    assert.match(done.messages[1]!.content, /Which flags does the build take/);
+    const listed = (await chat.listChats({})).chats.find((item) => item.id === started.id)!;
+    assert.equal(listed.unread, 2);
+    assert.equal(listed.replying, false);
+    await chat.markChatRead({ chatId: started.id });
+    assert.equal((await chat.listChats({})).chats.find((item) => item.id === started.id)!.unread, 0);
+    // A failed turn comes back as a reply with the reason.
+    await chat.sendChat({ chatId: started.id, content: "Break please [fail]", clientId: "chat-test-0003" });
+    const failed = await until(() => chat.getChat({ chatId: started.id }), (view) => view.turn === null);
+    assert.ok(failed.messages.at(-1)!.failure);
+    // Archived: out of the list, in the archived one, and read only.
+    await chat.archiveChat({ chatId: started.id, archived: true });
+    assert.ok(!(await chat.listChats({})).chats.some((item) => item.id === started.id));
+    assert.ok((await chat.listChats({ archived: true })).chats.some((item) => item.id === started.id && item.archived));
+    await assert.rejects(chat.sendChat({ chatId: started.id, content: "Still there?", clientId: "chat-test-0004" }), /archived/);
+    await chat.archiveChat({ chatId: started.id, archived: false });
+    assert.ok((await chat.listChats({})).chats.some((item) => item.id === started.id));
+  } finally {
+    chatControl(null);
+  }
+});
+
+test("chat: a message sent again under the same outbox id is posted once", async () => {
+  const chat = await import("./chat.ts");
+  const [target] = (await chat.listChats({})).chats.filter((item) => item.agentName === "Reviewer");
+  const count = async () => (await chat.getChat({ chatId: target!.id })).messages.length;
+  const before = await count();
+  const first = await chat.sendChat({ chatId: target!.id, content: "Once only", clientId: "chat-once-0001" });
+  const again = await chat.sendChat({ chatId: target!.id, content: "Once only", clientId: "chat-once-0001", retry: true });
+  assert.equal(again.id, first.id);
+  assert.equal(again.replayed, true);
+  assert.equal(await count(), before + 1);
+  // The key is a UUID derived from the outbox id, the same every time.
+  assert.equal(chat.submissionId("chat-once-0001"), chat.submissionId("chat-once-0001"));
+  assert.match(chat.submissionId("chat-once-0001"), /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  // The same id with other text is refused, not posted.
+  await assert.rejects(chat.sendChat({ chatId: target!.id, content: "Different", clientId: "chat-once-0001", retry: true }), /different message/);
+  assert.equal(await count(), before + 1);
+});
+
+test("chat: posted but reported failed, the retry returns that message; failed before, nothing was posted", async () => {
+  const chat = await import("./chat.ts");
+  const [target] = (await chat.listChats({})).chats.filter((item) => item.agentName === "Builder");
+  const count = async () => (await chat.getChat({ chatId: target!.id })).messages.length;
+  const before = await count();
+  chatControl({ fail: "before", times: 1 });
+  await assert.rejects(chat.sendChat({ chatId: target!.id, content: "Not yet", clientId: "chat-fail-0001" }), /fail before/);
+  assert.equal(await count(), before);
+  chatControl({ fail: "after", times: 1 });
+  await assert.rejects(chat.sendChat({ chatId: target!.id, content: "Maybe", clientId: "chat-fail-0002" }));
+  assert.equal(await count(), before + 1);
+  const retried = await chat.sendChat({ chatId: target!.id, content: "Maybe", clientId: "chat-fail-0002", retry: true });
+  assert.equal(retried.replayed, true);
+  assert.equal(await count(), before + 1);
+  chatControl({ delayMs: 400, times: 1 });
+  const started = Date.now();
+  await chat.sendChat({ chatId: target!.id, content: "Slowly", clientId: "chat-slow-0001" });
+  assert.ok(Date.now() - started >= 400);
+  chatControl(null);
+});
+
+test("chat: the watcher announces a chat whose reply landed, from one sessions call per poll", async () => {
+  const { runMultica } = await import("./cli.ts");
+  const { pollSnapshot } = await import("./watch/snapshot.ts");
+  const { diffTopics } = await import("./watch/diff.ts");
+  const chat = await import("./chat.ts");
+  chatControl({ replyMs: 300 });
+  try {
+    const [target] = (await chat.listChats({})).chats.filter((item) => item.agentName === "Builder");
+    const first = await pollSnapshot(runMultica, null);
+    assert.ok(first.chats && target!.id in first.chats);
+    await chat.sendChat({ chatId: target!.id, content: "Ping", clientId: "chat-watch-0001" });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const second = await pollSnapshot(runMultica, first, first.polledAt + 10_000);
+    assert.ok(diffTopics(first, second).includes(`chat:${target!.id}`));
+    assert.ok(diffTopics(first, second).includes("chats"));
+    // A failed chats call keeps the last list, so nothing is announced for it.
+    const failing = await pollSnapshot(runMultica, second, second.polledAt + 10_000, (path) => (path.startsWith("/api/chat") ? Promise.reject(new Error("HTTP 404")) : import("./api.ts").then(({ multicaApi }) => multicaApi("GET", path))));
+    assert.deepEqual(failing.chats, second.chats);
+  } finally {
+    chatControl(null);
+  }
+});

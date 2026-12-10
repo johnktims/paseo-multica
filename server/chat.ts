@@ -1,0 +1,230 @@
+// Multica's Chat (issue #100): conversations with one agent that aren't attached to a ticket. The
+// `multica chat` CLI is the agent's side only, so a person's chats go through Multica's HTTP routes,
+// with the token and workspace server/api.ts already uses:
+//
+//   GET    /api/chat/sessions                    the caller's active chats (unread count, last message)
+//   POST   /api/chat/sessions                    start one with an agent
+//   GET    /api/chat/sessions/<id>               one chat
+//   GET    /api/chat/sessions/<id>/messages      its visible messages, oldest first
+//   GET    /api/chat/sessions/<id>/pending-task  the turn in flight and the messages queued behind it
+//   GET    /api/chat/pending-tasks               every turn in flight, for the list's "replying"
+//   POST   /api/chat/sessions/<id>/messages      send; `submission_id` is an idempotency key
+//   POST   /api/chat/sessions/<id>/read          mark read
+//   PATCH  /api/chat/sessions/<id>/archive       archive or restore
+//
+// The types below are this plugin's own reading of those responses (Multica 0.14.1), keeping only
+// the fields it uses. The mapping is pure, so it is tested; the handlers at the end call the routes.
+import { createHash } from "node:crypto";
+import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
+import type { ChatMessage, ChatSummary, chatArchiveRpc, chatCreateRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc } from "../shared/contracts.ts";
+import { ApiError, ApiTimeoutError, API_TIMEOUT_MS, multicaApi } from "./api.ts";
+import { runMultica } from "./cli.ts";
+import { emojiAvatar } from "../shared/inbox-text.ts";
+import { publish } from "./watch/hub.ts";
+
+export interface RawChatSession {
+  id: string;
+  agent_id: string;
+  title?: string | null;
+  status?: string | null;
+  unread_count?: number | null;
+  has_unread?: boolean | null;
+  last_message?: { content?: string | null; role?: string | null; created_at?: string | null; failure_reason?: string | null } | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface RawChatMessage {
+  id: string;
+  role: string;
+  content?: string | null;
+  task_id?: string | null;
+  created_at: string;
+  failure_reason?: string | null;
+  elapsed_ms?: number | null;
+  message_kind?: string | null;
+}
+
+export interface RawPendingTask {
+  task_id?: string | null;
+  status?: string | null;
+  created_at?: string | null;
+  queued_tasks?: { task_id: string; status?: string | null; created_at: string; message_id?: string | null; content?: string | null }[] | null;
+}
+
+export interface ChatAgent {
+  name: string;
+  emoji?: string;
+}
+
+const PREVIEW_LENGTH = 140;
+
+// Multica's statuses for a turn that hasn't ended. Picked up by a runtime: running; not yet: queued.
+const RUNNING = new Set(["dispatched", "running", "waiting_local_directory"]);
+const IN_FLIGHT = new Set(["queued", "deferred", ...RUNNING]);
+
+// The outbox entry's id as Multica's `submission_id`, which must be a UUID: the same entry always
+// gives the same one, so a retry is recognised as the send it repeats.
+export function submissionId(clientId: string): string {
+  const hex = createHash("sha256").update(`paseo-multica-chat:${clientId}`).digest("hex");
+  // Shaped as a version 5 (name-based) UUID with the RFC 4122 variant.
+  const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+function preview(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > PREVIEW_LENGTH ? `${flat.slice(0, PREVIEW_LENGTH - 1)}…` : flat;
+}
+
+export function toChatSummary(raw: RawChatSession, agents: ReadonlyMap<string, ChatAgent>, replying: ReadonlySet<string>): ChatSummary {
+  const agent = agents.get(raw.agent_id);
+  const last = raw.last_message && raw.last_message.created_at ? raw.last_message : null;
+  return {
+    id: raw.id,
+    agentId: raw.agent_id,
+    agentName: agent?.name ?? "Agent",
+    ...(agent?.emoji ? { agentEmoji: agent.emoji } : {}),
+    // A chat whose first message hasn't been sent has no title yet; Multica names it from that message.
+    title: raw.title?.trim() || "New chat",
+    archived: raw.status === "archived",
+    unread: Math.max(0, raw.unread_count ?? (raw.has_unread ? 1 : 0)),
+    lastMessage: last ? { fromAgent: last.role === "assistant", text: preview(last.content ?? ""), at: last.created_at!, failed: Boolean(last.failure_reason) } : null,
+    updatedAt: last?.created_at ?? raw.updated_at ?? raw.created_at ?? "",
+    replying: replying.has(raw.id),
+  };
+}
+
+// Newest activity first, as Multica lists them.
+export function sortChats(chats: ChatSummary[]): ChatSummary[] {
+  return [...chats].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export function toChatMessage(raw: RawChatMessage): ChatMessage {
+  return {
+    id: raw.id,
+    fromAgent: raw.role === "assistant",
+    content: raw.content ?? "",
+    at: raw.created_at,
+    failure: raw.failure_reason?.trim() || null,
+    elapsedMs: typeof raw.elapsed_ms === "number" ? raw.elapsed_ms : null,
+    queued: false,
+  };
+}
+
+// The conversation as it reads: the visible messages, then the ones queued behind the turn in flight
+// (Multica leaves those out of the messages until their turn starts), in the order they will run.
+export function buildConversation(messages: RawChatMessage[], pending: RawPendingTask | null): { messages: ChatMessage[]; turn: { id: string; state: "queued" | "running"; since: string } | null } {
+  const shown = messages.filter((message) => message.role === "user" || message.role === "assistant").map(toChatMessage);
+  const known = new Set(shown.map((message) => message.id));
+  const queued = (pending?.queued_tasks ?? [])
+    .filter((task) => task.message_id && !known.has(task.message_id))
+    .map((task): ChatMessage => ({ id: task.message_id!, fromAgent: false, content: task.content ?? "", at: task.created_at, failure: null, elapsedMs: null, queued: true }));
+  const status = pending?.status ?? "";
+  const turn = pending?.task_id && IN_FLIGHT.has(status) ? { id: pending.task_id, state: RUNNING.has(status) ? ("running" as const) : ("queued" as const), since: pending.created_at ?? "" } : null;
+  return { messages: [...shown, ...queued], turn };
+}
+
+// What a send's failure says, without the route; whether it may have been sent decides the wording.
+export function sendFailure(error: unknown): string {
+  if (error instanceof ApiTimeoutError) return `Multica didn't answer within ${API_TIMEOUT_MS / 1000} seconds. It may have been sent; Retry won't send it twice.`;
+  if (error instanceof ApiError) {
+    if (error.status === 409 && /submission/i.test(error.reason ?? "")) return "Multica already has a different message under this send's id.";
+    return error.reason ? `Multica refused it: ${error.reason}` : `Multica refused it (HTTP ${error.status}).`;
+  }
+  return (error as Error).message.replace(/^[A-Z]+ \/api\/\S+: /, "");
+}
+
+// --- The routes ---------------------------------------------------------------------------------
+
+type Api = typeof multicaApi;
+
+const sessionPath = (chatId: string) => `/api/chat/sessions/${encodeURIComponent(chatId)}`;
+
+async function loadAgents(): Promise<Map<string, ChatAgent>> {
+  const list = ((await runMultica(["agent", "list"])) ?? []) as { id: string; name: string; avatar_url?: string | null }[];
+  return new Map(list.map((agent) => [agent.id, { name: agent.name, ...(emojiAvatar(agent.avatar_url) ? { emoji: emojiAvatar(agent.avatar_url)! } : {}) }]));
+}
+
+// The chats whose agent has a turn in flight. Best effort: without it the list only loses the mark.
+async function loadReplying(api: Api): Promise<Set<string>> {
+  try {
+    const body = (await api("GET", "/api/chat/pending-tasks")) as { tasks?: { chat_session_id?: string; status?: string }[] } | null;
+    return new Set((body?.tasks ?? []).filter((task) => task.chat_session_id && IN_FLIGHT.has(task.status ?? "queued")).map((task) => task.chat_session_id!));
+  } catch {
+    return new Set();
+  }
+}
+
+export async function listChats({ archived }: RpcInput<typeof chatsRpc>, api: Api = multicaApi): Promise<RpcOutput<typeof chatsRpc>> {
+  const [sessions, agents, replying] = await Promise.all([
+    api("GET", archived ? "/api/chat/sessions?status=all" : "/api/chat/sessions") as Promise<RawChatSession[] | null>,
+    loadAgents(),
+    loadReplying(api),
+  ]);
+  const chats = (sessions ?? []).map((raw) => toChatSummary(raw, agents, replying)).filter((chat) => chat.archived === Boolean(archived));
+  return { supported: true, reason: null, chats: sortChats(chats) };
+}
+
+export async function getChat({ chatId }: RpcInput<typeof chatRpc>, api: Api = multicaApi): Promise<RpcOutput<typeof chatRpc>> {
+  const path = sessionPath(chatId);
+  const [session, messages, pending, agents, list] = await Promise.all([
+    api("GET", path) as Promise<RawChatSession>,
+    api("GET", `${path}/messages`) as Promise<RawChatMessage[] | null>,
+    api("GET", `${path}/pending-task`) as Promise<RawPendingTask | null>,
+    loadAgents(),
+    // The list row carries the unread count and last message the single chat leaves out.
+    (api("GET", "/api/chat/sessions?status=all") as Promise<RawChatSession[] | null>).catch(() => null),
+  ]);
+  const conversation = buildConversation(messages ?? [], pending);
+  const row = list?.find((item) => item.id === chatId);
+  const chat = toChatSummary({ ...session, ...(row ? { unread_count: row.unread_count, last_message: row.last_message } : {}) }, agents, new Set(conversation.turn ? [chatId] : []));
+  return { chat, ...conversation };
+}
+
+export async function createChat({ agentId }: RpcInput<typeof chatCreateRpc>, api: Api = multicaApi): Promise<RpcOutput<typeof chatCreateRpc>> {
+  const [created, agents] = await Promise.all([api("POST", "/api/chat/sessions", { agent_id: agentId, title: "" }) as Promise<RawChatSession>, loadAgents()]);
+  publish(["chats"]);
+  return toChatSummary(created, agents, new Set());
+}
+
+// The ids of the messages the chat holds now, queued ones included (to tell a replayed send).
+async function knownMessageIds(chatId: string, api: Api): Promise<Set<string> | null> {
+  try {
+    const path = sessionPath(chatId);
+    const [messages, pending] = await Promise.all([api("GET", `${path}/messages`) as Promise<RawChatMessage[] | null>, api("GET", `${path}/pending-task`) as Promise<RawPendingTask | null>]);
+    return new Set([...(messages ?? []).map((message) => message.id), ...(pending?.queued_tasks ?? []).flatMap((task) => (task.message_id ? [task.message_id] : []))]);
+  } catch {
+    return null;
+  }
+}
+
+// Exactly once: the outbox entry's id goes to Multica as `submission_id`, so a send repeated after
+// an unknown outcome (a timeout, a dropped connection, an app reload mid-send) returns the message
+// the first attempt posted instead of posting another. On such a retry the chat is read first, only
+// to say whether the message was already there (`replayed`).
+export async function sendChat({ chatId, content, clientId, retry }: RpcInput<typeof chatSendRpc>, api: Api = multicaApi): Promise<RpcOutput<typeof chatSendRpc>> {
+  if (!content.trim()) throw new Error("A message needs some text.");
+  const before = retry ? await knownMessageIds(chatId, api) : null;
+  let sent: { message_id: string; queued?: boolean };
+  try {
+    sent = (await api("POST", `${sessionPath(chatId)}/messages`, { content, submission_id: submissionId(clientId) })) as { message_id: string; queued?: boolean };
+  } catch (error) {
+    throw new Error(sendFailure(error));
+  }
+  if (!sent?.message_id) throw new Error("Multica's answer had no message id.");
+  publish(["chats", `chat:${chatId}`]);
+  return { id: sent.message_id, queued: Boolean(sent.queued), ...(before ? { replayed: before.has(sent.message_id) } : {}) };
+}
+
+export async function markChatRead({ chatId }: RpcInput<typeof chatReadRpc>, api: Api = multicaApi): Promise<RpcOutput<typeof chatReadRpc>> {
+  await api("POST", `${sessionPath(chatId)}/read`);
+  publish(["chats"]);
+  return { ok: true };
+}
+
+export async function archiveChat({ chatId, archived }: RpcInput<typeof chatArchiveRpc>, api: Api = multicaApi): Promise<RpcOutput<typeof chatArchiveRpc>> {
+  await api("PATCH", `${sessionPath(chatId)}/archive`, { archived });
+  publish(["chats", `chat:${chatId}`]);
+  return { ok: true };
+}

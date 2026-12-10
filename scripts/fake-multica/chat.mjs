@@ -1,0 +1,305 @@
+// Multica's Chat for the fake API server (issue #100): conversations with one agent, outside any
+// ticket. Invented chats are seeded with the rest of the state (fixtures.mjs); the routes in
+// api-server.mjs read and write them here.
+//
+// The agent's side is scripted: each message starts a turn of its own, queued behind the agent's
+// turn in flight, as Multica does. A turn's start and end are fixed when it is created (it starts
+// when the one before it ends and takes `replyMs`), and `advance` writes each finished turn's reply
+// the first time anything reads the chat after it ended, with the time it ended. So the replies
+// come without a timer, survive a restart of the server, and are the same whatever polls them.
+// A message containing "[fail]" makes its turn fail (a reply with a failure reason).
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+// How long the scripted agent takes to answer a message, unless chat-control.json says otherwise.
+export const DEFAULT_REPLY_MS = 4_000;
+// The seeded chat whose reply is still coming when the harness starts.
+const IN_FLIGHT_MS = 10 * 60_000;
+
+const uuid = (kind, n) => `${kind}000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+// [n, agent, title, minutes ago it started, [role, text, minutes ago][], extras]
+const CHATS = [
+  [
+    1,
+    "builder",
+    "Why the retry test flakes on Mondays",
+    190,
+    [
+      ["user", "The checkout retry test fails most Monday mornings and passes on a rerun. Any idea why?", 190],
+      [
+        "assistant",
+        "It reads the clock twice. The test builds a card that expires \"next month\" from today's date, then the retry path checks the expiry again a moment later. On the first business day of a month, after a weekend, the two reads can land on different sides of the cutover the fixture uses.\n\nTwo ways out:\n\n1. Freeze the clock in the test (`useFakeTimers` with a fixed date).\n2. Pass `now` into `isExpired` instead of calling `Date.now()` inside it.\n\nI'd do both; the second one also makes the retry path easier to reason about.",
+        188,
+      ],
+      ["user", "Makes sense. Is anything else in that suite reading the clock?", 186],
+      ["assistant", "Only `formatReceiptDate`, and it already takes the date as an argument. The suite is otherwise clock-free.", 185],
+    ],
+    { readAll: true },
+  ],
+  [
+    2,
+    "reviewer",
+    "What to check in a payments PR",
+    40,
+    [
+      ["user", "Give me a short checklist for reviewing a pull request that touches payments.", 40],
+      [
+        "assistant",
+        "- **Amounts** stay in minor units (cents) end to end; no floats.\n- **Idempotency**: every call to the payment provider carries a key, and a retry reuses it.\n- **Errors**: declines are shown to the person; provider outages are retried, not shown.\n- **Logs** never include card numbers, CVCs or full tokens.\n- **Tests** cover a decline, a timeout and a duplicate submit.",
+        39,
+      ],
+    ],
+    { readAll: false },
+  ],
+  [
+    3,
+    "docsBot",
+    "Changelog wording for the next release",
+    3,
+    [["user", "Draft a two-line changelog entry for the faster status page and the new retry banner.", 2]],
+    { inFlight: true, readAll: true },
+  ],
+];
+
+// The Operations workspace (FAKE_MULTICA_FIXTURES=ops) words its chats differently, so merged lists
+// show which host a row came from.
+const OPS_TITLES = { 1: "Why the nightly export stalls on Sundays", 2: "What to check before a failover", 3: "Incident summary for the status page" };
+
+// The reply the scripted agent writes for a message.
+export function scriptedReply(text) {
+  const quoted = text.replace(/\s+/g, " ").trim();
+  const subject = quoted.length > 60 ? `${quoted.slice(0, 57)}...` : quoted;
+  return `On "${subject}": here's a first pass.\n\n- I looked at what you described and the obvious causes first.\n- Nothing here needs a ticket yet; say the word and I'll write one up.`;
+}
+
+export function seedChats(now, agents, me, variant) {
+  const at = (minutesAgo) => new Date(now - minutesAgo * 60_000).toISOString();
+  const sessions = [];
+  const messages = [];
+  const tasks = [];
+  let messageN = 0;
+  let taskN = 0;
+  for (const [n, agent, title, startedMinutes, lines, extras] of CHATS) {
+    const id = uuid("c2", n);
+    const last = lines.at(-1);
+    sessions.push({
+      id,
+      agent_id: agents[agent],
+      creator_id: me,
+      title: variant === "ops" ? OPS_TITLES[n] : title,
+      status: "active",
+      pinned: false,
+      // Read up to the newest message, or to just before the agent's last reply (one unread).
+      last_read_at: extras.readAll ? at(last[2] - 0.5) : at(last[2] + 0.5),
+      created_at: at(startedMinutes),
+      updated_at: at(last[2]),
+    });
+    lines.forEach(([role, content, minutesAgo], index) => {
+      const taskId = role === "user" ? uuid("c4", ++taskN) : uuid("c4", taskN);
+      const message = { id: uuid("c3", ++messageN), chat_session_id: id, role, content: variant === "ops" && role === "user" && n === 3 ? "Draft a two-line summary of last night's incident for the status page." : content, task_id: taskId, created_at: at(minutesAgo), failure_reason: null, elapsed_ms: role === "assistant" ? 60_000 : null, message_kind: "message" };
+      messages.push(message);
+      if (role === "user") {
+        // The seeded in-flight chat's last message is still being answered.
+        const done = !(extras.inFlight && index === lines.length - 1);
+        tasks.push({
+          id: taskId,
+          chat_session_id: id,
+          message_id: message.id,
+          content: message.content,
+          created_at: message.created_at,
+          starts_at: message.created_at,
+          ends_at: done ? at(minutesAgo - 1) : new Date(now + IN_FLIGHT_MS).toISOString(),
+          status: done ? "completed" : "running",
+          fail: false,
+        });
+      }
+    });
+  }
+  return { chatSessions: sessions, chatMessages: messages, chatTasks: tasks, chatSubmissions: {} };
+}
+
+// --- Behaviour -----------------------------------------------------------------------------------
+
+// Latency, failures and reply speed for the chat routes, from "chat-control.json" beside the state
+// file, read on every call (a test can change it while the daemon runs):
+//   { "delayMs": 8000 }     a send waits that long before answering
+//   { "fail": "before" }    a send fails without posting
+//   { "fail": "after" }     a send posts, then the connection drops (the caller can't tell)
+//   { "times": 2 }          the send controls apply to the next two sends only, then the file goes
+//   { "readDelayMs": 2000 } every other chat route waits that long
+//   { "replyMs": 4000 }     how long the scripted agent takes per message (default 4 s)
+function controlPath() {
+  return join(dirname(process.env.FAKE_MULTICA_STATE || join(tmpdir(), "fake-multica-state.json")), "chat-control.json");
+}
+
+export function readChatControl() {
+  const path = controlPath();
+  if (!existsSync(path)) return {};
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+// The control for one send, counting it against `times`.
+export function takeSendControl() {
+  const path = controlPath();
+  const control = readChatControl();
+  if (typeof control.times === "number") {
+    if (control.times <= 1) rmSync(path, { force: true });
+    else writeFileSync(path, JSON.stringify({ ...control, times: control.times - 1 }));
+  }
+  return control;
+}
+
+function ensure(state) {
+  state.chatSessions ??= [];
+  state.chatMessages ??= [];
+  state.chatTasks ??= [];
+  state.chatSubmissions ??= {};
+}
+
+// Writes the replies of turns that have ended by `now`. Returns whether anything changed.
+export function advance(state, now = Date.now()) {
+  ensure(state);
+  let changed = false;
+  for (const task of state.chatTasks) {
+    if (task.status === "completed" || task.status === "failed") continue;
+    const status = Date.parse(task.ends_at) <= now ? (task.fail ? "failed" : "completed") : Date.parse(task.starts_at) <= now ? "running" : "queued";
+    if (status === task.status) continue;
+    // A queued message becomes visible when its turn starts, and Multica moves it to just after the
+    // reply before it (its time changes, the turn's doesn't), so the chat reads message, reply,
+    // message, reply.
+    if (task.status === "queued") {
+      const message = state.chatMessages.find((item) => item.id === task.message_id);
+      const anchor = new Date(Date.parse(task.starts_at) + 1).toISOString();
+      if (message && message.created_at < anchor) message.created_at = anchor;
+    }
+    task.status = status;
+    changed = true;
+    if (status !== "completed" && status !== "failed") continue;
+    state.chatMessages.push({
+      id: task.id.replace(/^c4/, "c5"),
+      chat_session_id: task.chat_session_id,
+      role: "assistant",
+      content: task.fail ? "" : scriptedReply(task.content),
+      task_id: task.id,
+      created_at: task.ends_at,
+      failure_reason: task.fail ? "The agent's run failed before it could answer (fake multica)." : null,
+      elapsed_ms: Date.parse(task.ends_at) - Date.parse(task.created_at),
+      message_kind: "message",
+    });
+    const session = state.chatSessions.find((item) => item.id === task.chat_session_id);
+    if (session) session.updated_at = task.ends_at;
+  }
+  return changed;
+}
+
+const IN_FLIGHT = new Set(["queued", "running"]);
+
+// The session's turns not yet ended, the one in progress (or next) first.
+function pendingTasks(state, sessionId) {
+  return state.chatTasks
+    .filter((task) => task.chat_session_id === sessionId && IN_FLIGHT.has(task.status))
+    .sort((a, b) => (a.status === "running") !== (b.status === "running") ? (a.status === "running" ? -1 : 1) : a.created_at.localeCompare(b.created_at));
+}
+
+export function sessionRow(state, session) {
+  const messages = state.chatMessages.filter((message) => message.chat_session_id === session.id).sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const last = messages.at(-1) ?? null;
+  const unread = messages.filter((message) => message.role === "assistant" && message.created_at > session.last_read_at).length;
+  return {
+    id: session.id,
+    workspace_id: state.workspace_id,
+    agent_id: session.agent_id,
+    creator_id: session.creator_id,
+    project_id: null,
+    title: session.title,
+    status: session.status,
+    has_unread: unread > 0,
+    unread_count: unread,
+    last_message: last ? { content: last.content, role: last.role, created_at: last.created_at, failure_reason: last.failure_reason, message_kind: "message" } : null,
+    pinned: session.pinned,
+    created_at: session.created_at,
+    updated_at: session.updated_at,
+  };
+}
+
+export function listSessions(state, all) {
+  ensure(state);
+  return state.chatSessions
+    .filter((session) => all || session.status === "active")
+    .map((session) => sessionRow(state, session))
+    .sort((a, b) => (b.last_message?.created_at ?? b.updated_at).localeCompare(a.last_message?.created_at ?? a.updated_at));
+}
+
+export function bareSession(state, session) {
+  const { has_unread: _h, unread_count: _u, last_message: _l, ...rest } = sessionRow(state, session);
+  return rest;
+}
+
+// The visible messages: everything except a message whose turn is queued behind another one.
+export function visibleMessages(state, sessionId) {
+  const [head] = pendingTasks(state, sessionId);
+  const hidden = new Set(state.chatTasks.filter((task) => task.chat_session_id === sessionId && task.status === "queued" && task.id !== head?.id).map((task) => task.message_id));
+  return state.chatMessages
+    .filter((message) => message.chat_session_id === sessionId && !hidden.has(message.id))
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    .map(({ id, chat_session_id, role, content, task_id, created_at, failure_reason, elapsed_ms, message_kind }) => ({ id, chat_session_id, role, content, task_id, created_at, failure_reason, elapsed_ms, message_kind, quick_actions: [] }));
+}
+
+export function pendingTask(state, sessionId) {
+  const [head, ...rest] = pendingTasks(state, sessionId);
+  if (!head) return { supports_queue: true, can_supplement: false };
+  return {
+    task_id: head.id,
+    status: head.status,
+    created_at: head.created_at,
+    supports_queue: true,
+    can_supplement: false,
+    ...(rest.length ? { queued_tasks: rest.map((task) => ({ task_id: task.id, status: "queued", created_at: task.created_at, message_id: task.message_id, content: task.content })) } : {}),
+  };
+}
+
+export function allPending(state) {
+  ensure(state);
+  return { tasks: state.chatTasks.filter((task) => IN_FLIGHT.has(task.status)).map((task) => ({ task_id: task.id, status: task.status, chat_session_id: task.chat_session_id })) };
+}
+
+// A member's message: stored at once, with a turn of its own queued behind the agent's turn in
+// flight. `submission` (Multica's idempotency key) returns the first acceptance on a repeat.
+export function sendMessage(state, session, { content, submissionId }, nextId, replyMs, now = Date.now()) {
+  ensure(state);
+  const key = submissionId ? `${session.id}:${submissionId}` : null;
+  if (key && state.chatSubmissions[key]) {
+    const earlier = state.chatSubmissions[key];
+    if (earlier.content !== content) return { status: 409, body: { error: "submission_id was already accepted with a different payload" } };
+    return { status: 201, body: earlier.response, replayed: true };
+  }
+  const ahead = pendingTasks(state, session.id);
+  const lastEnd = Math.max(now, ...ahead.map((task) => Date.parse(task.ends_at)));
+  const createdAt = new Date(now).toISOString();
+  const taskId = nextId("c4");
+  const messageId = nextId("c3");
+  state.chatTasks.push({
+    id: taskId,
+    chat_session_id: session.id,
+    message_id: messageId,
+    content,
+    created_at: createdAt,
+    starts_at: new Date(lastEnd).toISOString(),
+    ends_at: new Date(lastEnd + replyMs).toISOString(),
+    status: ahead.length ? "queued" : "running",
+    fail: content.includes("[fail]"),
+  });
+  state.chatMessages.push({ id: messageId, chat_session_id: session.id, role: "user", content, task_id: taskId, created_at: createdAt, failure_reason: null, elapsed_ms: null, message_kind: "message" });
+  // Multica names an untitled chat from its first message.
+  if (!session.title) session.title = content.replace(/\s+/g, " ").trim().slice(0, 60);
+  session.updated_at = createdAt;
+  const response = { message_id: messageId, task_id: taskId, supports_queue: true, queued: ahead.length > 0, message_task_id: taskId, message_created_at: createdAt, created_at: createdAt, attachment_ids: null };
+  if (key) state.chatSubmissions[key] = { content, response };
+  return { status: 201, body: response, replayed: false };
+}

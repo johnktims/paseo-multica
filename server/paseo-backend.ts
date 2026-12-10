@@ -129,6 +129,12 @@ function notSupported(): never {
   throw new NotSupportedError(NOT_ON_LOCAL);
 }
 
+export const CHAT_NOT_ON_LOCAL = "Chat with an agent needs a Multica connection; a local (Paseo) connection has none yet.";
+
+async function notSupportedChat(): Promise<never> {
+  throw new NotSupportedError(CHAT_NOT_ON_LOCAL);
+}
+
 // A draft or archived ticket as the workspace-shaped record the mapping reads.
 function draftRecord(draft: Draft, project: LocalProject | undefined): LocalWorkspace {
   const meta: Record<string, unknown> = { key: draft.key, notes: draft.notes };
@@ -1120,6 +1126,17 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       publish([TOPICS.issues, TOPICS.runs, ...ticketTopics(encodeId(workspace.id))]);
       return { ok: true };
     },
+
+    // Chat outside a ticket is Multica's (issue #100); a local connection has none yet, and says so
+    // instead of failing, so the client hides Chat for it.
+    async chats() {
+      return { supported: false, reason: CHAT_NOT_ON_LOCAL, chats: [] };
+    },
+    chat: notSupportedChat,
+    chatCreate: notSupportedChat,
+    chatSend: notSupportedChat,
+    chatRead: notSupportedChat,
+    chatArchive: notSupportedChat,
 
     async respondPermission({ issueId, agentId, requestId, allow }) {
       const state = await load();
