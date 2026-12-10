@@ -99,6 +99,20 @@ function triggerAgents(state, issue, comment) {
   }
 }
 
+function scriptedRuns() {
+  const path = join(dirname(process.env.FAKE_MULTICA_STATE || join(tmpdir(), "fake-multica-state.json")), "stream-control.json");
+  try {
+    return Boolean(JSON.parse(readFileSync(path, "utf8")).runMs);
+  } catch {
+    return false;
+  }
+}
+
+function startRun(state, issue, agentId, kind) {
+  const now = new Date().toISOString();
+  state.runs.push({ id: nextId(state, "81"), agent_id: agentId, issue_id: issue.id, status: "queued", kind, trigger_summary: null, attribution: { source: "direct_human", precise: true, evidence: { kind }, initiator: { id: state.me, name: state.profile?.name ?? "Member" } }, usage: [], created_at: now, started_at: null, completed_at: null, runtime_id: null, work_dir: null });
+}
+
 function readStdin() {
   try {
     return readFileSync(0, "utf8");
@@ -414,6 +428,9 @@ function run(argv) {
           issue.assignee_type = agent ? "agent" : "member";
         }
         if (from !== issue.assignee_id) recordActivity(draft, issue, "assignee_changed", { from, to: issue.assignee_id });
+        // With scripted runs on (stream-control.json's runMs, issue #134), assigning an agent starts
+        // it unless the ticket is in Backlog, as Multica does; otherwise the fixtures stay as they are.
+        if (from !== issue.assignee_id && issue.assignee_type === "agent" && issue.status_category !== "backlog" && !flags["no-start"] && scriptedRuns()) startRun(draft, issue, issue.assignee_id, "assignment");
         touch(issue);
         return issueView(draft, issue);
       });

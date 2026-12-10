@@ -1217,3 +1217,118 @@ test("chat: the watcher announces a chat whose reply landed, from one sessions c
     chatControl(null);
   }
 });
+
+// Issue #134: Multica's event stream, against the fake's /ws (scripts/fake-multica/stream.mjs).
+test("live stream: outside changes reach the ticket copy and the subscribers at once, once; drops, stalls and refusals fall back to polling and resync", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { startLive } = await import("./watch/live.ts");
+  const hub = await import("./watch/hub.ts");
+  const { pushHook } = await import("./watch/notify.ts");
+  const { runMultica } = await import("./cli.ts");
+  const { DEFAULT_CONNECTION, connectionKey } = await import("./connection.ts");
+  const { DEFAULT_PUSH_KINDS } = await import("../shared/contracts.ts");
+  const control = join(dir, "stream-control.json");
+  const setControl = (value: object | null) => (value ? writeFileSync(control, JSON.stringify(value)) : rmSync(control, { force: true }));
+  const cli = (...args: string[]) => {
+    const result = spawnSync(join(fake, "multica"), args, { env: process.env, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const events: { at: number; topics: string[]; stream?: boolean; error?: string | null }[] = [];
+  const stopListening = hub.listen(connectionKey(DEFAULT_CONNECTION), (event) => void events.push({ at: Date.now(), ...event }));
+  const until = async (what: string, check: () => boolean, ms = 8_000) => {
+    const end = Date.now() + ms;
+    while (!check()) {
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((done) => setTimeout(done, 20));
+    }
+  };
+  const topicAfter = (topic: string, since: number) => events.filter((event) => event.at >= since && event.topics.includes(topic));
+  const streamState = () => [...events].reverse().find((event) => event.stream !== undefined)?.stream;
+  const pushes: string[] = [];
+  const pushServer = {
+    registerSettings: () => ({ read: async () => ({ status: "ready", values: { enabled: true, kinds: DEFAULT_PUSH_KINDS } }) }),
+    notifications: { send: async (message: { key: string }) => (pushes.push(message.key), { status: "sent" }) },
+  } as unknown as Parameters<typeof pushHook>[0];
+  const server = { handle() {} } as unknown as Parameters<typeof startLive>[0];
+  const all = { list: async () => [DEFAULT_CONNECTION], resolve: async () => DEFAULT_CONNECTION, subscribe: () => () => {} };
+  setControl(null);
+  const stop = startLive(server, all, [pushHook(pushServer, runMultica)], {
+    watcher: { fastMs: 1_000, slowMs: 1_000, streamFastMs: 60_000, streamSlowMs: 60_000 },
+    stream: { pingMs: 300, deadMs: 300, firstRetryMs: 100, maxRetryMs: 300 },
+  });
+  try {
+    await until("the stream", () => streamState() === true);
+    // The board loads the ticket copy once; from then on the stream keeps it current.
+    const board = await handlers.getIssues({ projectIds: null });
+    const ticket = board.find((issue) => issue.identifier === "LUM-7")!;
+    assert.notEqual(ticket.statusCategory, "in_review");
+    const listCalls = () => readFileSync(join(dir, "calls.log"), "utf8").split("\n").filter((line) => / api GET \/api\/issues\?limit=100&offset=0$/.test(line)).length;
+    const lists = listCalls();
+
+    // A status change made elsewhere (the CLI): its topics within a second, the board from memory.
+    let t0 = Date.now();
+    cli("issue", "status", "LUM-7", "in_review");
+    await until("the status topic", () => topicAfter(`issue:${ticket.id}`, t0).length > 0);
+    assert.ok(topicAfter(`issue:${ticket.id}`, t0)[0]!.at - t0 < 1_000);
+    assert.ok(topicAfter("issues", t0).length > 0);
+    assert.equal((await handlers.getIssues({ projectIds: null })).find((issue) => issue.id === ticket.id)?.statusCategory, "in_review");
+    assert.equal(listCalls(), lists, "no full list: the row came from the stream");
+
+    // A new ticket and a comment, each announced once even when every frame comes twice.
+    setControl({ duplicate: true });
+    await new Promise((done) => setTimeout(done, 100));
+    t0 = Date.now();
+    cli("issue", "comment", "add", "LUM-7", "--content", "From the stream test");
+    const created = JSON.parse(cli("issue", "create", "--title", "Stream-made ticket", "--output", "json")) as { id: string };
+    await until("the new ticket", () => topicAfter(`issue:${created.id}`, t0).length > 0);
+    await new Promise((done) => setTimeout(done, 400));
+    assert.equal(topicAfter(`issue:${ticket.id}`, t0).length, 1, "the comment once");
+    assert.equal(topicAfter(`issue:${created.id}`, t0).length, 1, "the new ticket once");
+    assert.ok((await handlers.getIssues({ projectIds: null })).some((issue) => issue.id === created.id));
+    // Replayed frames change nothing.
+    t0 = Date.now();
+    setControl({ replay: 10 });
+    await new Promise((done) => setTimeout(done, 500));
+    assert.equal(events.filter((event) => event.at >= t0 && event.topics.length > 0).length, 0, "a replay announces nothing");
+
+    // An agent run (scripted): queued, working, its reply in the inbox; pushed once.
+    setControl({ runMs: 400 });
+    await new Promise((done) => setTimeout(done, 100));
+    const agentTicket = board.find((issue) => issue.identifier === "LUM-16")!;
+    t0 = Date.now();
+    cli("issue", "comment", "add", "LUM-16", "--content", "Please take a look");
+    await until("the run starting", () => topicAfter("runs", t0).length > 0);
+    await until("the reply in the inbox", () => topicAfter("inbox", t0).length > 0 && pushes.length > 0, 5_000);
+    assert.ok(topicAfter(`issue:${agentTicket.id}`, t0).length > 0);
+    const pushedFirst = [...pushes];
+    assert.equal(pushedFirst.length, 1);
+
+    // Silent: given up within ping + dead time; the 1 s poll takes over and still pushes nothing twice.
+    setControl({ stall: true });
+    await until("the stream down", () => streamState() === false, 3_000);
+    t0 = Date.now();
+    cli("issue", "status", "LUM-7", "todo");
+    await until("the poll seeing the change", () => topicAfter(`issue:${ticket.id}`, t0).length > 0, 4_000);
+    setControl(null);
+    await until("the stream back", () => streamState() === true, 4_000);
+    assert.deepEqual(pushes, pushedFirst, "the poll didn't push the reply again");
+
+    // Refused and dropped: polling; a change while it is down is caught; back up when allowed.
+    setControl({ drop: true, refuse: true });
+    await until("the stream down", () => streamState() === false, 3_000);
+    t0 = Date.now();
+    cli("issue", "status", "LUM-7", "in_progress");
+    await until("the poll seeing the change", () => topicAfter(`issue:${ticket.id}`, t0).length > 0, 4_000);
+    setControl(null);
+    await until("the stream back", () => streamState() === true, 4_000);
+    t0 = Date.now();
+    cli("issue", "status", "LUM-7", "todo");
+    await until("the stream's topic", () => topicAfter(`issue:${ticket.id}`, t0).length > 0);
+    assert.ok(topicAfter(`issue:${ticket.id}`, t0)[0]!.at - t0 < 1_000);
+  } finally {
+    setControl(null);
+    stop();
+    stopListening();
+  }
+});

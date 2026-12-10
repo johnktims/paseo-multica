@@ -182,7 +182,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const getComments = useRpc(commentsRpc);
   const getActivity = useRpc(ticketActivityRpc);
   const queryClient = useQueryClient();
-  const { live } = useLiveUpdates();
+  const { live, stream } = useLiveUpdates();
   // The side panel starts open when the page is wide enough to keep a readable column beside it
   // (the inbox shows a ticket next to the rail and the list); the header button overrides that.
   const [pageWidth, setPageWidth] = useState(0);
@@ -281,7 +281,8 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const comments = useQuery({
     queryKey: qk("comments", issueId),
     queryFn: () => getComments({ issueId }),
-    refetchInterval: () => (live ? (working ? LIVE_COMMENTS_REFRESH_MS : false) : working ? ACTIVE_REFRESH_MS : IDLE_REFRESH_MS),
+    // With Multica's events (issue #134) a new comment is announced as it lands.
+    refetchInterval: () => (live ? (working && !stream ? LIVE_COMMENTS_REFRESH_MS : false) : working ? ACTIVE_REFRESH_MS : IDLE_REFRESH_MS),
   });
   const now = useNow(working);
 

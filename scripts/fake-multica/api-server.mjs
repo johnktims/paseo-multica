@@ -10,6 +10,7 @@ import { PROFILES } from "./fixtures.mjs";
 import { createServer } from "node:http";
 import { parseArgs } from "node:util";
 import { createIssue, issueView, load, mutate, nextId, notify, selectWorkspace } from "./store.mjs";
+import { attachStream } from "./stream.mjs";
 import { advance, allPending, DEFAULT_REPLY_MS, bareSession, listSessions, pendingTask, readChatControl, sendMessage, takeSendControl, visibleMessages } from "./chat.mjs";
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -229,6 +230,9 @@ const server = createServer(async (request, response) => {
   }
 });
 
+// Multica's event stream (issue #134): GET /ws, see stream.mjs.
+const stopStream = attachStream(server, token);
+
 server.listen(Number(values.port), "127.0.0.1", () => {
   const { port } = server.address();
   const state = load();
@@ -242,4 +246,9 @@ server.listen(Number(values.port), "127.0.0.1", () => {
   console.log(`fake multica API on http://127.0.0.1:${port}`);
 });
 
-for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => server.close(() => process.exit(0)));
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {
+  stopStream();
+  server.close(() => process.exit(0));
+  // Open sockets would keep close() waiting.
+  setTimeout(() => process.exit(0), 200).unref();
+});

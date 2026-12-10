@@ -83,14 +83,15 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
     onRevealComposer();
   }
 
-  const { live } = useLiveUpdates();
+  const { live, stream } = useLiveUpdates();
   const queryKey = qk("comments", issueId);
   const comments = useQuery({
     queryKey,
     queryFn: () => getComments({ issueId }),
     refetchInterval: (query) => {
       const working = (query.state.data?.workingAgents.length ?? 0) > 0;
-      if (live) return working ? LIVE_ACTIVE_REFRESH_MS : false;
+      // With Multica's events (issue #134) a new comment is announced as it lands.
+      if (live) return working && !stream ? LIVE_ACTIVE_REFRESH_MS : false;
       return working ? ACTIVE_REFRESH_MS : IDLE_REFRESH_MS;
     },
   });

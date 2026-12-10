@@ -19,6 +19,16 @@
 //   search  Search: a query typed, first result
 //   quiet   (the fake only) every agent run finished, then 30 s more with the board open: the idle
 //           cost when nothing is working (the budget's case)
+//   live    (issue #134; not in the default set) changes made outside the plugin, and how long each
+//           takes to show: a ticket created (its card), its status changed (the card moves), an
+//           agent assigned (the card's Working badge), the run finishing (the badge goes), a comment
+//           (on the open ticket), the agent's reply in the open inbox, a chat message and the
+//           agent's reply in the open chat. Times run from the command (or, for what the agent
+//           does, from the moment Multica announces it on its event stream, which this script
+//           watches too). Against the fake it turns on scripted runs (stream-control.json's runMs).
+//           Run it with node --experimental-strip-types (it reads the token through server/api.ts).
+//           On a real Multica it creates "[testbed] live ..." items and uses PERF_AGENT (default
+//           "[testbed] Echo"); remove them afterwards.
 // Each step also reports the plugin's server work during it (from PASEO_MULTICA_PERF, which
 // PASEO_DEV_PERF=1 sets to <home>/perf.jsonl): RPC spans, `multica`/`gh` processes, HTTP requests
 // and bytes; and the bytes of plugin RPC replies and live events on the WebSocket.
@@ -26,7 +36,7 @@
 // Against a real Multica (PASEO_DEV_REAL_MULTICA=1) the tick step only retitles (and puts back) a
 // ticket titled "[testbed] perf ..." on screen, or PERF_TICK_TICKET=<key>; search types PERF_SEARCH.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,6 +51,7 @@ const size = values.size === "phone" ? "phone" : "desktop";
 const compact = size === "phone";
 const VIEWPORT = compact ? { width: 390, height: 844 } : { width: 1440, height: 900 };
 const ALL_STEPS = ["open", "views", "ticket", "scroll", "idle", "tick", "inbox", "search", "quiet"];
+const LIVE_BUDGET_MS = 1000;
 const steps = values.steps ? values.steps.split(",") : ALL_STEPS;
 const perfLog = join(home, "perf.jsonl");
 const CARD = /^[A-Z]+-\d+: /;
@@ -61,6 +72,8 @@ const BUDGETS = {
   "scroll.fps": { min: compact ? 50 : 60, margin: compact ? 0.8 : 0.85 },
   "quiet.scriptMsPerS": { max: 5, margin: 2 },
   "watcher.callsPerTick": { max: 3, margin: 1 },
+  // Issue #134: an outside change on screen within a second (the fake's stream).
+  "live.worstMs": { max: LIVE_BUDGET_MS, margin: 1.5 },
 };
 
 // ---- the page ---------------------------------------------------------------------------------
@@ -96,6 +109,40 @@ function inPage() {
       },
     };
   }
+  // Issue #134: what appears and goes while __liveOn is set, with the time (epoch ms): every added or
+  // removed element with an aria-label (and the labelled control around it) and every text that
+  // appears, so the live step can tell when a change reached the screen.
+  globalThis.__liveLog = [];
+  globalThis.__liveOn = false;
+  const labelled = (node) => node?.closest?.("[role=button][aria-label], [role=tab][aria-label]")?.getAttribute("aria-label") ?? null;
+  const note = (kind, el, context) => {
+    const at = Date.now();
+    const push = (node, ctx) => globalThis.__liveLog.push({ at, kind, label: node.getAttribute("aria-label"), ctx });
+    if (el.nodeType === 3) {
+      if (kind === "add" && el.textContent.trim()) globalThis.__liveLog.push({ at, kind: "text", text: el.textContent.slice(0, 400) });
+      return;
+    }
+    if (el.nodeType !== 1) return;
+    if (kind === "add" && el.textContent.trim()) globalThis.__liveLog.push({ at, kind: "text", text: el.textContent.slice(0, 400) });
+    if (el.hasAttribute("aria-label")) push(el, context ?? labelled(el.parentElement));
+    for (const child of el.querySelectorAll("[aria-label]")) push(child, context ?? labelled(child.parentElement));
+  };
+  const observe = () =>
+    new MutationObserver((mutations) => {
+      if (!globalThis.__liveOn) return;
+      for (const mutation of mutations) {
+        if (mutation.type === "characterData") note("add", mutation.target);
+        else if (mutation.type === "attributes") {
+          if (mutation.target.getAttribute("aria-label")) globalThis.__liveLog.push({ at: Date.now(), kind: "add", label: mutation.target.getAttribute("aria-label"), ctx: labelled(mutation.target.parentElement) });
+        } else {
+          for (const node of mutation.addedNodes) note("add", node);
+          const ctx = labelled(mutation.target);
+          for (const node of mutation.removedNodes) note("remove", node, ctx);
+        }
+      }
+    }).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["aria-label"] });
+  if (document.documentElement) observe();
+  else document.addEventListener("DOMContentLoaded", observe, { once: true });
   globalThis.__perfLong = [];
   try {
     new PerformanceObserver((list) => {
@@ -371,6 +418,179 @@ function retitle(key, title) {
   execFileSync(multicaBin(), ["issue", "update", key, "--no-start", `--title=${title}`, "--output", "json"], { env: multicaEnv(), stdio: "ignore" });
 }
 
+// ---- live (issue #134) --------------------------------------------------------------------------
+
+function cli(args) {
+  return execFileSync(multicaBin(), args, { env: multicaEnv(), encoding: "utf8" });
+}
+
+function cliJson(args) {
+  return JSON.parse(cli([...args, "--output", "json"]));
+}
+
+// Multica's own event stream, watched by this script: when each change was announced (the reference
+// for what an agent does). Reads the connection's server and token through the plugin's server/api.ts.
+async function serverEvents() {
+  if (!real) process.env.PASEO_MULTICA_CONFIG ??= join(home, "fake-multica", "config.json");
+  let credentials;
+  try {
+    credentials = await (await import("../server/api.ts")).streamCredentials();
+  } catch (error) {
+    console.log(`live: no event stream reference (${error.message}); run with node --experimental-strip-types`);
+    return null;
+  }
+  const { streamUrl } = await import("../server/watch/stream-events.ts");
+  const frames = [];
+  const socket = new WebSocket(streamUrl(credentials.serverUrl, credentials.workspaceId));
+  await new Promise((resolve, reject) => {
+    socket.onopen = () => socket.send(JSON.stringify({ type: "auth", payload: { token: credentials.token } }));
+    socket.onmessage = (event) => {
+      const frame = JSON.parse(String(event.data));
+      if (frame.type === "auth_ack") return resolve();
+      frames.push({ at: Date.now(), ...frame });
+    };
+    socket.onerror = () => reject(new Error("the reference stream failed"));
+    setTimeout(() => reject(new Error("the reference stream didn't answer")), 10_000);
+  });
+  return {
+    async until(match, since, timeout = 120_000) {
+      const end = Date.now() + timeout;
+      for (;;) {
+        const hit = frames.find((frame) => frame.at >= since && match(frame));
+        if (hit) return hit.at;
+        if (Date.now() > end) throw new Error("timed out waiting for Multica's event");
+        await new Promise((done) => setTimeout(done, 20));
+      }
+    },
+    close: () => socket.close(),
+  };
+}
+
+// The first entry of the page's log at or after `since` that `match` accepts: its time.
+async function seen(page, since, match, what, timeout = 60_000) {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const hit = await page.evaluate(({ since, match }) => {
+      const test = (entry) =>
+        (match.kind ? entry.kind === match.kind : true) &&
+        (match.label ? entry.label !== undefined && entry.label !== null && new RegExp(match.label).test(entry.label) : true) &&
+        (match.ctx ? entry.ctx !== undefined && entry.ctx !== null && new RegExp(match.ctx).test(entry.ctx) : true) &&
+        (match.text ? typeof entry.text === "string" && entry.text.includes(match.text) : true);
+      return globalThis.__liveLog.find((entry) => entry.at >= since && test(entry))?.at ?? null;
+    }, { since, match });
+    if (hit !== null) return hit;
+    if (Date.now() > end) throw new Error(`live: timed out waiting for ${what}`);
+    await page.waitForTimeout(25);
+  }
+}
+
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+async function liveStep(page, cdp, wire) {
+  const stamp = String(Date.now() % 1_000_000);
+  const prefix = real ? "[testbed] live" : "Live check";
+  const agentName = process.env.PERF_AGENT || (real ? "[testbed] Echo" : "Builder");
+  const agent = cliJson(["agent", "list"]).find((item) => item.name === agentName);
+  if (!agent) throw new Error(`live: no agent named ${agentName}`);
+  const controlFile = join(home, "fake-multica", "stream-control.json");
+  if (!real) writeFileSync(controlFile, JSON.stringify({ runMs: 2500 }));
+  const events = await serverEvents();
+  const out = {};
+  const took = (name, ms) => {
+    out[name] = Math.round(ms);
+    console.log(`live ${name}: ${Math.round(ms)} ms`);
+  };
+  await page.evaluate(() => {
+    globalThis.__liveLog.length = 0;
+    globalThis.__liveOn = true;
+  });
+  try {
+    await measure("live", page, cdp, wire, async () => {
+      // Board, All issues; on a phone the Todo tab.
+      await navTo(page, /^Issues/);
+      await waitCard(page);
+      if (compact) await page.getByRole("tab", { name: /^Todo, \d+$/ }).first().click();
+      await page.waitForTimeout(3_000);
+
+      const title = `${prefix} ${stamp}`;
+      let t0 = Date.now();
+      const created = cliJson(["issue", "create", "--title", title, "--status", "todo"]);
+      const key = created.identifier;
+      const card = `^${escape(`${key}: ${title}`)}$`;
+      took("created", (await seen(page, t0, { kind: "add", label: card }, "the new card")) - t0);
+      await page.waitForTimeout(1_500);
+
+      t0 = Date.now();
+      cli(["issue", "status", key, "in_progress", "--output", "json"]);
+      took("status", (await seen(page, t0, { kind: compact ? "remove" : "add", label: card }, "the card moving")) - t0);
+      if (compact) await page.getByRole("tab", { name: /^In Progress, \d+$/ }).first().click();
+      await page.waitForTimeout(1_500);
+
+      t0 = Date.now();
+      cli(["issue", "assign", key, "--to-id", agent.id, "--output", "json"]);
+      const badge = `^${escape(agentName)} (working|queued)$`;
+      took("assignedBadge", (await seen(page, t0, { kind: "add", label: badge, ctx: card }, "the Working badge")) - t0);
+      const working = await seen(page, t0, { kind: "add", label: `^${escape(agentName)} working$`, ctx: card }, "the badge saying working");
+      if (events) {
+        const running = await events.until((frame) => frame.type === "task:running" && frame.payload?.issue_id === created.id, t0);
+        took("working", working - running);
+        const finished = await events.until((frame) => ["task:completed", "task:failed"].includes(frame.type) && frame.payload?.issue_id === created.id, t0, 180_000);
+        took("runFinished", (await seen(page, finished, { kind: "remove", label: `^${escape(agentName)} working$`, ctx: card }, "the badge going")) - finished);
+      }
+      await page.waitForTimeout(2_000);
+
+      // The ticket page: a comment from elsewhere.
+      await page.getByRole("button", { name: `${key}: ${title}`, exact: true }).first().click();
+      await page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+      await page.waitForTimeout(2_000);
+      const note = `Live comment ${stamp}`;
+      t0 = Date.now();
+      cli(["issue", "comment", "add", key, "--content", note, "--output", "json"]);
+      took("comment", (await seen(page, t0, { kind: "text", text: note }, "the comment")) - t0);
+      // That comment starts the agent again; its reply (and inbox item) come next.
+      if (events) {
+        if (compact) await page.goBack();
+        await navTo(page, /^Inbox/);
+        await page.waitForTimeout(500);
+        let item = null;
+        const posted = await events.until((frame) => frame.type === "inbox:new" && frame.payload?.item?.issue_id === created.id && (item = frame.payload.item), t0, 180_000);
+        // The ticket's row, new or changed in place: what the agent said shows.
+        const said = String(item?.body ?? item?.summary ?? "").trim().split("\n")[0].slice(0, 30);
+        took("inbox", (await seen(page, posted, said ? { kind: "text", text: said } : { kind: "add", label: `^${escape(title)}, unread$` }, "the inbox row")) - posted);
+      }
+      await page.waitForTimeout(1_500);
+
+      // Chat: a message from elsewhere and the agent's reply, in the open chat.
+      if (events) {
+        const chat = (await import("../server/api.ts")).multicaApi;
+        const session = await chat("POST", "/api/chat/sessions", { agent_id: agent.id, title: `${prefix} chat ${stamp}` });
+        out.chatId = session.id;
+        if (compact) await navTo(page, /^Chat, \d+ unread$/);
+        else await page.getByRole("button", { name: /^Chat, \d+ unread$/ }).first().click();
+        const row = page.getByRole("button", { name: new RegExp(`^Chat ${escape(`${prefix} chat ${stamp}`)} with `) }).first();
+        await row.waitFor({ timeout: 60_000 });
+        await row.click();
+        await page.getByRole("textbox", { name: "Message", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+        await page.waitForTimeout(2_000);
+        const text = `Live chat ${stamp}: reply in one short sentence`;
+        t0 = Date.now();
+        await chat("POST", `/api/chat/sessions/${session.id}/messages`, { content: text, submission_id: crypto.randomUUID() });
+        took("chatMessage", (await seen(page, t0, { kind: "text", text }, "the chat message")) - t0);
+        const done = await events.until((frame) => frame.type === "chat:done" && frame.payload?.chat_session_id === session.id, t0, 180_000);
+        const reply = (await chat("GET", `/api/chat/sessions/${session.id}/messages`)).filter((message) => message.role === "assistant").at(-1);
+        took("chatReply", (await seen(page, done, { kind: "text", text: String(reply?.content ?? "").slice(0, 40) }, "the chat reply")) - done);
+      }
+      out.ticket = key;
+      out.worstMs = Math.max(...Object.entries(out).filter(([name, value]) => typeof value === "number" && name !== "worstMs").map(([, value]) => value));
+      return out;
+    });
+  } finally {
+    events?.close();
+    if (!real) rmSync(controlFile, { force: true });
+    await page.evaluate(() => (globalThis.__liveOn = false));
+  }
+}
+
 async function main() {
   const browser = await chromium.launch();
   try {
@@ -419,7 +639,9 @@ async function main() {
     }
 
     if (!steps.includes("open")) {
-      await openMultica(page);
+      // A phone may come back already on a Multica screen, with Paseo's sidebar closed.
+      const already = compact && ((await page.getByRole("button", { name: "New issue", exact: true }).isVisible().catch(() => false)) || (await visibleCard(page).isVisible().catch(() => false)));
+      if (!already) await openMultica(page);
       if (compact) await navTo(page, /^Issues/);
       await waitCard(page);
     }
@@ -570,6 +792,8 @@ async function main() {
         return { resultsMs: Date.now() - t0, typedMs: SEARCH.length * 60 };
       });
     }
+
+    if (steps.includes("live")) await liveStep(page, cdp, wire);
 
     if (steps.includes("quiet") && !real) {
       const state = join(home, "fake-multica", "state.json");
