@@ -6,16 +6,19 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { chatReadRpc, chatRpc, chatsRpc, CHAT_PANEL_DEFAULTS, type ChatPanelPrefs } from "../shared/contracts";
 import { mergeChats, unreadTotal, type ChatRow } from "./chat-model";
-import { liveStateOf, useLiveSources, useLiveUpdates } from "./live";
+import { liveStateOf, useLiveSources } from "./live";
 import { callOn, keyFor, sourceKey, useKey, useRpc, useSource, type Source } from "./source";
 import { updateViewSettings, useViewSettings } from "./view-prefs";
 
 // While the agent works on a reply (or a message of yours is on its way), the open chat looks every
 // this often; the fake's agent answers in about 4 s, so a reply shows within 2 s of landing.
 export const REPLYING_POLL_MS = 2_000;
-// Otherwise live updates refresh it; without them, it polls slowly.
-const IDLE_POLL_MS = 15_000;
+// Otherwise it looks every 3 s while it is open, so a message typed in Multica's own app shows within
+// a few seconds (live updates alone arrive every 10 s; issue #120).
+export const OPEN_CHAT_POLL_MS = 3_000;
 const LIST_POLL_MS = 30_000;
+// The chat list while it is on screen: a chat started, read or archived in Multica's app shows soon.
+export const OPEN_LIST_POLL_MS = 4_000;
 
 export const chatsKey = (source: Source, archived = false) => keyFor(source, "chats", archived ? "archived" : "active");
 
@@ -30,13 +33,14 @@ export interface ChatLists {
   refetch(): Promise<unknown>;
 }
 
-export function useChatLists(sources: readonly Source[], archived = false): ChatLists {
+// `watching`: this list is on screen, so it looks every few seconds instead of waiting for live updates.
+export function useChatLists(sources: readonly Source[], archived = false, watching = false): ChatLists {
   useLiveSources(sources);
   const queries = useQueries({
     queries: sources.map((source) => ({
       queryKey: chatsKey(source, archived),
       queryFn: () => callOn(source, chatsRpc, archived ? { archived: true } : {}),
-      refetchInterval: liveStateOf(source).live ? (false as const) : LIST_POLL_MS,
+      refetchInterval: watching ? OPEN_LIST_POLL_MS : liveStateOf(source).live ? (false as const) : LIST_POLL_MS,
       staleTime: 5_000,
     })),
   });
@@ -68,11 +72,10 @@ export function useChatCount(sources: readonly Source[]): { unread: number; avai
 export function useChat(chatId: string, busy: boolean) {
   const qk = useKey();
   const getChat = useRpc(chatRpc);
-  const live = useLiveUpdates();
   const query = useQuery({
     queryKey: qk("chat", chatId),
     queryFn: () => getChat({ chatId }),
-    refetchInterval: (current) => (current.state.data?.turn || busy ? REPLYING_POLL_MS : live.live ? false : IDLE_POLL_MS),
+    refetchInterval: (current) => (current.state.data?.turn || busy ? REPLYING_POLL_MS : OPEN_CHAT_POLL_MS),
   });
   return query;
 }

@@ -21,7 +21,7 @@ import { openOn } from "./client/open-on";
 import { movedByPicker } from "./client/routing";
 import { ownHostId } from "./client/host-links";
 import { issueScreenTitle } from "./client/screen-title";
-import { ChatSidebarItem, SettingsChatRow } from "./client/chat-sidebar";
+import { SettingsChatRow } from "./client/chat-sidebar";
 import { PASEO_THEMES, usePaletteTheme } from "./client/palette";
 import { usePaletteSource } from "./client/appearance";
 import { AppearanceSettings } from "./client/appearance-settings";
@@ -77,8 +77,7 @@ export default function contribute(client: PluginClientContext) {
   // A phone shows the title in its header bar, so it names the pull request ("checkout-web#101").
   client.addScreen({ id: "pr", title: (params) => (movedHere(params) ? "Pull requests" : params.repo && params.number ? `${params.repo.split("/").pop()}#${params.number}` : "Pull request"), Component: themed((props) => <PrScreen {...props} openScreen={client.openScreen} />) });
   client.addSidebarHeaderItem({ id: "board", title: "Multica", Component: MulticaItem });
-  // Chat with an agent from anywhere in Paseo (issue #105): opens the Multica screen with the chat open.
-  client.addSidebarHeaderItem({ id: "chat", title: "Chat", Component: themed((props) => <ChatSidebarItem {...props} />) });
+  // Chat is not an item of Paseo's sidebar (issue #120): it is a button beside New issue in the plugin's own navigation, a button on every screen, and the keys.
   // Older apps have no sidebar views; the screen's rail covers them.
   if (typeof client.addSidebarView === "function") {
     client.addSidebarView({ id: "navigation", title: "Multica", Component: themed((props) => <MulticaSidebarView {...props} openScreen={client.openScreen} />) });

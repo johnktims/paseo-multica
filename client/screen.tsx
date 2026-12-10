@@ -92,6 +92,12 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   const wideChat = paramSection === "chat" && !layout.compact;
   const [section, setSectionState] = useState<Section>(wideChat ? wideSection(rememberedSection) : (paramSection ?? wideSection(rememberedSection)));
   const chat = useChatHost();
+  // The phone's home has the Chat button beside New issue (issue #120), so no floating one.
+  const onPhoneHome = layout.compact && !paramSection;
+  const { setFabHidden } = chat;
+  useEffect(() => {
+    setFabHidden(onPhoneHome);
+  }, [onPhoneHome]);
   // Bumped to open New chat on a phone's Chat screen.
   const [chatNewRequest, setChatNewRequest] = useState(0);
   const paramTicket: OpenTicket | null =
@@ -255,6 +261,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
       chatOpen={!layout.compact && chat.open}
       onNavigate={navigate}
       onNewIssue={newIssue}
+      onChat={() => chat.openChat()}
     />
   );
 
