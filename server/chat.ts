@@ -22,6 +22,7 @@ import { ApiError, ApiTimeoutError, API_TIMEOUT_MS, multicaApi } from "./api.ts"
 import { runMultica } from "./cli.ts";
 import { emojiAvatar } from "../shared/inbox-text.ts";
 import { publish } from "./watch/hub.ts";
+import { chatsChanged } from "./watch/snapshot.ts";
 
 export interface RawChatSession {
   id: string;
@@ -201,6 +202,7 @@ export async function getChat({ chatId }: RpcInput<typeof chatRpc>, api: Api = m
 
 export async function createChat({ agentId }: RpcInput<typeof chatCreateRpc>, api: Api = multicaApi): Promise<RpcOutput<typeof chatCreateRpc>> {
   const [created, agents] = await Promise.all([api("POST", "/api/chat/sessions", { agent_id: agentId, title: "" }) as Promise<RawChatSession>, loadAgents()]);
+  chatsChanged();
   publish(["chats"]);
   return toChatSummary(created, agents, new Set());
 }
@@ -230,18 +232,21 @@ export async function sendChat({ chatId, content, clientId, retry }: RpcInput<ty
     throw new Error(sendFailure(error));
   }
   if (!sent?.message_id) throw new Error("Multica's answer had no message id.");
+  chatsChanged();
   publish(["chats", `chat:${chatId}`]);
   return { id: sent.message_id, queued: Boolean(sent.queued), ...(before ? { replayed: before.has(sent.message_id) } : {}) };
 }
 
 export async function markChatRead({ chatId }: RpcInput<typeof chatReadRpc>, api: Api = multicaApi): Promise<RpcOutput<typeof chatReadRpc>> {
   await api("POST", `${sessionPath(chatId)}/read`);
+  chatsChanged();
   publish(["chats"]);
   return { ok: true };
 }
 
 export async function archiveChat({ chatId, archived }: RpcInput<typeof chatArchiveRpc>, api: Api = multicaApi): Promise<RpcOutput<typeof chatArchiveRpc>> {
   await api("PATCH", `${sessionPath(chatId)}/archive`, { archived });
+  chatsChanged();
   publish(["chats", `chat:${chatId}`]);
   return { ok: true };
 }

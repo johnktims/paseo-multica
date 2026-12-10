@@ -63,8 +63,27 @@ async function route(request) {
     // each agent's latest finished task. FAKE_MULTICA_NO_TASK_SNAPSHOT=1 makes it fail, to try the
     // plugin's per-agent fallback.
     if (process.env.FAKE_MULTICA_NO_TASK_SNAPSHOT === "1") return [404, { error: "not found" }];
+    // Chat turns are tasks too (with a chat_session_id and no issue), as in Multica.
     const active = new Set(["queued", "dispatched", "running", "waiting_local_directory"]);
-    const newestFirst = [...load().runs].sort((x, y) => y.created_at.localeCompare(x.created_at));
+    // Ended turns write their replies first, as every chat read does (saved only when one did).
+    let state = load();
+    if (advance(state)) {
+      state = mutate((current) => {
+        advance(current);
+        return current;
+      });
+    }
+    const chatTasks = (state.chatTasks ?? []).map((task) => ({
+      id: task.id,
+      agent_id: state.chatSessions.find((session) => session.id === task.chat_session_id)?.agent_id ?? null,
+      issue_id: null,
+      chat_session_id: task.chat_session_id,
+      status: task.status,
+      created_at: task.created_at,
+      started_at: task.status === "queued" ? null : task.starts_at,
+      completed_at: task.status === "completed" || task.status === "failed" ? task.ends_at : null,
+    }));
+    const newestFirst = [...state.runs, ...chatTasks].sort((x, y) => y.created_at.localeCompare(x.created_at));
     const latestFinished = new Map();
     for (const task of newestFirst) if (!active.has(task.status) && !latestFinished.has(task.agent_id)) latestFinished.set(task.agent_id, task);
     return [200, newestFirst.filter((task) => active.has(task.status) || latestFinished.get(task.agent_id) === task)];

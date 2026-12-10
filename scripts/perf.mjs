@@ -222,8 +222,9 @@ function serverSince(offset) {
       continue;
     }
     if (record.span === "(none)") continue;
-    const s = (spans[record.span] ??= { n: 0, ms: 0, maxMs: 0, spawns: 0, gh: 0, http: 0, inBytes: 0, outBytes: 0, calls: {} });
+    const s = (spans[record.span] ??= { n: 0, ms: 0, maxMs: 0, spawns: 0, gh: 0, http: 0, inBytes: 0, outBytes: 0, calls: {}, perCall: [] });
     s.n += 1;
+    s.perCall.push(record.spawns + record.http);
     s.ms += record.ms;
     s.maxMs = Math.max(s.maxMs, record.ms);
     s.spawns += record.spawns;
@@ -589,7 +590,10 @@ async function main() {
     // The watcher's own cost, from every tick in the log so far.
     const all = serverSince(0);
     const tick = all?.["watcher tick"];
-    if (tick) results.watcher = { ticks: tick.n, msPerTick: Math.round(tick.ms / tick.n), callsPerTick: Math.round(((tick.spawns + tick.http) / tick.n) * 10) / 10, spawnsPerTick: Math.round((tick.spawns / tick.n) * 10) / 10, httpPerTick: Math.round((tick.http / tick.n) * 10) / 10, bytesPerTick: Math.round(tick.inBytes / tick.n) };
+    // A tick's calls: the median tick (the budget), the mean (the chat list is read again once a
+    // minute, or when a chat turn starts or ends) and the most any tick made.
+    const sorted = tick ? [...tick.perCall].sort((a, b) => a - b) : [];
+    if (tick) results.watcher = { ticks: tick.n, msPerTick: Math.round(tick.ms / tick.n), callsPerTick: sorted[Math.floor(sorted.length / 2)], meanCallsPerTick: Math.round(((tick.spawns + tick.http) / tick.n) * 10) / 10, maxCallsPerTick: sorted.at(-1), spawnsPerTick: Math.round((tick.spawns / tick.n) * 10) / 10, httpPerTick: Math.round((tick.http / tick.n) * 10) / 10, bytesPerTick: Math.round(tick.inBytes / tick.n) };
     console.log(`watcher: ${JSON.stringify(results.watcher ?? null)}`);
     await context.close();
   } finally {
