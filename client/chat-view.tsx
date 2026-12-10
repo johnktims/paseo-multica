@@ -15,7 +15,7 @@ import { Avatar } from "./avatar";
 import { choiceLabel, groupChoices } from "./assignee-picker";
 import { updateChatPrefs, useChat, useChatLists, useChatPrefs, useMarkRead } from "./chat-data";
 import { chatToShow, rememberChat } from "./chat-dock-model";
-import { UnreadBadge } from "./chat-panel";
+import { UnreadBadge, useFabInset } from "./chat-panel";
 import { chatGone, messageHint, pendingFor, queuePositions, rowPreview, ticketFromChat, turnLine, type ChatRow } from "./chat-model";
 import { CreateTicketDialog } from "./create-ticket";
 import { Option, Options } from "./field-editors";
@@ -153,8 +153,9 @@ function ChatList({ theme, compact, onOpen, onNew }: { theme: PluginTheme; compa
   const hosts = useShownHosts();
   const lists = useChatLists(hosts.shown);
   const supportedKeys = new Set(lists.supported.map(sourceKey));
+  const fabInset = useFabInset();
   return (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: space[1.5] }}>
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: space[1.5], paddingBottom: Math.max(space[1.5], fabInset) }}>
       <HostDownBanner theme={theme} onRetry={() => void lists.refetch()} />
       {lists.errors.map((error) => (
         <ListError key={error.hostId} theme={theme} message={error.message} where={hosts.multi ? hosts.label(error.hostId) : null} host={hosts.label(error.hostId)} onRetry={() => void lists.refetch()} />
@@ -383,6 +384,7 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
 
   // Follows the newest message, unless you scrolled up to read.
   const scrollRef = useRef<ScrollView>(null);
+  const fabInset = useFabInset();
   const atEnd = useRef(true);
   const scrolled = useRef(false);
 
@@ -503,7 +505,7 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
       <ScrollView
         ref={scrollRef}
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[4], paddingVertical: space[4], width: "100%", maxWidth: mode === "full" && !compact ? panels.chat : undefined, alignSelf: "center" }}
+        contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[4], paddingBottom: Math.max(space[4], fabInset), width: "100%", maxWidth: mode === "full" && !compact ? panels.chat : undefined, alignSelf: "center" }}
         // Every scroll event: a throttled one can drop the last of a burst (a clamp, then the scroll
         // to the end), which would leave "at the end" wrong.
         onScroll={(event) => {

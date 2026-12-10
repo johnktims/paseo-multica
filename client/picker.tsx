@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState, type ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { TextInput } from "./keyboard";
 import type { ProjectSummary, Tree } from "../shared/contracts";
 import { searchTree } from "./fuzzy";
@@ -67,9 +67,17 @@ interface PickerProps {
   favorites?: ReactNode;
   // Each new value opens the list (the Projects shortcut).
   openRequest?: number;
+  // Wide board header (issue #111): the button is as wide as its label (up to FIT_MAX_WIDTH) and 28
+  // high, and the open list floats over the board under it instead of pushing the board down.
+  fit?: boolean;
 }
 
-export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePin, accessory, favorites, openRequest }: PickerProps) {
+const FIT_MAX_WIDTH = 260;
+const FIT_MIN_WIDTH = 88;
+const FIT_LIST_WIDTH = 320;
+const FIT_LIST_MAX_HEIGHT = 480;
+
+export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePin, accessory, favorites, openRequest, fit = false }: PickerProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -217,44 +225,56 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
   const unfiledOpen = expanded.has("unfiled");
 
   return (
-    <View>
+    <View style={fit ? { maxWidth: FIT_MAX_WIDTH, flexShrink: 1, minWidth: FIT_MIN_WIDTH, zIndex: 40 } : undefined}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Choose project or folder"
+        accessibilityState={{ expanded: open }}
         onPress={openPicker}
         style={{
-          flex: 1,
+          flex: fit ? undefined : 1,
+          flexShrink: 1,
           minWidth: 0,
           flexDirection: "row",
           alignItems: "center",
-          gap: space[2],
-          paddingHorizontal: space[2.5],
-          height: heights.row,
+          gap: fit ? space[1] : space[2],
+          paddingHorizontal: fit ? space[2] : space[2.5],
+          height: fit ? heights.button : heights.row,
           borderWidth: 1,
-          borderColor: colors.border,
-          borderRadius: radii.lg,
+          borderColor: open && fit ? colors.selectedBorder : colors.border,
+          borderRadius: fit ? radii.md : radii.lg,
           backgroundColor: colors.surface,
         }}
       >
-        <Text numberOfLines={1} style={{ ...font.body, flex: 1, color: colors.text, fontWeight: weight.semibold }}>
+        <Text numberOfLines={1} style={{ ...(fit ? font.label : font.body), flex: fit ? undefined : 1, flexShrink: 1, color: colors.text, fontWeight: weight.semibold }}>
           {selectionLabel(tree, selection)}
         </Text>
-        <Icon name={open ? "ChevronUp" : "ChevronDown"} size={iconSize.md} color={colors.textMuted} />
+        <Icon name={open ? "ChevronUp" : "ChevronDown"} size={fit ? iconSize.sm : iconSize.md} color={colors.textMuted} />
       </Pressable>
       {accessory}
       </View>
       {open && tree && (
         <View
           style={{
-            marginTop: space[1],
             borderWidth: 1,
             borderColor: colors.border,
             borderRadius: radii.lg,
-            backgroundColor: colors.surface,
+            backgroundColor: fit ? colors.popover : colors.surface,
             paddingVertical: space[1],
+            ...(fit
+              ? {
+                  position: "absolute" as const,
+                  top: heights.button + space[1],
+                  left: 0,
+                  width: FIT_LIST_WIDTH,
+                  maxHeight: FIT_LIST_MAX_HEIGHT,
+                  ...colors.popoverShadow,
+                }
+              : { marginTop: space[1] }),
           }}
         >
+          <ListFrame fit={fit}>
           <TextInput
             accessibilityLabel="Search folders and projects"
             placeholder="Search folders and projects"
@@ -300,8 +320,19 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
           {unfiledOpen && tree.unfiled.map((project) => <ProjectRow key={project.id} project={project} depth={2} />)}
             </>
           )}
+          </ListFrame>
         </View>
       )}
     </View>
+  );
+}
+
+// The floating list scrolls inside its maximum height; the in-flow one (a phone) grows with the page.
+function ListFrame({ fit, children }: { fit: boolean; children: ReactNode }) {
+  if (!fit) return <>{children}</>;
+  return (
+    <ScrollView style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled">
+      {children}
+    </ScrollView>
   );
 }

@@ -15,6 +15,7 @@ import { ThreadCard } from "./pr-thread";
 import { Button, MONO, Pill, Tint } from "./pr-ui";
 import { font, iconSize, mono, radii, space } from "./tokens";
 import { paletteOf } from "./palette";
+import { useFabInset } from "./chat-panel";
 
 const CHAR_WIDTH = 7.3;
 const GUTTER = 84;
@@ -46,6 +47,7 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
   const getLines = useRpc(prFileLinesRpc);
   const toast = useToast();
   const listRef = useRef<NativeFlatList<Row>>(null);
+  const fabInset = useFabInset();
   const [collapsedPaths, setCollapsed] = useState<Set<string>>(() => new Set());
   // Files grown by "show hidden lines", for this head commit only.
   const [expanded, setExpanded] = useState<{ sha: string; files: Record<string, PatchFile> }>({ sha: page.pr.headSha, files: {} });
@@ -194,7 +196,7 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
       style={wrap ? { flex: 1 } : { width: contentWidth, height: size.height }}
       ListHeaderComponent={header ? <>{header}</> : undefined}
       ListEmptyComponent={<Text style={{ ...font.body, padding: space[4], color: colors.textMuted }}>No file changes.</Text>}
-      ListFooterComponent={page.truncated ? <Text style={{ padding: space[3], color: colors.textMuted, ...font.caption }}>This diff is very long. Some files are only on GitHub.</Text> : <View style={{ height: 24 }} />}
+      ListFooterComponent={page.truncated ? <Text style={{ padding: space[3], color: colors.textMuted, ...font.caption }}>This diff is very long. Some files are only on GitHub.</Text> : <View style={{ height: Math.max(24, fabInset) }} />}
     />
   );
 

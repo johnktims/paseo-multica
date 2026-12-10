@@ -25,6 +25,8 @@ import { StatusIcon } from "./status-icon";
 import { TapTarget } from "./tap-target";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { useFabInset } from "./chat-panel";
+import { ScreenBar } from "./screen-bar";
 
 // A host that doesn't answer in this time gets an error row (a stopped daemon may never answer).
 const HOST_TIMEOUT_MS = 15_000;
@@ -106,6 +108,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
   const [inputFocused, setInputFocused] = useState(false);
   const input = useRef<NativeTextInput>(null);
   const scroll = useRef<ScrollView>(null);
+  const fabInset = useFabInset();
   const restored = useRef(memory.scrollY === 0);
 
   function setText(next: string) {
@@ -483,41 +486,53 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
     );
   }
 
+  const searchBox = (
+    <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: inputFocused ? colors.focusRing : colors.border, backgroundColor: colors.surface }}>
+      <Icon name="Search" size={iconSize.md} color={colors.textMuted} />
+      <TextInput
+        ref={input}
+        accessibilityLabel="Search Multica"
+        placeholder={compact ? "Tickets, projects, agents, PRs" : hosts.multi ? "Search tickets, projects, agents and PRs on every host" : "Search tickets, projects, agents and PRs"}
+        placeholderTextColor={colors.textMuted}
+        value={text}
+        onChangeText={setText}
+        autoFocus
+        autoCorrect={false}
+        autoCapitalize="none"
+        returnKeyType="search"
+        blurOnSubmit={compact}
+        onSubmitEditing={() => {
+          if (compact) rememberQuery(text);
+          else openHighlighted();
+        }}
+        onKeyPress={onKeyPress}
+        onFocus={() => setInputFocused(true)}
+        onBlur={() => setInputFocused(false)}
+        style={{ flex: 1, paddingVertical: compact ? space[3] : space[1.5], color: colors.text, ...(compact ? font.inputCompact : font.body), ...NO_OUTLINE }}
+      />
+      {anyFetching && term !== null ? <Loading /> : null}
+      {text.length > 0 && (
+        <TapTarget size={24} label="Clear search" onPress={() => (setText(""), input.current?.focus())}>
+          <Icon name="X" size={iconSize.md} color={colors.textMuted} />
+        </TapTarget>
+      )}
+    </View>
+  );
+
   return (
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.page }}>
-      <View style={{ paddingHorizontal: pad, paddingTop: compact ? space[2.5] : space[4], paddingBottom: space[2], gap: space[2], borderBottomWidth: 1, borderBottomColor: colors.border, ...(compact ? {} : { maxWidth: WIDE_WIDTH, width: "100%", alignSelf: "center" as const }) }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-          <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: inputFocused ? colors.focusRing : colors.border, backgroundColor: colors.surface }}>
-            <Icon name="Search" size={iconSize.md} color={colors.textMuted} />
-            <TextInput
-              ref={input}
-              accessibilityLabel="Search Multica"
-              placeholder={compact ? "Tickets, projects, agents, PRs" : hosts.multi ? "Search tickets, projects, agents and PRs on every host" : "Search tickets, projects, agents and PRs"}
-              placeholderTextColor={colors.textMuted}
-              value={text}
-              onChangeText={setText}
-              autoFocus
-              autoCorrect={false}
-              autoCapitalize="none"
-              returnKeyType="search"
-              blurOnSubmit={compact}
-              onSubmitEditing={() => {
-                if (compact) rememberQuery(text);
-                else openHighlighted();
-              }}
-              onKeyPress={onKeyPress}
-              onFocus={() => setInputFocused(true)}
-              onBlur={() => setInputFocused(false)}
-              style={{ flex: 1, paddingVertical: compact ? space[3] : space[1.5], color: colors.text, ...(compact ? font.inputCompact : font.body), ...NO_OUTLINE }}
-            />
-            {anyFetching && term !== null ? <Loading /> : null}
-            {text.length > 0 && (
-              <TapTarget size={24} label="Clear search" onPress={() => (setText(""), input.current?.focus())}>
-                <Icon name="X" size={iconSize.md} color={colors.textMuted} />
-              </TapTarget>
-            )}
+      {/* Wide: the search box is the screen's top row, with the Chat button at its right end. */}
+      {compact ? null : (
+        <ScreenBar theme={theme} border={false}>
+          <View style={{ flex: 1, alignItems: "center" }}>
+            <View style={{ width: "100%", maxWidth: WIDE_WIDTH - 2 * pad, flexDirection: "row", alignItems: "center", gap: space[2] }}>
+              {searchBox}
+            </View>
           </View>
-        </View>
+        </ScreenBar>
+      )}
+      <View style={{ paddingHorizontal: pad, paddingTop: compact ? space[2.5] : 0, paddingBottom: space[2], gap: space[2], borderBottomWidth: 1, borderBottomColor: colors.border, ...(compact ? {} : { maxWidth: WIDE_WIDTH, width: "100%", alignSelf: "center" as const }) }}>
+        {compact ? <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>{searchBox}</View> : null}
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
           <Switch accessibilityLabel="Include closed tickets" value={includeClosed} onValueChange={setIncludeClosed} />
           <Text style={{ color: colors.textMuted, ...font.caption }}>Include closed</Text>
@@ -534,7 +549,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
       <ScrollView
         ref={scroll}
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingBottom: space[6], ...(compact ? {} : { maxWidth: WIDE_WIDTH, width: "100%", alignSelf: "center" as const }) }}
+        contentContainerStyle={{ paddingBottom: Math.max(space[6], fabInset), ...(compact ? {} : { maxWidth: WIDE_WIDTH, width: "100%", alignSelf: "center" as const }) }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
         scrollEventThrottle={100}

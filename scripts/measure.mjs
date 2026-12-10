@@ -5,7 +5,11 @@
 //   node scripts/measure.mjs [--size desktop|phone] [--json out.json] [--shots dir]
 //
 // It reads the fake's invented fixtures only, prints one line per metric and, with --json, writes them
-// all. Every value comes from getComputedStyle and getBoundingClientRect in the page, so the numbers
+// all. It also checks the layout issue #111 asks for and exits non-zero when one fails: on a wide
+// layout the Chat button sits in each screen's top row at the same place (no column of its own), the
+// board takes the full width, its first card starts by y 125 with 6 cards and 3 columns plus part of a
+// fourth in view; on a phone the last board card and the last inbox row scroll clear of the floating
+// Chat button. Every value comes from getComputedStyle and getBoundingClientRect in the page, so the numbers
 // are what a browser draws, not what the code asks for. Text is never recorded, only its length.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -121,6 +125,71 @@ async function shot(page, size, name) {
   await page.screenshot({ path: join(values.shots, `${size}-${name}.png`) });
 }
 
+// Every visible "Chat" button inside the Multica screen (right of the rail on a wide layout), with
+// the row that holds it: the nearest ancestor at least 300 wide. `column`: an ancestor narrower than
+// 100 and taller than 300, the shape of the dedicated strip issue #111 removed.
+async function chatPlacement(page, compact) {
+  return page.evaluate((compact) => {
+    const buttons = [...document.querySelectorAll('[role=button][aria-label="Chat"]')].filter((b) => window.__visible(b) && (compact || b.getBoundingClientRect().x > innerWidth / 2));
+    return buttons.map((b) => {
+      const r = b.getBoundingClientRect();
+      let column = null;
+      for (let e = b.parentElement; e && e !== document.body; e = e.parentElement) {
+        const q = e.getBoundingClientRect();
+        if (q.width < 100 && q.height > 300) {
+          column = { w: Math.round(q.width), h: Math.round(q.height) };
+          break;
+        }
+      }
+      let row = b.parentElement;
+      while (row && row.getBoundingClientRect().width < 300) row = row.parentElement;
+      const rr = row ? row.getBoundingClientRect() : null;
+      return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(innerWidth - r.right), column, row: rr ? { y: Math.round(rr.y), h: Math.round(rr.height), w: Math.round(rr.width) } : null };
+    });
+  }, compact);
+}
+
+// A phone: scrolls the list holding the last element matching `pick` to its end and returns that
+// element's bottom and the floating button's top (the button must not cover it).
+async function fabClearance(page, pick) {
+  return page.evaluate((pick) => {
+    const matches = [...document.querySelectorAll("[role=button][aria-label]")].filter((e) => new RegExp(pick).test(e.getAttribute("aria-label")) && e.getBoundingClientRect().width > 0);
+    const last = matches[matches.length - 1];
+    if (!last) return null;
+    let scroller = last.parentElement;
+    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    // The room the list leaves under its last row: at the end of a list long enough to scroll, the
+    // last row's bottom is this far above the list's.
+    const padding = scroller?.firstElementChild ? Math.round(parseFloat(getComputedStyle(scroller.firstElementChild).paddingBottom)) : null;
+    return new Promise((resolve) =>
+      setTimeout(() => {
+        const fab = [...document.querySelectorAll('[role=button][aria-label="Chat"]')].find((b) => window.__visible(b));
+        const box = window.__boxed(last).getBoundingClientRect();
+        resolve({ scrolls: Boolean(scroller && scroller.scrollHeight > scroller.clientHeight), padding, lastBottom: Math.round(box.bottom), fabTop: fab ? Math.round(fab.getBoundingClientRect().top) : null, viewBottom: scroller ? Math.round(scroller.getBoundingClientRect().bottom) : null });
+      }, 600),
+    );
+  }, pick);
+}
+
+// Clear now, and the list's end padding would keep it clear however long the list grew.
+const clearOfFab = (c) => Boolean(c && c.fabTop !== null && c.lastBottom <= c.fabTop && c.padding !== null && c.viewBottom - c.padding <= c.fabTop);
+
+const failures = [];
+function check(size, what, ok, detail) {
+  console.log(`${ok ? "ok  " : "FAIL"} ${size.padEnd(8)} ${what}: ${JSON.stringify(detail)}`);
+  if (!ok) failures.push(`${size} ${what}`);
+}
+
+// Wide: one Chat button, in the screen's top row (36 is Paseo's own header), its right edge 16 from
+// the window's, never in a strip of its own; and the same box as on the board.
+function checkPlacement(size, where, placed, reference) {
+  const [button] = placed;
+  const ok = placed.length === 1 && !button.column && button.y >= 36 && button.y + button.h <= 36 + 48 && button.right === 16 && button.h === 28 && (!reference || (Math.abs(button.x - reference.x) <= 1 && Math.abs(button.y - reference.y) <= 2));
+  check(size, `Chat button in the ${where}'s top row`, ok, placed);
+  return button;
+}
+
 const median = (xs) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : null);
 
 async function measureBoard(page) {
@@ -131,11 +200,22 @@ async function measureBoard(page) {
     for (const b of boxes) columns.set(b.x, [...(columns.get(b.x) ?? []), b]);
     let gap = null;
     let visible = 0;
+    let shown = 0;
     for (const list of columns.values()) {
       list.sort((a, b) => a.y - b.y);
       if (list.length > 1 && gap === null) gap = list[1].y - (list[0].y + list[0].h);
       visible = Math.max(visible, list.filter((b) => b.y + b.h <= innerHeight && b.y >= 0).length);
+      shown = Math.max(shown, list.filter((b) => b.y < innerHeight && b.y + b.h > 0).length);
     }
+    // Columns: whole ones inside the window, and one cut by its right edge. A column's left edge is
+    // where its cards start; its right edge where they end (each column clips its cards).
+    let scroller = cards[0]?.parentElement;
+    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowX)) scroller = scroller.parentElement;
+    const right = scroller ? scroller.getBoundingClientRect().right : innerWidth;
+    const xs = [...columns.keys()].sort((a, b) => a - b);
+    const width = boxes[0]?.w ?? 0;
+    const fullColumns = xs.filter((x) => x + width <= right + 1).length;
+    const partColumns = xs.filter((x) => x < right - 1 && x + width > right + 1).length;
     const rich = cards.map((c) => [c, window.__texts(c)]).sort((a, b) => b[1].length - a[1].length)[0];
     const header = [...document.querySelectorAll("[aria-label]")].find((e) => /^(Backlog|Todo|In Progress), \d+$/.test(e.getAttribute("aria-label")) && window.__visible(e));
     const headerTexts = header ? window.__texts(header) : [];
@@ -144,6 +224,12 @@ async function measureBoard(page) {
       card: boxes[0],
       cardGap: gap,
       cardsVisible: visible,
+      cardsShown: shown,
+      firstCardY: boxes.length ? Math.min(...boxes.map((b) => b.y)) : null,
+      fullColumns,
+      partColumns,
+      boardLeft: scroller ? Math.round(scroller.getBoundingClientRect().left) : null,
+      boardRight: Math.round(right),
       cardTexts: rich ? rich[1] : [],
       cardIcons: rich ? window.__icons(rich[0]) : [],
       columnHeader: header ? window.__box(header) : null,
@@ -234,15 +320,37 @@ try {
     const r = (results[size] = {});
     if (!compact) r.nav = await measureNav(page);
     if (compact) await navTo(page, compact, /^Issues/);
-    await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await page.getByRole("button", { name: /^LUM-\d+: / }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
     await settle(page, 1000);
     r.board = await measureBoard(page);
     await shot(page, size, "board");
+    let reference = null;
+    if (!compact) {
+      const b = r.board;
+      const width = await page.evaluate(() => innerWidth);
+      check(size, "board first card top <= 125", b.firstCardY <= 125, b.firstCardY);
+      check(size, "board cards in view in a full column >= 6", b.cardsShown >= 6, { shown: b.cardsShown, whole: b.cardsVisible });
+      check(size, "board columns: 3 whole and part of a fourth", b.fullColumns >= 3 && b.partColumns >= 1, { whole: b.fullColumns, cut: b.partColumns });
+      // The Paseo sidebar (320) and the plugin's rail (240) both show; the board's scroller spans the
+      // rest less its 16 px padding.
+      check(size, "board spans the screen less the rail", b.boardLeft === 320 + 240 + 16 && b.boardRight === width - 16, { left: b.boardLeft, right: b.boardRight, width });
+      reference = checkPlacement(size, "board", await chatPlacement(page, compact), null);
+    } else {
+      // The longest column (Backlog), so the list really scrolls.
+      await page.getByRole("tab", { name: /^Backlog, / }).first().click();
+      await settle(page, 500);
+      await shot(page, size, "board-backlog");
+      const clear = await fabClearance(page, "^LUM-\\d+: ");
+      check(size, "last board card scrolls clear of the floating Chat button", clearOfFab(clear), clear);
+      await page.getByRole("tab", { name: /^In Progress, / }).first().click();
+      await settle(page, 500);
+    }
     await page.getByRole("button", { name: /^LUM-1: / }).first().click();
     await page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
     await settle(page, 1500);
     r.ticket = await measureTicket(page);
     await shot(page, size, "ticket");
+    if (!compact) checkPlacement(size, "ticket", await chatPlacement(page, compact), reference);
     if (compact) await page.goBack();
     else await page.getByRole("button", { name: "Back to board" }).click();
     await settle(page, 500);
@@ -251,6 +359,37 @@ try {
     await settle(page, 1000);
     r.inbox = await measureInbox(page);
     await shot(page, size, "inbox");
+    if (compact) {
+      const clear = await fabClearance(page, ", (un)?read$");
+      check(size, "last inbox row scrolls clear of the floating Chat button", clearOfFab(clear), clear);
+    } else {
+      checkPlacement(size, "inbox", await chatPlacement(page, compact), reference);
+      await page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).first().click();
+      await page.getByRole("button", { name: "Archive this ticket", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+      await settle(page, 800);
+      checkPlacement(size, "inbox ticket", await chatPlacement(page, compact), reference);
+      await shot(page, size, "inbox-ticket");
+      for (const [where, name, ready] of [
+        ["Working list", /^Working, /, () => page.getByText("LUM-1", { exact: false }).filter({ visible: true }).first()],
+        ["Agents list", "Agents", () => page.getByText("Builder", { exact: true }).filter({ visible: true }).first()],
+        ["Search", "Open Search", () => page.getByRole("textbox", { name: "Search Multica", exact: true }).filter({ visible: true }).first()],
+        ["pull request list", /^Pull requests/, () => page.getByText("Needs my review", { exact: true }).filter({ visible: true }).first()],
+      ]) {
+        await navTo(page, compact, name);
+        await ready().waitFor({ timeout: 30_000 });
+        await settle(page, 600);
+        checkPlacement(size, where, await chatPlacement(page, compact), reference);
+        await shot(page, size, where.replace(/ /g, "-").toLowerCase());
+      }
+      await page.getByRole("button", { name: /^Open pull request lumen-demo\/checkout-web number 101: / }).first().click();
+      await page.getByText("Retry card payments once on a gateway timeout").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+      await settle(page, 1000);
+      checkPlacement(size, "pull request", await chatPlacement(page, compact), reference);
+      await shot(page, size, "pr");
+      await page.goBack();
+      await settle(page, 1000);
+      await navTo(page, compact, /^Inbox, \d+ unread$/);
+    }
     if (!compact) {
       await page.getByRole("button", { name: /^Chat/ }).first().click();
       await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
@@ -283,7 +422,11 @@ for (const [size, r] of Object.entries(results)) {
   add("board card padding", r.board.card?.padding);
   add("board card radius", r.board.card?.radius);
   add("board card gap", r.board.cardGap);
+  add("board first card top", r.board.firstCardY);
   add("board cards visible (column)", r.board.cardsVisible);
+  add("board cards shown, in part too", r.board.cardsShown);
+  add("board columns whole + cut", `${r.board.fullColumns} + ${r.board.partColumns}`);
+  add("board scroller left..right", `${r.board.boardLeft}..${r.board.boardRight}`);
   add("board card texts", r.board.cardTexts.map(font).join(" | "));
   add("board card icons", r.board.cardIcons.join(","));
   add("board column header height", r.board.columnHeader?.h);
@@ -311,4 +454,8 @@ for (const [size, r] of Object.entries(results)) {
   }
 }
 console.log(lines.join("\n"));
+if (failures.length) {
+  console.error(`${failures.length} layout check(s) failed:\n${failures.join("\n")}`);
+  process.exitCode = 1;
+}
 if (values.json) writeFileSync(values.json, JSON.stringify(results, null, 1));

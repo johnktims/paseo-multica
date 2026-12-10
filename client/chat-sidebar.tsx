@@ -58,7 +58,7 @@ function SettingsChatButton({ theme, openScreen }: { theme: PluginTheme; openScr
   return (
     <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space[2], paddingBottom: space[1] }}>
       <Text style={{ color: paletteOf(theme).textMuted, ...font.caption }}>Chat with an agent</Text>
-      <ChatButton theme={theme} variant="dock" open={false} state={state} onPress={() => openScreen({ screenId: "board", params: { chat: "open", at: String(Date.now()) } })} />
+      <ChatButton theme={theme} variant="header" open={false} state={state} onPress={() => openScreen({ screenId: "board", params: { chat: "open", at: String(Date.now()) } })} />
     </View>
   );
 }

@@ -4,17 +4,15 @@
 // chat-view.tsx so a ticket or a pull request needn't import the chat itself.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { createContext, useContext, useEffect, useId, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
-import type { ChatButtonState } from "./chat-dock-model";
+import { FAB_GAP, FAB_SIZE, type ChatButtonState } from "./chat-dock-model";
 import { KeyHint } from "./shortcut-runtime";
-import { font, radii, space, weight } from "./tokens";
+import { font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 
 // The side panel's width on wide layouts: wider than the ticket's properties (300).
 export const CHAT_PANEL_WIDTH = 400;
-// The column at the right edge of every wide Multica screen that holds the chat button.
-export const CHAT_DOCK_WIDTH = 52;
 
 type Source = { hostId: string; connection: string | null };
 
@@ -22,6 +20,12 @@ type Source = { hostId: string; connection: string | null };
 export interface ChatHostControl {
   // Some shown host has chats (else the button is hidden).
   available: boolean;
+  // Wide layouts: each screen draws the Chat button at the right end of its top row (HeaderChatButton).
+  header: boolean;
+  // Wide: hold the button's place while the hosts' first answers are on their way (chat-dock-model.ts).
+  reserve: boolean;
+  // The button's unread count and replying spinner.
+  state: ChatButtonState;
   // The panel (wide) or the sheet (phone) is showing.
   open: boolean;
   toggle(): void;
@@ -35,7 +39,7 @@ export interface ChatHostControl {
 
 export const ChatHostContext = createContext<ChatHostControl | null>(null);
 
-const NO_CHAT: ChatHostControl = { available: false, open: false, toggle() {}, openChat() {}, close() {}, setViewHost() {}, setTicketOpener() {} };
+const NO_CHAT: ChatHostControl = { available: false, header: false, reserve: false, state: { unread: 0, replying: false, value: "" }, open: false, toggle() {}, openChat() {}, close() {}, setViewHost() {}, setTicketOpener() {} };
 
 export function useChatHost(): ChatHostControl {
   return useContext(ChatHostContext) ?? NO_CHAT;
@@ -57,6 +61,17 @@ export function ChatFabClearance({ style, children }: { style?: StyleProp<ViewSt
     </View>
   );
 }
+
+// The room a phone's scrolling list leaves at its end, so its last row can scroll clear of the
+// floating chat button: the button's height and its gap while it shows, else 0.
+export const FabInsetContext = createContext(0);
+
+export function useFabInset(): number {
+  return useContext(FabInsetContext);
+}
+
+// FAB_SIZE + FAB_GAP, for a host that shows the button.
+export const FAB_INSET = FAB_SIZE + FAB_GAP;
 
 // --- The button --------------------------------------------------------------------------------
 
@@ -81,13 +96,15 @@ export function UnreadBadge({ theme, count, ring = false }: { theme: PluginTheme
   );
 }
 
-// "Chat" on every screen: at the top of the wide layout's right-hand column, or floating at the
-// bottom right on a phone. The unread count and the replying spinner sit on its corners, drawn over
-// it, so neither moves anything when it comes or goes.
-export function ChatButton({ theme, variant, open, state, onPress }: { theme: PluginTheme; variant: "dock" | "fab"; open: boolean; state: ChatButtonState; onPress(): void }) {
+// "Chat" on every screen: at the right end of the wide layout's top row of each screen, or floating
+// at the bottom right on a phone. The unread count and the replying spinner sit on its corners, drawn
+// over it, so neither moves anything when it comes or goes.
+export function ChatButton({ theme, variant, open, state, onPress }: { theme: PluginTheme; variant: "header" | "fab"; open: boolean; state: ChatButtonState; onPress(): void }) {
   const colors = paletteOf(theme);
   const fab = variant === "fab";
-  const size = fab ? 48 : 36;
+  const size = fab ? FAB_SIZE : heights.button;
+  // The keys show under the button while the pointer is on it (a tooltip), so they cost no width.
+  const [hover, setHover] = useState(false);
   return (
     <Pressable
       accessibilityRole="button"
@@ -95,22 +112,24 @@ export function ChatButton({ theme, variant, open, state, onPress }: { theme: Pl
       accessibilityValue={state.value ? { text: state.value } : undefined}
       accessibilityState={{ expanded: open }}
       onPress={onPress}
-      // The dock's 36 plus 4 of slop all round is 44; the floating one is 48 drawn.
-      hitSlop={fab ? 0 : 4}
+      onHoverIn={fab ? undefined : () => setHover(true)}
+      onHoverOut={fab ? undefined : () => setHover(false)}
+      // The header's 28 plus 8 of slop all round is 44; the floating one is 48 drawn.
+      hitSlop={fab ? 0 : 8}
       style={({ pressed }) => ({
         width: size,
         height: size,
-        borderRadius: fab ? size / 2 : radii.lg,
+        borderRadius: fab ? size / 2 : radii.md,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: fab ? colors.primary : pressed || open ? colors.selected : "transparent",
+        backgroundColor: fab ? colors.primary : pressed || open ? colors.selected : hover ? colors.hover : "transparent",
         opacity: fab && pressed ? 0.85 : 1,
         ...(fab ? { borderWidth: 1, borderColor: colors.border, elevation: 4 } : {}),
       })}
     >
-      <Icon name="MessageCircle" size={fab ? 22 : 18} color={fab ? colors.primaryText : open ? colors.text : colors.textMuted} />
+      <Icon name="MessageCircle" size={fab ? 22 : iconSize.md} color={fab ? colors.primaryText : open ? colors.text : colors.textMuted} />
       {state.unread ? (
-        <View pointerEvents="none" style={{ position: "absolute", top: fab ? -4 : -5, right: fab ? -4 : -7 }}>
+        <View pointerEvents="none" style={{ position: "absolute", top: fab ? -4 : -7, right: fab ? -4 : -9 }}>
           <UnreadBadge theme={theme} count={state.unread} ring />
         </View>
       ) : null}
@@ -119,24 +138,31 @@ export function ChatButton({ theme, variant, open, state, onPress }: { theme: Pl
           pointerEvents="none"
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
-          style={{ position: "absolute", bottom: fab ? -3 : -4, right: fab ? -3 : -5, width: 18, height: 18, borderRadius: radii.full, alignItems: "center", justifyContent: "center", backgroundColor: colors.page, borderWidth: 1, borderColor: colors.border }}
+          style={{ position: "absolute", bottom: fab ? -3 : -6, right: fab ? -3 : -7, width: 18, height: 18, borderRadius: radii.full, alignItems: "center", justifyContent: "center", backgroundColor: colors.page, borderWidth: 1, borderColor: colors.border }}
         >
           <ActivityIndicator size="small" color={colors.textMuted} style={{ transform: [{ scale: 0.55 }] }} />
+        </View>
+      ) : null}
+      {hover ? (
+        <View pointerEvents="none" style={{ position: "absolute", top: size + space[1.5], right: 0, zIndex: 50 }}>
+          <KeyHint action="chat.toggle" />
         </View>
       ) : null}
     </Pressable>
   );
 }
 
-// The wide layout's column: the button at the top, its keys under it.
-export function ChatDock({ theme, open, state, onPress }: { theme: PluginTheme; open: boolean; state: ChatButtonState; onPress(): void }) {
-  const colors = paletteOf(theme);
+// The Chat button at the right end of a wide screen's top row (issue #111): the same 28 px control on
+// every screen, in the row the screen already has, so the content keeps the full width. Nothing on a
+// phone (the floating button) or without chats; an empty box of its size while the hosts are asked,
+// so it doesn't push the row's other controls when it appears.
+export function HeaderChatButton({ theme }: { theme: PluginTheme }) {
+  const chat = useChatHost();
+  if (!chat.header) return null;
+  if (!chat.available) return chat.reserve ? <View style={{ width: heights.button, height: heights.button }} /> : null;
   return (
-    <View accessibilityLabel="Chat dock" style={{ width: CHAT_DOCK_WIDTH, alignItems: "center", gap: space[1], paddingTop: space[2], borderLeftWidth: 1, borderLeftColor: colors.border, backgroundColor: colors.page }}>
-      <ChatButton theme={theme} variant="dock" open={open} state={state} onPress={onPress} />
-      <View pointerEvents="none" style={{ transform: [{ scale: 0.85 }] }}>
-        <KeyHint action="chat.toggle" />
-      </View>
+    <View style={{ zIndex: 40 }}>
+      <ChatButton theme={theme} variant="header" open={chat.open} state={chat.state} onPress={chat.toggle} />
     </View>
   );
 }

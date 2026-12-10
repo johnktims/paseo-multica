@@ -13,7 +13,7 @@ import { HeaderButton } from "./ticket-page";
 import type { TicketNav } from "./rapid";
 import type { Source } from "./source";
 import { ScreenRoot } from "./screen-root";
-import { ChatFabClearance } from "./chat-panel";
+import { ChatFabClearance, HeaderChatButton, useFabInset } from "./chat-panel";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -37,8 +37,9 @@ import { Button, MONO, Pill, prPageKey, usePrOp } from "./pr-ui";
 import { ChecksBadge } from "./ticket-prs";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
-import { font, iconSize, space, weight } from "./tokens";
+import { font, heights, iconSize, space, weight } from "./tokens";
 import { paletteOf, type Palette } from "./palette";
+import { ScreenBar } from "./screen-bar";
 
 type Tab = "conversation" | "files" | "checks";
 
@@ -60,7 +61,7 @@ export function PrTitle({ theme, page, compact, ticketKey, hostTag, nav }: { the
   const look = stateLook(pr, colors);
   return (
     <View style={{ gap: space[1] }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: compact ? undefined : heights.button }}>
         <Pill theme={theme} label={look.label} color={look.color} filled />
         {/* A phone's header bar already names the repository and number. */}
         <Text numberOfLines={1} style={{ flex: 1, color: colors.textMuted, ...font.caption }}>
@@ -73,6 +74,9 @@ export function PrTitle({ theme, page, compact, ticketKey, hostTag, nav }: { the
           <Icon name="ExternalLink" size={iconSize.xs} color={colors.link} />
         </Pressable>
         {nav}
+        {/* The 24 px page padding less the 16 every other screen's top row has: the Chat button
+            sits where it does on every screen. */}
+        {compact ? null : <View style={{ marginRight: -space[2] }}><HeaderChatButton theme={theme} /></View>}
       </View>
       <Text numberOfLines={compact ? 2 : 3} style={{ color: colors.text, ...(compact ? font.heading : font.title), fontWeight: weight.semibold }}>
         {pr.title}
@@ -229,6 +233,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
     if (now && (!seen || seen.pr.repo !== now.pr.repo || seen.pr.number !== now.pr.number)) setSeen(now);
   }, [page.data, seen]);
   const pad = compact ? 12 : 24;
+  const fabInset = useFabInset();
   // Keyboard: A opens the review sheet (Approve picked when allowed), R the quick comment (or the
   // Conversation tab without a ticket), M the merge box.
   const scope = useShortcutScope("pr");
@@ -238,8 +243,11 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
 
   if (!page.data) {
     return (
-      <View style={{ flex: 1, padding: pad, gap: space[3], backgroundColor: colors.page }}>
-        {page.error ? <Text style={{ ...font.body, color: colors.danger }}>{page.error.message}</Text> : <Loading />}
+      <View style={{ flex: 1, backgroundColor: colors.page }}>
+        {compact ? null : <ScreenBar theme={theme} border={false} />}
+        <View style={{ flex: 1, padding: pad, gap: space[3] }}>
+          {page.error ? <Text style={{ ...font.body, color: colors.danger }}>{page.error.message}</Text> : <Loading />}
+        </View>
       </View>
     );
   }
@@ -301,7 +309,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
     : undefined;
   return (
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.page }}>
-      <View style={{ gap: space[2], paddingHorizontal: pad, paddingTop: compact ? 0 : space[2.5], borderBottomWidth: 1, borderBottomColor: colors.border }}>
+      <View style={{ gap: space[2], paddingHorizontal: pad, paddingTop: compact ? 0 : space[2], borderBottomWidth: 1, borderBottomColor: colors.border }}>
         {compact ? null : title}
         {!compact && <PrDetails theme={theme} page={data} />}
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
@@ -384,7 +392,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
         <KeyboardAwareScrollView
           refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.textMuted} />}
           style={{ flex: 1 }}
-          contentContainerStyle={{ padding: pad, gap: space[3] }}
+          contentContainerStyle={{ padding: pad, paddingBottom: Math.max(pad, fabInset), gap: space[3] }}
         >
           {compact ? title : null}
           {tab === "conversation" ? (

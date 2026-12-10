@@ -1,7 +1,7 @@
 import { PrChips, usePrsFor } from "./pr-list";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, ScrollView as HostScrollView } from "@getpaseo/plugin/client/ui";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ScrollView as NativeScrollView } from "react-native";
 import { Animated, PanResponder, Pressable, Text, View } from "react-native";
 import type { IssueCard } from "../shared/contracts";
@@ -27,13 +27,23 @@ interface BoardViewProps {
   onOpenIssue(id: string): void;
   onMoveToColumn?(issue: IssueCard, category: string): void;
   onCreateInColumn?(category: string): void;
-  // Shown at the right of the phone's active-column row, so the status tabs get the full width (the filter button and working chip).
+  // Shown at the right of the phone's status tabs (the working chip).
   switcherAccessory?: ReactNode;
 }
 
 type Column = { category: string; issues: IssueCard[] };
 
 const DRAG_START_PX = 6;
+
+// The phone's column: the one picked, else In Progress when it has cards, else the first with any.
+function pickActive(columns: Column[], picked: string | null): Column {
+  return (
+    columns.find((column) => column.category === picked) ??
+    columns.find((column) => column.category === PREFERRED_PHONE_COLUMN && column.issues.length > 0) ??
+    columns.find((column) => column.issues.length > 0) ??
+    columns[0]
+  );
+}
 
 type Rect = { category: string; left: number; right: number };
 
@@ -274,38 +284,41 @@ export function BoardView({ theme, compact, issues, showDone, onOpenIssue, onMov
   // A phone shows one column at a time, so Done is just another tab there.
   const columns = groupByCategory(issues, showDone || compact);
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
+  // A phone: the selected tab names the column, so it is scrolled into view (the tabs share their row).
+  const tabsRef = useRef<NativeScrollView>(null);
+  const tabX = useRef(new Map<string, number>());
+  const shownCategory = compact ? pickActive(columns, activeCategory).category : null;
+  useEffect(() => {
+    if (!shownCategory) return;
+    const scroll = () => {
+      const x = tabX.current.get(shownCategory);
+      if (x !== undefined) tabsRef.current?.scrollTo({ x: Math.max(0, x - space[6]), animated: true });
+    };
+    scroll();
+    // The first time, the tabs have no layout yet.
+    const timer = setTimeout(scroll, 300);
+    return () => clearTimeout(timer);
+  }, [shownCategory]);
 
   if (compact) {
-    const active =
-      columns.find((column) => column.category === activeCategory) ??
-      columns.find((column) => column.category === PREFERRED_PHONE_COLUMN && column.issues.length > 0) ??
-      columns.find((column) => column.issues.length > 0) ??
-      columns[0];
+    const active = pickActive(columns, activeCategory);
     return (
       <View style={{ gap: space[2] }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
-          {/* The switcher gets the width the accessory leaves and clips to it, so pills never
-              slide under the filter button; a fade marks that there is more to scroll to. */}
+        {/* One row (issue #111): the status tabs, then the accessory (the working chip) and New in the
+            active column. The tabs get the width those leave and clip to it, so pills never slide
+            under them; a fade marks that there is more to scroll to. The selected tab names the
+            column and its count, so no row of its own repeats them. */}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], zIndex: 20 }}>
           <View style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
-            <HostScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space[1], paddingRight: FADE_WIDTH }}>
+            <HostScrollView ref={tabsRef} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space[1], paddingRight: FADE_WIDTH }}>
               {columns.map((column) => (
-                <ColumnPill
-                  key={column.category}
-                  theme={theme}
-                  column={column}
-                  selected={column.category === active.category}
-                  onPress={() => setActiveCategory(column.category)}
-                />
+                <View key={column.category} onLayout={(event) => tabX.current.set(column.category, event.nativeEvent.layout.x)}>
+                  <ColumnPill theme={theme} column={column} selected={column.category === active.category} onPress={() => setActiveCategory(column.category)} />
+                </View>
               ))}
             </HostScrollView>
             <EdgeFade color={paletteOf(theme).page} />
           </View>
-        </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], minHeight: heights.button, paddingHorizontal: space[1.5], zIndex: 20 }}>
-          <StatusIcon theme={theme} category={active.category} size={iconSize.xs} />
-          <Text style={{ color: paletteOf(theme).text, fontWeight: weight.semibold, ...font.caption }}>{COLUMN_LABELS[active.category] ?? active.category}</Text>
-          <Text style={{ color: paletteOf(theme).textMuted, ...font.caption, marginLeft: space[0.5] }}>{active.issues.length}</Text>
-          <View style={{ flex: 1 }} />
           {switcherAccessory}
           {onCreateInColumn && (
             <TapTarget size={heights.chip} label={`New ticket in ${COLUMN_LABELS[active.category] ?? active.category}`} onPress={() => onCreateInColumn(active.category)} face={(pressed) => ({ borderRadius: radii.md, backgroundColor: pressed ? paletteOf(theme).pressed : "transparent" })}>

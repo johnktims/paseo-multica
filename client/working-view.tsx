@@ -14,6 +14,8 @@ import { StatusIcon } from "./status-icon";
 import { useWorking } from "./working";
 import { font, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { useFabInset } from "./chat-panel";
+import { ScreenBar } from "./screen-bar";
 
 // Tickets an agent is queued or running on, across the shown hosts, newest activity first; tickets
 // an agent is waiting on you for come first, under a "Waiting on you" heading (issue #96).
@@ -22,10 +24,13 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
   const hosts = useShownHosts();
   const working = useWorking(hosts.shown);
   const pull = usePullRefresh(working.refetch);
+  const fabInset = useFabInset();
   return (
+    <View style={{ flex: 1, backgroundColor: colors.page }}>
+    {compact ? null : <ScreenBar theme={theme} title="Working" />}
     <ScrollView
       style={{ flex: 1, backgroundColor: colors.page }}
-      contentContainerStyle={{ paddingBottom: space[6] }}
+      contentContainerStyle={{ paddingBottom: Math.max(space[6], fabInset) }}
       refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.textMuted} />}
     >
       <HostDownBanner theme={theme} onRetry={() => void working.refetch()} />
@@ -79,5 +84,6 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
         );
       })}
     </ScrollView>
+    </View>
   );
 }
