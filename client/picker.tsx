@@ -7,6 +7,7 @@ import type { ProjectSummary, Tree } from "../shared/contracts";
 import { searchTree } from "./fuzzy";
 import { StarIcon } from "./star";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 export type Selection = { kind: "all" } | { kind: "folder"; id: string } | { kind: "project"; id: string };
 
@@ -72,7 +73,7 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   useEffect(() => {
     if (openRequest && !open) openPicker();
   }, [openRequest]);
@@ -103,7 +104,7 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
         onPress={() => onTogglePin(projectId)}
         style={{ paddingHorizontal: space[2], paddingVertical: space[2] }}
       >
-        <StarIcon filled={pinned} size={16} color={pinned ? colors.statusWarning : colors.foregroundMuted} />
+        <StarIcon filled={pinned} size={16} color={pinned ? colors.warning : colors.textMuted} />
       </Pressable>
     );
   }
@@ -123,10 +124,10 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
         onPress={onPress}
         style={{ flex: 1, flexDirection: "row", paddingVertical: space[2], paddingLeft: 8 + depth * INDENT_PER_LEVEL, paddingRight: space[2] }}
       >
-        <Text numberOfLines={1} style={{ ...font.body, flex: 1, color: active ? colors.accent : colors.foreground }}>
+        <Text numberOfLines={1} style={{ ...font.body, flex: 1, color: active ? colors.brand : colors.text }}>
           {label}
         </Text>
-        {count !== undefined && <Text style={{ ...font.body, color: colors.foregroundMuted }}>{count}</Text>}
+        {count !== undefined && <Text style={{ ...font.body, color: colors.textMuted }}>{count}</Text>}
       </Pressable>
     );
   }
@@ -148,7 +149,7 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
 
   function SearchResults() {
     const results = tree ? searchTree(tree, query) : [];
-    if (results.length === 0) return <Text style={{ ...font.body, color: colors.foregroundMuted, padding: space[2] }}>No matches</Text>;
+    if (results.length === 0) return <Text style={{ ...font.body, color: colors.textMuted, padding: space[2] }}>No matches</Text>;
     return (
       <>
         {results.map((result) => (
@@ -159,12 +160,12 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
               style={{ flex: 1, paddingVertical: space[1.5], paddingHorizontal: space[2] }}
             >
               <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
-                <Icon name={result.kind === "folder" ? "Folder" : "FileText"} size={iconSize.sm} color={colors.foregroundMuted} />
-                <Text numberOfLines={1} style={{ ...font.body, flex: 1, color: colors.foreground }}>
+                <Icon name={result.kind === "folder" ? "Folder" : "FileText"} size={iconSize.sm} color={colors.textMuted} />
+                <Text numberOfLines={1} style={{ ...font.body, flex: 1, color: colors.text }}>
                   {result.label}
                 </Text>
               </View>
-              {result.path && <Text style={{ color: colors.foregroundMuted, ...font.caption, marginLeft: space[5] }}>{result.path}</Text>}
+              {result.path && <Text style={{ color: colors.textMuted, ...font.caption, marginLeft: space[5] }}>{result.path}</Text>}
             </Pressable>
             {result.kind === "project" && <Star projectId={result.id} label={result.label} />}
           </View>
@@ -189,7 +190,7 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
                     onPress={() => toggle(folder.id)}
                     style={{ paddingVertical: space[2], paddingLeft: 8 + depth * INDENT_PER_LEVEL }}
                   >
-                    <Icon name={isOpen ? "ChevronDown" : "ChevronRight"} size={iconSize.md} color={colors.foregroundMuted} />
+                    <Icon name={isOpen ? "ChevronDown" : "ChevronRight"} size={iconSize.md} color={colors.textMuted} />
                   </Pressable>
                   <Row
                     label={folder.name}
@@ -233,13 +234,13 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
           borderWidth: 1,
           borderColor: colors.border,
           borderRadius: radii.lg,
-          backgroundColor: colors.surface1,
+          backgroundColor: colors.surface,
         }}
       >
-        <Text numberOfLines={1} style={{ ...font.body, flex: 1, color: colors.foreground, fontWeight: weight.semibold }}>
+        <Text numberOfLines={1} style={{ ...font.body, flex: 1, color: colors.text, fontWeight: weight.semibold }}>
           {selectionLabel(tree, selection)}
         </Text>
-        <Icon name={open ? "ChevronUp" : "ChevronDown"} size={iconSize.md} color={colors.foregroundMuted} />
+        <Icon name={open ? "ChevronUp" : "ChevronDown"} size={iconSize.md} color={colors.textMuted} />
       </Pressable>
       {accessory}
       </View>
@@ -250,14 +251,14 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
             borderWidth: 1,
             borderColor: colors.border,
             borderRadius: radii.lg,
-            backgroundColor: colors.surface1,
+            backgroundColor: colors.surface,
             paddingVertical: space[1],
           }}
         >
           <TextInput
             accessibilityLabel="Search folders and projects"
             placeholder="Search folders and projects"
-            placeholderTextColor={colors.foregroundMuted}
+            placeholderTextColor={colors.textMuted}
             value={query}
             onChangeText={setQuery}
             autoCorrect={false}
@@ -269,8 +270,8 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
               borderRadius: radii.md,
               borderWidth: 1,
               borderColor: colors.border,
-              color: colors.foreground,
-              backgroundColor: colors.surface0,
+              color: colors.text,
+              backgroundColor: colors.page,
             }}
           />
           {!query.trim() && favorites}
@@ -280,7 +281,7 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
             <>
           <Row label="All projects" depth={0} active={selection.kind === "all"} onPress={() => choose({ kind: "all" })} />
           {tree.foldersError && (
-            <Text style={{ ...font.body, color: colors.statusWarning, paddingHorizontal: space[2], paddingVertical: space[1] }}>
+            <Text style={{ ...font.body, color: colors.warning, paddingHorizontal: space[2], paddingVertical: space[1] }}>
               Folders unavailable: {tree.foldersError}
             </Text>
           )}
@@ -292,8 +293,8 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
               onPress={() => toggle("unfiled")}
               style={{ flexDirection: "row", alignItems: "center", gap: space[1], padding: space[2] }}
             >
-              <Icon name={unfiledOpen ? "ChevronDown" : "ChevronRight"} size={iconSize.md} color={colors.foregroundMuted} />
-              <Text style={{ ...font.body, color: colors.foregroundMuted }}>Unfiled ({tree.unfiled.length})</Text>
+              <Icon name={unfiledOpen ? "ChevronDown" : "ChevronRight"} size={iconSize.md} color={colors.textMuted} />
+              <Text style={{ ...font.body, color: colors.textMuted }}>Unfiled ({tree.unfiled.length})</Text>
             </Pressable>
           )}
           {unfiledOpen && tree.unfiled.map((project) => <ProjectRow key={project.id} project={project} depth={2} />)}

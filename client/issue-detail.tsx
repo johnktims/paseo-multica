@@ -9,6 +9,7 @@ import { IssueChat, type BackgroundSending } from "./issue-chat";
 import { TicketDetails } from "./ticket-details";
 import { TicketPrs } from "./ticket-prs";
 import { font, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 interface IssueDetailProps {
   theme: PluginTheme;
@@ -21,7 +22,7 @@ interface IssueDetailProps {
 
 export function IssueDetail({ theme, issueId, onRevealComposer, onScrollToView, background, onOpenPr }: IssueDetailProps) {
   const qk = useKey();
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const getIssue = useRpc(issueRpc);
   const query = useQuery({ queryKey: qk("issue", issueId), queryFn: () => getIssue({ id: issueId }) });
   const issue = query.data;
@@ -29,22 +30,22 @@ export function IssueDetail({ theme, issueId, onRevealComposer, onScrollToView, 
   return (
     <View style={{ gap: space[3] }}>
       {query.isPending && <Loading />}
-      {query.error && <Text style={{ ...font.body, color: colors.statusDanger }}>{query.error.message}</Text>}
+      {query.error && <Text style={{ ...font.body, color: colors.danger }}>{query.error.message}</Text>}
       {issue && (
         <>
           <TicketDetails theme={theme} issue={issue} wide={true} />
           <TicketPrs theme={theme} issueId={issue.id} onOpenPr={onOpenPr} />
           {issue.description ? <Markdown>{issue.description}</Markdown> : null}
-          <Text style={{ ...font.body, color: colors.foreground, fontWeight: weight.semibold }}>Recent runs</Text>
-          {issue.runs.length === 0 && <Text style={{ ...font.body, color: colors.foregroundMuted }}>No runs yet.</Text>}
+          <Text style={{ ...font.body, color: colors.text, fontWeight: weight.semibold }}>Recent runs</Text>
+          {issue.runs.length === 0 && <Text style={{ ...font.body, color: colors.textMuted }}>No runs yet.</Text>}
           {issue.runs.map((run) => (
-            <View key={run.id} style={{ padding: space[2], borderRadius: radii.md, backgroundColor: colors.surface1, gap: space[0.5] }}>
-              <Text style={{ ...font.body, color: colors.foreground }}>
+            <View key={run.id} style={{ padding: space[2], borderRadius: radii.md, backgroundColor: colors.surface, gap: space[0.5] }}>
+              <Text style={{ ...font.body, color: colors.text }}>
                 {run.agentName} · {run.status}
                 {run.startedAt ? ` · ${formatTime(run.startedAt)}` : ""}
               </Text>
               {run.summary ? (
-                <Text numberOfLines={2} style={{ color: colors.foregroundMuted, ...font.caption }}>
+                <Text numberOfLines={2} style={{ color: colors.textMuted, ...font.caption }}>
                   {run.summary}
                 </Text>
               ) : null}

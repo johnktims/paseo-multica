@@ -27,7 +27,7 @@ A Paseo plugin (id `multica`) that shows a Multica workspace inside Paseo. The s
 The client runs on phones as well as in browsers.
 
 - React Native primitives only (`View`, `Text`, `Pressable`, `TextInput`, `ScrollView`, ...). No DOM elements, `document` or `window`.
-- Colours come from `theme.colors`; never hard-code them. The only exceptions live in `client/fixed-colors.ts` (for example the purple of a merged pull request), each with the reason a theme token would be wrong.
+- Colours come from palette roles (`client/palette.ts`): `const colors = paletteOf(theme)`, then `colors.page`, `colors.textMuted`, `colors.selected`, `colors.primary`, ... Never read `theme.colors` or write a colour literal outside `client/palette.ts` (`client/palette.test.ts` checks). A colour no role covers gets a new role there, with a comment saying what it is for; the few values that aren't theme tokens (for example the purple of a merged pull request) live in that file too, each with the reason.
 - Branch on `layout.compact` for phone versus wide layouts, not on screen width.
 - Give tappable things an `accessibilityLabel`; the screenshot script and tests find them by it.
 

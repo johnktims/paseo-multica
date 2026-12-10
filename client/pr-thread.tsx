@@ -9,6 +9,7 @@ import { selectedText, splitSuggestions, type PatchFile } from "../shared/pr-dif
 import { Button, MONO, Pill, Tint } from "./pr-ui";
 import { timeAgo } from "./format";
 import { font, mono, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 interface ThreadCardProps {
   theme: PluginTheme;
@@ -26,17 +27,17 @@ function originalLines(file: PatchFile | null, thread: ReviewThread): string[] |
 }
 
 export function SuggestionDiff({ theme, before, after }: { theme: PluginTheme; before: string[] | null; after: string[] }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const row = (text: string, kind: "del" | "add", index: number) => (
     <View key={`${kind}${index}`} style={{ flexDirection: "row" }}>
-      <Tint color={kind === "add" ? colors.statusSuccess : colors.statusDanger} />
-      <Text style={{ width: 16, textAlign: "center", color: colors.foregroundMuted, fontFamily: MONO, ...mono.base }}>{kind === "add" ? "+" : "−"}</Text>
-      <Text style={{ flex: 1, color: colors.foreground, fontFamily: MONO, ...mono.base }}>{text || " "}</Text>
+      <Tint color={kind === "add" ? colors.success : colors.danger} />
+      <Text style={{ width: 16, textAlign: "center", color: colors.textMuted, fontFamily: MONO, ...mono.base }}>{kind === "add" ? "+" : "−"}</Text>
+      <Text style={{ flex: 1, color: colors.text, fontFamily: MONO, ...mono.base }}>{text || " "}</Text>
     </View>
   );
   return (
     <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, overflow: "hidden" }}>
-      <Text style={{ paddingHorizontal: space[2], paddingVertical: space[1], color: colors.foregroundMuted, ...font.caption, backgroundColor: colors.surface1 }}>Suggested change</Text>
+      <Text style={{ paddingHorizontal: space[2], paddingVertical: space[1], color: colors.textMuted, ...font.caption, backgroundColor: colors.surface }}>Suggested change</Text>
       {(before ?? []).map((text, i) => row(text, "del", i))}
       {after.map((text, i) => row(text, "add", i))}
     </View>
@@ -54,7 +55,7 @@ export function CommentBody({ theme, body, before }: { theme: PluginTheme; body:
 }
 
 export function ThreadCard({ theme, thread, file, busy, onReply, onResolve, onDeletePending }: ThreadCardProps) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const [open, setOpen] = useState(!thread.isResolved);
   const first = thread.comments[0];
   const where = thread.line ?? thread.originalLine;
@@ -66,13 +67,13 @@ export function ThreadCard({ theme, thread, file, busy, onReply, onResolve, onDe
         accessibilityRole="button"
         accessibilityLabel={`Show resolved thread by ${first?.author ?? "someone"}`}
         onPress={() => setOpen(true)}
-        style={{ marginHorizontal: space[2], marginVertical: space[1], padding: space[2], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, flexDirection: "row", gap: space[2], alignItems: "center" }}
+        style={{ marginHorizontal: space[2], marginVertical: space[1], padding: space[2], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, flexDirection: "row", gap: space[2], alignItems: "center" }}
       >
-        <Pill theme={theme} label="Resolved" color={colors.statusSuccess} />
-        <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, ...font.caption }}>
+        <Pill theme={theme} label="Resolved" color={colors.success} />
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.textMuted, ...font.caption }}>
           {first?.author}: {first?.body.split("\n")[0]}
         </Text>
-        <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{thread.comments.length} comment{thread.comments.length === 1 ? "" : "s"}</Text>
+        <Text style={{ color: colors.textMuted, ...font.caption }}>{thread.comments.length} comment{thread.comments.length === 1 ? "" : "s"}</Text>
       </Pressable>
     );
   }
@@ -80,32 +81,32 @@ export function ThreadCard({ theme, thread, file, busy, onReply, onResolve, onDe
   return (
     <View
       accessibilityLabel={`Review thread on ${thread.path}${where ? ` line ${range}` : ""}`}
-      style={{ marginHorizontal: space[2], marginVertical: space[1.5], borderRadius: radii.lg, borderWidth: 1, borderColor: thread.isOutdated ? colors.statusWarning : colors.border, backgroundColor: colors.surface1, overflow: "hidden" }}
+      style={{ marginHorizontal: space[2], marginVertical: space[1.5], borderRadius: radii.lg, borderWidth: 1, borderColor: thread.isOutdated ? colors.warning : colors.border, backgroundColor: colors.surface, overflow: "hidden" }}
     >
       {(thread.isOutdated || thread.isResolved || thread.startLine) && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[2.5], paddingTop: space[2] }}>
-          {thread.isOutdated && <Pill theme={theme} label="Outdated" color={colors.statusWarning} />}
-          {thread.isResolved && <Pill theme={theme} label="Resolved" color={colors.statusSuccess} />}
-          <Text style={{ color: colors.foregroundMuted, ...font.caption }}>
+          {thread.isOutdated && <Pill theme={theme} label="Outdated" color={colors.warning} />}
+          {thread.isResolved && <Pill theme={theme} label="Resolved" color={colors.success} />}
+          <Text style={{ color: colors.textMuted, ...font.caption }}>
             {thread.isOutdated ? `was line ${thread.originalLine ?? "?"}` : thread.startLine ? `lines ${range}` : ""}
           </Text>
         </View>
       )}
       {thread.isOutdated && first?.diffHunk ? (
-        <Text numberOfLines={6} style={{ marginHorizontal: space[2.5], marginTop: space[1.5], padding: space[1.5], borderRadius: radii.sm, backgroundColor: colors.surface0, color: colors.foregroundMuted, fontFamily: MONO, ...mono.small }}>
+        <Text numberOfLines={6} style={{ marginHorizontal: space[2.5], marginTop: space[1.5], padding: space[1.5], borderRadius: radii.sm, backgroundColor: colors.page, color: colors.textMuted, fontFamily: MONO, ...mono.small }}>
           {first.diffHunk.split("\n").slice(-5).join("\n")}
         </Text>
       ) : null}
       {thread.comments.map((comment, index) => (
         <View key={comment.id} style={{ paddingHorizontal: space[2.5], paddingVertical: space[2], gap: space[1], borderTopWidth: index ? 1 : 0, borderTopColor: colors.border }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
-            <Text style={{ color: colors.foreground, fontWeight: weight.semibold, ...font.label }}>{comment.author}</Text>
-            <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{timeAgo(comment.at)}</Text>
-            {comment.pending && <Pill theme={theme} label="Pending" color={colors.statusWarning} />}
+            <Text style={{ color: colors.text, fontWeight: weight.semibold, ...font.label }}>{comment.author}</Text>
+            <Text style={{ color: colors.textMuted, ...font.caption }}>{timeAgo(comment.at)}</Text>
+            {comment.pending && <Pill theme={theme} label="Pending" color={colors.warning} />}
             <View style={{ flex: 1 }} />
             {comment.pending && (
               <Pressable accessibilityRole="button" accessibilityLabel="Remove this pending comment" onPress={() => onDeletePending(comment.id)} disabled={busy} hitSlop={6}>
-                <Text style={{ color: colors.statusDanger, ...font.caption }}>Remove</Text>
+                <Text style={{ color: colors.danger, ...font.caption }}>Remove</Text>
               </Pressable>
             )}
           </View>

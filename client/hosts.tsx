@@ -12,6 +12,7 @@ import { linkProtocol, linksVersion, subscribeLinks, transportFor } from "./host
 import { boardHost, hostButtons, hostsOff, resolveHosts, sortHostButtons, toggleHost, type HostButton } from "./host-selection";
 import { pickConnection, type ConnectionChoice } from "./host-selection";
 import { hostColors, type HostColorKey } from "./host-color";
+import { paletteOf } from "./palette";
 import { callOn, keyFor, parseSourceKey, sourceKey, type Source } from "./source";
 import { updateViewSettings, useViewSettings } from "./view-prefs";
 
@@ -141,7 +142,7 @@ export function HostsProvider({ screenHost, pin, children }: { screenHost: strin
       setConnection: (hostId, connectionId) =>
         updateViewSettings((current) => ({ ...current, connections: { ...current.connections, [hostId]: connectionId === DEFAULT_CONNECTION_ID ? "" : connectionId } })),
       tintKey: (hostId) => colors.get(hostId) ?? "accent",
-      tint: (hostId, theme) => theme.colors[colors.get(hostId) ?? "accent"],
+      tint: (hostId, theme) => paletteOf(theme).host[colors.get(hostId) ?? "accent"],
       hostName: (hostId) => labels.get(hostId) ?? hostId,
       label: (hostId) => {
         const host = labels.get(hostId) ?? hostId;

@@ -17,6 +17,7 @@ import { InboxRowView } from "./inbox-row";
 import { SourceProvider, sourceOf } from "./source";
 import { KeyHint } from "./shortcut-runtime";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 interface InboxListProps {
   theme: PluginTheme;
@@ -34,7 +35,7 @@ const ROW_SHORTCUTS: Partial<Record<string, string>> = { archive: "inbox.archive
 type Menu = { kind: "row"; row: HostRow; stage: "main" | "snooze" } | { kind: "header"; stage: "main" | "confirm" } | null;
 
 export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpen }: InboxListProps) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const [menu, setMenu] = useState<Menu>(null);
   const [swiped, setSwiped] = useState<string | null>(null);
   const hosts = useShownHosts();
@@ -68,7 +69,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
       style={{ paddingVertical: space[3], paddingHorizontal: space[1], borderBottomWidth: 1, borderBottomColor: colors.border }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-        <Text style={{ flex: 1, color: danger ? colors.statusDanger : colors.foreground, ...font.body }}>{label}</Text>
+        <Text style={{ flex: 1, color: danger ? colors.danger : colors.text, ...font.body }}>{label}</Text>
         {shortcut ? <KeyHint action={shortcut} /> : null}
       </View>
     </Pressable>
@@ -111,7 +112,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
     if (menu.stage === "confirm") {
       return (
         <View style={{ gap: space[3] }}>
-          <Text style={{ color: colors.foreground, ...font.body }}>
+          <Text style={{ color: colors.text, ...font.body }}>
             Archive all {rows.length} {rows.length === 1 ? "notification" : "notifications"}? Snoozed tickets stay as they are.
           </Text>
           <ConfirmButtons
@@ -134,7 +135,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
 
   const empty = EMPTY_TEXT[filter];
   return (
-    <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
+    <View style={{ flex: 1, backgroundColor: colors.page }}>
       <View
         style={{
           flexDirection: "row",
@@ -163,9 +164,9 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
                 // Multica's inbox tabs: 28 high, 14/20 semibold; a phone taps a 44 pt band around them.
                 style={{ height: compact ? heights.tap : heights.button, justifyContent: "center" }}
               >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], height: heights.button, paddingHorizontal: space[2], borderRadius: radii.md, backgroundColor: selected ? colors.surface2 : "transparent" }}>
-                  <Text style={{ color: selected ? colors.foreground : colors.foregroundMuted, ...font.body, fontWeight: weight.semibold }}>{FILTER_LABELS[value]}</Text>
-                  {value === "inbox" && unread > 0 && <Text style={{ color: colors.accent, ...font.body, fontWeight: weight.semibold }}>{unread}</Text>}
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], height: heights.button, paddingHorizontal: space[2], borderRadius: radii.md, backgroundColor: selected ? colors.selected : "transparent" }}>
+                  <Text style={{ color: selected ? colors.text : colors.textMuted, ...font.body, fontWeight: weight.semibold }}>{FILTER_LABELS[value]}</Text>
+                  {value === "inbox" && unread > 0 && <Text style={{ color: colors.unread, ...font.body, fontWeight: weight.semibold }}>{unread}</Text>}
                 </View>
               </Pressable>
             );
@@ -173,7 +174,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
         </View>
         {filter === "inbox" && (
           <Pressable accessibilityRole="button" accessibilityLabel="Inbox actions" onPress={() => setMenu({ kind: "header", stage: "main" })} style={{ padding: compact ? (heights.tap - iconSize.md) / 2 : space[1.5], borderRadius: radii.md }}>
-            <Icon name="Ellipsis" size={iconSize.md} color={colors.foregroundMuted} />
+            <Icon name="Ellipsis" size={iconSize.md} color={colors.textMuted} />
           </Pressable>
         )}
       </View>
@@ -182,7 +183,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
         ref={keep.scrollRef}
         style={{ flex: 1 }}
         keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.foregroundMuted} />}
+        refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.textMuted} />}
         contentContainerStyle={{ paddingBottom: space[6], minHeight: keep.minHeight }}
         scrollEventThrottle={32}
         onScroll={keep.onScroll}
@@ -229,10 +230,10 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
               resetOrder(listId);
               keep.toTop();
             }}
-            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[3], paddingVertical: space[1.5], borderRadius: radii.bubble, backgroundColor: pressed ? colors.surface2 : colors.surface1, borderWidth: 1, borderColor: colors.border })}
+            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[3], paddingVertical: space[1.5], borderRadius: radii.bubble, backgroundColor: pressed ? colors.pressed : colors.surface, borderWidth: 1, borderColor: colors.border })}
           >
-            <Icon name="ArrowUp" size={iconSize.sm} color={colors.accent} />
-            <Text style={{ color: colors.accent, ...font.label, fontWeight: weight.semibold }}>{keep.fresh} new</Text>
+            <Icon name="ArrowUp" size={iconSize.sm} color={colors.link} />
+            <Text style={{ color: colors.link, ...font.label, fontWeight: weight.semibold }}>{keep.fresh} new</Text>
           </Pressable>
         </View>
       ) : null}

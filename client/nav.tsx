@@ -27,6 +27,7 @@ import { useChatCount } from "./chat-data";
 
 import type { Section } from "./nav-sections";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 export { SECTIONS, parseSection, type Section } from "./nav-sections";
 
 // Where a navigation entry leads. Board entries can also pick the board's host, its project or
@@ -69,12 +70,12 @@ function usePrefetch(hosts: ShownHosts) {
 }
 
 const DOT_COLOR = (theme: PluginTheme, dot: string) =>
-  dot === "ok" ? theme.colors.statusSuccess : dot === "connecting" ? theme.colors.statusWarning : dot === "unavailable" ? theme.colors.statusDanger : theme.colors.foregroundMuted;
+  dot === "ok" ? paletteOf(theme).success : dot === "connecting" ? paletteOf(theme).warning : dot === "unavailable" ? paletteOf(theme).danger : paletteOf(theme).textMuted;
 
 // One toggle per host: tap turns it on or off in the merged lists (one always stays on). A host that can't be used keeps its state,
 // is dimmed, and says why when pressed.
 export function HostButtons({ theme, compact }: { theme: PluginTheme; compact: boolean }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const hosts = useShownHosts();
   const toast = useToast();
   usePrefetch(hosts);
@@ -104,13 +105,13 @@ export function HostButtons({ theme, compact }: { theme: PluginTheme; compact: b
           borderWidth: 1,
           borderStyle: on ? "solid" : "dashed",
           borderColor: on ? tint : colors.border,
-          backgroundColor: on ? colors.surface2 : "transparent",
+          backgroundColor: on ? colors.selected : "transparent",
           opacity: button.usable ? 1 : 0.55,
         }}
       >
         <HostPip color={tint} hollow={!on} />
         <View style={{ width: 7, height: 7, borderRadius: radii.sm, backgroundColor: DOT_COLOR(theme, button.dot) }} />
-        <Text numberOfLines={1} style={{ color: on ? colors.foreground : colors.foregroundMuted, ...font.label, maxWidth: 140, fontWeight: on ? weight.semibold : weight.regular, textDecorationLine: on ? "none" : "line-through" }}>
+        <Text numberOfLines={1} style={{ color: on ? colors.text : colors.textMuted, ...font.label, maxWidth: 140, fontWeight: on ? weight.semibold : weight.regular, textDecorationLine: on ? "none" : "line-through" }}>
           {button.label}
         </Text>
       </Pressable>
@@ -126,7 +127,7 @@ export function HostButtons({ theme, compact }: { theme: PluginTheme; compact: b
 // A second row for hosts with more than one Multica connection: one chip per connection, the one
 // shown highlighted. With several hosts on show, each such host gets its own labelled group.
 export function ConnectionSwitcher({ theme, compact }: { theme: PluginTheme; compact: boolean }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const hosts = useShownHosts();
   const groups = hosts.shown
     .map((source) => ({ source, choices: hosts.connections(source.hostId) }))
@@ -139,7 +140,7 @@ export function ConnectionSwitcher({ theme, compact }: { theme: PluginTheme; com
         const shown = source.connection ?? DEFAULT_CONNECTION_ID;
         return (
           <View key={source.hostId} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
-            {hosts.multi ? <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{hostName}</Text> : <Icon name="Database" size={iconSize.sm} color={colors.foregroundMuted} />}
+            {hosts.multi ? <Text style={{ color: colors.textMuted, ...font.caption }}>{hostName}</Text> : <Icon name="Database" size={iconSize.sm} color={colors.textMuted} />}
             {choices.map((choice) => {
               const selected = choice.id === shown;
               return (
@@ -155,11 +156,11 @@ export function ConnectionSwitcher({ theme, compact }: { theme: PluginTheme; com
                     paddingHorizontal: space[2],
                     borderRadius: radii.md,
                     borderWidth: 1,
-                    borderColor: selected ? colors.accent : colors.border,
-                    backgroundColor: selected ? colors.surface2 : "transparent",
+                    borderColor: selected ? colors.selectedBorder : colors.border,
+                    backgroundColor: selected ? colors.selected : "transparent",
                   }}
                 >
-                  <Text numberOfLines={1} style={{ color: selected ? colors.foreground : colors.foregroundMuted, ...font.caption, maxWidth: 140, fontWeight: selected ? weight.semibold : weight.regular }}>
+                  <Text numberOfLines={1} style={{ color: selected ? colors.text : colors.textMuted, ...font.caption, maxWidth: 140, fontWeight: selected ? weight.semibold : weight.regular }}>
                     {choice.label}
                   </Text>
                 </Pressable>
@@ -207,7 +208,7 @@ export function orderProjects(projects: readonly ProjectSummary[], pinnedIds: re
 }
 
 export function Nav({ theme, compact, current, chatOpen = false, onNavigate, onNewIssue }: NavProps) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const hosts = useShownHosts();
   const unread = useUnreadCounts(hosts.shown);
   const working = useWorking(hosts.shown);
@@ -232,20 +233,20 @@ export function Nav({ theme, compact, current, chatOpen = false, onNavigate, onN
         blurAfterPointerPress(event);
         onPress();
       }}
-      style={{ flexDirection: "row", alignItems: "center", gap: space[2.5], minHeight: rowHeight, paddingLeft: pad + indent, paddingRight: pad, marginHorizontal: space[2], borderRadius: radii.lg, backgroundColor: active ? colors.surface2 : "transparent" }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space[2.5], minHeight: rowHeight, paddingLeft: pad + indent, paddingRight: pad, marginHorizontal: space[2], borderRadius: radii.lg, backgroundColor: active ? colors.selected : "transparent" }}
     >
-      <Icon name={icon} size={iconSize.md} color={active ? colors.foreground : colors.foregroundMuted} />
-      <Text numberOfLines={1} style={{ flex: 1, color: active ? colors.foreground : colors.foreground, ...font.body, fontWeight: active ? weight.medium : weight.regular }}>
+      <Icon name={icon} size={iconSize.md} color={active ? colors.text : colors.textMuted} />
+      <Text numberOfLines={1} style={{ flex: 1, color: active ? colors.text : colors.text, ...font.body, fontWeight: active ? weight.medium : weight.regular }}>
         {label}
       </Text>
       {trailing}
     </Pressable>
   );
   const count = (value: number, accent = false) =>
-    value > 0 ? <Text style={{ color: accent ? colors.accent : colors.foregroundMuted, ...font.caption, fontWeight: accent ? weight.semibold : weight.regular }}>{value}</Text> : null;
+    value > 0 ? <Text style={{ color: accent ? colors.unread : colors.textMuted, ...font.caption, fontWeight: accent ? weight.semibold : weight.regular }}>{value}</Text> : null;
   // Multica's section headers: sentence case, 12/16 medium, muted.
   const heading = (label: string) => (
-    <Text key={`h-${label}`} style={{ color: colors.foregroundMuted, ...font.caption, fontWeight: weight.medium, paddingHorizontal: pad + space[2], paddingTop: space[4], paddingBottom: space[1.5] }}>
+    <Text key={`h-${label}`} style={{ color: colors.textMuted, ...font.caption, fontWeight: weight.medium, paddingHorizontal: pad + space[2], paddingTop: space[4], paddingBottom: space[1.5] }}>
       {label}
     </Text>
   );
@@ -269,7 +270,7 @@ export function Nav({ theme, compact, current, chatOpen = false, onNavigate, onN
           ? [
               <View key={`ph-${source.hostId}`} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingLeft: pad + 34, paddingTop: space[1.5] }}>
                 <HostPip color={hosts.tint(source.hostId, theme)} size={6} />
-                <Text style={{ color: colors.foregroundMuted, ...font.micro }}>{hosts.label(source.hostId)}</Text>
+                <Text style={{ color: colors.textMuted, ...font.micro }}>{hosts.label(source.hostId)}</Text>
               </View>,
             ]
           : [];
@@ -282,7 +283,7 @@ export function Nav({ theme, compact, current, chatOpen = false, onNavigate, onN
               "Folder",
               false,
               () => onNavigate({ section: "board", view: "all", hostId: source.hostId, selection: selectionKey({ kind: "project", id: project.id }) }),
-              pinned.includes(project.id) ? <StarIcon filled size={iconSize.xs} color={colors.statusWarning} /> : count(project.issueCount),
+              pinned.includes(project.id) ? <StarIcon filled size={iconSize.xs} color={colors.warning} /> : count(project.issueCount),
               space[4] + space[0.5],
               `Project ${project.title}`,
             ),
@@ -310,7 +311,7 @@ export function Nav({ theme, compact, current, chatOpen = false, onNavigate, onN
   });
 
   return (
-    <View style={{ flex: 1, backgroundColor: compact ? colors.surface0 : colors.surface1 }}>
+    <View style={{ flex: 1, backgroundColor: compact ? colors.page : colors.surface }}>
       <HostButtons theme={theme} compact={compact} />
       <ConnectionSwitcher theme={theme} compact={compact} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[4], paddingTop: space[0.5] }}>
@@ -323,10 +324,10 @@ export function Nav({ theme, compact, current, chatOpen = false, onNavigate, onN
               blurAfterPointerPress(event);
               onNewIssue();
             }}
-            style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[1.5], height: compact ? heights.tap : heights.row, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface0 }}
+            style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[1.5], height: compact ? heights.tap : heights.row, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.page }}
           >
-            <Icon name="Plus" size={iconSize.md} color={colors.foreground} />
-            <Text style={{ color: colors.foreground, ...font.body, fontWeight: weight.medium }}>New issue</Text>
+            <Icon name="Plus" size={iconSize.md} color={colors.text} />
+            <Text style={{ color: colors.text, ...font.body, fontWeight: weight.medium }}>New issue</Text>
             <KeyHint action="issue.create" />
           </Pressable>
         </View>

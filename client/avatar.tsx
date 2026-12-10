@@ -4,6 +4,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import { initials } from "./activity";
 import { weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 export function Avatar({
   theme,
@@ -20,7 +21,7 @@ export function Avatar({
   size?: number;
   dim?: boolean;
 }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const mark = emoji || (agent ? null : initials(name));
   return (
     <View
@@ -32,16 +33,16 @@ export function Avatar({
         borderRadius: size / 2,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: colors.surface2,
+        backgroundColor: colors.avatar,
         borderWidth: 1,
         borderColor: colors.border,
         opacity: dim ? 0.5 : 1,
       }}
     >
       {mark === null ? (
-        <Icon name="Bot" size={Math.round(size * 0.6)} color={colors.foregroundMuted} />
+        <Icon name="Bot" size={Math.round(size * 0.6)} color={colors.textMuted} />
       ) : (
-        <Text numberOfLines={1} style={{ color: emoji ? colors.foreground : colors.foregroundMuted, fontSize: Math.round(size * (emoji ? 0.55 : 0.42)), fontWeight: weight.semibold, lineHeight: Math.round(size * 0.9) }}>
+        <Text numberOfLines={1} style={{ color: emoji ? colors.text : colors.textMuted, fontSize: Math.round(size * (emoji ? 0.55 : 0.42)), fontWeight: weight.semibold, lineHeight: Math.round(size * 0.9) }}>
           {mark}
         </Text>
       )}

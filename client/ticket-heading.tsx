@@ -15,6 +15,7 @@ import { useKey, useRpc } from "./source";
 import { TapTarget } from "./tap-target";
 import { buttonBox, buttonLabel, font, heights, iconSize, radii, space, weight } from "./tokens";
 import { useCompactKeys } from "./shortcut-runtime";
+import { paletteOf } from "./palette";
 
 interface HeadingProps {
   theme: PluginTheme;
@@ -26,10 +27,10 @@ interface HeadingProps {
 }
 
 export function TicketHeading({ theme, compact, issueId, title, description, onTitleLayout }: HeadingProps) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const [editing, setEditing] = useState(false);
   // Multica's ticket title: 24/32 semibold on a phone as on a desktop.
-  const titleStyle = { color: colors.foreground, ...font.display, fontWeight: weight.semibold };
+  const titleStyle = { color: colors.text, ...font.display, fontWeight: weight.semibold };
   if (editing) return <HeadingForm theme={theme} issueId={issueId} title={title} description={description} titleStyle={titleStyle} onDone={() => setEditing(false)} onTitleLayout={onTitleLayout} />;
   return (
     <View style={{ gap: space[3] }}>
@@ -37,18 +38,18 @@ export function TicketHeading({ theme, compact, issueId, title, description, onT
         <Text selectable onLayout={onTitleLayout} style={{ ...titleStyle, flex: 1 }}>
           {title}
         </Text>
-        <TapTarget size={heights.button} label="Edit title and description" onPress={() => setEditing(true)} face={(pressed) => ({ borderRadius: radii.md, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
-          <Icon name="Pencil" size={iconSize.sm} color={colors.foregroundMuted} />
+        <TapTarget size={heights.button} label="Edit title and description" onPress={() => setEditing(true)} face={(pressed) => ({ borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : "transparent" })}>
+          <Icon name="Pencil" size={iconSize.sm} color={colors.textMuted} />
         </TapTarget>
       </View>
-      {description ? <Markdown>{description}</Markdown> : <Text style={{ ...font.body, color: colors.foregroundMuted }}>No description.</Text>}
+      {description ? <Markdown>{description}</Markdown> : <Text style={{ ...font.body, color: colors.textMuted }}>No description.</Text>}
     </View>
   );
 }
 
 function HeadingForm({ theme, issueId, title, description, titleStyle, onDone, onTitleLayout }: { theme: PluginTheme; issueId: string; title: string; description: string; titleStyle: object; onDone(): void; onTitleLayout(event: LayoutChangeEvent): void }) {
   const compact = useCompactKeys();
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const qk = useKey();
   const update = useRpc(updateIssueRpc);
   const queryClient = useQueryClient();
@@ -67,14 +68,14 @@ function HeadingForm({ theme, issueId, title, description, titleStyle, onDone, o
     onError: (failure: Error) => toast.error(`Couldn't save the change: ${failure.message}`),
   });
   const canSave = nextTitle.trim().length > 0 && !save.isPending;
-  const input = { color: colors.foreground, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, paddingHorizontal: space[2.5], paddingVertical: space[2], backgroundColor: colors.surface1 };
+  const input = { color: colors.text, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, paddingHorizontal: space[2.5], paddingVertical: space[2], backgroundColor: colors.surface };
   return (
     <View style={{ gap: space[2.5] }}>
       <TextInput accessibilityLabel="Ticket title" value={nextTitle} onChangeText={setNextTitle} onLayout={onTitleLayout} onSend={() => canSave && save.mutate()} canSend={canSave} autoFocus style={{ ...input, ...titleStyle }} />
       <TextInput
         accessibilityLabel="Ticket description"
         placeholder="Description"
-        placeholderTextColor={colors.foregroundMuted}
+        placeholderTextColor={colors.textMuted}
         value={nextDescription}
         onChangeText={setNextDescription}
         onSend={() => canSave && save.mutate()}
@@ -84,7 +85,7 @@ function HeadingForm({ theme, issueId, title, description, titleStyle, onDone, o
       />
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Cancel editing" onPress={onDone} hitSlop={8} style={{ paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border }}>
-          <Text style={{ ...font.body, color: colors.foreground }}>Cancel</Text>
+          <Text style={{ ...font.body, color: colors.text }}>Cancel</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -93,9 +94,9 @@ function HeadingForm({ theme, issueId, title, description, titleStyle, onDone, o
           disabled={!canSave}
           onPress={() => save.mutate()}
           hitSlop={8}
-          style={{ ...buttonBox(compact), backgroundColor: canSave ? colors.accent : colors.surface2 }}
+          style={{ ...buttonBox(compact), backgroundColor: canSave ? colors.primary : colors.primaryDisabled }}
         >
-          <Text style={{ ...buttonLabel, color: canSave ? colors.accentForeground : colors.foregroundMuted }}>{save.isPending ? "Saving…" : "Save"}</Text>
+          <Text style={{ ...buttonLabel, color: canSave ? colors.primaryText : colors.textMuted }}>{save.isPending ? "Saving…" : "Save"}</Text>
         </Pressable>
       </View>
     </View>
@@ -106,7 +107,7 @@ function HeadingForm({ theme, issueId, title, description, titleStyle, onDone, o
 // workspace yet, so it is just closed.
 export function ArchiveWorkspace({ theme, compact, issueId, identifier, draft = false }: { theme: PluginTheme; compact: boolean; issueId: string; identifier: string; draft?: boolean }) {
   const what = draft ? "ticket" : "workspace";
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const qk = useKey();
   const archive = useRpc(archiveIssueRpc);
   const queryClient = useQueryClient();
@@ -128,14 +129,14 @@ export function ArchiveWorkspace({ theme, compact, issueId, identifier, draft = 
         accessibilityLabel={`Archive ${what}`}
         onPress={() => setConfirming(true)}
         hitSlop={8}
-        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], alignSelf: "flex-start", paddingHorizontal: space[2.5], paddingVertical: space[1.5], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], alignSelf: "flex-start", paddingHorizontal: space[2.5], paddingVertical: space[1.5], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.pressed : "transparent" })}
       >
-        <Icon name="Archive" size={iconSize.sm} color={colors.foregroundMuted} />
-        <Text style={{ color: colors.foreground, ...font.label }}>Archive {what}</Text>
+        <Icon name="Archive" size={iconSize.sm} color={colors.textMuted} />
+        <Text style={{ color: colors.text, ...font.label }}>Archive {what}</Text>
       </Pressable>
       <Modal title={`Archive ${identifier}?`} open={confirming} onOpenChange={(next) => !next && setConfirming(false)}>
         <Modal.Content>
-          <Text style={{ ...font.body, color: colors.foreground }}>
+          <Text style={{ ...font.body, color: colors.text }}>
             {draft ? "Closes the ticket before it starts: it moves to Done." : "Closes the ticket: its Paseo workspace is archived and the ticket moves to Done. Paseo keeps a worktree that has uncommitted changes."}
           </Text>
           <ConfirmButtons

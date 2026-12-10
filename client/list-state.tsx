@@ -9,22 +9,23 @@ import { hostErrorMessage, isOfflineError } from "./host-error";
 import { useOptionalShownHosts } from "./hosts";
 import { buttonBox, buttonLabel, font, iconSize, radii, space, weight } from "./tokens";
 import { useCompactKeys } from "./shortcut-runtime";
+import { paletteOf } from "./palette";
 
 export function ListEmpty({ theme, title, hint, action }: { theme: PluginTheme; title: string; hint?: string; action?: { label: string; onPress(): void } }) {
   const compact = useCompactKeys();
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   return (
     <View accessibilityLabel={hint ? `${title} ${hint}` : title} style={{ alignItems: "center", gap: space[1.5], paddingVertical: space[8], paddingHorizontal: space[6] }}>
-      <Text style={{ color: colors.foreground, ...font.body, fontWeight: weight.semibold, textAlign: "center" }}>{title}</Text>
-      {hint ? <Text style={{ color: colors.foregroundMuted, ...font.label, textAlign: "center", maxWidth: 460 }}>{hint}</Text> : null}
+      <Text style={{ color: colors.text, ...font.body, fontWeight: weight.semibold, textAlign: "center" }}>{title}</Text>
+      {hint ? <Text style={{ color: colors.textMuted, ...font.label, textAlign: "center", maxWidth: 460 }}>{hint}</Text> : null}
       {action ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={action.label}
           onPress={action.onPress}
-          style={{ marginTop: space[2.5], ...buttonBox(compact), backgroundColor: colors.accent }}
+          style={{ marginTop: space[2.5], ...buttonBox(compact), backgroundColor: colors.primary }}
         >
-          <Text style={{ ...buttonLabel, color: colors.accentForeground }}>{action.label}</Text>
+          <Text style={{ ...buttonLabel, color: colors.primaryText }}>{action.label}</Text>
         </Pressable>
       ) : null}
     </View>
@@ -34,17 +35,17 @@ export function ListEmpty({ theme, title, hint, action }: { theme: PluginTheme; 
 // `where` names the host (or connection) that failed when several are on show.
 // `host` is the host's label, used to word an unreachable host ("Can't reach <host>...").
 export function ListError({ theme, message: raw, where: rawWhere, host, onRetry }: { theme: PluginTheme; message: string; where?: string | null; host?: string | null; onRetry?(): void }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const offline = isOfflineError(raw);
   const message = hostErrorMessage(raw, host ?? rawWhere);
   const where = offline ? null : rawWhere;
   return (
     <View
       accessibilityLabel={`${where ? `${where}: ` : ""}${message}`}
-      style={{ flexDirection: "row", alignItems: "center", gap: space[2], marginHorizontal: space[3], marginVertical: space[2], paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space[2], marginHorizontal: space[3], marginVertical: space[2], paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}
     >
-      <Icon name="CircleAlert" size={iconSize.sm} color={colors.statusDanger} />
-      <Text style={{ flex: 1, color: colors.foreground, ...font.label }}>
+      <Icon name="CircleAlert" size={iconSize.sm} color={colors.danger} />
+      <Text style={{ flex: 1, color: colors.text, ...font.label }}>
         {where ? <Text style={{ fontWeight: weight.semibold }}>{`${where}: `}</Text> : null}
         {message}
       </Text>
@@ -54,9 +55,9 @@ export function ListError({ theme, message: raw, where: rawWhere, host, onRetry 
           accessibilityLabel={rawWhere ? `Retry ${rawWhere}` : "Retry"}
           onPress={onRetry}
           hitSlop={10}
-          style={({ pressed }) => ({ paddingHorizontal: space[2.5], paddingVertical: space[1], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface0 })}
+          style={({ pressed }) => ({ paddingHorizontal: space[2.5], paddingVertical: space[1], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.pressed : colors.page })}
         >
-          <Text style={{ color: colors.foreground, ...font.label }}>Retry</Text>
+          <Text style={{ color: colors.text, ...font.label }}>Retry</Text>
         </Pressable>
       ) : null}
     </View>
@@ -71,24 +72,24 @@ export function HostDownBanner({ theme, hostIds, onRetry }: { theme: PluginTheme
   const down = (hosts?.down ?? []).filter((id) => !hostIds || hostIds.includes(id));
   if (!hosts || down.length === 0) return null;
   const message = unreachableMessage(down.map((id) => ({ label: hosts.label(id), seen: hosts.seen(id) })));
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   return (
     <View
       accessibilityLabel={message}
       accessibilityRole="alert"
-      style={{ flexDirection: "row", alignItems: "center", gap: space[2], marginHorizontal: space[3], marginVertical: space[1.5], paddingHorizontal: space[3], paddingVertical: space[1.5], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space[2], marginHorizontal: space[3], marginVertical: space[1.5], paddingHorizontal: space[3], paddingVertical: space[1.5], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}
     >
-      <Icon name="CloudOff" size={iconSize.sm} color={colors.statusWarning} />
-      <Text numberOfLines={2} style={{ flex: 1, color: colors.foreground, ...font.label }}>{message}</Text>
+      <Icon name="CloudOff" size={iconSize.sm} color={colors.warning} />
+      <Text numberOfLines={2} style={{ flex: 1, color: colors.text, ...font.label }}>{message}</Text>
       {onRetry ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Retry unreachable hosts"
           onPress={onRetry}
           hitSlop={10}
-          style={({ pressed }) => ({ paddingHorizontal: space[2.5], paddingVertical: space[1], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface0 })}
+          style={({ pressed }) => ({ paddingHorizontal: space[2.5], paddingVertical: space[1], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.pressed : colors.page })}
         >
-          <Text style={{ color: colors.foreground, ...font.label }}>Retry</Text>
+          <Text style={{ color: colors.text, ...font.label }}>Retry</Text>
         </Pressable>
       ) : null}
     </View>

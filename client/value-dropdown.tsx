@@ -2,6 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text } from "react-native";
 import { font, iconSize, radii, space } from "./tokens";
+import { paletteOf } from "./palette";
 
 interface ValueDropdownProps {
   theme: PluginTheme;
@@ -13,7 +14,7 @@ interface ValueDropdownProps {
 }
 
 export function ValueDropdown({ theme, value, accessibilityLabel, icon, open, onPress }: ValueDropdownProps) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   return (
     <Pressable
       accessibilityRole="button"
@@ -30,15 +31,15 @@ export function ValueDropdown({ theme, value, accessibilityLabel, icon, open, on
         paddingVertical: space[1.5],
         borderRadius: radii.md,
         borderWidth: 1,
-        borderColor: open ? colors.accent : colors.border,
-        backgroundColor: pressed ? colors.surface2 : colors.surface1,
+        borderColor: open ? colors.selectedBorder : colors.border,
+        backgroundColor: pressed ? colors.pressed : colors.surface,
       })}
     >
-      <Icon name={icon} size={iconSize.sm} color={colors.foregroundMuted} />
-      <Text numberOfLines={1} style={{ ...font.body, flex: 1, color: colors.foreground }}>
+      <Icon name={icon} size={iconSize.sm} color={colors.textMuted} />
+      <Text numberOfLines={1} style={{ ...font.body, flex: 1, color: colors.text }}>
         {value}
       </Text>
-      <Icon name={open ? "ChevronUp" : "ChevronDown"} size={iconSize.md} color={colors.foregroundMuted} />
+      <Icon name={open ? "ChevronUp" : "ChevronDown"} size={iconSize.md} color={colors.textMuted} />
     </Pressable>
   );
 }

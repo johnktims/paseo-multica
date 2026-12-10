@@ -18,6 +18,7 @@ import { Button, Pill, usePrOp } from "./pr-ui";
 import { timeAgo } from "./format";
 import { SendGuard } from "./send-guard";
 import { font, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 const REVIEW_LABEL: Record<string, string> = { APPROVED: "approved", CHANGES_REQUESTED: "requested changes", COMMENTED: "reviewed", DISMISSED: "review dismissed" };
 
@@ -58,15 +59,15 @@ export function useTellAgent(issueId: string | null, page: PrPage) {
 
 // This pull request's entries in the outbox that aren't through yet, under its comment boxes.
 export function PrOutbox({ theme, page, compact }: { theme: PluginTheme; page: PrPage; compact: boolean }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const all = useOutboxEntries();
   const mine = all.filter((entry) => entry.pr?.repo === page.pr.repo && entry.pr.number === page.pr.number && entry.status !== "sent");
   if (mine.length === 0) return null;
   return (
     <View style={{ gap: space[2], marginHorizontal: compact ? space[3] : space[6], marginVertical: space[1.5] }}>
       {mine.map((entry) => (
-        <View key={entry.id} style={{ gap: space[1], padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderStyle: "dashed", borderColor: entry.status === "failed" ? colors.statusDanger : colors.border, backgroundColor: colors.surface1 }}>
-          <Text numberOfLines={3} style={{ color: colors.foreground, ...font.label }}>
+        <View key={entry.id} style={{ gap: space[1], padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderStyle: "dashed", borderColor: entry.status === "failed" ? colors.danger : colors.border, backgroundColor: colors.surface }}>
+          <Text numberOfLines={3} style={{ color: colors.text, ...font.label }}>
             {entry.pr?.body}
           </Text>
           <OutboxStatus theme={theme} entry={entry} all={all} />
@@ -79,7 +80,7 @@ export function PrOutbox({ theme, page, compact }: { theme: PluginTheme; page: P
 // Rapid review's quick comment, under the PR header on every tab: posts on the PR and tells the
 // ticket's agent. The box closes as soon as the comment is queued; `onSent` runs once both are done.
 export function QuickSend({ theme, page, issueId, compact, onSent, onClose }: { theme: PluginTheme; page: PrPage; issueId: string; compact: boolean; onSent(): void; onClose(): void }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const source = sourceKey(useSource());
   const draft = useDraft(`${prDraftKey(source, page.pr.repo, page.pr.number)}:quick`);
   const tell = useTellAgent(issueId, page);
@@ -93,11 +94,11 @@ export function QuickSend({ theme, page, issueId, compact, onSent, onClose }: { 
   };
   return (
     // A phone stacks the buttons under the field, so the field gets the full width.
-    <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "flex-end", gap: space[2], paddingHorizontal: compact ? space[3] : space[6], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface1 }}>
+    <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "flex-end", gap: space[2], paddingHorizontal: compact ? space[3] : space[6], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface }}>
       <TextInput
         accessibilityLabel="Quick comment"
         placeholder={verdict.ok ? "Comment on the PR and tell the agent" : (verdict.reason ?? "")}
-        placeholderTextColor={colors.foregroundMuted}
+        placeholderTextColor={colors.textMuted}
         editable={verdict.ok}
         autoFocus
         value={draft.text}
@@ -105,7 +106,7 @@ export function QuickSend({ theme, page, issueId, compact, onSent, onClose }: { 
         onSend={send}
         canSend={Boolean(draft.text.trim()) && verdict.ok}
         multiline
-        style={{ ...font.body, flex: compact ? undefined : 1, minHeight: 40, maxHeight: 140, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2], backgroundColor: colors.surface0 }}
+        style={{ ...font.body, flex: compact ? undefined : 1, minHeight: 40, maxHeight: 140, color: colors.text, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2], backgroundColor: colors.page }}
       />
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
         <Button theme={theme} small={!compact} label="Cancel" accessibilityLabel="Close quick comment" onPress={onClose} />
@@ -116,7 +117,7 @@ export function QuickSend({ theme, page, issueId, compact, onSent, onClose }: { 
 }
 
 export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: { theme: PluginTheme; page: PrPage; issueId: string | null; mergeBox?: ReactNode; onQuickSent?(): void }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const source = sourceKey(useSource());
   const draft = useDraft(`${prDraftKey(source, page.pr.repo, page.pr.number)}:comment`);
   const body = draft.text;
@@ -128,7 +129,7 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
   const items = timeline(page);
   const dismissable = dismissableReviewIds(page);
   const pill = (state: string) =>
-    state === "APPROVED" ? colors.statusSuccess : state === "CHANGES_REQUESTED" ? colors.statusDanger : colors.foregroundMuted;
+    state === "APPROVED" ? colors.success : state === "CHANGES_REQUESTED" ? colors.danger : colors.textMuted;
   // "Comment" posts on the PR only, while you wait (the text stays if it fails): one at a time.
   const guard = useRef(new SendGuard()).current;
   const busy = op.isPending;
@@ -153,18 +154,18 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
   };
   return (
     <View style={{ gap: space[3] }}>
-      <View style={{ padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, gap: space[1.5] }}>
-        <Text style={{ color: colors.foregroundMuted, ...font.caption }}>
-          <Text style={{ color: colors.foreground, fontWeight: weight.semibold }}>{page.pr.author}</Text> opened {timeAgo(page.pr.createdAt, { ago: true })}
+      <View style={{ padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, gap: space[1.5] }}>
+        <Text style={{ color: colors.textMuted, ...font.caption }}>
+          <Text style={{ color: colors.text, fontWeight: weight.semibold }}>{page.pr.author}</Text> opened {timeAgo(page.pr.createdAt, { ago: true })}
         </Text>
-        {page.pr.body ? <Markdown>{page.pr.body}</Markdown> : <Text style={{ ...font.body, color: colors.foregroundMuted }}>No description.</Text>}
+        {page.pr.body ? <Markdown>{page.pr.body}</Markdown> : <Text style={{ ...font.body, color: colors.textMuted }}>No description.</Text>}
       </View>
       {items.map((item) => (
-        <View key={item.id} style={{ padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, gap: space[1.5] }}>
+        <View key={item.id} style={{ padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, gap: space[1.5] }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], flexWrap: "wrap" }}>
-            <Text style={{ ...font.body, color: colors.foreground, fontWeight: weight.semibold }}>{item.author}</Text>
+            <Text style={{ ...font.body, color: colors.text, fontWeight: weight.semibold }}>{item.author}</Text>
             {item.review ? <Pill theme={theme} label={REVIEW_LABEL[item.review] ?? item.review.toLowerCase()} color={pill(item.review)} /> : null}
-            <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{timeAgo(item.at)}</Text>
+            <Text style={{ color: colors.textMuted, ...font.caption }}>{timeAgo(item.at)}</Text>
           </View>
           {item.body ? <Markdown>{item.body}</Markdown> : null}
           {item.review && dismissable.has(item.id) && page.pr.state === "OPEN" ? <DismissReview theme={theme} page={page} reviewId={item.id} author={item.author} /> : null}
@@ -175,14 +176,14 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
         <TextInput
           accessibilityLabel="Comment on the pull request"
           placeholder={verdict.ok ? "Leave a comment" : (verdict.reason ?? "")}
-          placeholderTextColor={colors.foregroundMuted}
+          placeholderTextColor={colors.textMuted}
           editable={verdict.ok}
           value={body}
           onChangeText={setBody}
           onSend={issueId ? postBoth : post}
           canSend={Boolean(body.trim()) && (issueId ? true : !busy) && verdict.ok}
           multiline
-          style={{ ...font.body, minHeight: 80, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2], backgroundColor: colors.surface0 }}
+          style={{ ...font.body, minHeight: 80, color: colors.text, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2], backgroundColor: colors.page }}
         />
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2], flexWrap: "wrap" }}>
           {issueId && (

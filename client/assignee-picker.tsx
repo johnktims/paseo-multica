@@ -7,6 +7,7 @@ import { assignRpc, type AgentChoice } from "../shared/contracts";
 import { useIsLocal } from "./local";
 import { useUpdateViewPrefs } from "./view-prefs";
 import { font, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 // Choices in their provider's group (local connections list each model; Multica's agents have no
 // group), in the order given.
@@ -37,7 +38,7 @@ interface AssigneeOptionsProps {
 
 export function AssigneeOptions({ theme, issueId, statusCategory, assigneeId, agents, onDone }: AssigneeOptionsProps) {
   const qk = useKey();
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const assign = useRpc(assignRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -68,18 +69,18 @@ export function AssigneeOptions({ theme, issueId, statusCategory, assigneeId, ag
           paddingVertical: space[1.5],
           borderRadius: radii.full,
           borderWidth: 1,
-          borderColor: current ? colors.accent : colors.border,
-          backgroundColor: current ? colors.surface2 : colors.surface1,
+          borderColor: current ? colors.selectedBorder : colors.border,
+          backgroundColor: current ? colors.selected : colors.surface,
         }}
       >
-        <Text style={{ ...font.body, color: colors.foreground }}>{label}</Text>
+        <Text style={{ ...font.body, color: colors.text }}>{label}</Text>
       </Pressable>
     );
   }
 
   return (
     <View style={{ gap: space[2] }}>
-      <Text style={{ color: colors.foregroundMuted, ...font.caption }}>
+      <Text style={{ color: colors.textMuted, ...font.caption }}>
         {statusCategory === "backlog"
           ? "This ticket is in Backlog, so the agent starts when it leaves Backlog."
           : local
@@ -88,7 +89,7 @@ export function AssigneeOptions({ theme, issueId, statusCategory, assigneeId, ag
       </Text>
       {groupChoices(agents).map(({ group, items }) => (
         <View key={group ?? ""} style={{ gap: space[1] }}>
-          {group && <Text style={{ color: colors.foregroundMuted, ...font.caption, fontWeight: weight.semibold }}>{group}</Text>}
+          {group && <Text style={{ color: colors.textMuted, ...font.caption, fontWeight: weight.semibold }}>{group}</Text>}
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>
             {items.map((agent) => (
               <Option key={agent.id} label={agent.name} a11y={choiceLabel(agent)} agentId={agent.id} />
@@ -101,7 +102,7 @@ export function AssigneeOptions({ theme, issueId, statusCategory, assigneeId, ag
           <Option label="Unassign" agentId={null} />
         </View>
       )}
-      {mutation.isPending && <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Saving…</Text>}
+      {mutation.isPending && <Text style={{ color: colors.textMuted, ...font.caption }}>Saving…</Text>}
     </View>
   );
 }

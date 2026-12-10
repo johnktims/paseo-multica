@@ -8,6 +8,7 @@ import { KeyHint } from "./shortcut-runtime";
 import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { prOpRunRpc, type PrOp } from "../shared/contracts";
 import { font, heights, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 // Named fonts before the generic: on some Linux setups the generic "monospace" resolves to a font
 // with no Latin glyphs, and the text disappears.
@@ -26,7 +27,7 @@ export function Tint({ color, opacity = 0.14 }: { color: string; opacity?: numbe
 export function Pill({ theme, label, color, filled }: { theme: PluginTheme; label: string; color: string; filled?: boolean }) {
   return (
     <View style={{ paddingHorizontal: space[2], paddingVertical: space[0.5], borderRadius: radii.full, borderWidth: 1, borderColor: color, backgroundColor: filled ? color : "transparent" }}>
-      <Text style={{ color: filled ? theme.colors.accentForeground : color, ...font.caption, fontWeight: weight.semibold }}>{label}</Text>
+      <Text style={{ color: filled ? paletteOf(theme).onBrand : color, ...font.caption, fontWeight: weight.semibold }}>{label}</Text>
     </View>
   );
 }
@@ -48,9 +49,9 @@ interface ButtonProps {
 }
 
 export function Button({ theme, label, onPress, accessibilityLabel, tone = "plain", disabled, small, tall, icon, style, shortcut }: ButtonProps) {
-  const { colors } = theme;
-  const fill = tone === "primary" ? colors.accent : tone === "danger" ? colors.statusDanger : null;
-  const text = disabled ? colors.foregroundMuted : fill ? colors.accentForeground : tone === "warning" ? colors.statusWarning : colors.foreground;
+  const colors = paletteOf(theme);
+  const fill = tone === "primary" ? colors.primary : tone === "danger" ? colors.danger : null;
+  const text = disabled ? colors.textMuted : fill ? colors.primaryText : tone === "warning" ? colors.warning : colors.text;
   return (
     <Pressable
       accessibilityRole="button"
@@ -72,7 +73,7 @@ export function Button({ theme, label, onPress, accessibilityLabel, tone = "plai
           borderRadius: radii.md,
           borderWidth: 1,
           borderColor: fill && !disabled ? fill : colors.border,
-          backgroundColor: disabled ? colors.surface1 : fill ?? (pressed ? colors.surface2 : colors.surface1),
+          backgroundColor: disabled ? colors.surface : fill ?? (pressed ? colors.pressed : colors.surface),
           opacity: pressed ? 0.85 : 1,
         },
         style,

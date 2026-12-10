@@ -1,5 +1,4 @@
 import { usePullRefresh } from "./pull-refresh";
-import { MERGED } from "./fixed-colors";
 import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import { recordSource, sourceKey, sourceParams, useKey, useRpc, useSource } from "./source";
@@ -39,14 +38,15 @@ import { ChecksBadge } from "./ticket-prs";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 import { font, iconSize, space, weight } from "./tokens";
+import { paletteOf, type Palette } from "./palette";
 
 type Tab = "conversation" | "files" | "checks";
 
-export function stateLook(pr: PrPage["pr"], colors: PluginTheme["colors"]): { label: string; color: string } {
-  if (pr.state === "MERGED") return { label: "Merged", color: MERGED };
-  if (pr.state === "CLOSED") return { label: "Closed", color: colors.statusDanger };
-  if (pr.isDraft) return { label: "Draft", color: colors.foregroundMuted };
-  return { label: "Open", color: colors.statusSuccess };
+export function stateLook(pr: PrPage["pr"], colors: Palette): { label: string; color: string } {
+  if (pr.state === "MERGED") return { label: "Merged", color: colors.merged };
+  if (pr.state === "CLOSED") return { label: "Closed", color: colors.danger };
+  if (pr.isDraft) return { label: "Draft", color: colors.textMuted };
+  return { label: "Open", color: colors.success };
 }
 
 const DECISION: Record<string, string> = { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested", REVIEW_REQUIRED: "Review required" };
@@ -55,7 +55,7 @@ const DECISION: Record<string, string> = { APPROVED: "Approved", CHANGES_REQUEST
 // state, repository and number, the ticket it belongs to, and the host it lives on.
 // `nav`: a phone's ‹ › (opened from the inbox or with Jump to next on), at the end of the first row.
 export function PrTitle({ theme, page, compact, ticketKey, hostTag, nav }: { theme: PluginTheme; page: PrPage; compact: boolean; ticketKey?: string | null; hostTag?: ReactNode; nav?: ReactNode }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const { pr } = page;
   const look = stateLook(pr, colors);
   return (
@@ -63,18 +63,18 @@ export function PrTitle({ theme, page, compact, ticketKey, hostTag, nav }: { the
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Pill theme={theme} label={look.label} color={look.color} filled />
         {/* A phone's header bar already names the repository and number. */}
-        <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, ...font.caption }}>
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.textMuted, ...font.caption }}>
           {compact ? "" : `${pr.repo}#${pr.number}`}
-          {ticketKey ? <Text accessibilityLabel={`For ticket ${ticketKey}`} style={{ color: colors.foreground, fontWeight: weight.semibold }}>{`${compact ? "" : "  ·  "}${ticketKey}`}</Text> : null}
+          {ticketKey ? <Text accessibilityLabel={`For ticket ${ticketKey}`} style={{ color: colors.text, fontWeight: weight.semibold }}>{`${compact ? "" : "  ·  "}${ticketKey}`}</Text> : null}
         </Text>
         {hostTag}
         <Pressable accessibilityRole="link" accessibilityLabel="Open on GitHub" onPress={() => void openExternalUrl(pr.url)} hitSlop={6} style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
-          <Text style={{ color: colors.accent, ...font.caption }}>GitHub</Text>
-          <Icon name="ExternalLink" size={iconSize.xs} color={colors.accent} />
+          <Text style={{ color: colors.link, ...font.caption }}>GitHub</Text>
+          <Icon name="ExternalLink" size={iconSize.xs} color={colors.link} />
         </Pressable>
         {nav}
       </View>
-      <Text numberOfLines={compact ? 2 : 3} style={{ color: colors.foreground, ...(compact ? font.heading : font.title), fontWeight: weight.semibold }}>
+      <Text numberOfLines={compact ? 2 : 3} style={{ color: colors.text, ...(compact ? font.heading : font.title), fontWeight: weight.semibold }}>
         {pr.title}
       </Text>
     </View>
@@ -92,7 +92,7 @@ function NavButtons({ theme, navigation }: { theme: PluginTheme; navigation: Tic
         icon="ChevronRight"
         label={navigation.next?.label ?? (navigation.caughtUp ? "All caught up" : "Next ticket")}
         disabled={!navigation.next}
-        tint={navigation.next?.accent ? theme.colors.accent : undefined}
+        tint={navigation.next?.accent ? paletteOf(theme).brand : undefined}
         onPress={() => navigation.next?.go()}
       />
     </View>
@@ -102,28 +102,28 @@ function NavButtons({ theme, navigation }: { theme: PluginTheme; navigation: Tic
 const NO_SOURCES: Source[] = [];
 
 export function PrDetails({ theme, page }: { theme: PluginTheme; page: PrPage }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const { pr } = page;
   const checks = page.checks.reduce(
     (sum, c) => ({ ...sum, [c.result]: sum[c.result] + 1 }),
     { passed: 0, skipped: 0, failed: 0, pending: 0 },
   );
-  const decisionColor = pr.reviewDecision === "APPROVED" ? colors.statusSuccess : pr.reviewDecision === "CHANGES_REQUESTED" ? colors.statusDanger : colors.statusWarning;
+  const decisionColor = pr.reviewDecision === "APPROVED" ? colors.success : pr.reviewDecision === "CHANGES_REQUESTED" ? colors.danger : colors.warning;
   return (
     <View style={{ gap: space[1.5] }}>
-      <Text style={{ color: colors.foregroundMuted, ...font.caption }}>
-        <Text style={{ color: colors.foreground, fontWeight: weight.semibold }}>{pr.author}</Text> {pr.state === "MERGED" ? "merged into" : pr.state === "CLOSED" ? "wanted to merge into" : "wants to merge into"} <Text style={{ fontFamily: MONO, color: colors.foreground }}>{pr.baseRef}</Text> from{" "}
-        <Text style={{ fontFamily: MONO, color: colors.foreground }}>{pr.headRef}</Text>
+      <Text style={{ color: colors.textMuted, ...font.caption }}>
+        <Text style={{ color: colors.text, fontWeight: weight.semibold }}>{pr.author}</Text> {pr.state === "MERGED" ? "merged into" : pr.state === "CLOSED" ? "wanted to merge into" : "wants to merge into"} <Text style={{ fontFamily: MONO, color: colors.text }}>{pr.baseRef}</Text> from{" "}
+        <Text style={{ fontFamily: MONO, color: colors.text }}>{pr.headRef}</Text>
       </Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2.5], flexWrap: "wrap" }}>
-        <Text style={{ color: colors.statusSuccess, ...font.caption }}>+{pr.additions}</Text>
-        <Text style={{ color: colors.statusDanger, ...font.caption }}>−{pr.deletions}</Text>
-        <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{pr.changedFiles} {pr.changedFiles === 1 ? "file" : "files"}</Text>
+        <Text style={{ color: colors.success, ...font.caption }}>+{pr.additions}</Text>
+        <Text style={{ color: colors.danger, ...font.caption }}>−{pr.deletions}</Text>
+        <Text style={{ color: colors.textMuted, ...font.caption }}>{pr.changedFiles} {pr.changedFiles === 1 ? "file" : "files"}</Text>
         <ChecksBadge theme={theme} checks={checks} />
         {pr.state === "OPEN" && pr.reviewDecision ? <Pill theme={theme} label={DECISION[pr.reviewDecision] ?? pr.reviewDecision} color={decisionColor} /> : null}
-        {pr.autoMergeMethod ? <Pill theme={theme} label={`Auto-merge (${pr.autoMergeMethod})`} color={colors.accent} /> : null}
+        {pr.autoMergeMethod ? <Pill theme={theme} label={`Auto-merge (${pr.autoMergeMethod})`} color={colors.brand} /> : null}
         {pr.labels.map((label) => (
-          <Pill key={label.name} theme={theme} label={label.name} color={colors.foregroundMuted} />
+          <Pill key={label.name} theme={theme} label={label.name} color={colors.textMuted} />
         ))}
       </View>
     </View>
@@ -132,7 +132,7 @@ export function PrDetails({ theme, page }: { theme: PluginTheme; page: PrPage })
 
 // At module scope, so typing in a review doesn't remount the tabs on every keystroke.
 function TabButton({ theme, tab, onTab, value, label }: { theme: PluginTheme; tab: Tab; onTab(tab: Tab): void; value: Tab; label: string }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const selected = tab === value;
   return (
     <Pressable
@@ -140,9 +140,9 @@ function TabButton({ theme, tab, onTab, value, label }: { theme: PluginTheme; ta
       accessibilityState={{ selected }}
       accessibilityLabel={`Show ${label}`}
       onPress={() => onTab(value)}
-      style={{ paddingHorizontal: space[3], paddingVertical: space[2], borderBottomWidth: 2, borderBottomColor: selected ? colors.accent : "transparent" }}
+      style={{ paddingHorizontal: space[3], paddingVertical: space[2], borderBottomWidth: 2, borderBottomColor: selected ? colors.selectedBorder : "transparent" }}
     >
-      <Text style={{ ...font.body, color: selected ? colors.foreground : colors.foregroundMuted, fontWeight: selected ? weight.semibold : weight.regular }}>{label}</Text>
+      <Text style={{ ...font.body, color: selected ? colors.text : colors.textMuted, fontWeight: selected ? weight.semibold : weight.regular }}>{label}</Text>
     </Pressable>
   );
 }
@@ -165,7 +165,7 @@ export function PrScreen(props: PrScreenProps) {
 
 function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   const qk = useKey();
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const repo = params.repo ?? "";
   const number = Number(params.number);
   const issueId = params.issueId ?? null;
@@ -238,8 +238,8 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
 
   if (!page.data) {
     return (
-      <View style={{ flex: 1, padding: pad, gap: space[3], backgroundColor: colors.surface0 }}>
-        {page.error ? <Text style={{ ...font.body, color: colors.statusDanger }}>{page.error.message}</Text> : <Loading />}
+      <View style={{ flex: 1, padding: pad, gap: space[3], backgroundColor: colors.page }}>
+        {page.error ? <Text style={{ ...font.body, color: colors.danger }}>{page.error.message}</Text> : <Loading />}
       </View>
     );
   }
@@ -300,7 +300,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
       ]
     : undefined;
   return (
-    <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
+    <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.page }}>
       <View style={{ gap: space[2], paddingHorizontal: pad, paddingTop: compact ? 0 : space[2.5], borderBottomWidth: 1, borderBottomColor: colors.border }}>
         {compact ? null : title}
         {!compact && <PrDetails theme={theme} page={data} />}
@@ -317,20 +317,20 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
             label={saving ? "Saving…" : pending > 0 ? `${compact ? "Finish" : "Finish review"} (${pending})` : "Review"}
             accessibilityLabel={pending > 0 ? "Finish your review" : "Review changes"}
             disabled={saving || (!verdicts.review_comment.ok && !data.pendingReview)}
-            icon={<Icon name="ClipboardCheck" size={iconSize.sm} color={pending > 0 ? colors.accentForeground : colors.foreground} />}
+            icon={<Icon name="ClipboardCheck" size={iconSize.sm} color={pending > 0 ? colors.primaryText : colors.text} />}
             shortcut="pr.approve"
             onPress={() => dispatch({ type: "sheet", open: true })}
           />
           {!compact && data.pr.state === "OPEN" ? (
-            <Button theme={theme} label="Merge" accessibilityLabel="Merge options" icon={<Icon name="GitMerge" size={iconSize.sm} color={colors.foreground} />} shortcut="pr.merge" onPress={() => setManage({ open: true, view: "merge" })} />
+            <Button theme={theme} label="Merge" accessibilityLabel="Merge options" icon={<Icon name="GitMerge" size={iconSize.sm} color={colors.text} />} shortcut="pr.merge" onPress={() => setManage({ open: true, view: "merge" })} />
           ) : null}
-          <Button theme={theme} small={compact} label="" accessibilityLabel="More pull request actions" icon={<Icon name="Ellipsis" size={iconSize.md} color={colors.foreground} />} onPress={() => setManage({ open: true, view: "menu" })} />
+          <Button theme={theme} small={compact} label="" accessibilityLabel="More pull request actions" icon={<Icon name="Ellipsis" size={iconSize.md} color={colors.text} />} onPress={() => setManage({ open: true, view: "menu" })} />
         </View>
       </View>
       {unseen ? <HeadChangedNotice theme={theme} change={unseen} pad={pad} compact={compact} onFiles={() => setTab("files")} onDismiss={() => setSeen(data)} /> : null}
       {issueId && !compact ? (
         <RapidBar theme={theme} rapid={rapid} compact={compact}>
-          {!quick && <Button theme={theme} small label="Quick comment" accessibilityLabel="Quick comment to the PR and the agent" icon={<Icon name="MessageSquarePlus" size={iconSize.sm} color={colors.foreground} />} shortcut="pr.comment" onPress={() => setQuick(true)} />}
+          {!quick && <Button theme={theme} small label="Quick comment" accessibilityLabel="Quick comment to the PR and the agent" icon={<Icon name="MessageSquarePlus" size={iconSize.sm} color={colors.text} />} shortcut="pr.comment" onPress={() => setQuick(true)} />}
         </RapidBar>
       ) : null}
       {quick && issueId ? (
@@ -382,7 +382,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
         </View>
       ) : (
         <KeyboardAwareScrollView
-          refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.foregroundMuted} />}
+          refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.textMuted} />}
           style={{ flex: 1 }}
           contentContainerStyle={{ padding: pad, gap: space[3] }}
         >
@@ -406,7 +406,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
               ))}
             </>
           ) : (
-            <Text style={{ ...font.body, color: colors.foregroundMuted }}>No checks on the latest commit.</Text>
+            <Text style={{ ...font.body, color: colors.textMuted }}>No checks on the latest commit.</Text>
           )}
         </KeyboardAwareScrollView>
       )}
@@ -419,22 +419,22 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
 // The branch got new commits while the PR was open. Merge, approve and line comments refuse the old
 // head (see STALE_HEAD), so this says what changed before the user tries again.
 function HeadChangedNotice({ theme, change, pad, compact, onFiles, onDismiss }: { theme: PluginTheme; change: HeadChange; pad: number; compact: boolean; onFiles(): void; onDismiss(): void }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const shown = change.files.slice(0, 4);
   const more = change.files.length - shown.length;
   return (
     <View
       accessibilityLabel="New commits on this pull request"
-      style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: compact ? space[1.5] : space[3], paddingHorizontal: pad, paddingVertical: space[2], backgroundColor: colors.surface1, borderBottomWidth: 1, borderBottomColor: colors.statusWarning }}
+      style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: compact ? space[1.5] : space[3], paddingHorizontal: pad, paddingVertical: space[2], backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.warning }}
     >
       <View style={{ flex: compact ? undefined : 1, gap: space[0.5] }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
-          <Icon name="GitCommitHorizontal" size={iconSize.sm} color={colors.statusWarning} />
-          <Text style={{ flex: 1, color: colors.foreground, ...font.label, fontWeight: weight.semibold }}>
+          <Icon name="GitCommitHorizontal" size={iconSize.sm} color={colors.warning} />
+          <Text style={{ flex: 1, color: colors.text, ...font.label, fontWeight: weight.semibold }}>
             New commits since you loaded it: <Text style={{ fontFamily: MONO, fontWeight: weight.regular }}>{shortSha(change.from)} → {shortSha(change.to)}</Text>
           </Text>
         </View>
-        <Text style={{ color: colors.foregroundMuted, ...font.caption }}>
+        <Text style={{ color: colors.textMuted, ...font.caption }}>
           Changed: {shown.join(", ")}
           {more > 0 ? ` and ${more} more` : ""}. Review them before you approve or merge.
         </Text>

@@ -28,6 +28,7 @@ import { useShownHosts } from "./hosts";
 import { parseSelection, Picker, projectIdsFor, selectionKey, selectionLabel, type Selection } from "./picker";
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 import { font, heights, iconSize, radii, space } from "./tokens";
+import { paletteOf } from "./palette";
 
 // Polling only when the host can't stream live updates (see client/live.ts).
 const REFRESH_INTERVAL_MS = 30_000;
@@ -56,7 +57,7 @@ interface BoardSectionProps {
 // (inbox, agents, other hosts) is the rail's, so the header carries none of it.
 export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onRequestsDone }: BoardSectionProps) {
   const qk = useKey();
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const prefs = useViewPrefs();
   const updateViewPrefs = useUpdateViewPrefs();
   const hosts = useShownHosts();
@@ -162,7 +163,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
       hitSlop={4}
       style={{ height: heights.button, width: heights.button, alignItems: "center", justifyContent: "center", borderRadius: radii.md }}
     >
-      <Icon name="Plus" size={iconSize.lg} color={colors.foregroundMuted} />
+      <Icon name="Plus" size={iconSize.lg} color={colors.textMuted} />
     </Pressable>
   );
   const workingChip = (
@@ -196,12 +197,12 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
                 height: heights.chip,
                 borderRadius: radii.full,
                 borderWidth: 1,
-                borderColor: selected ? colors.accent : colors.border,
-                backgroundColor: selected ? colors.surface2 : colors.surface1,
+                borderColor: selected ? colors.selectedBorder : colors.border,
+                backgroundColor: selected ? colors.selected : colors.surface,
               }}
             >
-              <StarIcon filled size={12} color={colors.statusWarning} />
-              <Text numberOfLines={1} style={{ color: colors.foreground, maxWidth: 220, ...font.label }}>
+              <StarIcon filled size={12} color={colors.warning} />
+              <Text numberOfLines={1} style={{ color: colors.text, maxWidth: 220, ...font.label }}>
                 {name}
               </Text>
             </Pressable>
@@ -213,12 +214,12 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
   const hostTag = hosts.multi ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null;
 
   return (
-    <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
+    <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.page }}>
     <KeyboardAwareScrollView
       ref={scrollRef}
       style={{ flex: 1 }}
       contentContainerStyle={{ padding: layout.compact ? space[3] : space[4], gap: space[2] }}
-      refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.foregroundMuted} />}
+      refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.textMuted} />}
     >
       <View style={{ gap: space[2] }}>
       {layout.compact ? (
@@ -263,7 +264,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
                   onPress={() => togglePin.mutate(selection.id)}
                   style={{ padding: space[1.5] }}
                 >
-                  <StarIcon filled={pinnedIds.has(selection.id)} size={18} color={pinnedIds.has(selection.id) ? colors.statusWarning : colors.foregroundMuted} />
+                  <StarIcon filled={pinnedIds.has(selection.id)} size={18} color={pinnedIds.has(selection.id) ? colors.warning : colors.textMuted} />
                 </Pressable>
               )}
             </View>
@@ -272,7 +273,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
               {hostTag}
               {newButton}
               <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], marginLeft: space[2] }}>
-                <Text style={{ ...font.body, color: colors.foregroundMuted }}>Done</Text>
+                <Text style={{ ...font.body, color: colors.textMuted }}>Done</Text>
                 <Switch accessibilityLabel="Show done issues" value={showDone} onValueChange={setShowDone} />
               </View>
             </View>
@@ -301,7 +302,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
         />
       ) : (
         liveUpdates.error && (
-          <Text style={{ color: colors.statusWarning, ...font.caption }}>Live updates paused: {liveUpdates.error}</Text>
+          <Text style={{ color: colors.warning, ...font.caption }}>Live updates paused: {liveUpdates.error}</Text>
         )
       )}
 
@@ -310,7 +311,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
           <ViewSwitcher theme={theme} view={view} onChange={setView} />
           <AssigneeFilterButton theme={theme} issues={issues.data} me={me} />
           {active.dataUpdatedAt > 0 && !error && (
-            <Text style={{ color: colors.foregroundMuted, ...font.caption, marginLeft: space[1] }}>Updated {formatTime(active.dataUpdatedAt)}</Text>
+            <Text style={{ color: colors.textMuted, ...font.caption, marginLeft: space[1] }}>Updated {formatTime(active.dataUpdatedAt)}</Text>
           )}
           <View style={{ flex: 1 }} />
           {workingChip}

@@ -21,6 +21,7 @@ import { bannerReducer, bannerText, handBackOutcome, nextTicket, pickNavigation,
 import { parseSourceKey, sourceKey, sourceOf, useKey, useRpc, useSource, type Source } from "./source";
 import { useViewPrefs } from "./view-prefs";
 import { font, iconSize, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 const JUMP_DELAY_MS = 3_000;
 
@@ -259,7 +260,7 @@ export function ticketNavigation(rapid: Rapid, list: { previous: (() => void) | 
 
 // On a phone (`compact`) at least 36pt tall, which with the 4pt slop makes a 44pt target.
 function SmallButton({ theme, compact, label, accessibilityLabel, icon, onPress, disabled, primary, tint }: { theme: PluginTheme; compact: boolean; label?: string; accessibilityLabel: string; icon?: string; onPress(): void; disabled?: boolean; primary?: boolean; tint?: string | null }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   return (
     <Pressable
       accessibilityRole="button"
@@ -279,14 +280,14 @@ function SmallButton({ theme, compact, label, accessibilityLabel, icon, onPress,
         paddingVertical: space[1],
         borderRadius: radii.md,
         borderWidth: 1,
-        borderColor: primary ? colors.accent : (tint ?? colors.border),
-        backgroundColor: primary ? colors.accent : pressed ? colors.surface2 : colors.surface1,
+        borderColor: primary ? colors.primary : (tint ?? colors.border),
+        backgroundColor: primary ? colors.primary : pressed ? colors.pressed : colors.surface,
         opacity: disabled ? 0.5 : 1,
       })}
     >
       {tint ? <HostPip color={tint} /> : null}
-      {icon ? <Icon name={icon} size={iconSize.sm} color={primary ? colors.accentForeground : colors.foreground} /> : null}
-      {label ? <Text style={{ color: primary ? colors.accentForeground : colors.foreground, ...font.caption, fontWeight: primary ? weight.semibold : weight.regular }}>{label}</Text> : null}
+      {icon ? <Icon name={icon} size={iconSize.sm} color={primary ? colors.primaryText : colors.text} /> : null}
+      {label ? <Text style={{ color: primary ? colors.primaryText : colors.text, ...font.caption, fontWeight: primary ? weight.semibold : weight.regular }}>{label}</Text> : null}
     </Pressable>
   );
 }
@@ -295,7 +296,7 @@ function SmallButton({ theme, compact, label, accessibilityLabel, icon, onPress,
 // on wide layouts; a phone gives them a row of their own, so the navigation never wraps.
 // `navigation={false}`: the screen's header holds previous / next, so the bar has just the switch.
 export function RapidBar({ theme, rapid, compact, children, navigation: withNavigation = true }: { theme: PluginTheme; rapid: Rapid; compact: boolean; children?: React.ReactNode; navigation?: boolean }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const hosts = useOptionalShownHosts();
   const navigation = (
     <>
@@ -312,7 +313,7 @@ export function RapidBar({ theme, rapid, compact, children, navigation: withNavi
         />
       ) : (
         <>
-          <Text accessibilityLabel="All caught up" numberOfLines={1} style={{ color: colors.foregroundMuted, ...font.caption }}>
+          <Text accessibilityLabel="All caught up" numberOfLines={1} style={{ color: colors.textMuted, ...font.caption }}>
             All caught up
           </Text>
           <SmallButton theme={theme} compact={compact} label="Board" accessibilityLabel="Back to the board" onPress={rapid.openBoard} />
@@ -326,11 +327,11 @@ export function RapidBar({ theme, rapid, compact, children, navigation: withNavi
         accessibilityLabel="Jump to next"
         value={rapid.on}
         onValueChange={rapid.setOn}
-        trackColor={{ true: colors.accent, false: colors.surface2 }}
-        thumbColor={colors.surface0}
+        trackColor={{ true: colors.primary, false: colors.control }}
+        thumbColor={colors.page}
         style={{ transform: [{ scale: 0.8 }] }}
       />
-      <Text numberOfLines={1} style={{ color: colors.foregroundMuted, ...font.caption, flexShrink: 1 }}>
+      <Text numberOfLines={1} style={{ color: colors.textMuted, ...font.caption, flexShrink: 1 }}>
         Jump to next
       </Text>
     </View>
@@ -369,7 +370,7 @@ export function RapidBanner({ theme, rapid, compact }: { theme: PluginTheme; rap
 }
 
 function HandedBackBanner({ theme, rapid, compact }: { theme: PluginTheme; rapid: Rapid; compact: boolean }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const banner = rapid.banner;
   if (!banner) return null;
   const buttons = (
@@ -387,12 +388,12 @@ function HandedBackBanner({ theme, rapid, compact }: { theme: PluginTheme; rapid
     <View
       accessibilityLabel={bannerText(banner.done, banner.target)}
       accessibilityLiveRegion="polite"
-      style={{ gap: space[2], marginHorizontal: compact ? space[3] : space[6], marginVertical: space[1.5], paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.accent, backgroundColor: colors.surface1 }}
+      style={{ gap: space[2], marginHorizontal: compact ? space[3] : space[6], marginVertical: space[1.5], paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.brand, backgroundColor: colors.surface }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-        <Icon name={banner.target ? "ArrowRight" : "PartyPopper"} size={iconSize.md} color={colors.accent} />
-        <Text style={{ ...font.body, flex: 1, color: colors.foreground }}>
-          {banner.done} <Text style={{ color: colors.foregroundMuted }}>{banner.target ? `Opening ${banner.target.identifier}…` : "You're all caught up."}</Text>
+        <Icon name={banner.target ? "ArrowRight" : "PartyPopper"} size={iconSize.md} color={colors.brand} />
+        <Text style={{ ...font.body, flex: 1, color: colors.text }}>
+          {banner.done} <Text style={{ color: colors.textMuted }}>{banner.target ? `Opening ${banner.target.identifier}…` : "You're all caught up."}</Text>
         </Text>
         {!compact && buttons}
       </View>

@@ -36,6 +36,7 @@ import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 import { ChatHome } from "./chat-view";
 import { useChatHost } from "./chat-panel";
 import { font, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 const RAIL_WIDTH = 240;
 
@@ -67,7 +68,7 @@ export function rememberTicket(ticket: OpenTicket) {
 // `params.ticket` (with `scope`, `host`, `connection`, `identifier`) opens with that ticket shown, on
 // wide layouts: a ticket of another host opens this screen on that host (routing.ts).
 export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginScreenProps, "theme" | "layout" | "params"> & { openScreen: OpenScreen }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const hosts = useShownHosts();
   const here = hosts.screenHost;
   const open = useOpenOn(openScreen, here);
@@ -224,7 +225,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
             >
               <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
                 <HostPip color={hosts.tint(source.hostId, theme)} size={8} />
-                <Text style={{ color: colors.foreground, ...font.body }}>{hosts.label(source.hostId)}</Text>
+                <Text style={{ color: colors.text, ...font.body }}>{hosts.label(source.hostId)}</Text>
               </View>
             </Pressable>
           ))}
@@ -259,7 +260,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   // Phone home: the navigation.
   if (layout.compact && !paramSection) {
     return (
-      <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
+      <View style={{ flex: 1, backgroundColor: colors.page }}>
         {nav}
         {dialogs}
       </View>
@@ -316,14 +317,14 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
 
   if (layout.compact) {
     return (
-      <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
+      <View style={{ flex: 1, backgroundColor: colors.page }}>
         {content}
         {dialogs}
       </View>
     );
   }
   return (
-    <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.surface0 }}>
+    <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.page }}>
       {sidebarShown ? null : <View style={{ width: RAIL_WIDTH, borderRightWidth: 1, borderRightColor: colors.border }}>{nav}</View>}
       <View style={{ flex: 1, minWidth: 0 }}>{content}</View>
       {dialogs}
@@ -355,7 +356,7 @@ function PrsSection({ theme, compact, sources, onOpenPr, onOpenTicket }: { theme
     <View style={{ flex: 1 }}>
       {sources.map((source) => (
         <SourceProvider key={sourceKey(source)} source={source}>
-          <Text style={{ color: theme.colors.foregroundMuted, ...font.caption, fontWeight: weight.semibold, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[3] }}>{hosts.label(source.hostId).toUpperCase()}</Text>
+          <Text style={{ color: paletteOf(theme).textMuted, ...font.caption, fontWeight: weight.semibold, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[3] }}>{hosts.label(source.hostId).toUpperCase()}</Text>
           <PrListView theme={theme} compact={compact} onOpenPr={(row) => onOpenPr(source, row)} onOpenTicket={(row) => onOpenTicket(source, row)} />
         </SourceProvider>
       ))}
@@ -366,10 +367,10 @@ function PrsSection({ theme, compact, sources, onOpenPr, onOpenTicket }: { theme
 function AgentsSection({ theme, compact, sources, onOpen }: { theme: PluginTheme; compact: boolean; sources: Source[]; onOpen(ticket: TicketRef): void }) {
   const hosts = useShownHosts();
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }} contentContainerStyle={{ padding: compact ? space[3] : space[6], gap: space[4] }}>
+    <ScrollView style={{ flex: 1, backgroundColor: paletteOf(theme).page }} contentContainerStyle={{ padding: compact ? space[3] : space[6], gap: space[4] }}>
       {sources.map((source) => (
         <SourceProvider key={sourceKey(source)} source={source}>
-          {hosts.multi && <Text style={{ color: theme.colors.foregroundMuted, ...font.caption, fontWeight: weight.semibold }}>{hosts.label(source.hostId).toUpperCase()}</Text>}
+          {hosts.multi && <Text style={{ color: paletteOf(theme).textMuted, ...font.caption, fontWeight: weight.semibold }}>{hosts.label(source.hostId).toUpperCase()}</Text>}
           <HostAgents theme={theme} onOpen={(issueId) => onOpen({ ...source, issueId })} />
         </SourceProvider>
       ))}

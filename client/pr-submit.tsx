@@ -11,6 +11,7 @@ import { availability } from "../shared/pr-rules";
 import { KeyboardInHostSheet, TextInput } from "./keyboard";
 import { ConfirmOp } from "./pr-confirm";
 import { font, iconSize, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 type Event = "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
 
@@ -30,7 +31,7 @@ interface SubmitSheetProps {
 }
 
 export function SubmitReviewSheet({ theme, page, pendingCount, open, onOpenChange, onSubmitted }: SubmitSheetProps) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const verdicts = availability(page);
   const [event, setEvent] = useState<Event>(verdicts.approve.ok ? "APPROVE" : "COMMENT");
   const [body, setBody] = useState("");
@@ -39,26 +40,26 @@ export function SubmitReviewSheet({ theme, page, pendingCount, open, onOpenChang
   const blocked = verdicts[choice.rule].ok ? null : verdicts[choice.rule].reason;
   const needsBody = (event === "REQUEST_CHANGES" || event === "COMMENT") && !body.trim() && pendingCount === 0;
   return (
-    <Modal title={page.pendingReview ? "Finish your review" : "Review changes"} icon={<Icon name="ClipboardCheck" size={iconSize.lg} color={colors.foreground} />} open={open} onOpenChange={onOpenChange}>
-      <Modal.Content style={{ backgroundColor: colors.surface0 }}>
+    <Modal title={page.pendingReview ? "Finish your review" : "Review changes"} icon={<Icon name="ClipboardCheck" size={iconSize.lg} color={colors.text} />} open={open} onOpenChange={onOpenChange}>
+      <Modal.Content style={{ backgroundColor: colors.page }}>
         <KeyboardInHostSheet>
           <View style={{ gap: space[3] }}>
             {page.pendingReview ? (
-              <Text style={{ ...font.body, color: colors.foregroundMuted }}>
+              <Text style={{ ...font.body, color: colors.textMuted }}>
                 {pendingCount} pending comment{pendingCount === 1 ? "" : "s"} will be published with this review.
               </Text>
             ) : null}
             <TextInput
               accessibilityLabel="Review summary"
               placeholder="Leave a summary (optional for approvals)"
-              placeholderTextColor={colors.foregroundMuted}
+              placeholderTextColor={colors.textMuted}
               value={body}
               onChangeText={setBody}
               // Mod+Enter presses the submit button: the first time it shows the command.
               onSend={() => setTrigger((n) => n + 1)}
               canSend={!blocked && !needsBody}
               multiline
-              style={{ ...font.body, minHeight: 90, color: colors.foreground, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2] }}
+              style={{ ...font.body, minHeight: 90, color: colors.text, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2] }}
             />
             <View accessibilityRole="radiogroup" style={{ gap: space[1.5] }}>
               {CHOICES.map((c) => {
@@ -72,12 +73,12 @@ export function SubmitReviewSheet({ theme, page, pendingCount, open, onOpenChang
                     accessibilityLabel={c.title}
                     disabled={!verdict.ok}
                     onPress={() => setEvent(c.event)}
-                    style={{ flexDirection: "row", gap: space[2.5], padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: selected ? colors.accent : colors.border, backgroundColor: selected ? colors.surface2 : colors.surface1 }}
+                    style={{ flexDirection: "row", gap: space[2.5], padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: selected ? colors.selectedBorder : colors.border, backgroundColor: selected ? colors.selected : colors.surface }}
                   >
-                    <Icon name={selected ? "CircleDot" : "Circle"} size={iconSize.md} color={selected ? colors.accent : colors.foregroundMuted} />
+                    <Icon name={selected ? "CircleDot" : "Circle"} size={iconSize.md} color={selected ? colors.primary : colors.textMuted} />
                     <View style={{ flex: 1, gap: space[0.5] }}>
-                      <Text style={{ ...font.body, color: verdict.ok ? colors.foreground : colors.foregroundMuted, fontWeight: weight.semibold }}>{c.title}</Text>
-                      <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{verdict.ok ? c.hint : verdict.reason}</Text>
+                      <Text style={{ ...font.body, color: verdict.ok ? colors.text : colors.textMuted, fontWeight: weight.semibold }}>{c.title}</Text>
+                      <Text style={{ color: colors.textMuted, ...font.caption }}>{verdict.ok ? c.hint : verdict.reason}</Text>
                     </View>
                   </Pressable>
                 );
@@ -97,10 +98,10 @@ export function SubmitReviewSheet({ theme, page, pendingCount, open, onOpenChang
                 onOpenChange(false);
               }}
             />
-            {needsBody && !blocked ? <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{event === "REQUEST_CHANGES" ? "Say what needs to change." : "Write a comment to submit."}</Text> : null}
+            {needsBody && !blocked ? <Text style={{ color: colors.textMuted, ...font.caption }}>{event === "REQUEST_CHANGES" ? "Say what needs to change." : "Write a comment to submit."}</Text> : null}
             {page.pendingReview ? (
               <View style={{ gap: space[1.5], paddingTop: space[2], borderTopWidth: 1, borderTopColor: colors.border }}>
-                <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Or throw the pending comments away:</Text>
+                <Text style={{ color: colors.textMuted, ...font.caption }}>Or throw the pending comments away:</Text>
                 <ConfirmOp theme={theme} repo={page.pr.repo} number={page.pr.number} op={{ kind: "discard_review" }} label="Discard pending review" tone="danger" onDone={() => onOpenChange(false)} />
               </View>
             ) : null}

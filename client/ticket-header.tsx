@@ -11,6 +11,7 @@ import { COLUMN_LABELS } from "./board";
 import { activityOf } from "./activity";
 import { ActivityBadge } from "./activity-badge";
 import { font, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 interface TicketHeaderProps {
   theme: PluginTheme;
@@ -19,7 +20,7 @@ interface TicketHeaderProps {
 
 export function TicketHeader({ theme, ticket }: TicketHeaderProps) {
   const qk = useKey();
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const getIssue = useRpc(issueRpc);
   const detail = useQuery({ queryKey: qk("issue", ticket.id), queryFn: () => getIssue({ id: ticket.id }) }).data;
   const live = detail ?? ticket;
@@ -34,13 +35,13 @@ export function TicketHeader({ theme, ticket }: TicketHeaderProps) {
   return (
     <View style={{ gap: space[2.5] }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-        <Text style={{ flex: 1, color: colors.foregroundMuted, ...font.caption }}>
+        <Text style={{ flex: 1, color: colors.textMuted, ...font.caption }}>
           {ticket.identifier}
           {live.priority !== "none" ? ` · ${live.priority}` : ""}
         </Text>
         <ActivityBadge theme={theme} activity={activityOf(live)} showName />
       </View>
-      <Text numberOfLines={2} style={{ color: colors.foreground, ...font.heading, fontWeight: weight.semibold }}>
+      <Text numberOfLines={2} style={{ color: colors.text, ...font.heading, fontWeight: weight.semibold }}>
         {ticket.title}
       </Text>
       <View style={{ flexDirection: "row", gap: space[2] }}>

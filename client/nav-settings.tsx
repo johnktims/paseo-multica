@@ -5,6 +5,7 @@ import { Pressable, Text, View } from "react-native";
 import { navSettings } from "../shared/contracts";
 import { HOST_COLOR_KEYS, HOST_COLOR_LABELS, hostColors, isHostColorKey, type HostColorKey } from "./host-color";
 import { font, radii, space } from "./tokens";
+import { paletteOf } from "./palette";
 
 // Settings → Plugins → Multica → Navigation. Stored on this device only.
 export function NavSettings({ theme }: Pick<PluginSurfaceProps, "theme">) {
@@ -17,7 +18,7 @@ export function NavSettings({ theme }: Pick<PluginSurfaceProps, "theme">) {
   const overrides = ready?.values.hostColors ?? {};
   const error = settings.saveError ?? (settings.status === "invalid" ? settings.error : undefined);
   const effective = hostColors(hosts.map((host) => host.serverId), overrides);
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const choose = (hostId: string, key: HostColorKey | null) => {
     if (!ready) return;
     const next = { ...ready.values.hostColors };
@@ -34,9 +35,9 @@ export function NavSettings({ theme }: Pick<PluginSurfaceProps, "theme">) {
       disabled={!ready || settings.saving}
       onPress={onPress}
       hitSlop={4}
-      style={{ minWidth: 28, height: 28, paddingHorizontal: fill ? 0 : space[2], borderRadius: radii.full, alignItems: "center", justifyContent: "center", borderWidth: selected ? 2 : 1, borderColor: selected ? colors.foreground : colors.border, backgroundColor: colors.surface1 }}
+      style={{ minWidth: 28, height: 28, paddingHorizontal: fill ? 0 : space[2], borderRadius: radii.full, alignItems: "center", justifyContent: "center", borderWidth: selected ? 2 : 1, borderColor: selected ? colors.text : colors.border, backgroundColor: colors.surface }}
     >
-      {fill ? <View style={{ width: 16, height: 16, borderRadius: radii.lg, backgroundColor: fill }} /> : <Text style={{ color: colors.foreground, ...font.caption }}>{label}</Text>}
+      {fill ? <View style={{ width: 16, height: 16, borderRadius: radii.lg, backgroundColor: fill }} /> : <Text style={{ color: colors.text, ...font.caption }}>{label}</Text>}
     </Pressable>
   );
   return (
@@ -84,7 +85,7 @@ export function NavSettings({ theme }: Pick<PluginSurfaceProps, "theme">) {
                 <SettingsRow key={host.serverId} testID={`multica-host-color-${host.serverId}`} label={host.label} hint={chosen ? undefined : `Automatic: ${HOST_COLOR_LABELS[effective.get(host.serverId) ?? "accent"]}`}>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], flexWrap: "wrap" }}>
                     {swatch("Auto", chosen === null, () => choose(host.serverId, null), null)}
-                    {HOST_COLOR_KEYS.map((key) => swatch(`${HOST_COLOR_LABELS[key]} for ${host.label}`, chosen === key, () => choose(host.serverId, key), colors[key]))}
+                    {HOST_COLOR_KEYS.map((key) => swatch(`${HOST_COLOR_LABELS[key]} for ${host.label}`, chosen === key, () => choose(host.serverId, key), colors.host[key]))}
                   </View>
                 </SettingsRow>
               );

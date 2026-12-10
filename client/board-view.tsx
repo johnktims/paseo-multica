@@ -16,6 +16,7 @@ import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { COLUMN_GAP, COLUMN_LABELS, columnsToRight, columnWidthFor, groupByCategory, shortCardAge } from "./board";
 import { TapTarget } from "./tap-target";
 import { avatarSize, cardMetrics, font, heights, iconSize, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 const PREFERRED_PHONE_COLUMN = "in_progress";
 
 interface BoardViewProps {
@@ -93,7 +94,7 @@ function DraggableCard({
 }
 
 function Chip({ theme, children, label, shrink = false }: { theme: PluginTheme; children: ReactNode; label?: string; shrink?: boolean }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   return (
     <View
       accessibilityLabel={label}
@@ -109,7 +110,7 @@ function Chip({ theme, children, label, shrink = false }: { theme: PluginTheme; 
         borderRadius: radii.full,
         borderWidth: 1,
         borderColor: colors.border,
-        backgroundColor: colors.surface0,
+        backgroundColor: colors.page,
       }}
     >
       {children}
@@ -123,10 +124,10 @@ const MAX_LABELS = 2;
 // `columnWidth`: the board column it sits in, when it is one of the wide board's columns.
 export function Card({ theme, issue, onPress, focused = false, columnWidth }: { theme: PluginTheme; issue: IssueCard; onPress(): void; focused?: boolean; columnWidth?: number }) {
   const narrow = columnWidth !== undefined && shortCardAge(columnWidth);
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const customStatus = issue.statusName !== issue.statusCategory && issue.statusName !== COLUMN_LABELS[issue.statusCategory];
   const labels = issue.labels ?? [];
-  const chipText = { color: colors.foregroundMuted, ...font.micro, flexShrink: 1 } as const;
+  const chipText = { color: colors.textMuted, ...font.micro, flexShrink: 1 } as const;
   const hasChips = Boolean(issue.projectName) || labels.length > 0 || customStatus || issue.blockedCount > 0;
   const updated = issue.updatedAt ?? issue.lastActivityAt;
   const prs = usePrsFor(issue.id);
@@ -142,25 +143,25 @@ export function Card({ theme, issue, onPress, focused = false, columnWidth }: { 
         marginBottom: cardMetrics.spacing,
         borderRadius: cardMetrics.radius,
         borderWidth: 1,
-        borderColor: focused ? colors.accent : colors.border,
-        backgroundColor: pressed ? colors.surface2 : colors.surface1,
+        borderColor: focused ? colors.focusRing : colors.border,
+        backgroundColor: pressed ? colors.pressed : colors.surface,
       })}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], height: font.caption.lineHeight, marginBottom: cardMetrics.keyGap }}>
         <PriorityIcon theme={theme} priority={issue.priority} />
-        <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, ...font.caption }}>
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.textMuted, ...font.caption }}>
           {issue.identifier}
         </Text>
         <ActivityBadge theme={theme} activity={activityOf(issue)} />
       </View>
-      <Text numberOfLines={2} style={{ color: colors.foreground, ...font.cardTitle, fontWeight: weight.medium }}>
+      <Text numberOfLines={2} style={{ color: colors.text, ...font.cardTitle, fontWeight: weight.medium }}>
         {issue.title}
       </Text>
       {hasChips && (
         <View style={{ flexDirection: "row", gap: space[1], overflow: "hidden", marginTop: cardMetrics.chipGap }}>
           {issue.projectName && (
             <Chip theme={theme} label={`Project ${issue.projectName}`} shrink>
-              {issue.projectIcon ? <Text style={{ ...font.micro }}>{issue.projectIcon}</Text> : <Icon name="Box" size={iconSize.xs} color={colors.foregroundMuted} />}
+              {issue.projectIcon ? <Text style={{ ...font.micro }}>{issue.projectIcon}</Text> : <Icon name="Box" size={iconSize.xs} color={colors.textMuted} />}
               <Text numberOfLines={1} style={chipText}>
                 {issue.projectName}
               </Text>
@@ -188,7 +189,7 @@ export function Card({ theme, issue, onPress, focused = false, columnWidth }: { 
           )}
           {issue.blockedCount > 0 && (
             <Chip theme={theme}>
-              <Text style={{ ...chipText, color: colors.statusWarning }}>Blocked by {issue.blockedCount}</Text>
+              <Text style={{ ...chipText, color: colors.warning }}>Blocked by {issue.blockedCount}</Text>
             </Chip>
           )}
         </View>
@@ -198,7 +199,7 @@ export function Card({ theme, issue, onPress, focused = false, columnWidth }: { 
           {issue.assigneeName && (
             <>
               <Avatar theme={theme} name={issue.assigneeName} emoji={issue.assigneeEmoji} size={avatarSize.sm} />
-              <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foregroundMuted, ...font.caption }}>
+              <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.textMuted, ...font.caption }}>
                 {issue.assigneeName}
               </Text>
             </>
@@ -207,7 +208,7 @@ export function Card({ theme, issue, onPress, focused = false, columnWidth }: { 
           <PrChips theme={theme} issueId={issue.id} />
           {updated && (
             // A narrow column has no room for "Updated": the age alone, on one line.
-            <Text accessibilityLabel={`Updated ${timeAgo(updated, { ago: true })}`} numberOfLines={1} style={{ flexShrink: 0, color: colors.foregroundMuted, ...font.caption }}>
+            <Text accessibilityLabel={`Updated ${timeAgo(updated, { ago: true })}`} numberOfLines={1} style={{ flexShrink: 0, color: colors.textMuted, ...font.caption }}>
               {narrow ? timeAgo(updated, { ago: true }) : `Updated ${timeAgo(updated, { ago: true })}`}
             </Text>
           )}
@@ -233,7 +234,7 @@ function EdgeFade({ color }: { color: string }) {
 }
 
 function ColumnPill({ theme, column, selected, onPress }: { theme: PluginTheme; column: Column; selected: boolean; onPress(): void }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const label = COLUMN_LABELS[column.category] ?? column.category;
   return (
     <Pressable
@@ -250,21 +251,21 @@ function ColumnPill({ theme, column, selected, onPress }: { theme: PluginTheme; 
         borderRadius: radii.full,
         borderWidth: 1,
         borderColor: selected ? colors.border : "transparent",
-        backgroundColor: selected ? colors.surface1 : colors.surface2,
+        backgroundColor: selected ? colors.surface : colors.control,
       }}
     >
       <StatusIcon theme={theme} category={column.category} size={iconSize.xs} />
-      <Text style={{ color: selected ? colors.foreground : colors.foregroundMuted, ...font.caption, fontWeight: selected ? weight.semibold : weight.regular }}>{label}</Text>
-      <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{column.issues.length}</Text>
+      <Text style={{ color: selected ? colors.text : colors.textMuted, ...font.caption, fontWeight: selected ? weight.semibold : weight.regular }}>{label}</Text>
+      <Text style={{ color: colors.textMuted, ...font.caption }}>{column.issues.length}</Text>
     </Pressable>
   );
 }
 
 function EmptyColumn({ theme }: { theme: PluginTheme }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   return (
     <View style={{ paddingVertical: space[4], alignItems: "center", borderRadius: radii.lg, borderWidth: 1, borderStyle: "dashed", borderColor: colors.border }}>
-      <Text style={{ color: colors.foregroundMuted, ...font.caption }}>No issues</Text>
+      <Text style={{ color: colors.textMuted, ...font.caption }}>No issues</Text>
     </View>
   );
 }
@@ -297,18 +298,18 @@ export function BoardView({ theme, compact, issues, showDone, onOpenIssue, onMov
                 />
               ))}
             </HostScrollView>
-            <EdgeFade color={theme.colors.surface0} />
+            <EdgeFade color={paletteOf(theme).page} />
           </View>
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], minHeight: heights.button, paddingHorizontal: space[1.5], zIndex: 20 }}>
           <StatusIcon theme={theme} category={active.category} size={iconSize.xs} />
-          <Text style={{ color: theme.colors.foreground, fontWeight: weight.semibold, ...font.caption }}>{COLUMN_LABELS[active.category] ?? active.category}</Text>
-          <Text style={{ color: theme.colors.foregroundMuted, ...font.caption, marginLeft: space[0.5] }}>{active.issues.length}</Text>
+          <Text style={{ color: paletteOf(theme).text, fontWeight: weight.semibold, ...font.caption }}>{COLUMN_LABELS[active.category] ?? active.category}</Text>
+          <Text style={{ color: paletteOf(theme).textMuted, ...font.caption, marginLeft: space[0.5] }}>{active.issues.length}</Text>
           <View style={{ flex: 1 }} />
           {switcherAccessory}
           {onCreateInColumn && (
-            <TapTarget size={heights.chip} label={`New ticket in ${COLUMN_LABELS[active.category] ?? active.category}`} onPress={() => onCreateInColumn(active.category)} face={(pressed) => ({ borderRadius: radii.md, backgroundColor: pressed ? theme.colors.surface2 : "transparent" })}>
-              <Icon name="Plus" size={iconSize.md} color={theme.colors.foregroundMuted} />
+            <TapTarget size={heights.chip} label={`New ticket in ${COLUMN_LABELS[active.category] ?? active.category}`} onPress={() => onCreateInColumn(active.category)} face={(pressed) => ({ borderRadius: radii.md, backgroundColor: pressed ? paletteOf(theme).pressed : "transparent" })}>
+              <Icon name="Plus" size={iconSize.md} color={paletteOf(theme).textMuted} />
             </TapTarget>
           )}
         </View>
@@ -337,7 +338,7 @@ function DesktopBoard({
   onMoveToColumn?(issue: IssueCard, category: string): void;
   onCreateInColumn?(category: string): void;
 }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const columnRefs = useRef(new Map<string, View>());
   const scroller = useRef<NativeScrollView>(null);
   const [view, setView] = useState({ width: 0, content: 0, x: 0 });
@@ -389,17 +390,17 @@ function DesktopBoard({
             minHeight: 120,
             borderRadius: radii.xl,
             padding: space[1],
-            backgroundColor: hover === column.category ? colors.surface2 : "transparent",
+            backgroundColor: hover === column.category ? colors.hover : "transparent",
           }}
         >
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], height: heights.button, marginBottom: space[2], paddingHorizontal: space[1.5] }}>
             <StatusIcon theme={theme} category={column.category} size={iconSize.xs} />
-            <Text style={{ color: colors.foreground, fontWeight: weight.semibold, ...font.caption }}>{COLUMN_LABELS[column.category]}</Text>
-            <Text style={{ color: colors.foregroundMuted, ...font.caption, marginLeft: space[0.5] }}>{column.issues.length}</Text>
+            <Text style={{ color: colors.text, fontWeight: weight.semibold, ...font.caption }}>{COLUMN_LABELS[column.category]}</Text>
+            <Text style={{ color: colors.textMuted, ...font.caption, marginLeft: space[0.5] }}>{column.issues.length}</Text>
             <View style={{ flex: 1 }} />
             {onCreateInColumn && (
-              <TapTarget size={heights.chip} label={`New ticket in ${COLUMN_LABELS[column.category]}`} onPress={() => onCreateInColumn(column.category)} face={(pressed) => ({ borderRadius: radii.md, backgroundColor: pressed ? colors.surface2 : "transparent" })}>
-                <Icon name="Plus" size={iconSize.sm} color={colors.foregroundMuted} />
+              <TapTarget size={heights.chip} label={`New ticket in ${COLUMN_LABELS[column.category]}`} onPress={() => onCreateInColumn(column.category)} face={(pressed) => ({ borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : "transparent" })}>
+                <Icon name="Plus" size={iconSize.sm} color={colors.textMuted} />
               </TapTarget>
             )}
           </View>
@@ -427,7 +428,7 @@ function DesktopBoard({
         </View>
       ))}
     </HostScrollView>
-    {more > 0 && <EdgeFade color={colors.surface0} />}
+    {more > 0 && <EdgeFade color={colors.page} />}
     </View>
   );
 }

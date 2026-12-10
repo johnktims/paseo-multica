@@ -10,6 +10,7 @@ import { useOptionalShownHosts } from "./hosts";
 import { StatusIcon } from "./status-icon";
 import { Avatar } from "./avatar";
 import { avatarSize, font, iconSize, radii, space, weight } from "./tokens";
+import { paletteOf } from "./palette";
 
 interface InboxRowViewProps {
   theme: PluginTheme;
@@ -30,7 +31,7 @@ interface InboxRowViewProps {
 }
 
 export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen, onOpen, onMenu, onArchive, hostTag, hostTagId, compact = false }: InboxRowViewProps) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const hosts = useOptionalShownHosts();
   const hasPrs = usePrsFor(row.issueId).length > 0;
   const hostTint = hostTagId && hosts ? hosts.tint(hostTagId, theme) : null;
@@ -75,22 +76,22 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
     }),
   ).current;
 
-  const titleColor = row.unread ? colors.foreground : colors.foregroundMuted;
+  const titleColor = row.unread ? colors.text : colors.textMuted;
   return (
-    <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border, overflow: "hidden", backgroundColor: colors.surface0 }}>
+    <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border, overflow: "hidden", backgroundColor: colors.page }}>
       {swipeable && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Archive ${row.title}`}
           onPress={onArchive}
-          style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: SWIPE_REVEAL, alignItems: "center", justifyContent: "center", backgroundColor: colors.statusDanger }}
+          style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: SWIPE_REVEAL, alignItems: "center", justifyContent: "center", backgroundColor: colors.danger }}
         >
-          <Text style={{ ...font.body, color: colors.accentForeground, fontWeight: weight.semibold }}>Archive</Text>
+          <Text style={{ ...font.body, color: colors.onDanger, fontWeight: weight.semibold }}>Archive</Text>
         </Pressable>
       )}
       <Animated.View
         {...(swipeable ? pan.panHandlers : {})}
-        style={{ transform: [{ translateX: x }], backgroundColor: selected ? colors.surface2 : colors.surface0, flexDirection: "row", alignItems: "flex-start", paddingLeft: space[3], paddingRight: compact ? space[3] : space[1] }}
+        style={{ transform: [{ translateX: x }], backgroundColor: selected ? colors.selected : colors.page, flexDirection: "row", alignItems: "flex-start", paddingLeft: space[3], paddingRight: compact ? space[3] : space[1] }}
       >
         <Pressable
           accessibilityRole="button"
@@ -102,22 +103,22 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
           <Avatar theme={theme} name={row.actorName} emoji={row.emoji} size={avatarSize.lg} />
           <View style={{ flex: 1, gap: space[0.5] }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
-              {row.unread && <View style={{ width: 6, height: 6, borderRadius: radii.xs, backgroundColor: colors.accent }} />}
+              {row.unread && <View style={{ width: 6, height: 6, borderRadius: radii.xs, backgroundColor: colors.unread }} />}
               <Text numberOfLines={1} style={{ flex: 1, color: titleColor, ...font.body, fontWeight: row.unread ? weight.medium : weight.regular }}>
                 {row.title}
               </Text>
-              <Text style={{ color: colors.foregroundMuted, ...font.caption }}>{row.age}</Text>
+              <Text style={{ color: colors.textMuted, ...font.caption }}>{row.age}</Text>
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
               <ActivityBadge theme={theme} activity={row.activity} compact />
-              <Text numberOfLines={1} style={{ flex: 1, color: colors.foregroundMuted, ...font.caption }}>
+              <Text numberOfLines={1} style={{ flex: 1, color: colors.textMuted, ...font.caption }}>
                 {row.preview}
               </Text>
               {!compact && <PrChips theme={theme} issueId={row.issueId} max={1} />}
               {hostTag && !compact ? <HostTag theme={theme} label={hostTag} hostId={hostTagId} /> : null}
               {hostTag && compact ? (
                 <View accessible accessibilityLabel={`On ${hostTag}`}>
-                  <HostPip color={hostTint ?? colors.foregroundMuted} size={8} />
+                  <HostPip color={hostTint ?? colors.textMuted} size={8} />
                 </View>
               ) : null}
               {row.status && <StatusIcon theme={theme} category={row.status.category} label={row.status.name} size={iconSize.xs} />}
@@ -136,7 +137,7 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
           onPress={onMenu}
           style={{ padding: space[1.5], borderRadius: radii.md, marginTop: space[2] }}
         >
-          <Icon name="Ellipsis" size={iconSize.md} color={colors.foregroundMuted} />
+          <Icon name="Ellipsis" size={iconSize.md} color={colors.textMuted} />
         </Pressable>
         )}
       </Animated.View>

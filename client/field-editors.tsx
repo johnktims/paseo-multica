@@ -10,6 +10,7 @@ import { labelsRpc, PRIORITIES, searchRpc, treeRpc, updateIssueRpc, type IssueCh
 import { fuzzyScore } from "./fuzzy";
 import { buttonBox, buttonLabel, font, iconSize, radii, space } from "./tokens";
 import { useCompactKeys } from "./shortcut-runtime";
+import { paletteOf } from "./palette";
 
 type Issue = (typeof issueRpc)["output"]["_output"];
 
@@ -69,7 +70,7 @@ export function Option({
   // When the label alone is ambiguous (a model under its provider's heading).
   accessibilityLabel?: string;
 }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   return (
     <Pressable
       accessibilityRole="button"
@@ -85,38 +86,38 @@ export function Option({
         paddingVertical: space[1.5],
         borderRadius: radii.full,
         borderWidth: 1,
-        borderColor: selected ? colors.accent : colors.border,
-        backgroundColor: selected ? colors.surface2 : colors.surface1,
+        borderColor: selected ? colors.selectedBorder : colors.border,
+        backgroundColor: selected ? colors.selected : colors.surface,
         opacity: disabled ? 0.5 : 1,
       }}
     >
       {color && <View style={{ width: 8, height: 8, borderRadius: radii.sm, backgroundColor: color }} />}
-      <Text style={{ ...font.body, color: colors.foreground }}>{label}</Text>
-      {selected && <Icon name="Check" size={iconSize.sm} color={colors.accent} />}
+      <Text style={{ ...font.body, color: colors.text }}>{label}</Text>
+      {selected && <Icon name="Check" size={iconSize.sm} color={colors.checkMark} />}
     </Pressable>
   );
 }
 
 function FilterInput({ theme, value, onChange, placeholder }: { theme: PluginTheme; value: string; onChange(text: string): void; placeholder: string }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   return (
     <TextInput
       accessibilityLabel={placeholder}
       placeholder={placeholder}
-      placeholderTextColor={colors.foregroundMuted}
+      placeholderTextColor={colors.textMuted}
       value={value}
       onChangeText={onChange}
       autoFocus
       autoCapitalize="none"
       autoCorrect={false}
       style={{ ...font.body,
-        color: colors.foreground,
+        color: colors.text,
         borderWidth: 1,
         borderColor: colors.border,
         borderRadius: radii.md,
         paddingHorizontal: space[2.5],
         paddingVertical: space[2],
-        backgroundColor: colors.surface1,
+        backgroundColor: colors.surface,
       }}
     />
   );
@@ -171,7 +172,7 @@ export function LabelsEditor({ theme, issue }: EditorProps) {
           );
         })}
       </Options>
-      {labels.data && matches.length === 0 && <Text style={{ ...font.body, color: theme.colors.foregroundMuted }}>No labels match.</Text>}
+      {labels.data && matches.length === 0 && <Text style={{ ...font.body, color: paletteOf(theme).textMuted }}>No labels match.</Text>}
     </View>
   );
 }
@@ -200,7 +201,7 @@ export function ProjectOptions({
   const local = useIsLocal();
   if (projects.length === 0) {
     return (
-      <Text style={{ color: theme.colors.foregroundMuted, ...font.caption }}>
+      <Text style={{ color: paletteOf(theme).textMuted, ...font.caption }}>
         {local ? "No projects on this host yet. Add one with Add project in Paseo's sidebar; it shows up here." : "No projects yet."}
       </Text>
     );
@@ -269,7 +270,7 @@ function IssueResults({
   disabled: boolean;
   onPick(id: string): void;
 }) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   return (
     <View style={{ gap: space[1] }}>
       {matches.map((match) => (
@@ -279,10 +280,10 @@ function IssueResults({
           accessibilityLabel={`${match.identifier} ${match.title}`}
           disabled={disabled}
           onPress={() => onPick(match.id)}
-          style={({ pressed }) => ({ flexDirection: "row", gap: space[2], paddingVertical: space[1.5], paddingHorizontal: space[2], borderRadius: radii.md, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+          style={({ pressed }) => ({ flexDirection: "row", gap: space[2], paddingVertical: space[1.5], paddingHorizontal: space[2], borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : "transparent" })}
         >
-          <Text style={{ ...font.body, color: colors.foregroundMuted }}>{match.identifier}</Text>
-          <Text numberOfLines={1} style={{ ...font.body, flex: 1, color: colors.foreground }}>
+          <Text style={{ ...font.body, color: colors.textMuted }}>{match.identifier}</Text>
+          <Text numberOfLines={1} style={{ ...font.body, flex: 1, color: colors.text }}>
             {match.title}
           </Text>
         </Pressable>
@@ -308,7 +309,7 @@ export function ParentEditor({ theme, issue, onDone }: EditorProps) {
 }
 
 export function BlockedByEditor({ theme, issue }: EditorProps) {
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const change = useIssueChange(issue.id);
   const search = useIssueSearch([issue.id, ...issue.details.blockedBy.map((blocker) => blocker.id)]);
   return (
@@ -323,14 +324,14 @@ export function BlockedByEditor({ theme, issue }: EditorProps) {
                 accessibilityLabel={`Remove blocker ${blocker.identifier}`}
                 disabled={change.isPending}
                 onPress={() => change.mutate({ kind: "removeBlocker", issueId: blocker.id })}
-                style={{ flexDirection: "row", alignItems: "center", gap: space[1], paddingHorizontal: space[2.5], paddingVertical: space[1.5], borderRadius: radii.full, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}
+                style={{ flexDirection: "row", alignItems: "center", gap: space[1], paddingHorizontal: space[2.5], paddingVertical: space[1.5], borderRadius: radii.full, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}
               >
-                <Text style={{ ...font.body, color: colors.foreground }}>{blocker.identifier}</Text>
-                <Icon name="X" size={iconSize.sm} color={colors.foregroundMuted} />
+                <Text style={{ ...font.body, color: colors.text }}>{blocker.identifier}</Text>
+                <Icon name="X" size={iconSize.sm} color={colors.textMuted} />
               </Pressable>
             ) : (
               <View key={blocker.id} style={{ paddingHorizontal: space[2.5], paddingVertical: space[1.5], borderRadius: radii.full, borderWidth: 1, borderColor: colors.border }}>
-                <Text style={{ ...font.body, color: colors.foregroundMuted }}>{blocker.identifier} · from stage</Text>
+                <Text style={{ ...font.body, color: colors.textMuted }}>{blocker.identifier} · from stage</Text>
               </View>
             ),
           )}
@@ -350,7 +351,7 @@ function calendarDay(offsetDays: number): string {
 
 export function DateEditor({ theme, issue, onDone, field }: EditorProps & { field: "startDate" | "dueDate" }) {
   const compact = useCompactKeys();
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const current = field === "dueDate" ? issue.details.dueDate : issue.details.startDate;
   const change = useIssueChange(issue.id, onDone);
   const [text, setText] = useState(current ?? "");
@@ -373,9 +374,9 @@ export function DateEditor({ theme, issue, onDone, field }: EditorProps & { fiel
           accessibilityState={{ disabled: !valid || change.isPending }}
           disabled={!valid || change.isPending}
           onPress={() => save(text.trim())}
-          style={{ ...buttonBox(compact), backgroundColor: valid ? colors.accent : colors.surface2 }}
+          style={{ ...buttonBox(compact), backgroundColor: valid ? colors.primary : colors.primaryDisabled }}
         >
-          <Text style={{ ...buttonLabel, color: valid ? colors.accentForeground : colors.foregroundMuted }}>Set</Text>
+          <Text style={{ ...buttonLabel, color: valid ? colors.primaryText : colors.textMuted }}>Set</Text>
         </Pressable>
       </View>
     </View>

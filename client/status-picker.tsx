@@ -7,6 +7,7 @@ import { setStatusRpc, statusesRpc } from "../shared/contracts";
 import { orderStatuses } from "./statuses";
 import { useIsLocal } from "./local";
 import { font, radii, space } from "./tokens";
+import { paletteOf } from "./palette";
 
 interface StatusOptionsProps {
   theme: PluginTheme;
@@ -18,7 +19,7 @@ interface StatusOptionsProps {
 
 export function StatusOptions({ theme, issueId, currentKey, projectId, onDone }: StatusOptionsProps) {
   const qk = useKey();
-  const { colors } = theme;
+  const colors = paletteOf(theme);
   const listStatuses = useRpc(statusesRpc);
   const setStatus = useRpc(setStatusRpc);
   const queryClient = useQueryClient();
@@ -41,10 +42,10 @@ export function StatusOptions({ theme, issueId, currentKey, projectId, onDone }:
 
   return (
     <View style={{ gap: space[2] }}>
-      <Text style={{ color: colors.foregroundMuted, ...font.caption }}>
+      <Text style={{ color: colors.textMuted, ...font.caption }}>
         {local ? "Set by hand, the status stays until you pick Automatic, which follows the agent again." : "Moving a ticket out of Backlog can start its assigned agent."}
       </Text>
-      {statuses.error && <Text style={{ ...font.body, color: colors.statusDanger }}>{statuses.error.message}</Text>}
+      {statuses.error && <Text style={{ ...font.body, color: colors.danger }}>{statuses.error.message}</Text>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>
         {local && (
           <Pressable
@@ -52,9 +53,9 @@ export function StatusOptions({ theme, issueId, currentKey, projectId, onDone }:
             accessibilityLabel="Set status Automatic"
             disabled={mutation.isPending}
             onPress={() => mutation.mutate("auto")}
-            style={{ paddingHorizontal: space[2.5], paddingVertical: space[1.5], borderRadius: radii.full, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}
+            style={{ paddingHorizontal: space[2.5], paddingVertical: space[1.5], borderRadius: radii.full, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}
           >
-            <Text style={{ ...font.body, color: colors.foreground }}>Automatic</Text>
+            <Text style={{ ...font.body, color: colors.text }}>Automatic</Text>
           </Pressable>
         )}
         {orderStatuses(statuses.data ?? []).map((status) => {
@@ -72,16 +73,16 @@ export function StatusOptions({ theme, issueId, currentKey, projectId, onDone }:
                 paddingVertical: space[1.5],
                 borderRadius: radii.full,
                 borderWidth: 1,
-                borderColor: current ? colors.accent : colors.border,
-                backgroundColor: current ? colors.surface2 : colors.surface1,
+                borderColor: current ? colors.selectedBorder : colors.border,
+                backgroundColor: current ? colors.selected : colors.surface,
               }}
             >
-              <Text style={{ ...font.body, color: colors.foreground }}>{status.name}</Text>
+              <Text style={{ ...font.body, color: colors.text }}>{status.name}</Text>
             </Pressable>
           );
         })}
       </View>
-      {mutation.isPending && <Text style={{ color: colors.foregroundMuted, ...font.caption }}>Saving…</Text>}
+      {mutation.isPending && <Text style={{ color: colors.textMuted, ...font.caption }}>Saving…</Text>}
     </View>
   );
 }
