@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { adoptHandoff } from "./open-on";
 import { useOutboxRuntime } from "./outbox-store";
 import { noteOwnHost } from "./host-links";
@@ -9,6 +9,7 @@ import { ShortcutLayer } from "./shortcut-layer";
 import { SourceProvider, type Source } from "./source";
 import { PaseoNavProvider, type PaseoNavInput } from "./paseo-nav";
 import { ChatHost, type ChatHostProps } from "./chat-host";
+import { LinkOpenProvider } from "./link-chips";
 
 // Every surface of the plugin renders under this: the hosts the navigation shows, and the source
 // its components read from. A screen that shows one record (a ticket, a PR) passes `source`, from
@@ -27,7 +28,10 @@ export function ScreenRoot({ screenHost, source, pin, keys, paseo, chat, childre
   useState(() => adoptHandoff(screenHost, cache));
   // The comment outbox: loaded, saved and sending whatever screen is open (outbox-store.ts).
   useOutboxRuntime(cache);
+  // Chips under text bodies open pull requests and tickets with the screen's openScreen (issue #126).
+  const links = useMemo(() => (chat ? { openScreen: chat.openScreen, screenHost, compact: chat.compact } : null), [chat?.openScreen, screenHost, chat?.compact]);
   const body = (
+    <LinkOpenProvider value={links}>
     <PaseoNavProvider input={paseo}>
       <ScreenSource screenHost={screenHost} source={source ?? pin}>
         {chat ? (
@@ -39,6 +43,7 @@ export function ScreenRoot({ screenHost, source, pin, keys, paseo, chat, childre
         )}
       </ScreenSource>
     </PaseoNavProvider>
+    </LinkOpenProvider>
   );
   return (
     <HostsProvider screenHost={screenHost} pin={pin}>

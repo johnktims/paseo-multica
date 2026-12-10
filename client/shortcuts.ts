@@ -114,6 +114,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: "ticket.project", title: "Move to project", group: "Issue", combo: "Shift+P", scope: "ticket" },
   { id: "ticket.reply", title: "Comment", group: "Issue", combo: "R", scope: "ticket" },
   { id: "ticket.command", title: "Run a command", group: "Issue", combo: "T", scope: "ticket" },
+  // Multica's app has "Copy issue link" with no key; this is Linear's, which Paseo leaves free.
+  { id: "ticket.copy-link", title: "Copy link", group: "Issue", combo: "Mod+Shift+,", scope: "ticket" },
   { id: "ticket.next", title: "Next ticket", group: "Issue", combo: "J", scope: "ticket" },
   { id: "ticket.previous", title: "Previous ticket", group: "Issue", combo: "K", scope: "ticket" },
   { id: "ticket.properties", title: "Show or hide properties", group: "Issue", combo: "Mod+I", scope: "ticket" },

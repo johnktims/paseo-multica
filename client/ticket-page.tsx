@@ -6,10 +6,13 @@ import { useRememberOpenedTicket } from "./search-prefs";
 import { HostTag } from "./host-tag";
 import { Avatar } from "./avatar";
 import { useOptionalShownHosts } from "./hosts";
-import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useSettings } from "@getpaseo/plugin/client";
+import { openExternalUrl, useSettings } from "@getpaseo/plugin/client";
+import { useLinkScope } from "./link-chips";
+import { ticketMarkdown, ticketWebUrl } from "../shared/web-links";
+import { canCopy, canShare, copy, COPIED_MS, share } from "./share";
 import { Pressable, RefreshControl, type ScrollView, Text, View } from "react-native";
 import { commentsRpc, issueRpc, navSettings, ticketActivityRpc } from "../shared/contracts";
 import { contextBarShown, followOffset, initialScroll, latestItem, latestOffscreen, latestOffset, spanVisible, unseenAfter, type ScrollGeometry } from "./ticket-scroll";
@@ -109,6 +112,9 @@ export interface TicketMenuItem {
   onPress(): void;
   // A checkable item (Jump to next): drawn with a tick when on.
   checked?: boolean;
+  // An action that confirms in place (Copy link): what to show instead of its label for a moment
+  // ("Link copied"), or null to close the menu at once.
+  run?(): Promise<string | null>;
 }
 
 export function HeaderButton({ theme, compact, icon, label, onPress, active = false, disabled = false, tint }: { theme: PluginTheme; compact?: boolean; icon: string; label: string; onPress(): void; active?: boolean; disabled?: boolean; tint?: string }) {
@@ -167,7 +173,7 @@ function JumpToLatest({ theme, compact, unseen, onPress }: { theme: PluginTheme;
 // The ticket as one page, like Multica's own: title and description first, then the Activity timeline
 // with a live row for each run in flight, a composer docked at the bottom, and the properties in a side
 // panel (wide) or a collapsible section (phone). Hosts: the ticket screen and the inbox's detail pane.
-export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, onBack, backLabel = "Back to board", navigation, menu, footer, onOpenPr, onOpenIssue, rapid, onCommentSent, actions, actionsPanel }: TicketPageProps) {
+export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, onBack, backLabel = "Back to board", navigation, menu: givenMenu, footer, onOpenPr, onOpenIssue, rapid, onCommentSent, actions, actionsPanel }: TicketPageProps) {
   const qk = useKey();
   const source = useSource();
   const hosts = useOptionalShownHosts();
@@ -226,6 +232,39 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
 
   const hint = ticketHint(issueId) ?? (hostKey ? { identifier: hostKey } : undefined);
   const issue = useQuery({ queryKey: qk("issue", issueId), queryFn: () => getIssue({ id: issueId }) });
+  // "Open in browser" in the "…" menu: Multica's own page for the ticket, when the connection's web
+  // app is known (issue #126; a local connection has none).
+  // Copy link, Copy key, Copy as Markdown, Share… (phone) and Open in browser (issue #127). A local
+  // connection has no web address: only the key.
+  const webUrl = ticketWebUrl(useLinkScope(source), issue.data?.identifier);
+  const ticketKey = issue.data?.identifier ?? null;
+  const ticketTitle = issue.data?.title ?? null;
+  const copied = (done: boolean, what: string) => (done ? `${what} copied` : "Couldn't copy");
+  const copyLink = webUrl && canCopy ? async () => copied(await copy(webUrl), "Link") : null;
+  const linkItems: TicketMenuItem[] = [
+    ...(copyLink ? [{ label: "Copy link", onPress: () => {}, run: copyLink }] : []),
+    ...(ticketKey && canCopy ? [{ label: "Copy key", accessibilityLabel: `Copy key ${ticketKey}`, onPress: () => {}, run: async () => copied(await copy(ticketKey), "Key") }] : []),
+    ...(webUrl && ticketKey && ticketTitle && canCopy ? [{ label: "Copy as Markdown", onPress: () => {}, run: async () => copied(await copy(ticketMarkdown(ticketKey, ticketTitle, webUrl)), "Markdown") }] : []),
+    ...(compact && webUrl && ticketKey && canShare ? [{ label: "Share…", onPress: () => {}, run: async () => ((await share(`${ticketKey} ${ticketTitle ?? ""}`.trim(), webUrl)) ? null : "Couldn't share") }] : []),
+    ...(webUrl ? [{ label: "Open in browser", onPress: () => void openExternalUrl(webUrl) }] : []),
+  ];
+  const menu = linkItems.length ? [...(givenMenu ?? []), ...linkItems] : givenMenu;
+  // A copy's confirmation shows in place of the item pressed, in the menu row under the header (it
+  // covers nothing), then the row closes.
+  const [confirmed, setConfirmed] = useState<{ label: string; text: string } | null>(null);
+  useEffect(() => {
+    if (!confirmed) return;
+    const timer = setTimeout(() => {
+      setConfirmed(null);
+      setMenuOpen(false);
+    }, COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [confirmed]);
+  const runItem = async (item: TicketMenuItem) => {
+    const text = await item.run?.();
+    if (text) setConfirmed({ label: item.label, text });
+    else setMenuOpen(false);
+  };
   // Search's "Recently opened", on this device.
   useRememberOpenedTicket(source, issue.data ? { issueId, identifier: issue.data.identifier, title: issue.data.title } : null);
   const activity = useQuery({
@@ -261,6 +300,12 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   useShortcut("ticket.project", () => editField("project"), { scope });
   useShortcut("ticket.reply", () => (data ? setReplyRequest(Date.now()) : false), { scope });
   useShortcut("ticket.command", () => (data ? setCommandRequest(Date.now()) : false), { scope });
+  // Copy link (Mod+Shift+,): the menu row opens with its "Link copied" in place.
+  useShortcut("ticket.copy-link", () => {
+    if (!copyLink) return false;
+    setMenuOpen(true);
+    void copyLink().then((text) => setConfirmed({ label: "Copy link", text }));
+  }, { scope });
   useShortcut("ticket.next", () => (navigation?.next ? navigation.next.go() : false), { scope });
   useShortcut("ticket.previous", () => (navigation?.previous ? navigation.previous.go() : false), { scope });
   useShortcut("ticket.properties", () => (compact ? setPropertiesOpen(!propertiesOpen) : setPanelOpen(!panelOpen)), { scope });
@@ -535,6 +580,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
             accessibilityLabel={item.accessibilityLabel ?? item.label}
             accessibilityState={item.checked === undefined ? undefined : { checked: item.checked }}
             onPress={() => {
+              if (item.run) return void runItem(item);
               item.onPress();
               if (item.checked === undefined) setMenuOpen(false);
             }}
@@ -542,7 +588,8 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
             style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], minHeight: compact ? 36 : undefined, paddingHorizontal: space[3], paddingVertical: space[1.5], borderRadius: radii.md, borderWidth: 1, borderColor: item.checked ? colors.selectedBorder : colors.border, backgroundColor: pressed ? colors.pressed : colors.surface })}
           >
             {item.checked === undefined ? null : <Icon name={item.checked ? "SquareCheck" : "Square"} size={iconSize.sm} color={item.checked ? colors.checkMark : colors.textMuted} />}
-            <Text style={{ color: colors.text, ...font.label }}>{item.label}</Text>
+            {confirmed?.label === item.label ? <Icon name="Check" size={iconSize.sm} color={colors.checkMark} /> : null}
+            <Text style={{ color: colors.text, ...font.label }}>{confirmed?.label === item.label ? confirmed.text : item.label}</Text>
           </Pressable>
         ))}
       </View>

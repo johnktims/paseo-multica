@@ -3,7 +3,7 @@
 // --title`, `--description-stdin`) and on a local connection (the workspace's title, its metadata).
 // Also the local ticket's "Archive workspace", which closes it.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, Markdown, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, Text, View, type LayoutChangeEvent } from "react-native";
@@ -16,6 +16,7 @@ import { TapTarget } from "./tap-target";
 import { buttonBox, buttonLabel, font, heights, iconSize, radii, space, weight } from "./tokens";
 import { useCompactKeys } from "./shortcut-runtime";
 import { paletteOf } from "./palette";
+import { LinkedMarkdown } from "./link-chips";
 
 interface HeadingProps {
   theme: PluginTheme;
@@ -42,7 +43,7 @@ export function TicketHeading({ theme, compact, issueId, title, description, onT
           <Icon name="Pencil" size={iconSize.sm} color={colors.textMuted} />
         </TapTarget>
       </View>
-      {description ? <Markdown>{description}</Markdown> : <Text style={{ ...font.body, color: colors.textMuted }}>No description.</Text>}
+      {description ? <LinkedMarkdown theme={theme}>{description}</LinkedMarkdown> : <Text style={{ ...font.body, color: colors.textMuted }}>No description.</Text>}
     </View>
   );
 }

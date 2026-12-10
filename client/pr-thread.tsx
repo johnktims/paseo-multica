@@ -1,7 +1,6 @@
 // A review thread as it sits in the diff: comments (suggestions drawn as a small diff), and
 // Reply / Resolve. Resolved threads fold to one line until tapped.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Markdown } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { ReviewThread } from "../shared/contracts";
@@ -10,6 +9,7 @@ import { Button, MONO, Pill, Tint } from "./pr-ui";
 import { timeAgo } from "./format";
 import { font, mono, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { LinkedMarkdown } from "./link-chips";
 
 interface ThreadCardProps {
   theme: PluginTheme;
@@ -48,7 +48,7 @@ export function CommentBody({ theme, body, before }: { theme: PluginTheme; body:
   return (
     <View style={{ gap: space[1.5] }}>
       {splitSuggestions(body).map((part, i) =>
-        part.kind === "text" ? <Markdown key={i}>{part.text}</Markdown> : <SuggestionDiff key={i} theme={theme} before={before} after={part.lines} />,
+        part.kind === "text" ? <LinkedMarkdown key={i} theme={theme}>{part.text}</LinkedMarkdown> : <SuggestionDiff key={i} theme={theme} before={before} after={part.lines} />,
       )}
     </View>
   );

@@ -1,7 +1,7 @@
 // The Conversation tab: description, reviews and comments in time order, and a comment box.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { sourceKey, useKey, useSource } from "./source";
-import { Markdown, useToast } from "@getpaseo/plugin/client/ui";
+import { useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, type ReactNode } from "react";
 import { Text, View } from "react-native";
@@ -19,6 +19,7 @@ import { timeAgo } from "./format";
 import { SendGuard } from "./send-guard";
 import { font, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { LinkedMarkdown } from "./link-chips";
 
 const REVIEW_LABEL: Record<string, string> = { APPROVED: "approved", CHANGES_REQUESTED: "requested changes", COMMENTED: "reviewed", DISMISSED: "review dismissed" };
 
@@ -158,7 +159,7 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
         <Text style={{ color: colors.textMuted, ...font.caption }}>
           <Text style={{ color: colors.text, fontWeight: weight.semibold }}>{page.pr.author}</Text> opened {timeAgo(page.pr.createdAt, { ago: true })}
         </Text>
-        {page.pr.body ? <Markdown>{page.pr.body}</Markdown> : <Text style={{ ...font.body, color: colors.textMuted }}>No description.</Text>}
+        {page.pr.body ? <LinkedMarkdown theme={theme}>{page.pr.body}</LinkedMarkdown> : <Text style={{ ...font.body, color: colors.textMuted }}>No description.</Text>}
       </View>
       {items.map((item) => (
         <View key={item.id} style={{ padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, gap: space[1.5] }}>
@@ -167,7 +168,7 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
             {item.review ? <Pill theme={theme} label={REVIEW_LABEL[item.review] ?? item.review.toLowerCase()} color={pill(item.review)} /> : null}
             <Text style={{ color: colors.textMuted, ...font.caption }}>{timeAgo(item.at)}</Text>
           </View>
-          {item.body ? <Markdown>{item.body}</Markdown> : null}
+          {item.body ? <LinkedMarkdown theme={theme}>{item.body}</LinkedMarkdown> : null}
           {item.review && dismissable.has(item.id) && page.pr.state === "OPEN" ? <DismissReview theme={theme} page={page} reviewId={item.id} author={item.author} /> : null}
         </View>
       ))}

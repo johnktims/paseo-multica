@@ -3,6 +3,7 @@
 import { NotSupportedError, type Backend } from "./backend.ts";
 import { addComment, assignIssue, cancelRun, createIssue, getAgents, getComments, getInboxCount, getInboxList, getIssue, getIssues, getPins, getRunTranscript, getTicketActivity, getTree, getUsableAgents, listLabels, listStatuses, quickCreate, runInboxAction, runInboxBulk, searchIssues, setPin, setStatus, updateIssue, whoami } from "./handlers.ts";
 import { archiveChat, createChat, getChat, listChats, markChatRead, sendChat } from "./chat.ts";
+import { getLinkScope } from "./links.ts";
 import { getPrList } from "./pr-list.ts";
 import { getTicketPrs } from "./prs.ts";
 import { getRunWorkDirs, getTicketWorkDir } from "./workdirs.ts";
@@ -18,6 +19,7 @@ export const multicaBackend: Backend = {
   issues: getIssues,
   issue: getIssue,
   search: searchIssues,
+  linkScope: () => getLinkScope(),
   comments: getComments,
   ticketActivity: getTicketActivity,
   runTranscript: getRunTranscript,

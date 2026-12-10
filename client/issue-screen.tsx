@@ -44,7 +44,7 @@ export function IssueScreen(props: PluginScreenProps & { openScreen(input: Plugi
     params.scope === INBOX_TICKET_SCOPE && params.issueId ? (
       <InboxTicketScreen key={`${params.issueId}:${params.host ?? ""}:${params.connection ?? ""}`} theme={theme} compact={layout.compact} first={{ ...source, issueId: params.issueId }} hostKey={titleKey(params)} openScreen={openScreen} />
     ) : (
-      <TicketQueue theme={theme} compact={layout.compact} scope={params.scope} issueId={params.issueId} hostKey={titleKey(params)} openScreen={openScreen} backToBoard={!layout.compact} />
+      <TicketQueue theme={theme} compact={layout.compact} scope={params.scope} issueId={params.issueId} hostKey={titleKey(params)} openScreen={openScreen} backToBoard={!layout.compact} {...(params.comment ? { highlightCommentId: params.comment } : {})} />
     );
   return (
     <ScreenRoot screenHost={host.id} source={source} keys={{ theme, compact: layout.compact }} paseo={paseo} chat={chat}>

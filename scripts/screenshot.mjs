@@ -25,6 +25,9 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // --only enter: the send key (issue #121; desktop only, a fresh daemon): Enter sends in the ticket comment box, a
 // thread reply, the chat panel and a PR comment box, Shift+Enter makes a new line, Enter picks a mention, and
 // the setting switched to Cmd/Ctrl+Enter restores the old behaviour.
+// --only links: pull requests and tickets named in text open in the plugin (issue #126): chips under a
+// description, comments and a chat message, Back to the same scroll offset, no browser tab; the plain
+// link and the setting turned off still open the browser. A fresh daemon per size, phone first.
 // --only loading: the ticket and the inbox while a slow host is still answering (skeletons).
 // --only search: Search across two hosts (needs --second-home, like hosts).
 // --only local: the "Local (Paseo)" connection (issue #88): adds it in the settings, then the board and a
@@ -2324,6 +2327,219 @@ async function shootRapidSettings(page, label) {
   await shoot(page, `${label}-rapid-settings`);
 }
 
+// Links in text (issue #126, `--only links`, a fresh daemon per size; phone first): LUM-18's
+// description and comments and the Builder chat name pull requests, tickets (by URL and by bare key)
+// and a plain web page. Each chip opens the plugin's own screen (checked by its labels) with no new
+// browser tab, and Back returns to the text at the same scroll offset; a key the host doesn't have
+// says so; the plain link still opens the browser; with the setting off there are no chips and the
+// links open the browser as before.
+async function shootLinks(context, page, label, compact) {
+  const serverId = readFileSync(join(home, "server-id"), "utf8").trim();
+  const ticketUrl = `${url}h/${serverId}/plugin/multica/surface/issue?param.issueId=e1000000-0000-4000-8000-000000000018&param.scope=all&param.identifier=LUM-18`;
+  const popups = [];
+  context.on("page", (opened) => popups.push(opened));
+  const failures = [];
+  const results = [];
+  const chip = (name, nth = 0) => page.getByRole("link", { name, exact: true }).filter({ visible: true }).nth(nth);
+  const openGlossary = async () => {
+    await page.goto(ticketUrl);
+    await passOnboarding(page, compact);
+    await page.getByText("The glossary is live.", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await settle(page, 1200);
+  };
+  // Taps a chip, checks what opened and that no tab did, goes back and checks the scroll offset.
+  const tapChip = async (where, name, nth, opened, shotName) => {
+    const target = chip(name, nth);
+    await target.waitFor({ timeout: 30_000 });
+    await target.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await settle(page, 600);
+    const scroller = await markScroller(page, target, "links");
+    const before = await scrollTopNow(scroller);
+    const pagesBefore = context.pages().length;
+    const popupsBefore = popups.length;
+    if (shotName) await shoot(page, shotName);
+    await target.click();
+    await opened.waitFor({ timeout: 30_000 });
+    await settle(page, 1000);
+    const extraPages = context.pages().length - pagesBefore + (popups.length - popupsBefore);
+    if (shotName) await shoot(page, `${shotName}-opened`);
+    await page.goBack();
+    await target.waitFor({ timeout: 30_000 });
+    await settle(page, 1000);
+    const after = await scrollTopNow(await markScroller(page, target, "links"));
+    const row = { where, chip: name, nth, opened: true, newTabs: extraPages, scrollBefore: before, scrollAfter: after };
+    results.push(row);
+    if (extraPages !== 0) failures.push(`${where} ${name}: a browser tab opened`);
+    if (Math.abs(after - before) > 2) failures.push(`${where} ${name}: back came to ${after}, not ${before}`);
+  };
+  const ticketScreen = (title) => page.getByText(title, { exact: true }).filter({ visible: true }).first();
+
+  await openGlossary();
+  await shoot(page, `${label}-links-ticket`);
+  // The description: a PR, a ticket URL and a bare key; UTF-8, HTTP-2, ISO-8601 and `LUM-1` get no chip.
+  const described = await page.getByLabel("Links in this text", { exact: true }).first().getByRole("link").allTextContents();
+  console.log(`${label}: description chips ${JSON.stringify(described)}`);
+  if (described.length !== 3) failures.push(`description: ${described.length} chips, expected 3 (#7, LUM-16, LUM-9)`);
+  await tapChip("description", "Open pull request lumen-demo/status-page number 7 in Multica", 0, page.getByRole("link", { name: "Open on GitHub", exact: true }).filter({ visible: true }).first(), `${label}-links-description-pr`);
+  await tapChip("description", "Open ticket LUM-9 in Multica", 0, ticketScreen("Add a latency chart to the status page"), null);
+  await tapChip("description", "Open ticket LUM-16 in Multica", 0, ticketScreen("Write a getting started guide for new contributors"), null);
+  // The comments: a PR's thread on its Files tab, a bare key, a ticket URL further down.
+  await tapChip("comment", "Open pull request lumen-demo/checkout-web number 101 in Multica", 0, page.getByRole("link", { name: "Open on GitHub", exact: true }).filter({ visible: true }).first(), `${label}-links-comment-pr`);
+  await tapChip("comment", "Open ticket LUM-3 in Multica", 0, ticketScreen("Split the checkout form into three steps"), `${label}-links-comment-key`);
+  await tapChip("comment", "Open ticket LUM-2 in Multica", 1, ticketScreen("Show the order summary above the fold on small screens"), null);
+  // A key the host doesn't have: a notice, nothing opens.
+  const missing = chip("Open ticket LUM-99 in Multica");
+  await missing.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const pagesBefore = context.pages().length;
+  await missing.click();
+  await page.getByText("LUM-99: not found on this host", { exact: true }).first().waitFor({ timeout: 15_000 });
+  await settle(page, 300);
+  await shoot(page, `${label}-links-not-found`);
+  if (context.pages().length !== pagesBefore) failures.push("LUM-99 opened a tab");
+  // A plain web link still opens the browser.
+  const external = page.waitForEvent("popup", { timeout: 15_000 });
+  await page.getByText("https://example.com/style-guide", { exact: true }).filter({ visible: true }).first().click();
+  const tab = await external.catch(() => null);
+  console.log(`${label}: plain link opened ${tab ? "a browser tab" : "nothing"}`);
+  if (!tab) failures.push("the plain link didn't open the browser");
+  for (const opened of context.pages()) if (opened !== page) await opened.close();
+
+  // A chat message: the Builder chat names #101 and LUM-1.
+  await page.goto(url);
+  await passOnboarding(page, compact);
+  await openMultica(page, compact);
+  await openChatSection(page, compact);
+  await page.getByRole("button", { name: /^Chat Why the retry test flakes on Mondays with Builder/ }).filter({ visible: true }).first().click();
+  await chip("Open ticket LUM-1 in Multica").waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  await tapChip("chat", "Open pull request lumen-demo/checkout-web number 101 in Multica", 0, page.getByRole("link", { name: "Open on GitHub", exact: true }).filter({ visible: true }).first(), `${label}-links-chat`);
+  await tapChip("chat", "Open ticket LUM-1 in Multica", 0, ticketScreen("Retry failed card payments once before showing an error"), null);
+
+  // Copy link (issue #127): the chat's and the tickets' "…" menus and a comment's link button copy
+  // Multica's own addresses, confirmed in place; pasted into a comment here, each opens in the plugin.
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(url).origin });
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  // The "…" menu holding the item: beside a ticket the chat panel has its own "More actions" too.
+  const copyFromMenu = async (item, confirmation, shotName) => {
+    const buttons = page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true });
+    const entry = page.getByRole("button", { name: item, exact: true }).filter({ visible: true }).last();
+    for (let i = 0, n = await buttons.count(); i < n; i++) {
+      await buttons.nth(i).click();
+      if (await entry.waitFor({ timeout: 2_000 }).then(() => true, () => false)) break;
+      await buttons.nth(i).click();
+    }
+    await entry.click();
+    await page.getByText(confirmation, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+    if (shotName) await shoot(page, shotName);
+    const text = await clipboard();
+    await page.getByText(confirmation, { exact: true }).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 10_000 });
+    return text;
+  };
+  const chatHeader = (title) => page.getByRole("heading", { name: title, exact: true }).filter({ visible: true }).first();
+  // The Reviewer chat's link; then back to the Builder chat, so the panel remembers another one.
+  // The section reopens the chat last read; its back arrow leads to the list.
+  const openChat = async (row) => {
+    await page.goto(url);
+    await passOnboarding(page, compact);
+    await openMultica(page, compact);
+    await openChatSection(page, compact);
+    const target = page.getByRole("button", { name: row }).filter({ visible: true }).first();
+    const back = page.getByRole("button", { name: "All chats", exact: true }).filter({ visible: true }).first();
+    await target.or(back).first().waitFor({ timeout: 30_000 });
+    if (!(await target.isVisible())) await back.click();
+    await target.click();
+  };
+  await openChat(/^Chat What to check in a payments PR with Reviewer/);
+  await chatHeader("What to check in a payments PR").waitFor({ timeout: 30_000 });
+  await settle(page, 600);
+  const chatLink = await copyFromMenu("Copy link", "Link copied", `${label}-links-copy-chat`);
+  if (!/^https:\/\/app\.multica\.test\/lumen\/chat\?session=[0-9a-f-]{36}$/.test(chatLink)) failures.push(`chat Copy link gave ${chatLink}`);
+  await openChat(/^Chat Why the retry test flakes on Mondays with Builder/);
+  await chatHeader("Why the retry test flakes on Mondays").waitFor({ timeout: 30_000 });
+  // A ticket's link, key and Markdown (LUM-16).
+  await page.goto(ticketUrl.replace("000000000018", "000000000016").replace("LUM-18", "LUM-16"));
+  await passOnboarding(page, compact);
+  await ticketScreen("Write a getting started guide for new contributors").waitFor({ timeout: 30_000 });
+  await settle(page, 1000);
+  const ticketLink = await copyFromMenu("Copy link", "Link copied", `${label}-links-copy-ticket`);
+  const key = await copyFromMenu("Copy key LUM-16", "Key copied", null);
+  const markdown = await copyFromMenu("Copy as Markdown", "Markdown copied", null);
+  const copies = { ticketLink, key, markdown, chatLink };
+  if (ticketLink !== "https://app.multica.test/lumen/issues/LUM-16") failures.push(`Copy link gave ${ticketLink}`);
+  if (key !== "LUM-16") failures.push(`Copy key gave ${key}`);
+  if (markdown !== "[LUM-16 Write a getting started guide for new contributors](https://app.multica.test/lumen/issues/LUM-16)") failures.push(`Copy as Markdown gave ${markdown}`);
+  // The shortcut (wide layouts with a keyboard): Mod+Shift+, copies the link, confirmed in the same place.
+  if (!compact) {
+    await page.evaluate(() => navigator.clipboard.writeText(""));
+    await page.getByText("Write a getting started guide for new contributors", { exact: true }).filter({ visible: true }).first().click();
+    await page.keyboard.press("ControlOrMeta+Shift+Comma");
+    await page.getByText("Link copied", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+    copies.shortcut = await clipboard();
+    if (copies.shortcut !== ticketLink) failures.push(`Mod+Shift+, copied ${copies.shortcut}`);
+  }
+  // A comment's link (Sam's on LUM-18).
+  await openGlossary();
+  const commentButton = page.getByRole("button", { name: "Copy link to Sam Okafor's comment", exact: true }).filter({ visible: true }).first();
+  await commentButton.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await commentButton.click();
+  await page.getByText("Link copied", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+  await shoot(page, `${label}-links-copy-comment`);
+  copies.comment = await clipboard();
+  if (!/^https:\/\/app\.multica\.test\/lumen\/issues\/LUM-18#comment-[0-9a-f-]{36}$/.test(copies.comment)) failures.push(`comment link ${copies.comment}`);
+  console.log(`${label}: copied ${JSON.stringify(copies)}`);
+  // Round trip: both links pasted into a comment open here.
+  const box = page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first();
+  await box.fill(`Round trip: ${ticketLink} and ${chatLink}`);
+  await page.getByRole("button", { name: "Send comment", exact: true }).filter({ visible: true }).first().click();
+  await page.getByText("Round trip:", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 1500);
+  const pastedChips = page.getByLabel("Links in this text", { exact: true }).filter({ has: page.getByRole("link", { name: /^Open chat / }) }).last();
+  await pastedChips.waitFor({ timeout: 30_000 });
+  const roundTrip = await pastedChips.getByRole("link").allTextContents();
+  console.log(`${label}: pasted links became ${JSON.stringify(roundTrip)}`);
+  await tapChip("pasted ticket link", "Open ticket LUM-16 in Multica", 1, ticketScreen("Write a getting started guide for new contributors"), `${label}-links-round-trip`);
+  // Beside a ticket the panel may already show the Reviewer chat: switch it to Builder first.
+  const panelBack = page.getByRole("button", { name: "All chats", exact: true }).filter({ visible: true });
+  if (!compact && (await panelBack.count())) {
+    await panelBack.first().click();
+    await page.getByRole("button", { name: /^Chat Why the retry test flakes on Mondays with Builder/ }).filter({ visible: true }).first().click();
+    await chatHeader("Why the retry test flakes on Mondays").waitFor({ timeout: 15_000 });
+  }
+  if (await chatHeader("What to check in a payments PR").isVisible()) failures.push("the Reviewer chat was open before its link was tapped");
+  const chatChip = pastedChips.getByRole("link", { name: /^Open chat / }).first();
+  await chatChip.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await chatChip.click();
+  await chatHeader("What to check in a payments PR").waitFor({ timeout: 15_000 });
+  await settle(page, 800);
+  await shoot(page, `${label}-links-round-trip-chat`);
+  if (context.pages().length !== 1) failures.push("the chat link opened a tab");
+
+  // The setting, then off: no chips, and the PR link in the description opens the browser again.
+  await page.goto(`${url}settings`);
+  await page.getByText("Plugins", { exact: true }).first().click();
+  await page.getByText("multica", { exact: true }).first().click();
+  await page.getByText("Navigation", { exact: true }).first().click();
+  const toggle = page.getByTestId("multica-open-links-in-plugin").first();
+  await toggle.waitFor({ timeout: 30_000 });
+  await toggle.scrollIntoViewIfNeeded();
+  await settle(page, 800);
+  await shoot(page, `${label}-links-setting`);
+  await toggle.getByRole("switch").first().click();
+  await settle(page, 800);
+  await openGlossary();
+  const chips = await page.getByLabel("Links in this text", { exact: true }).count();
+  if (chips !== 0) failures.push(`setting off: ${chips} chip rows`);
+  const browser = page.waitForEvent("popup", { timeout: 15_000 });
+  await page.getByText("https://github.com/lumen-demo/status-page/pull/7", { exact: true }).filter({ visible: true }).first().click();
+  const githubTab = await browser.catch(() => null);
+  if (!githubTab) failures.push("setting off: the PR link didn't open the browser");
+  for (const opened of context.pages()) if (opened !== page) await opened.close();
+  await shoot(page, `${label}-links-off`);
+  console.log(JSON.stringify({ label, results, settingOff: { chipRows: chips, prLinkOpenedBrowser: Boolean(githubTab) } }));
+  if (failures.length) throw new Error(`${label} links:\n${failures.join("\n")}`);
+  console.log(`${label}: every chip opened in the plugin with no tab, Back kept the scroll offset`);
+}
+
 // Keyboard shortcuts (Paseo apps after 0.19.2: run the dev daemon with PASEO_DEV_BIN). Wide: the
 // sheet on ?, key hints on an inbox ticket, the plugin's Keyboard settings and Paseo's Shortcuts list
 // with the plugin's actions. Phone: the same inbox ticket, which has no key hints.
@@ -3947,6 +4163,11 @@ try {
       await shootMotion(context, page, label, compact);
       await context.close();
       await checkReducedMotion(browser, label, compact);
+      continue;
+    }
+    if (only === "links") {
+      await shootLinks(context, page, label, compact);
+      await context.close();
       continue;
     }
     if (only === "latest") {

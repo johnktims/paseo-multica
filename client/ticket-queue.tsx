@@ -27,6 +27,8 @@ interface TicketQueueProps {
   openScreen(input: PluginOpenScreenInput): void;
   // On its own wide screen, the ticket page gets a back button to the board.
   backToBoard?: boolean;
+  // A comment to scroll to and tint (a link to it, issue #127).
+  highlightCommentId?: string;
 }
 
 export function TicketQueue(props: TicketQueueProps) {
@@ -34,7 +36,7 @@ export function TicketQueue(props: TicketQueueProps) {
   return <TicketQueueBody {...props} />;
 }
 
-function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, backToBoard }: TicketQueueProps) {
+function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, backToBoard, highlightCommentId }: TicketQueueProps) {
   const source = useSource();
   const opener = useOpener(openScreen);
   const qk = useKey();
@@ -62,6 +64,7 @@ function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, 
         scope={selectionKey(selection)}
         issueId={params.issueId}
         hostKey={hostKey}
+        {...(highlightCommentId ? { highlightCommentId } : {})}
         issues={issues.data}
         onBack={backToBoard ? () => opener.open(opener.here, { screenId: "board" }) : undefined}
         openScreen={openScreen}

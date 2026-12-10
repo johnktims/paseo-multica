@@ -39,6 +39,9 @@ import { Composer } from "./ticket-composer";
 import { useNow } from "./use-now";
 import { avatarSize, font, heights, iconSize, panels, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { useLinkScope } from "./link-chips";
+import { chatWebUrl } from "../shared/web-links";
+import { canCopy, canShare, COPIED_MS, copy, share, useFlash } from "./share";
 
 export { CHAT_PANEL_WIDTH } from "./chat-panel";
 
@@ -386,6 +389,8 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
   }, [gone]);
   const now = useNow(Boolean(data?.turn));
   const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmText, setConfirmText] = useState("");
+  const linkScope = useLinkScope(source);
   const [ticketing, setTicketing] = useState(false);
 
   // Follows the newest message, unless you scrolled up to read.
@@ -409,8 +414,13 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
   const chat = data?.chat;
   const agentName = chat?.agentName ?? "the agent";
   const positions = queuePositions(data?.messages ?? []);
-  const menu = chat
+  // Copy link and, on a phone, Share… (issue #127): Multica's own address for the chat.
+  const chatUrl = chatWebUrl(linkScope, chatId);
+  const confirm = useFlash();
+  const menu: { label: string; onPress(): void; run?(): Promise<string | null> }[] = chat
     ? [
+        ...(chatUrl && canCopy ? [{ label: "Copy link", onPress: () => {}, run: async () => ((await copy(chatUrl)) ? "Link copied" : "Couldn't copy") }] : []),
+        ...(chatUrl && compact && canShare ? [{ label: "Share…", onPress: () => {}, run: async () => ((await share(chat.title ?? `Chat with ${chat.agentName}`, chatUrl)) ? null : "Couldn't share") }] : []),
         { label: "Make this a ticket", onPress: () => setTicketing(true) },
         chat.archived ? { label: "Restore chat", onPress: () => archive.mutate(false) } : { label: "Archive chat", onPress: () => archive.mutate(true) },
       ]
@@ -444,13 +454,23 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
               accessibilityRole="button"
               accessibilityLabel={item.label}
               onPress={() => {
-                setMenuOpen(false);
-                item.onPress();
+                if (!item.run) {
+                  setMenuOpen(false);
+                  return item.onPress();
+                }
+                // A copy confirms in place of the item (it covers nothing), then the row closes.
+                void item.run().then((text) => {
+                  if (!text) return setMenuOpen(false);
+                  setConfirmText(text);
+                  confirm.flash(item.label);
+                  setTimeout(() => setMenuOpen(false), COPIED_MS);
+                });
               }}
               hitSlop={4}
-              style={({ pressed }) => ({ minHeight: compact ? 36 : undefined, justifyContent: "center", paddingHorizontal: space[3], paddingVertical: space[1.5], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.pressed : colors.surface })}
+              style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], minHeight: compact ? 36 : undefined, justifyContent: "center", paddingHorizontal: space[3], paddingVertical: space[1.5], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.pressed : colors.surface })}
             >
-              <Text style={{ color: colors.text, ...font.label }}>{item.label}</Text>
+              {confirm.shown === item.label ? <Icon name="Check" size={iconSize.sm} color={colors.checkMark} /> : null}
+              <Text style={{ color: colors.text, ...font.label }}>{confirm.shown === item.label ? confirmText : item.label}</Text>
             </Pressable>
           ))}
         </View>

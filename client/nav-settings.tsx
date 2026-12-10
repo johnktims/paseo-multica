@@ -61,6 +61,14 @@ export function NavSettings({ theme }: Pick<PluginSurfaceProps, "theme">) {
             disabled={!ready || settings.saving}
             onValueChange={(value) => ready && void ready.save({ ...ready.values, showPaseo: value }, ready.revision)}
           />
+          <SettingsSwitch
+            testID="multica-open-links-in-plugin"
+            label="Open pull requests and tickets in Multica"
+            hint="Pull requests and tickets named in a description, comment or chat message get a chip under the text that opens them here instead of the browser. Long-press a chip for the browser. Off: no chips, and links open the browser as before. Applies to this device."
+            value={ready?.values.openLinksInPlugin ?? true}
+            disabled={!ready || settings.saving}
+            onValueChange={(value) => ready && void ready.save({ ...ready.values, openLinksInPlugin: value }, ready.revision)}
+          />
         </SettingsCard>
       </SettingsSection>
       <SettingsSection title="Tickets">

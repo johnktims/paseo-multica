@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc, useKey } from "./source";
-import { Loading, Markdown } from "@getpaseo/plugin/client/ui";
+import { Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Text, View } from "react-native";
 import { issueRpc } from "../shared/contracts";
@@ -10,6 +10,7 @@ import { TicketDetails } from "./ticket-details";
 import { TicketPrs } from "./ticket-prs";
 import { font, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { LinkedMarkdown } from "./link-chips";
 
 interface IssueDetailProps {
   theme: PluginTheme;
@@ -35,7 +36,7 @@ export function IssueDetail({ theme, issueId, onRevealComposer, onScrollToView, 
         <>
           <TicketDetails theme={theme} issue={issue} wide={true} />
           <TicketPrs theme={theme} issueId={issue.id} onOpenPr={onOpenPr} />
-          {issue.description ? <Markdown>{issue.description}</Markdown> : null}
+          {issue.description ? <LinkedMarkdown theme={theme}>{issue.description}</LinkedMarkdown> : null}
           <Text style={{ ...font.body, color: colors.text, fontWeight: weight.semibold }}>Recent runs</Text>
           {issue.runs.length === 0 && <Text style={{ ...font.body, color: colors.textMuted }}>No runs yet.</Text>}
           {issue.runs.map((run) => (

@@ -780,6 +780,8 @@ export const navSettings = defineSettings({
     openAtLatest: z.boolean().catch(true).default(true),
     // The navigation's Paseo section: workspaces, agents and terminals (issue #63). Unset is on.
     showPaseo: z.boolean().catch(true).default(true),
+    // Pull requests and tickets named in text open in the plugin (issue #126). Unset is on.
+    openLinksInPlugin: z.boolean().catch(true).default(true),
   }),
 });
 
@@ -944,6 +946,16 @@ export const searchRpc = defineRpc({
   name: "multica.search",
   input: z.object({ query: z.string().min(1).max(200), includeClosed: z.boolean().optional(), limit: z.number().int().min(1).max(50).optional() }),
   output: z.array(searchHit),
+});
+
+// What the client needs to recognise this connection's tickets in text (issue #126): the web app's
+// address (the CLI config's `app_url`; null on a local connection or when the config has none), the
+// workspace's slug in that app's paths, and the ticket key prefixes in use ("LUM" for LUM-12).
+// Never the token or the server URL.
+export const linkScopeRpc = defineRpc({
+  name: "multica.links.scope",
+  input: z.object({}),
+  output: z.object({ appUrl: z.string().nullable(), workspaceSlug: z.string().nullable(), prefixes: z.array(z.string()) }),
 });
 
 export const INBOX_FILTERS = ["inbox", "snoozed", "archived"] as const;

@@ -186,7 +186,8 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   const source = useSource();
   const hosts = useOptionalShownHosts();
   const hostTagShown = Boolean(hosts && (hosts.buttons.length > 1 || hosts.multi || source.hostId !== hosts.screenHost));
-  const [tab, setTab] = useState<Tab>("files");
+  // A link can name the tab (issue #126: /files, /checks, a comment's anchor); Files otherwise.
+  const [tab, setTab] = useState<Tab>(() => (params.tab === "conversation" || params.tab === "checks" ? params.tab : "files"));
   // An unsent line comment or reply survives leaving the pull request (drafts.ts).
   const draftKey = prDraftKey(sourceKey(useSource()), repo, number);
   const [review, dispatch] = useReducer(reviewReducer, undefined, () => ({ ...INITIAL_REVIEW, ...readDraft<Pick<ReviewState, "selection" | "composer" | "body">>(draftKey) }));

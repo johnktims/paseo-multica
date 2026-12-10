@@ -29,6 +29,7 @@ import type {
   issueRpc,
   issuesRpc,
   labelsRpc,
+  linkScopeRpc,
   pinsRpc,
   prListRpc,
   quickCreateRpc,
@@ -62,6 +63,8 @@ export interface Backend {
   issues: Method<typeof issuesRpc>;
   issue: Method<typeof issueRpc>;
   search: Method<typeof searchRpc>;
+  // Recognising this connection's tickets in text (issue #126).
+  linkScope: Method<typeof linkScopeRpc>;
   // A ticket's conversation, activity and runs.
   comments: Method<typeof commentsRpc>;
   ticketActivity: Method<typeof ticketActivityRpc>;
