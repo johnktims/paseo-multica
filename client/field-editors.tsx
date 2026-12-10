@@ -124,7 +124,7 @@ function FilterInput({ theme, value, onChange, placeholder }: { theme: PluginThe
 }
 
 export function Options({ children }: { children: ReactNode }) {
-  return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>{children}</View>;
+  return <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: space[1.5] }}>{children}</View>;
 }
 
 export function PriorityEditor({ theme, issue, onDone }: EditorProps) {
