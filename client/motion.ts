@@ -26,6 +26,8 @@ export const duration = {
   highlight: 700,
   // A skeleton waits this long before it shows, so a quick load never flashes one.
   skeletonHold: 200,
+  // A host chip refusing to turn off, the last one on: a short sideways shake, all in all 150 ms.
+  shake: 150,
   // How long a finished run's row shows its tick or cross before it folds away (the plugin's; Multica
   // drops the row at once and flashes the new comment instead).
   settle: 1200,
@@ -91,6 +93,10 @@ export const SPOKES = 8;
 // The beam's coloured arc covers the last 140 degrees of a turn (its colours: client/fixed-colors.ts).
 export const BEAM_ARC_DEGREES = 140;
 export const BEAM_COLOURS = 5;
+
+// The shake: the offsets (px, in order) it moves through, each step taking an equal share of
+// duration.shake, ending at rest. Two and a half swings of 3 px either way.
+export const shakeOffsets = [3, -3, 3, -3, 0] as const;
 
 // What runs when the user asked for less motion: no movement, at most an opacity change, and no loops
 // (Multica sets every duration to 0 under prefers-reduced-motion).

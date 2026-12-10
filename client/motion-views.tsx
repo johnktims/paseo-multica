@@ -11,7 +11,7 @@ import { AccessibilityInfo, Animated, Easing, Platform, Pressable, type Pressabl
 import { paletteOf } from "./palette";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { font } from "./tokens";
-import { arrivals, beamGeometry, mergeLeaving, distance, duration, durationFor, type EasingName, easing, MAX_ARRIVING, period, shimmerBand, SKELETON_LOW, SPOKE_LOW, SPOKES } from "./motion";
+import { arrivals, beamGeometry, mergeLeaving, distance, duration, durationFor, type EasingName, easing, MAX_ARRIVING, period, shimmerBand, shakeOffsets, SKELETON_LOW, SPOKE_LOW, SPOKES } from "./motion";
 
 // Opacity and transforms can run on the UI thread on a phone; react-native-web has no native driver.
 export const nativeDriver = Platform.OS !== "web";
@@ -403,6 +403,29 @@ export function PressScale({ children, style, ...props }: Omit<PressableProps, "
     >
       <Animated.View style={[style, { transform: [{ scale }] }]}>{children}</Animated.View>
     </Pressable>
+  );
+}
+
+// Shakes its child sideways once each time `token` changes (not on mount): a refusal, as when the last
+// host chip is tapped. Transform only, so it takes no room and runs on the native driver on a phone.
+// A new token while it is moving restarts from rest, so offsets never add up. Nothing moves under
+// reduced motion.
+export function Shake({ token, children, style, testID }: { token: number; children: ReactNode; style?: StyleProp<ViewStyle>; testID?: string }) {
+  const reduced = useReducedMotion();
+  const offset = useRef(new Animated.Value(0)).current;
+  const first = useRef(token);
+  useEffect(() => {
+    if (token === first.current) return;
+    offset.stopAnimation();
+    offset.setValue(0);
+    if (reduced) return;
+    const step = duration.shake / shakeOffsets.length;
+    Animated.sequence(shakeOffsets.map((to) => Animated.timing(offset, { toValue: to, duration: step, easing: Easing.linear, useNativeDriver: nativeDriver }))).start();
+  }, [token]);
+  return (
+    <Animated.View testID={testID} style={[style, { transform: [{ translateX: offset }] }]}>
+      {children}
+    </Animated.View>
   );
 }
 

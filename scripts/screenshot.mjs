@@ -2350,6 +2350,77 @@ async function hostChip(page, name) {
   return page.getByRole("button", { name, exact: true }).first();
 }
 
+// Issue #123: tapping the last host on shakes its chip once (about 150 ms, transform only) and says nothing. Samples the chip's
+// transform every frame around the tap, checks it moved and came back to rest, that it stayed selected, that no message
+// appeared within 1 s, and that with reduced motion emulated nothing moves. Needs the first host already turned off.
+async function checkLastHostShake(context, page, label, compact) {
+  const chip = page.getByRole("button", { name: "Host Build box", exact: true }).filter({ visible: true }).first();
+  await chip.waitFor({ timeout: 10_000 });
+  const hint = await chip.getAttribute("aria-label");
+  const tapAndSample = async () => {
+    const handle = await chip.elementHandle();
+    return page.evaluate(
+      (el) =>
+        new Promise((done) => {
+          const box = el.parentElement;
+          const samples = [];
+          const start = performance.now();
+          let tapped = false;
+          const tick = () => {
+            const t = performance.now() - start;
+            if (!tapped && t > 100) {
+              tapped = true;
+              el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            }
+            samples.push({ t, transform: getComputedStyle(box).transform, left: Math.round(box.getBoundingClientRect().x * 10) / 10, message: /At least one host stays on\./.test(document.body.innerText) });
+            if (t < 900) requestAnimationFrame(tick);
+            else done(samples);
+          };
+          requestAnimationFrame(tick);
+        }),
+      handle,
+    );
+  };
+  const rest = (sample) => sample.transform === "none" || /^matrix\(1, 0, 0, 1, 0, 0\)$/.test(sample.transform);
+  const run = await tapAndSample();
+  const moving = run.filter((sample) => !rest(sample));
+  if (!moving.length) throw new Error(`${label}: the last host's chip did not move when tapped`);
+  const ms = Math.round(moving[moving.length - 1].t - moving[0].t);
+  const xs = moving.map((sample) => Number(/matrix\(1, 0, 0, 1, (-?[\d.]+)/.exec(sample.transform)?.[1] ?? 0));
+  if (Math.max(...xs.map(Math.abs)) > 3.2) throw new Error(`${label}: shake went past 3 px (${xs})`);
+  if (ms < 100 || ms > 260) throw new Error(`${label}: shake lasted ${ms} ms, expected about 150`);
+  if (!rest(run[run.length - 1])) throw new Error(`${label}: the chip did not return to rest`);
+  if (run.some((sample) => sample.message)) throw new Error(`${label}: a message appeared after tapping the last host`);
+  if ((await chip.getAttribute("aria-label")) !== hint || (await chip.getAttribute("aria-pressed")) === "false") throw new Error(`${label}: the chip is not still selected`);
+  const title = await chip.evaluate((el) => el.getAttribute("title"));
+  if (title !== "At least one host stays on") throw new Error(`${label}: hover title is ${JSON.stringify(title)}`);
+  const hintText = await chip.getAttribute("aria-description").catch(() => null);
+  console.log(`${label}: last host tapped: shook for ${ms} ms (offsets ${[...new Set(xs.map((x) => Math.round(x * 10) / 10))].join(", ")} px), back at rest, no message; title "${title}"${hintText ? `, hint "${hintText}"` : ""}`);
+  // Frames for the filmstrip: screenshots of the chip's row around a tap, with the offset read at each.
+  const box = await chip.boundingBox();
+  const clip = { x: Math.max(0, box.x - 12), y: Math.max(0, box.y - 6), width: box.width + 24, height: box.height + 12 };
+  const frames = [];
+  const times = [];
+  await chip.evaluate((el) => el.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  for (let i = 0; i < 6; i++) {
+    const at = await chip.evaluate((el) => getComputedStyle(el.parentElement).transform);
+    frames.push(await page.screenshot({ clip }));
+    times.push(at === "none" ? "rest" : `x ${Number(/matrix\(1, 0, 0, 1, (-?[\d.]+)/.exec(at)?.[1] ?? 0).toFixed(1)} px`);
+  }
+  await settle(page, 500);
+  // Reduced motion: nothing happens at all.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await settle(page, 400);
+  const still = await tapAndSample();
+  if (still.some((sample) => !rest(sample))) throw new Error(`${label}: the chip moved under reduced motion`);
+  if (still.some((sample) => sample.message)) throw new Error(`${label}: a message appeared under reduced motion`);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  console.log(`${label}: reduced motion: the chip stayed still, no message`);
+  frames.push(await page.screenshot({ clip }));
+  times.push("reduced motion, after a tap");
+  await filmstrip(context, `${label}-hosts-shake`, [{ caption: "Tapping the last host on: the chip shakes once (frames as they were drawn, offset beneath), then rests; with reduced motion it stays still. No message.", frames, times, width: Math.round(clip.width * 2) }]);
+}
+
 async function shootHosts(context, label, compact) {
   const page = await context.newPage();
   await openApp(page, compact);
@@ -2396,6 +2467,7 @@ async function shootHosts(context, label, compact) {
   if (compact) await navTo(page, compact, "Host Laptop");
   else await (await hostChip(page, "Host Laptop")).click();
   await settle(page, 500);
+  await checkLastHostShake(context, page, label, compact);
   if (compact) await navTo(page, compact, /^Inbox, \d+ unread$/);
   await page.getByLabel("On Build box", { exact: true }).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 10_000 }).catch(() => {});
   await settle(page, 1200);
