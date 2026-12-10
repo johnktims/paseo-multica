@@ -307,6 +307,21 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
       <ConnectionSwitcher theme={theme} compact={compact} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 16, paddingTop: 2 }}>
         <HostDownBanner theme={theme} onRetry={() => void working.refetch()} />
+        <View style={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: 6 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="New issue"
+            onPress={(event) => {
+              blurAfterPointerPress(event);
+              onNewIssue();
+            }}
+            style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, height: compact ? 40 : 32, borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface0 }}
+          >
+            <Icon name="Plus" size={15} color={colors.foreground} />
+            <Text style={{ color: colors.foreground, fontSize: compact ? 15 : 13 }}>New issue</Text>
+            <KeyHint action="issue.create" />
+          </Pressable>
+        </View>
         {row("search", "Search", "Search", on("search"), () => onNavigate({ section: "search" }), <KeyHint action="search" />, 0, "Open Search")}
         {row("inbox", "Inbox", "Inbox", on("inbox"), () => onNavigate({ section: "inbox" }), count(unread.total, true), 0, `Inbox, ${unread.total} unread`)}
         {row("mine", "My issues", "CircleUser", on("board", "mine"), () => onNavigate({ section: "board", view: "mine" }))}
@@ -328,21 +343,6 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
         {row("agents", "Agents", "Bot", on("agents"), () => onNavigate({ section: "agents" }))}
         {pinnedRows.length > 0 && heading("Pinned")}
         {pinnedRows}
-        <View style={{ paddingHorizontal: 12, paddingTop: 14 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="New issue"
-            onPress={(event) => {
-              blurAfterPointerPress(event);
-              onNewIssue();
-            }}
-            style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, height: compact ? 40 : 32, borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface0 }}
-          >
-            <Icon name="Plus" size={15} color={colors.foreground} />
-            <Text style={{ color: colors.foreground, fontSize: compact ? 15 : 13 }}>New issue</Text>
-            <KeyHint action="issue.create" />
-          </Pressable>
-        </View>
         <PaseoSection theme={theme} compact={compact} />
       </ScrollView>
     </View>
