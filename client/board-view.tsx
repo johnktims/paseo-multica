@@ -7,6 +7,7 @@ import { Animated, PanResponder, Pressable, Text, View } from "react-native";
 import type { IssueCard } from "../shared/contracts";
 import { activityOf } from "./activity";
 import { ActivityBadge } from "./activity-badge";
+import { Arrive, isHovered, useArrivals, useWebHover } from "./motion-views";
 import { Avatar } from "./avatar";
 import { PriorityIcon } from "./card-icons";
 import { StatusIcon } from "./status-icon";
@@ -141,20 +142,22 @@ export function Card({ theme, issue, onPress, focused = false, columnWidth }: { 
   const hasChips = Boolean(issue.projectName) || labels.length > 0 || customStatus || issue.blockedCount > 0;
   const updated = issue.updatedAt ?? issue.lastActivityAt;
   const prs = usePrsFor(issue.id);
+  const hover = useWebHover();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${issue.identifier}: ${issue.title}`}
       accessibilityState={focused ? { selected: true } : undefined}
       onPress={onPress}
-      style={({ pressed }) => ({
+      style={(state) => ({
         paddingHorizontal: cardMetrics.paddingHorizontal,
         paddingVertical: cardMetrics.paddingVertical,
         marginBottom: cardMetrics.spacing,
         borderRadius: cardMetrics.radius,
         borderWidth: 1,
         borderColor: focused ? colors.focusRing : colors.border,
-        backgroundColor: pressed ? colors.pressed : colors.surface,
+        backgroundColor: state.pressed ? colors.pressed : isHovered(state) ? colors.hover : colors.surface,
+        ...hover,
       })}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], height: font.caption.lineHeight, marginBottom: cardMetrics.keyGap }}>
@@ -358,10 +361,14 @@ function DesktopBoard({
   const columnWidth = columnWidthFor(view.width);
   const more = columnsToRight(view.x, view.width, view.content, columnWidth);
   const [hover, setHover] = useState<string | null>(null);
+  const webHover = useWebHover();
   // Keyboard: J / K walk the cards column by column, O opens the one they rest on. (Arrow keys and
   // Enter are left out: Paseo would hand them to the board while you type in a field.)
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const order = columns.flatMap((column) => column.issues.map((issue) => issue.id));
+  // A card that comes into a column after the board was drawn (its status changed, here or by an
+  // agent) fades in there (issue #104); the 10 s refresh brings the same cards back and moves none.
+  const arrived = useArrivals(columns.flatMap((column) => column.issues.map((issue) => `${column.category}:${issue.id}`)));
   const scope = useShortcutScope("board");
   const step = (by: number) => {
     if (order.length === 0) return false;
@@ -404,6 +411,7 @@ function DesktopBoard({
             borderRadius: radii.xl,
             padding: space[1],
             backgroundColor: hover === column.category ? colors.hover : "transparent",
+            ...webHover,
           }}
         >
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], height: heights.button, marginBottom: space[2], paddingHorizontal: space[1.5] }}>
@@ -418,8 +426,9 @@ function DesktopBoard({
             )}
           </View>
           {column.issues.length === 0 && <EmptyColumn theme={theme} />}
-          {column.issues.map((issue) =>
-            onMoveToColumn ? (
+          {column.issues.map((issue) => (
+            <Arrive key={issue.id} animate={arrived.has(`${column.category}:${issue.id}`)}>
+            {onMoveToColumn ? (
               <DraggableCard
                 key={issue.id}
                 theme={theme}
@@ -436,8 +445,9 @@ function DesktopBoard({
               />
             ) : (
               <Card key={issue.id} theme={theme} issue={issue} focused={issue.id === focusedId} onPress={() => onOpenIssue(issue.id)} columnWidth={columnWidth} />
-            ),
-          )}
+            )}
+            </Arrive>
+          ))}
         </View>
       ))}
     </HostScrollView>

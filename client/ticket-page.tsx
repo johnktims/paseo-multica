@@ -10,7 +10,7 @@ import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSettings } from "@getpaseo/plugin/client";
-import { ActivityIndicator, Pressable, RefreshControl, type ScrollView, Text, View } from "react-native";
+import { Pressable, RefreshControl, type ScrollView, Text, View } from "react-native";
 import { commentsRpc, issueRpc, navSettings, ticketActivityRpc } from "../shared/contracts";
 import { contextBarShown, followOffset, initialScroll, latestItem, latestOffscreen, latestOffset, spanVisible, unseenAfter, type ScrollGeometry } from "./ticket-scroll";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
@@ -30,12 +30,14 @@ import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { StatusIcon } from "./status-icon";
 import { TicketPrs } from "./ticket-prs";
 import { buildTimeline, isActive, workingLabel } from "./ticket-timeline";
+import { settleMemory, settleRuns } from "./run-settle";
 import type { TicketNav } from "./rapid";
 import { useNow } from "./use-now";
 import { hostErrorMessage } from "./host-error";
 import { TicketSkeleton } from "./skeleton";
 import { ticketHint } from "./ticket-hint";
-import { font, heights, iconSize, panels, radii, space, weight } from "./tokens";
+import { Beam, Fade, Spinner, useWebHover } from "./motion-views";
+import { avatarSize, font, heights, iconSize, panels, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 
 // Without the live stream: poll, faster while an agent works on the ticket.
@@ -116,6 +118,7 @@ export function HeaderButton({ theme, compact, icon, label, onPress, active = fa
 // so it never covers a button in the timeline.
 function JumpToLatest({ theme, compact, unseen, onPress }: { theme: PluginTheme; compact: boolean; unseen: boolean; onPress(): void }) {
   const colors = paletteOf(theme);
+  const hover = useWebHover();
   return (
     <Pressable
       accessibilityRole="button"
@@ -135,6 +138,7 @@ function JumpToLatest({ theme, compact, unseen, onPress }: { theme: PluginTheme;
         borderWidth: 1,
         borderColor: colors.border,
         backgroundColor: pressed ? colors.pressed : colors.surface,
+        ...hover,
       })}
     >
       <Icon name="ArrowDown" size={iconSize.sm} color={colors.text} />
@@ -236,7 +240,16 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   useShortcut("ticket.next", () => (navigation?.next ? navigation.next.go() : false), { scope });
   useShortcut("ticket.previous", () => (navigation?.previous ? navigation.previous.go() : false), { scope });
   useShortcut("ticket.properties", () => (compact ? setPropertiesOpen(!propertiesOpen) : setPanelOpen(!panelOpen)), { scope });
-  const items = comments.data && activity.data ? buildTimeline(comments.data.threads, activity.data.events, runs) : [];
+  // A run that finishes on screen keeps its row for a moment, settled (client/run-settle.ts).
+  const settleMemoryRef = useRef(settleMemory());
+  const [, resettle] = useState(0);
+  const settledRuns = settleRuns(settleMemoryRef.current, runs, Date.now());
+  useEffect(() => {
+    if (settledRuns.next === null) return;
+    const timer = setTimeout(() => resettle((n) => n + 1), Math.max(0, settledRuns.next - Date.now()));
+    return () => clearTimeout(timer);
+  }, [settledRuns.next]);
+  const items = comments.data && activity.data ? buildTimeline(comments.data.threads, activity.data.events, settledRuns.runs) : [];
   // Your comments on this ticket still in the outbox (client/outbox.ts). One the comments already
   // include is drawn as itself and dropped from the outbox, so it never shows twice.
   const outbox = useOutboxEntries();
@@ -389,16 +402,22 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   // The title sits in large type right under the bar; where the bar is short of room (a phone, or a
   // bar that also holds the inbox's buttons) it names just the key.
   const keyOnly = compact || Boolean(actions);
+  // Multica's working chip: the agent's avatar and "<agent> is working" in the accent colour, with its
+  // coloured light running round the edge (client/motion-views.tsx Beam). Waiting on you and queued
+  // keep a still ring (warning, border) and their icon.
+  const chipWorking = Boolean(chip) && !waitingOn && !chip?.endsWith("queued");
   const chipView = chip ? (
-    <View
-      accessibilityLabel={chip}
-      style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[2], paddingVertical: space[0.5], borderRadius: radii.full, backgroundColor: colors.control, flexShrink: 1, minWidth: 0 }}
-    >
-      {waitingOn ? <Icon name="ShieldAlert" size={iconSize.xs} color={colors.warning} /> : chip.endsWith("queued") ? <Icon name="Clock" size={iconSize.xs} color={colors.textMuted} /> : <ActivityIndicator size="small" color={colors.working} style={{ transform: [{ scale: 0.6 }], width: 12, height: 12 }} />}
-      <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.text, ...font.caption }}>
-        {chip}
-      </Text>
-    </View>
+    <Beam theme={theme} active={chipWorking} radius={radii.md} fill={colors.page} rest={chipRingColor} style={{ flexShrink: 1, minWidth: 0 }}>
+      <View
+        accessibilityLabel={chip}
+        style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[1.5], height: 26, flexShrink: 1, minWidth: 0 }}
+      >
+        {waitingOn ? <Icon name="ShieldAlert" size={iconSize.xs} color={colors.warning} /> : !chipWorking ? <Icon name="Clock" size={iconSize.xs} color={colors.textMuted} /> : chipRun ? <Avatar theme={theme} name={chipRun.agentName} agent size={avatarSize.sm} /> : <Spinner size={iconSize.xs} color={colors.working} />}
+        <Text numberOfLines={1} style={{ flexShrink: 1, color: chipWorking ? colors.working : colors.text, ...font.caption }}>
+          {chip}
+        </Text>
+      </View>
+    </Beam>
   ) : null;
   // ‹ ›: with Jump to next on, › is drawn in the accent colour and names the next ticket needing you.
   const navButtons = navigation && hasNav ? (
@@ -481,9 +500,11 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       ) : chip && (chipRun || waitingOn) ? (
         // No room for "<agent> is working" beside the title: the agent's avatar in an accent ring
         // (the warning colour while it waits on you).
-        <View accessibilityLabel={chip} style={{ padding: 1, borderRadius: radii.full, borderWidth: 2, borderColor: chipRingColor }}>
-          <Avatar theme={theme} name={chipRun?.agentName ?? waitingOn?.agentName ?? "?"} agent size={20} />
-        </View>
+        <Beam theme={theme} active={chipWorking} radius={radii.full} fill={colors.page} rest={chipRingColor}>
+          <View accessibilityLabel={chip} style={{ padding: 2 }}>
+            <Avatar theme={theme} name={chipRun?.agentName ?? waitingOn?.agentName ?? "?"} agent size={20} />
+          </View>
+        </Beam>
       ) : null}
       {actions}
       {navButtons}
@@ -657,6 +678,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           onQueued={startFollow}
           liveRowRef={liveRowRef}
           onLiveLayout={measureLive}
+          settling={settledRuns.settling}
         />
         </StopUnavailable.Provider>
       )}
@@ -712,7 +734,9 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           </View>
           {/* The phone's floating chat button stays above all three (chat-host.tsx). */}
           <ChatFabClearance>
-            {floating.offscreen ? <JumpToLatest theme={theme} compact={compact} unseen={floating.unseen} onPress={() => jumpToLatest(true)} /> : null}
+            <Fade show={floating.offscreen} appear>
+              <JumpToLatest theme={theme} compact={compact} unseen={floating.unseen} onPress={() => jumpToLatest(true)} />
+            </Fade>
             {footer}
             <View style={{ borderTopWidth: compact ? 1 : 0, borderTopColor: colors.border }}>{composer}</View>
           </ChatFabClearance>

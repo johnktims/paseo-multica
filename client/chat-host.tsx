@@ -21,6 +21,8 @@ import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { sourceParams, type Source } from "./source";
 import { updateViewSettings } from "./view-prefs";
+import { Presence } from "./motion-views";
+import { distance, duration } from "./motion";
 import { CHAT_PANEL_DEFAULTS } from "../shared/contracts";
 import { paletteOf } from "./palette";
 
@@ -161,11 +163,12 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
                 <ChatButton theme={theme} variant="fab" open={open} state={state} onPress={() => openChat()} />
               </View>
             ) : null}
-            {open ? (
-              <View accessibilityViewIsModal style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.page }}>
+            {/* The sheet rises a little and fades in (150 ms), and fades out (100 ms), as Multica's panel does. */}
+            <Presence testID="chat-sheet" show={open} appear from="bottom" by={distance.panel} enterMs={duration.base} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
+              <View accessibilityViewIsModal style={{ flex: 1, backgroundColor: colors.page }}>
                 {home("screen")}
               </View>
-            ) : null}
+            </Presence>
           </View>
           </FabInsetContext.Provider>
         </FabClearanceContext.Provider>
@@ -178,7 +181,11 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
       <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.page }}>
         {/* Hidden, not unmounted, while the chat is expanded: the screen keeps its place. */}
         <View style={{ flex: 1, minWidth: 0, display: expanded ? "none" : "flex" }}>{children}</View>
-        {open ? <View style={expanded ? { flex: 1, minWidth: 0 } : { width: CHAT_PANEL_WIDTH, borderLeftWidth: 1, borderLeftColor: colors.border }}>{home(expanded ? "full" : "panel")}</View> : null}
+        {/* The column takes its width at once (the screen beside it reflows once, not every frame);
+            the panel in it slides in from the right and fades (150 ms), and fades out (100 ms). */}
+        <Presence testID="chat-panel" show={open} appear from="right" by={distance.panel} enterMs={duration.base} style={expanded ? { flex: 1, minWidth: 0 } : { width: CHAT_PANEL_WIDTH, borderLeftWidth: 1, borderLeftColor: colors.border }}>
+          {home(expanded ? "full" : "panel")}
+        </Presence>
       </View>
     </ChatHostContext.Provider>
   );

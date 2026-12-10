@@ -8,6 +8,7 @@ import { entriesFor } from "./outbox";
 import { queueComment, useOutboxEntries } from "./outbox-store";
 import { PendingComment } from "./outbox-view";
 import { useRef, useState } from "react";
+import { Shimmer } from "./motion-views";
 import { Keyboard, Pressable, Text, View, type EmitterSubscription, type TextInput as NativeTextInput } from "react-native";
 import { TextInput } from "./keyboard";
 import { commentsRpc, type Comment } from "../shared/contracts";
@@ -146,7 +147,7 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
       ))}
 
       {data && data.workingAgents.length > 0 && (
-        <Text style={{ ...font.body, color: colors.success }}>{data.workingAgents.join(", ")} working on this now</Text>
+        <Shimmer testID="working-on-this" text={`${data.workingAgents.join(", ")} working on this now`} style={font.body} color={colors.success} highlight={colors.text} />
       )}
 
       {pending.map((entry) => (

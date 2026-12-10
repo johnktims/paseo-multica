@@ -1,7 +1,8 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
+import { Spinner } from "./motion-views";
 import type { issueRpc, RunEntry } from "../shared/contracts";
 import { AssigneeOptions } from "./assignee-picker";
 import { formatTime } from "./format";
@@ -110,7 +111,7 @@ export function TicketProperties({ theme, compact = false, issue, runs, now, req
         return (
           <View key={run.id} accessibilityLabel={`${run.trigger}, ${run.agentName}, ${run.status}`} style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: heights.button }}>
             {active && run.status !== "queued" ? (
-              <ActivityIndicator size="small" color={colors.working} style={{ width: iconSize.sm, height: iconSize.sm, transform: [{ scale: 0.7 }] }} />
+              <Spinner size={iconSize.sm} color={colors.working} />
             ) : (
               <Icon name={RUN_STATE_ICONS[run.status] ?? "Circle"} size={iconSize.sm} color={run.status === "failed" ? colors.danger : colors.textMuted} />
             )}

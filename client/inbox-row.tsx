@@ -9,6 +9,8 @@ import { HostPip, HostTag } from "./host-tag";
 import { useOptionalShownHosts } from "./hosts";
 import { StatusIcon } from "./status-icon";
 import { Avatar } from "./avatar";
+import { duration } from "./motion";
+import { isHovered, timing, useReducedMotion, useWebHover } from "./motion-views";
 import { avatarSize, font, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 
@@ -36,6 +38,8 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
   const hasPrs = usePrsFor(row.issueId).length > 0;
   const hostTint = hostTagId && hosts ? hosts.tint(hostTagId, theme) : null;
   const x = useRef(new Animated.Value(0)).current;
+  const reduced = useReducedMotion();
+  const hover = useWebHover();
   const at = useRef(0);
   const start = useRef(0);
   // On the web a drag still ends in a click on the row; it must not count as a tap.
@@ -49,7 +53,8 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
   }, [x]);
 
   function rest(target: number) {
-    Animated.timing(x, { toValue: target, duration: 160, useNativeDriver: false }).start();
+    // The row follows the finger in JavaScript (PanResponder), so it settles without the native driver.
+    timing(x, target, duration.slideIn, "emphasised", reduced, false).start();
   }
 
   useEffect(() => {
@@ -98,7 +103,7 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
           accessibilityLabel={`${row.title}, ${row.unread ? "unread" : "read"}`}
           accessibilityState={{ selected }}
           {...rowPressHandlers({ swiped: () => swiped.current, swipeOpen, onOpen, onMenu, onSwipeOpen })}
-          style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space[2.5], paddingVertical: space[2] }}
+          style={(state) => ({ flex: 1, flexDirection: "row", alignItems: "center", gap: space[2.5], paddingVertical: space[2], marginLeft: -space[3], paddingLeft: space[3], backgroundColor: !selected && isHovered(state) ? colors.hover : "transparent", ...hover })}
         >
           <Avatar theme={theme} name={row.actorName} emoji={row.emoji} size={avatarSize.lg} />
           <View style={{ flex: 1, gap: space[0.5] }}>

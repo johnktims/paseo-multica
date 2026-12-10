@@ -4,12 +4,15 @@ import { ConfirmButtons } from "./pr-ui";
 import { Icon, Loading, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useState, type ReactNode, type RefObject } from "react";
-import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Platform, Pressable, Text, View } from "react-native";
 import { cancelRunRpc, runTranscriptRpc, type Comment, type RunEntry, type Thread } from "../shared/contracts";
 import { Composer } from "./ticket-composer";
 import { useIsLocal } from "./local";
-import { commentRunHint, runOutcome, runRowModel, type TimelineItem, type TimelineLine } from "./ticket-timeline";
+import { commentRunHint, runDuration, runOutcome, runRowModel, type TimelineItem, type TimelineLine } from "./ticket-timeline";
+import { Arrive, Collapse, Fade, Spinner, useArrivals, useWebHover } from "./motion-views";
+import { duration } from "./motion";
+import type { Settled } from "./run-settle";
 import type { OutboxEntry } from "./outbox";
 import { PendingCard, PendingComment, useRecentlySent } from "./outbox-view";
 import { timeAgo } from "./format";
@@ -72,13 +75,18 @@ interface ActivityProps {
   // while a live row is on screen; `onLiveLayout` runs when one is laid out.
   liveRowRef?(runId: string, view: View | null): void;
   onLiveLayout?(): void;
+  // Runs that just finished, still drawn as live rows while they settle (client/run-settle.ts).
+  settling?: ReadonlyMap<string, Settled>;
 }
 
 // The Activity section: event lines (grouped, older groups collapsed), comment cards with their own
 // reply box, and a live row for each run in flight.
-export function TicketActivity({ theme, compact, issueId, identifier, items, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, latestId, latestRef, onLatestLayout, followId, followRef, onFollowLayout, onQueued, liveRowRef, onLiveLayout }: ActivityProps) {
+export function TicketActivity({ theme, compact, issueId, identifier, items, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, latestId, latestRef, onLatestLayout, followId, followRef, onFollowLayout, onQueued, liveRowRef, onLiveLayout, settling }: ActivityProps) {
   const colors = paletteOf(theme);
   const sent = useRecentlySent(outbox);
+  // Comments and activity that come in while the page is open fade and rise into place (issue #104);
+  // what was there when it opened, and your own comment replacing its pending card, just show.
+  const arrived = useArrivals(items.flatMap((item) => (item.kind === "thread" ? [item.id, ...item.thread.replies.map((reply) => reply.id)] : [item.id])));
   const liveRow = (run: RunEntry, node: ReactNode, key?: string, style?: { marginTop: number }) => (
     <View key={key} ref={(view) => liveRowRef?.(run.id, view)} collapsable={false} onLayout={onLiveLayout} style={style}>
       {node}
@@ -102,7 +110,11 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
       <Text style={{ color: colors.text, ...font.heading, fontWeight: weight.semibold }}>Activity</Text>
       {items.length === 0 && loose.length === 0 && <Text style={{ ...font.body, color: colors.textMuted }}>No activity yet.</Text>}
       {items.map((item) => {
-        const node = activityItem(item);
+        const node = (
+          <Arrive key={item.id} animate={arrived.has(item.id) && !sent.has(item.id)}>
+            {activityItem(item)}
+          </Arrive>
+        );
         return item.id === latest && latestRef ? (
           <View key={item.id} ref={latestRef} collapsable={false} onLayout={onLatestLayout}>
             {node}
@@ -125,10 +137,12 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
 
   function activityItem(item: TimelineItem) {
         if (item.kind === "lines") return <LinesGroup key={item.id} theme={theme} issueId={issueId} lines={item.lines} startCollapsed={item.collapsed} now={now} />;
-        if (item.kind === "live") return liveRow(item.run, <LiveRunRow theme={theme} compact={compact} issueId={issueId} run={item.run} now={now} />, item.id);
+        if (item.kind === "live") return liveRow(item.run, <LiveRunRow theme={theme} compact={compact} issueId={issueId} run={item.run} now={now} settled={settling?.get(item.run.id)} />, item.id);
         return (
           <CommentCard
             key={item.id}
+            settling={settling}
+            arrived={arrived}
             theme={theme}
             issueId={issueId}
             identifier={identifier}
@@ -252,9 +266,11 @@ interface CommentCardProps {
   follow(entry: OutboxEntry, node: ReactNode): ReactNode;
   liveRow(run: RunEntry, node: ReactNode, key?: string, style?: { marginTop: number }): ReactNode;
   onQueued?(id: string): void;
+  settling?: ReadonlyMap<string, Settled>;
+  arrived?: ReadonlySet<string>;
 }
 
-function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, sent, follow, liveRow, onQueued }: CommentCardProps) {
+function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, sent, follow, liveRow, onQueued, settling, arrived }: CommentCardProps) {
   const colors = paletteOf(theme);
   // Queued comments on a local connection reach the agent together (commentRunHint).
   const local = useIsLocal();
@@ -270,11 +286,13 @@ function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, 
             ref={highlighted ? (view) => void (view && onHighlightLayout?.(view)) : undefined}
             style={index > 0 ? { marginLeft: space[3], paddingLeft: space[3], borderLeftWidth: 2, borderLeftColor: colors.border } : undefined}
           >
-            <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs, local)} justSent={sent.has(comment.id)} />
+            <Arrive animate={index > 0 && Boolean(arrived?.has(comment.id)) && !sent.has(comment.id)}>
+              <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs, local)} justSent={sent.has(comment.id)} />
+            </Arrive>
             {live
               .filter((run) => run.triggerCommentId === comment.id)
               .map((run) => (
-                liveRow(run, <LiveRunRow theme={theme} compact={compact} issueId={issueId} run={run} now={now} />, run.id, { marginTop: space[2] })
+                liveRow(run, <LiveRunRow theme={theme} compact={compact} issueId={issueId} run={run} now={now} settled={settling?.get(run.id)} />, run.id, { marginTop: space[2] })
               ))}
           </View>
         );
@@ -303,18 +321,34 @@ function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, 
   );
 }
 
-function LiveRunRow({ theme, compact, issueId, run, now }: { theme: PluginTheme; compact: boolean; issueId: string; run: RunEntry; now: number }) {
+// While a run is in flight: Multica's turning loader, the step it is on (the new step fades in when it
+// changes) and the time ticking. When it finishes on screen it settles: the loader becomes a tick or a
+// cross, the time stops, and after a moment the row folds away (client/run-settle.ts).
+function LiveRunRow({ theme, compact, issueId, run, now, settled }: { theme: PluginTheme; compact: boolean; issueId: string; run: RunEntry; now: number; settled?: Settled }) {
   const colors = paletteOf(theme);
-  const model = runRowModel(run, now);
+  const live = runRowModel(run, now);
+  const model = settled ? { state: "running" as const, elapsed: runDuration(run, now), step: settled === "completed" ? "Done" : settled === "cancelled" ? "Stopped" : "Failed" } : live;
+  // The step only fades when it changes, not when the row first shows.
+  const firstStep = useRef(model.step);
+  const stepChanged = model.step !== firstStep.current;
+  // Fold away for the last part of the settle.
+  const [closing, setClosing] = useState(false);
+  useEffect(() => {
+    if (!settled) return setClosing(false);
+    const timer = setTimeout(() => setClosing(true), duration.settle - duration.collapse);
+    return () => clearTimeout(timer);
+  }, [settled]);
   const [transcript, setTranscript] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const stopUnavailable = useContext(StopUnavailable);
   const toast = useToast();
+  const hover = useWebHover();
   // A queued local comment is taken back out of the agent's queue, which needs no daemon.
   const cantStop = model.state === "queued" ? null : stopUnavailable;
   // Wrapped in a View: a one-line Text that is itself the flex child collapses to zero height on web.
   const step = (
     <View style={{ flex: compact ? undefined : 1, minWidth: 0 }}>
+      <Fade key={model.step} show appear={stepChanged}>
       <Text
         numberOfLines={1}
         style={{
@@ -325,20 +359,27 @@ function LiveRunRow({ theme, compact, issueId, run, now }: { theme: PluginTheme;
       >
         {model.step}
       </Text>
+      </Fade>
     </View>
   );
+  const settledColour = settled === "completed" ? colors.success : settled === "cancelled" ? colors.textMuted : colors.danger;
   return (
+    <Collapse open={!closing}>
     <View
-      accessibilityLabel={`${run.agentName} ${model.state === "queued" ? "queued" : "is working"}`}
-      style={{ gap: space[2], padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: model.state === "queued" ? colors.border : colors.working, backgroundColor: colors.surface }}
+      accessibilityLabel={`${run.agentName} ${settled ? (settled === "completed" ? "finished" : settled === "cancelled" ? "stopped" : "failed") : model.state === "queued" ? "queued" : "is working"}`}
+      style={{ gap: space[2], padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: model.state === "queued" ? colors.border : settled ? settledColour : colors.working, backgroundColor: colors.surface, ...hover }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Avatar theme={theme} name={run.agentName} agent size={24} />
         <Text style={{ ...font.body, color: colors.text, fontWeight: weight.semibold }}>{run.agentName}</Text>
         {model.state === "queued" ? (
           <Icon name="Clock" size={iconSize.sm} color={colors.textMuted} />
+        ) : settled ? (
+          <Fade show appear testID="run-settled">
+            <Icon name={settled === "completed" ? "CircleCheck" : settled === "cancelled" ? "CircleStop" : "CircleX"} size={iconSize.sm} color={settledColour} />
+          </Fade>
         ) : (
-          <ActivityIndicator size="small" color={colors.working} />
+          <Spinner size={iconSize.sm} color={colors.working} />
         )}
         {compact ? <View style={{ flex: 1 }} /> : step}
         {model.elapsed && <Text style={{ color: colors.textMuted, ...font.label, fontVariant: ["tabular-nums"] }}>{model.elapsed}</Text>}
@@ -352,7 +393,7 @@ function LiveRunRow({ theme, compact, issueId, run, now }: { theme: PluginTheme;
         >
           <Icon name="ScrollText" size={iconSize.md} color={colors.textMuted} />
         </TapTarget>
-        <TapTarget
+        {settled ? null : <TapTarget
           size={26}
           label={cantStop ? "Stop run (not available)" : "Stop run"}
           state={cantStop ? { disabled: true } : undefined}
@@ -361,12 +402,13 @@ function LiveRunRow({ theme, compact, issueId, run, now }: { theme: PluginTheme;
           face={(pressed) => ({ borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : "transparent", opacity: cantStop ? 0.4 : 1 })}
         >
           <Icon name="Square" size={iconSize.md} color={cantStop ? colors.textMuted : colors.danger} />
-        </TapTarget>
+        </TapTarget>}
       </View>
       {compact && step}
       {transcript && <Transcript theme={theme} issueId={issueId} runId={run.id} live />}
       <StopRunDialog theme={theme} compact={compact} issueId={issueId} run={run} open={confirming} onClose={() => setConfirming(false)} />
     </View>
+    </Collapse>
   );
 }
 
