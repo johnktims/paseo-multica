@@ -49,6 +49,13 @@ export async function appLocation(): Promise<{ appUrl: string | null; workspaceI
   return { appUrl: webOrigin(config.app_url), workspaceId: typeof config.workspace_id === "string" && config.workspace_id ? config.workspace_id : null };
 }
 
+// The connection's server, token and workspace, for the live stream (issue #134). The token stays in
+// the server process like the HTTP calls' does.
+export async function streamCredentials(): Promise<{ serverUrl: string; token: string; workspaceId: string }> {
+  const config = await readConfig();
+  return { serverUrl: config.server_url, token: config.token, workspaceId: config.workspace_id };
+}
+
 // An http(s) URL without its query, hash or trailing slash; null for anything else.
 export function webOrigin(value: unknown): string | null {
   if (typeof value !== "string" || !value.trim()) return null;

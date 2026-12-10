@@ -6,6 +6,8 @@ import { connectionKey } from "../connection.ts";
 export interface LiveEvent {
   topics: string[];
   error?: string | null;
+  // Multica's event stream for this connection is up (true) or down (false); issue #134.
+  stream?: boolean;
 }
 
 type Listener = (event: LiveEvent) => void;

@@ -73,7 +73,14 @@ export function mutate(change) {
   }
   try {
     const state = load();
+    // Like Multica, every change to a ticket counts up its revision (the event stream and the
+    // plugin's ticket copy order rows by it).
+    const before = new Map((state.issues ?? []).map((issue) => [issue.id, JSON.stringify(issue)]));
     const result = change(state);
+    for (const issue of state.issues ?? []) {
+      const old = before.get(issue.id);
+      if (old && old !== JSON.stringify(issue) && JSON.parse(old).revision === issue.revision) issue.revision = (issue.revision ?? 1) + 1;
+    }
     save(state);
     return result;
   } finally {
@@ -136,13 +143,14 @@ export function createIssue(state, { title, description, projectId, creatorId, c
     stage: null,
     properties: {},
     metadata: {},
-    position: number,
+    // Like Multica, a new ticket goes to the top of its column.
+    position: Math.min(0, ...state.issues.map((item) => (typeof item.position === "number" ? item.position : 0))) - 1,
     revision: 1,
     created_at: now,
     updated_at: now,
     last_activity_at: now,
   };
-  state.issues.push(issue);
+  state.issues.unshift(issue);
   return issue;
 }
 

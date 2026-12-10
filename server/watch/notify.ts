@@ -3,6 +3,7 @@ import { DEFAULT_PUSH_KINDS, pushSettings, type PushPrefs } from "../../shared/c
 import { runMultica } from "../cli.ts";
 import type { RawIssue } from "../issues.ts";
 import type { SnapshotHook } from "./live.ts";
+import { SeenKeys } from "./stream-events.ts";
 import { newUnread, planPushes, pushKind, pushMessage, summaryMessage, type PushFrom, type PushMessage, type TicketInfo } from "./push.ts";
 
 type IssueGet = (args: string[]) => Promise<unknown>;
@@ -54,8 +55,12 @@ export function pushHook(server: Pick<PluginServerContext, "registerSettings" | 
     return issue ? { identifier: issue.identifier, title: issue.title } : null;
   }
 
+  // Pushed already, by connection and Multica id: a poll and a stream refresh (issue #134) both
+  // compare snapshots, and whichever sees an item first pushes it; the other never does.
+  const pushed = new SeenKeys(2_000);
+
   return async (previous, next, source) => {
-    const fresh = newUnread(previous, next);
+    const fresh = newUnread(previous, next).filter((notification) => pushed.add(`${source.connection.id}|${notification.id}`));
     if (fresh.length === 0) return;
     const from: PushFrom = { connection: source.connection.id, label: source.connectionCount > 1 ? source.connection.label : null };
     const where = source.connectionCount > 1 ? ` (${source.connection.label})` : "";

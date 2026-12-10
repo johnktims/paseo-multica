@@ -68,3 +68,15 @@ test("a rate limit on one connection holds back the others' pushes too", async (
   await hook(snapshot([], T0), snapshot(["n2"], T0 + 10_000), { connection: DEFAULT_CONNECTION, connectionCount: 2 });
   assert.equal(sent.length, 1);
 });
+
+test("an item is pushed once, whether a stream refresh or a poll sees it first (issue #134)", async () => {
+  const { server, sent } = fakeServer();
+  const hook = pushHook(server, issueGet);
+  // The stream's refresh sees it, then a poll that compared against an older snapshot sees it again.
+  await hook(snapshot([], T0), snapshot(["n1"], T0 + 1_000), { connection: ops, connectionCount: 1 });
+  await hook(snapshot([], T0), snapshot(["n1"], T0 + 10_000), { connection: ops, connectionCount: 1 });
+  assert.equal(sent.length, 1);
+  // The same id on another connection is another item.
+  await hook(snapshot([], T0), snapshot(["n1"], T0 + 10_000), { connection: DEFAULT_CONNECTION, connectionCount: 2 });
+  assert.equal(sent.length, 2);
+});

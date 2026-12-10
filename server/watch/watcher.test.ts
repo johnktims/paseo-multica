@@ -133,3 +133,81 @@ test("backs off after failures, reports the error once, and recovers", async () 
   assert.deepEqual(time.pending(), [10_000]);
   watcher.stop();
 });
+
+test("while the stream is up the poll is a slow consistency check; down, the fast pace is back at once", async () => {
+  const time = clock();
+  const polls: number[] = [];
+  const watcher = new Watcher<number>({ poll: async () => (polls.push(time.timers.now()), polls.length), onSnapshot: () => {}, onError: () => {}, timers: time.timers });
+  watcher.start();
+  watcher.setFast(true);
+  await time.advance(0);
+  watcher.setStreaming(true);
+  await time.advance(1_000);
+  assert.deepEqual(polls, [0, 1_000], "one resync poll when the stream comes up");
+  await time.advance(59_999);
+  assert.equal(polls.length, 2);
+  await time.advance(1);
+  assert.deepEqual(polls, [0, 1_000, 61_000], "then every 60 s");
+  watcher.setStreaming(false);
+  await time.advance(1_000);
+  await time.advance(10_000);
+  assert.deepEqual(polls, [0, 1_000, 61_000, 62_000, 72_000], "down: a poll at once, then every 10 s");
+  watcher.stop();
+});
+
+test("refreshes run one at a time with the polls and compare against the latest snapshot", async () => {
+  const time = clock();
+  const seen: [number | null, number][] = [];
+  let release!: () => void;
+  let polls = 0;
+  const watcher = new Watcher<number>({
+    poll: async () => {
+      polls += 1;
+      if (polls === 2) await new Promise<void>((resolve) => (release = resolve));
+      return polls * 10;
+    },
+    onSnapshot: (previous, next) => void seen.push([previous, next]),
+    onError: () => {},
+    timers: time.timers,
+  });
+  // Before the first poll a refresh does nothing (that poll will see the change).
+  await watcher.refresh(async (previous) => previous + 1);
+  watcher.start();
+  await time.advance(0);
+  assert.deepEqual(seen, [[null, 10]]);
+  await time.advance(60_000);
+  // A poll is in flight: the refresh waits for it.
+  const refreshed = watcher.refresh(async (previous) => previous + 1);
+  await time.advance(0);
+  assert.equal(seen.length, 1);
+  release();
+  await refreshed;
+  assert.deepEqual(seen, [[null, 10], [10, 20], [20, 21]]);
+  // No change: nothing is announced.
+  await watcher.refresh(() => null);
+  assert.equal(seen.length, 3);
+  watcher.stop();
+});
+
+test("the stream coming back ends a poll's failure backoff at once", async () => {
+  const time = clock();
+  let fail = true;
+  const errors: (string | null)[] = [];
+  const watcher = new Watcher<number>({
+    poll: async () => {
+      if (fail) throw new Error("timed out");
+      return 1;
+    },
+    onSnapshot: () => {},
+    onError: (message) => void errors.push(message),
+    timers: time.timers,
+  });
+  watcher.start();
+  await time.advance(0);
+  assert.deepEqual(errors, ["timed out"]);
+  fail = false;
+  watcher.setStreaming(true);
+  await time.advance(1_000);
+  assert.deepEqual(errors, ["timed out", null], "recovered within a second, not after the 2-minute backoff");
+  watcher.stop();
+});

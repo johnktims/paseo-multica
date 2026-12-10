@@ -15,12 +15,15 @@ export interface LiveState {
   live: boolean;
   // The watcher's last poll failure, while it lasts.
   error: string | null;
+  // The host gets Multica's events as they happen (issue #134), so screens needn't poll for
+  // what the events cover (comments, chat replies). False on older hosts.
+  stream: boolean;
 }
 
 const RETRY_FIRST_MS = 5_000;
 const RETRY_MAX_MS = 5 * 60_000;
 const RELEASE_DELAY_MS = 3_000;
-const OFF: LiveState = { live: false, error: null };
+const OFF: LiveState = { live: false, error: null, stream: false };
 
 interface Stream {
   source: Source;
@@ -50,9 +53,31 @@ function setState(stream: Stream, next: Partial<LiveState>) {
 
 function invalidate(stream: Stream, keys: QueryKey[]) {
   for (const queryClient of stream.queryClients.keys()) {
-    // A query that is already fetching keeps its request instead of starting another.
-    for (const queryKey of keys) void queryClient.invalidateQueries({ queryKey: [...queryKey] }, { cancelRefetch: false });
+    for (const queryKey of keys) {
+      // A query that is already fetching keeps its request instead of starting another, but that
+      // request may have been answered before the change: it is asked once more when it ends.
+      for (const query of queryClient.getQueryCache().findAll({ queryKey: [...queryKey] })) {
+        if (query.state.fetchStatus === "fetching") again(queryClient, query.queryKey, query.queryHash);
+      }
+      void queryClient.invalidateQueries({ queryKey: [...queryKey] }, { cancelRefetch: false });
+    }
   }
+}
+
+// Queries to fetch once more when their request in flight ends, by query hash.
+const trailing = new Map<string, () => void>();
+
+function again(queryClient: QueryClient, queryKey: readonly unknown[], hash: string) {
+  if (trailing.has(hash)) return;
+  const stop = queryClient.getQueryCache().subscribe((event) => {
+    if (event.query.queryHash !== hash) return;
+    if (event.type !== "removed" && event.query.state.fetchStatus === "fetching") return;
+    stop();
+    trailing.delete(hash);
+    if (event.type === "removed") return;
+    void queryClient.invalidateQueries({ queryKey: [...queryKey], exact: true }, { cancelRefetch: false });
+  });
+  trailing.set(hash, stop);
 }
 
 function retryLater(stream: Stream) {
@@ -79,12 +104,13 @@ function open(stream: Stream) {
         errorSinceOpen = true;
         setState(stream, { error: event.error });
       }
+      if (event.stream !== undefined && event.stream !== stream.state.stream) setState(stream, { stream: event.stream });
       if (event.topics.length > 0) invalidate(stream, keysForTopics(event.topics, key));
     }, {
       onClosed: () => {
         if (stream.handle !== current) return;
         stream.handle = null;
-        setState(stream, { live: false });
+        setState(stream, { live: false, stream: false });
         retryLater(stream);
       },
     });

@@ -151,7 +151,8 @@ export class IssueStore {
     let changed = false;
     for (const issue of issues) {
       const current = entry.rows.get(issue.id);
-      if (current && sameRow(current, issue)) continue;
+      // The stream (issue #134) may already have a newer row than a poll that started before it.
+      if (current && (sameRow(current, issue) || olderRow(issue, current))) continue;
       entry.rows.set(issue.id, issue);
       if (!current) entry.order.push(issue.id);
       changed = true;
@@ -163,6 +164,46 @@ export class IssueStore {
     if (complete) entry.syncedAt = Math.max(entry.syncedAt, at);
     else entry.fullAt = 0;
     return changed;
+  }
+
+  // A ticket row from Multica's event stream (issue #134): created or updated. Merged onto the row
+  // the store has (an event's row may leave out a field the list has, such as labels) and ignored
+  // when it isn't newer, so a repeated or late event changes nothing. Returns whether it changed.
+  upsert(key: string, issue: RawIssue): boolean {
+    const entry = this.entries.get(key);
+    if (!entry || entry.fullAt === 0) return false;
+    const current = entry.rows.get(issue.id);
+    if (current && !newerRow(issue, current)) return false;
+    const row = current ? mergeRow(current, issue) : shapeLike(entry, issue);
+    if (current && sameRow(current, row)) return false;
+    entry.rows.set(issue.id, row);
+    if (!current) entry.order.push(issue.id);
+    sortByPosition(entry);
+    entry.version += 1;
+    return true;
+  }
+
+  // A field change the stream sends on its own (the labels), at the ticket's new revision.
+  amend(key: string, id: string, fields: Partial<RawIssue> & { revision?: number }): boolean {
+    const entry = this.entries.get(key);
+    const current = entry?.rows.get(id);
+    if (!entry || !current) return false;
+    const revision = (current as { revision?: unknown }).revision;
+    if (typeof fields.revision === "number" && typeof revision === "number" && fields.revision <= revision) return false;
+    const row = { ...current, ...fields } as RawIssue;
+    if (sameRow(current, row)) return false;
+    entry.rows.set(id, row);
+    entry.version += 1;
+    return true;
+  }
+
+  // A ticket deleted in Multica (the stream's issue:deleted).
+  remove(key: string, id: string): boolean {
+    const entry = this.entries.get(key);
+    if (!entry || !entry.rows.delete(id)) return false;
+    entry.order = entry.order.filter((item) => item !== id);
+    entry.version += 1;
+    return true;
   }
 
   // After a write through the plugin: the next read asks for the window first.
@@ -178,6 +219,47 @@ export class IssueStore {
 
 function sameRow(a: RawIssue, b: RawIssue): boolean {
   return a.updated_at === b.updated_at && JSON.stringify(a) === JSON.stringify(b);
+}
+
+// Multica counts a ticket's changes in `revision` (comments and labels too); `updated_at` where a
+// row has none.
+function revisionOf(row: RawIssue): number | null {
+  const value = (row as { revision?: unknown }).revision;
+  return typeof value === "number" ? value : null;
+}
+
+function olderRow(row: RawIssue, than: RawIssue): boolean {
+  const a = revisionOf(row);
+  const b = revisionOf(than);
+  if (a !== null && b !== null && a !== b) return a < b;
+  return Boolean(row.updated_at && than.updated_at && row.updated_at < than.updated_at);
+}
+
+function newerRow(row: RawIssue, than: RawIssue): boolean {
+  const a = revisionOf(row);
+  const b = revisionOf(than);
+  if (a !== null && b !== null) return a > b;
+  // Without revisions, a row as recent as the store's counts (sameRow then skips an identical one).
+  return Boolean(row.updated_at && (!than.updated_at || row.updated_at >= than.updated_at));
+}
+
+// The event's values on the store's row, with the store's fields only, so the next poll's row for
+// the same revision compares equal.
+function mergeRow(current: RawIssue, incoming: RawIssue): RawIssue {
+  const row: Record<string, unknown> = { ...current };
+  for (const [field, value] of Object.entries(incoming)) if (field in current) row[field] = value;
+  return row as unknown as RawIssue;
+}
+
+// A new ticket from the stream, cut to the fields the list's rows have (any row will do).
+function shapeLike(entry: Entry, incoming: RawIssue): RawIssue {
+  const sample = entry.order.length ? entry.rows.get(entry.order[0]!) : undefined;
+  if (!sample) return incoming;
+  const row: Record<string, unknown> = {};
+  for (const field of Object.keys(sample)) if (field in incoming) row[field] = (incoming as unknown as Record<string, unknown>)[field];
+  for (const [field, value] of Object.entries(incoming)) if (!(field in row) && field in sample) row[field] = value;
+  if (!("labels" in row) && "labels" in sample) row.labels = [];
+  return { ...row, id: incoming.id } as unknown as RawIssue;
 }
 
 function replaceAll(entry: Entry, issues: RawIssue[]): boolean {

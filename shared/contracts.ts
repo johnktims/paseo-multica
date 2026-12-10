@@ -1183,7 +1183,8 @@ export const cancelRunRpc = defineRpc({
 export const liveSubscription = defineSubscription({
   name: "multica.live",
   input: z.object(connectionField),
-  event: z.object({ topics: z.array(z.string()), error: z.string().nullable().optional() }),
+  // `stream`: whether Multica's event stream to this host is up (issue #134); screens poll less while it is.
+  event: z.object({ topics: z.array(z.string()), error: z.string().nullable().optional(), stream: z.boolean().optional() }),
 });
 
 // --- Chat (issue #100): Multica's chats with an agent, outside any ticket ---------------------------

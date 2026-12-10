@@ -6,7 +6,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { chatReadRpc, chatRpc, chatsRpc, CHAT_PANEL_DEFAULTS, type ChatPanelPrefs } from "../shared/contracts";
 import { mergeChats, unreadTotal, type ChatRow } from "./chat-model";
-import { liveStateOf, useLiveSources } from "./live";
+import { liveStateOf, useLiveSources, useLiveUpdates } from "./live";
 import { callOn, keyFor, sourceKey, useKey, useRpc, useSource, type Source } from "./source";
 import { updateViewSettings, useViewSettings } from "./view-prefs";
 
@@ -17,6 +17,10 @@ export const REPLYING_POLL_MS = 2_000;
 // a few seconds (live updates alone arrive every 10 s; issue #120).
 export const OPEN_CHAT_POLL_MS = 3_000;
 const LIST_POLL_MS = 30_000;
+// While Multica's events reach the host (issue #134) a reply or a message from elsewhere arrives as
+// a live update at once; these only back that up.
+export const STREAM_REPLYING_POLL_MS = 15_000;
+export const STREAM_OPEN_CHAT_POLL_MS = 60_000;
 // The chat list while it is on screen: a chat started, read or archived in Multica's app shows soon.
 export const OPEN_LIST_POLL_MS = 4_000;
 
@@ -40,7 +44,7 @@ export function useChatLists(sources: readonly Source[], archived = false, watch
     queries: sources.map((source) => ({
       queryKey: chatsKey(source, archived),
       queryFn: () => callOn(source, chatsRpc, archived ? { archived: true } : {}),
-      refetchInterval: watching ? OPEN_LIST_POLL_MS : liveStateOf(source).live ? (false as const) : LIST_POLL_MS,
+      refetchInterval: liveStateOf(source).stream ? (false as const) : watching ? OPEN_LIST_POLL_MS : liveStateOf(source).live ? (false as const) : LIST_POLL_MS,
       staleTime: 5_000,
     })),
   });
@@ -72,10 +76,15 @@ export function useChatCount(sources: readonly Source[]): { unread: number; avai
 export function useChat(chatId: string, busy: boolean) {
   const qk = useKey();
   const getChat = useRpc(chatRpc);
+  const { stream } = useLiveUpdates();
   const query = useQuery({
     queryKey: qk("chat", chatId),
     queryFn: () => getChat({ chatId }),
-    refetchInterval: (current) => (current.state.data?.turn || busy ? REPLYING_POLL_MS : OPEN_CHAT_POLL_MS),
+    refetchInterval: (current) => {
+      const replying = Boolean(current.state.data?.turn || busy);
+      if (stream) return replying ? STREAM_REPLYING_POLL_MS : STREAM_OPEN_CHAT_POLL_MS;
+      return replying ? REPLYING_POLL_MS : OPEN_CHAT_POLL_MS;
+    },
   });
   return query;
 }

@@ -131,3 +131,35 @@ test("connections keep their own lists, and patches wait for the first load", as
   assert.equal(t.store.loaded("other"), false);
   assert.equal(t.store.peek("k", "id-2")?.identifier, "LUM-2");
 });
+
+test("stream rows (issue #134): merged onto the store's row, newer revisions only, deletions", async () => {
+  const { store, setRows } = setup(3);
+  setRows(Array.from({ length: 3 }, (_, i) => ({ ...issue(i + 1), revision: 1, labels: [] }) as RawIssue));
+  await store.rows("k");
+  const before = store.version("k");
+  const row = { ...issue(2), revision: 3, labels: [{ id: "l1", name: "ui", color: "#000" }] } as RawIssue;
+  // Before the first load nothing is kept; after it a newer row is.
+  assert.equal(store.upsert("other", row), false);
+  assert.equal(store.upsert("k", { ...row, status: "in_review" } as RawIssue), true);
+  assert.equal(store.peek("k", "id-2")?.status, "in_review");
+  assert.equal(store.version("k"), before + 1);
+  // The same revision again, or an older one: nothing changes.
+  assert.equal(store.upsert("k", { ...row, status: "done" } as RawIssue), false);
+  assert.equal(store.upsert("k", { ...row, revision: 2, status: "done" } as RawIssue), false);
+  // A field the event leaves out keeps the store's value; a field the list doesn't have isn't added.
+  const { labels: _labels, ...withoutLabels } = { ...row, revision: 4, title: "Renamed", description_revision: 7 } as RawIssue & { description_revision: number };
+  assert.equal(store.upsert("k", withoutLabels as RawIssue), true);
+  assert.deepEqual(store.peek("k", "id-2")?.labels, [{ id: "l1", name: "ui", color: "#000" }]);
+  assert.equal("description_revision" in (store.peek("k", "id-2") as object), false);
+  // A poll that started before the event can't put the older row back.
+  store.patch("k", [{ ...issue(2), revision: 3 } as RawIssue], 2_000_000);
+  assert.equal(store.peek("k", "id-2")?.title, "Renamed");
+  // A new ticket goes in by position; labels at a new revision; a deletion takes it out.
+  assert.equal(store.upsert("k", { ...issue(9), position: 0, revision: 1 } as RawIssue), true);
+  assert.equal((await store.rows("k"))[0]?.id, "id-9");
+  assert.equal(store.amend("k", "id-9", { labels: [{ id: "l2", name: "api", color: "#111" }], revision: 2 }), true);
+  assert.equal(store.amend("k", "id-9", { labels: [], revision: 2 }), false, "same revision again");
+  assert.equal(store.remove("k", "id-9"), true);
+  assert.equal(store.remove("k", "id-9"), false);
+  assert.ok(!(await store.rows("k")).some((row) => row.id === "id-9"));
+});
