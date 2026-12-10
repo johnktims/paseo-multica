@@ -18,6 +18,7 @@ import { Option, Options, PRIORITY_LABELS, ProjectOptions, useProjects } from ".
 import { ValueDropdown } from "./value-dropdown";
 import { useIsLocal } from "./local";
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
+import { failureText } from "./outbox";
 
 type Mode = "agent" | "manual";
 
@@ -140,7 +141,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
         toast.show(`${agent!.name} is writing the ticket. It will show up in your inbox.`, { variant: "success" });
       }
     },
-    onError: (failure: Error) => toast.error(`Couldn't create the ticket: ${failure.message}`),
+    onError: (failure: Error) => toast.error(`Couldn't create the ticket: ${failureText(failure.message)}`),
   });
   // A local ticket is a workspace in one of the host's projects, so it needs one.
   const needsProject = local && !projectId;

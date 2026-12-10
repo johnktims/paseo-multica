@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assignArgs, createArgs, groupInbox, inboxActionArgs, inboxBulkArgs, inboxListArgs, listIssues, searchArgs, updateArgs, withSeverity } from "./issues.ts";
+import { assignArgs, createArgs, duplicateRefusal, fromSnoozed, groupInbox, inboxActionArgs, inboxBulkArgs, inboxListArgs, listIssues, searchArgs, updateArgs, withSeverity } from "./issues.ts";
 
 test("pages until has_more is false", async () => {
   const calls: string[][] = [];
@@ -109,4 +109,22 @@ test("create passes the project, status, assignee and priority only when set", (
     "issue", "create", "--title=T", "--project=p1", "--status=in_review", "--assignee-id=a1", "--priority=high",
   ]);
   assert.deepEqual(createArgs({ title: "T", projectId: null, assigneeId: null, priority: "none" }), ["issue", "create", "--title=T"]);
+});
+
+test("snoozed tickets (no time, type or actor in Multica's answer) become sortable rows", () => {
+  const rows = fromSnoozed([
+    { id: "n1", issue_id: "i1", issue_identifier: "LUM-1", snoozed_at: "2026-03-01T10:00:00Z", snoozed_until: "2026-03-01T11:00:00Z", updates: 0 },
+    { id: "n2", issue_id: "i2", issue_identifier: "LUM-2", snoozed_at: "2026-03-01T12:00:00Z", snoozed_until: "2026-03-02T12:00:00Z", updates: 2 },
+  ]);
+  const entries = groupInbox(rows);
+  assert.deepEqual(entries.map((entry) => [entry.identifier, entry.at, entry.actorName, entry.read, entry.kind]), [
+    ["LUM-2", "2026-03-01T12:00:00Z", "You", false, "snoozed"],
+    ["LUM-1", "2026-03-01T10:00:00Z", "You", true, "snoozed"],
+  ]);
+});
+
+test("Multica's refusal of a second open ticket with the same title, said plainly", () => {
+  const message = "multica issue create failed: Active duplicate issue exists: LUM-12 Retry the flaky upload (status: in_review). Set allow_duplicate=true or use --allow-duplicate to create another.";
+  assert.equal(duplicateRefusal(message), "LUM-12 already has this title and is still open (in review). Change the title to create another.");
+  assert.equal(duplicateRefusal("multica issue create failed: project not found"), null);
 });

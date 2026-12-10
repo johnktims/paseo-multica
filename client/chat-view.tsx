@@ -161,7 +161,44 @@ function ChatList({ theme, compact, onOpen, onNew }: { theme: PluginTheme; compa
           <ChatRowView theme={theme} compact={compact} row={row} hostLabel={hosts.multi ? hosts.label(row.hostId) : null} onPress={() => onOpen(row)} />
         </StaleRow>
       ))}
+      {lists.supported.length > 0 ? <ArchivedChats theme={theme} compact={compact} onOpen={onOpen} /> : null}
     </ScrollView>
+  );
+}
+
+// Archived chats, folded away under the list: an archived chat opens read only, with Restore.
+function ArchivedChats({ theme, compact, onOpen }: { theme: PluginTheme; compact: boolean; onOpen(row: ChatRow): void }) {
+  const { colors } = theme;
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ marginTop: 8 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={open ? "Hide archived chats" : "Show archived chats"}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: compact ? 14 : 16, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+      >
+        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />
+        <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>Archived chats</Text>
+      </Pressable>
+      {open ? <ArchivedRows theme={theme} compact={compact} onOpen={onOpen} /> : null}
+    </View>
+  );
+}
+
+function ArchivedRows({ theme, compact, onOpen }: { theme: PluginTheme; compact: boolean; onOpen(row: ChatRow): void }) {
+  const hosts = useShownHosts();
+  const lists = useChatLists(hosts.shown, true);
+  if (lists.rows.length === 0) {
+    return lists.loading ? <ListSkeleton theme={theme} rows={2} /> : <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, paddingHorizontal: compact ? 14 : 16, paddingVertical: 8 }}>No archived chats.</Text>;
+  }
+  return (
+    <>
+      {lists.rows.map((row) => (
+        <ChatRowView key={`${sourceKey(sourceOf(row))}:${row.chat.id}`} theme={theme} compact={compact} row={row} hostLabel={hosts.multi ? hosts.label(row.hostId) : null} onPress={() => onOpen(row)} />
+      ))}
+    </>
   );
 }
 

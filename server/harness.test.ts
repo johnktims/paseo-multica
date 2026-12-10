@@ -127,6 +127,11 @@ test("mutations persist", async () => {
   assert.equal(fielded.priority, "high");
   assert.ok(fielded.assigneeName);
   const created = await handlers.createIssue({ title: "Harness ticket", description: "From the test", projectId: null });
+  // Multica refuses a second open ticket with the same title (case and spacing aside); said plainly.
+  await assert.rejects(handlers.createIssue({ title: "  harness   TICKET ", description: "", projectId: null }), (error: Error) => {
+    assert.match(error.message, /^LUM-\d+ already has this title and is still open \(todo\)\. Change the title to create another\.$/);
+    return true;
+  });
   await handlers.addComment({ issueId: created.id, content: "First!", parentId: null });
   await handlers.setStatus({ issueId: created.id, status: "in_review" });
   const agents = await handlers.getUsableAgents({});
@@ -252,6 +257,16 @@ test("inbox list shows read items and the snoozed and archived filters", async (
   assert.equal(await has("inbox"), true);
   await act("snooze", "3h");
   assert.equal(await has("snoozed"), true);
+  // Like Multica, --snoozed lists tickets without a notification's time or actor: two or more of them
+  // still sort, each with its snooze time and when it comes back.
+  const both = await handlers.getInboxList({ filter: "snoozed" });
+  assert.ok(both.length >= 2);
+  for (const entry of both) {
+    assert.ok(entry.at && !Number.isNaN(Date.parse(entry.at)), `at ${entry.at}`);
+    assert.ok(entry.snoozedUntil && Date.parse(entry.snoozedUntil) > Date.now(), `snoozedUntil ${entry.snoozedUntil}`);
+    assert.equal(entry.actor.name, "You");
+  }
+  assert.deepEqual(both.map((entry) => entry.at), [...both.map((entry) => entry.at)].sort().reverse());
   await act("unsnooze");
   assert.equal(await has("inbox"), true);
 });
@@ -1061,8 +1076,8 @@ test("chat: start one, send, the agent's reply arrives; a message sent meanwhile
     assert.equal(during.turn?.state, "running");
     // The queued message is at the end, marked queued (Multica leaves it out of the messages).
     assert.deepEqual(during.messages.map((message) => [message.id, message.queued]), [[first.id, false], [second.id, true]]);
-    // Multica names the chat from its first message.
-    assert.equal(during.chat.title, "Which flags does the build take?");
+    // Multica names the chat from its first message as it is sent: 29 characters and "…" past 30.
+    assert.equal(during.chat.title, "Which flags does the build ta…");
     const done = await until(() => chat.getChat({ chatId: started.id }), (view) => view.turn === null && view.messages.length === 4);
     // Message, reply, message, reply: the queued one moved to after the first reply.
     assert.deepEqual(done.messages.map((message) => (message.fromAgent ? "agent" : message.id)), [first.id, "agent", second.id, "agent"]);
@@ -1071,12 +1086,22 @@ test("chat: start one, send, the agent's reply arrives; a message sent meanwhile
     const listed = (await chat.listChats({})).chats.find((item) => item.id === started.id)!;
     assert.equal(listed.unread, 2);
     assert.equal(listed.replying, false);
+    // Like Multica, the single chat says 0 unread and no last message; the opened chat takes them from
+    // the list.
+    const { multicaApi } = await import("./api.ts");
+    const single = (await multicaApi("GET", `/api/chat/sessions/${started.id}`)) as { unread_count: number; has_unread: boolean; last_message: unknown };
+    assert.deepEqual([single.unread_count, single.has_unread, single.last_message], [0, false, null]);
+    const opened = await chat.getChat({ chatId: started.id });
+    assert.equal(opened.chat.unread, 2);
+    assert.equal(opened.chat.lastMessage?.fromAgent, true);
     await chat.markChatRead({ chatId: started.id });
     assert.equal((await chat.listChats({})).chats.find((item) => item.id === started.id)!.unread, 0);
-    // A failed turn comes back as a reply with the reason.
+    // A failed turn comes back as a reply: the runtime's words as its content, Multica's reason code
+    // in words.
     await chat.sendChat({ chatId: started.id, content: "Break please [fail]", clientId: "chat-test-0003" });
     const failed = await until(() => chat.getChat({ chatId: started.id }), (view) => view.turn === null);
-    assert.ok(failed.messages.at(-1)!.failure);
+    assert.equal(failed.messages.at(-1)!.failure, "the model provider's usage limit was reached");
+    assert.match(failed.messages.at(-1)!.content, /usage limit/);
     // Archived: out of the list, in the archived one, and read only.
     await chat.archiveChat({ chatId: started.id, archived: true });
     assert.ok(!(await chat.listChats({})).chats.some((item) => item.id === started.id));

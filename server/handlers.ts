@@ -9,7 +9,7 @@ import { emojiAvatar, previewText } from "../shared/inbox-text.ts";
 import { buildThreads } from "./comments.ts";
 import { buildDetails, type RawDetailsIssue } from "./details.ts";
 import { latestStep, runsNeedingSteps, toActivityEvents, toRunEntries, toTranscript, type RawActivity, type RawRunDetail, type RawRunMessage } from "./runs.ts";
-import { projectInfo, createArgs, updateArgs, assignArgs, groupInbox, inboxBulkArgs, inboxActionArgs, inboxListArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification } from "./issues.ts";
+import { projectInfo, createArgs, duplicateRefusal, updateArgs, assignArgs, fromSnoozed, groupInbox, inboxBulkArgs, inboxActionArgs, inboxListArgs, listIssues, searchArgs, toCard, type RawIssue, type RawNotification, type RawSnoozed } from "./issues.ts";
 import { loadRuns } from "./task-snapshot.ts";
 import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
 import { issueTopic, TOPICS } from "./watch/diff.ts";
@@ -402,11 +402,13 @@ export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): P
   const agentList = listAgents();
   // The Working mark only matters on the Inbox tab.
   const [rawNotifications, agents, activity] = await Promise.all([
-    runMultica(inboxListArgs(filter)) as Promise<RawNotification[] | null>,
+    runMultica(inboxListArgs(filter)) as Promise<(RawNotification & RawSnoozed)[] | null>,
     agentList.catch(() => [] as RawAgent[]),
     filter === "inbox" ? loadActivity(agentList) : Promise.resolve(new Map<string, IssueActivity>()),
   ]);
-  const entries = groupInbox(rawNotifications ?? []).slice(0, INBOX_LIST_LIMIT);
+  const raw = rawNotifications ?? [];
+  const entries = groupInbox(filter === "snoozed" ? fromSnoozed(raw) : raw).slice(0, INBOX_LIST_LIMIT);
+  const snoozedUntil = new Map(filter === "snoozed" ? raw.flatMap((row) => (row.issue_id && row.snoozed_until ? [[row.issue_id, row.snoozed_until] as const] : [])) : []);
   const facts = await loadTicketFacts(entries.map((entry) => entry.issueId));
   const avatars = new Map(agents.map((agent) => [agent.id, emojiAvatar(agent.avatar_url)]));
   return entries.flatMap((entry) => {
@@ -426,6 +428,7 @@ export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): P
         actor: { name: entry.actorName, kind: entry.actorKind, emoji: entry.actorKind === "agent" && entry.actorId ? (avatars.get(entry.actorId) ?? null) : null },
         status: ticket.status,
         activity: activity.get(entry.issueId) ?? null,
+        ...(snoozedUntil.has(entry.issueId) ? { snoozedUntil: snoozedUntil.get(entry.issueId)! } : {}),
       },
     ];
   });
@@ -462,9 +465,12 @@ export async function quickCreate({ agentId, prompt, projectId }: RpcInput<typeo
 
 export async function createIssue({ title, description, projectId, status, assigneeId, priority }: RpcInput<typeof createIssueRpc>): Promise<RpcOutput<typeof createIssueRpc>> {
   const args = createArgs({ title, projectId, status, assigneeId, priority });
-  const issue = (
-    description.trim() ? (await runMulticaWithStdin([...args, "--description-stdin"], description)).output : await runMultica(args)
-  ) as { id: string; identifier: string };
+  let issue: { id: string; identifier: string };
+  try {
+    issue = (description.trim() ? (await runMulticaWithStdin([...args, "--description-stdin"], description)).output : await runMultica(args)) as { id: string; identifier: string };
+  } catch (error) {
+    throw new Error(duplicateRefusal((error as Error).message) ?? (error as Error).message);
+  }
   publish([TOPICS.issues]);
   return { id: issue.id, identifier: issue.identifier };
 }

@@ -958,6 +958,8 @@ const inboxEntry = z.object({
   status: z.object({ name: z.string(), category: z.string() }).nullable(),
   // The agent run on the ticket, when one is queued or running.
   activity: z.object({ state: z.enum(ACTIVITY_STATES), agentId: z.string().optional(), agentName: z.string().optional() }).nullable(),
+  // On the Snoozed tab: when the ticket comes back.
+  snoozedUntil: z.string().optional(),
 });
 
 export const inboxListRpc = defineRpc({

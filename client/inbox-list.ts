@@ -1,6 +1,6 @@
 import { INBOX_BULK_ACTIONS, type InboxListEntry } from "../shared/contracts.ts";
 import { initials } from "./activity.ts";
-import { timeAgo } from "./format.ts";
+import { formatTime, timeAgo } from "./format.ts";
 
 export const FILTER_LABELS = { inbox: "Inbox", snoozed: "Snoozed", archived: "Archived" } as const;
 
@@ -65,7 +65,7 @@ export function toRows(entries: InboxListEntry[], now = Date.now()): InboxRow[] 
         title: entry.title,
         unread: !entry.read,
         activity: entry.activity,
-        preview: entry.preview,
+        preview: entry.snoozedUntil ? `Snoozed until ${formatTime(entry.snoozedUntil)}` : entry.preview,
         actorName: entry.actor.name,
         actorKind: entry.actor.kind,
         actorInitials: initials(entry.actor.name),

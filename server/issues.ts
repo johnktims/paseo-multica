@@ -116,6 +116,15 @@ export function createArgs(input: { title: string; projectId: string | null; sta
   ];
 }
 
+// Multica refuses a new ticket whose title matches an open one (ignoring case and spacing) unless
+// told otherwise: "Active duplicate issue exists: LUM-12 <title> (status: todo). Set
+// allow_duplicate=true or use --allow-duplicate to create another." Said plainly, or null.
+export function duplicateRefusal(message: string): string | null {
+  const match = /Active duplicate issue exists: (\S+) .*?\(status: ([^)]+)\)/s.exec(message);
+  if (!match) return null;
+  return `${match[1]} already has this title and is still open (${match[2].replace(/_/g, " ")}). Change the title to create another.`;
+}
+
 export function assignArgs(issueId: string, agentId: string | null): string[] {
   return agentId ? ["issue", "assign", issueId, "--to-id", agentId] : ["issue", "assign", issueId, "--unassign"];
 }
@@ -145,6 +154,33 @@ export interface RawNotification {
   summary: string | null;
   read?: boolean;
   severity?: string | null;
+}
+
+// `multica inbox list --snoozed` lists the snoozed tickets, not their notifications: one row each,
+// { id (the notification), issue_id, issue_identifier, title, snoozed_at, snoozed_until, updates },
+// with no time, type, actor or read state (Multica 0.14.1).
+export interface RawSnoozed {
+  id: string;
+  issue_id: string | null;
+  issue_identifier?: string | null;
+  snoozed_at?: string | null;
+  snoozed_until?: string | null;
+  updates?: number | null;
+}
+
+// A snoozed ticket as a notification row: the time you snoozed it stands in for the notification's,
+// and you are the one who did it. Rows that already look like notifications pass through.
+export function fromSnoozed(rows: (RawSnoozed & Partial<RawNotification>)[]): RawNotification[] {
+  return rows.map((row) => ({
+    ...row,
+    issue_id: row.issue_id,
+    created_at: row.created_at ?? row.snoozed_at ?? row.snoozed_until ?? "",
+    type: row.type ?? "snoozed",
+    actor_type: row.actor_type ?? "member",
+    actor: row.actor ?? "member:You",
+    summary: row.summary ?? null,
+    read: row.read ?? !(row.updates && row.updates > 0),
+  }));
 }
 
 // `multica inbox list --output json` has no severity field; only the HTTP route behind it (GET /api/inbox)
@@ -187,16 +223,16 @@ export function groupInbox(notifications: RawNotification[]): InboxEntry[] {
     if (!notification.issue_id) continue;
     if (notification.read === false) unread.add(notification.issue_id);
     const current = newest.get(notification.issue_id);
-    if (!current || notification.created_at > current.created_at) newest.set(notification.issue_id, notification);
+    if (!current || (notification.created_at ?? "") > (current.created_at ?? "")) newest.set(notification.issue_id, notification);
   }
   return [...newest.values()]
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))
     .map((notification) => ({
       issueId: notification.issue_id!,
       identifier: notification.issue_identifier ?? "",
       notificationId: notification.id,
       commentId: notification.comment_id ?? null,
-      at: notification.created_at,
+      at: notification.created_at ?? "",
       actorName: actorName(notification),
       actorKind: notification.actor_type === "agent" ? "agent" : "member",
       actorId: notification.actor_id ?? null,

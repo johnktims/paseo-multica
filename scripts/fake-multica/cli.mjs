@@ -386,6 +386,10 @@ function run(argv) {
     case "issue create": {
       const description = flags["description-stdin"] ? readStdin() : String(flags.description ?? "");
       return mutate((draft) => {
+        // Like Multica: no second open ticket with the same title (case and spacing aside).
+        const same = (text) => String(text ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+        const twin = !flags["allow-duplicate"] && draft.issues.find((issue) => !["done", "cancelled"].includes(issue.status) && same(issue.title) === same(flags.title ?? "Untitled"));
+        if (twin) throw new Error(`Active duplicate issue exists: ${twin.identifier} ${twin.title} (status: ${twin.status}). Set allow_duplicate=true or use --allow-duplicate to create another.`);
         const issue = createIssue(draft, { title: String(flags.title ?? "Untitled"), description, projectId: flags.project || null, creatorId: draft.me });
         if (flags.status) setStatus(draft, issue, flags.status);
         if (flags.priority) issue.priority = String(flags.priority);
@@ -472,6 +476,20 @@ function run(argv) {
         : flags.snoozed
           ? state.notifications.filter((item) => !item.archived && item.snoozed_until && item.snoozed_until > now)
           : activeNotifications(state);
+      // Like the real CLI, --snoozed lists the snoozed tickets rather than their notifications: one
+      // row each, with when it was snoozed and until when, and no time, type, actor or read state.
+      if (flags.snoozed) {
+        const newest = new Map();
+        for (const item of items) if (!newest.has(item.issue_id) || item.created_at > newest.get(item.issue_id).created_at) newest.set(item.issue_id, item);
+        return [...newest.values()]
+          .map((item) => {
+            const snoozedAt = item.snoozed_at ?? item.created_at;
+            const updates = state.notifications.filter((other) => other.issue_id === item.issue_id && other.created_at > snoozedAt).length;
+            const issue = state.issues.find((candidate) => candidate.id === item.issue_id);
+            return { id: item.id, issue_id: item.issue_id, issue_identifier: issue?.identifier ?? "", title: issue?.title ?? "", snoozed_until: item.snoozed_until, snoozed_at: snoozedAt, updates };
+          })
+          .sort((x, y) => y.snoozed_at.localeCompare(x.snoozed_at));
+      }
       // Like the real CLI, rows carry no severity; that is only on GET /api/inbox.
       if (flags.unread) items = items.filter((item) => !item.read);
       return items.sort((x, y) => y.created_at.localeCompare(x.created_at)).map(({ severity: _severity, ...item }) => ({ ...item, issue_identifier: state.issues.find((issue) => issue.id === item.issue_id)?.identifier ?? "" }));
@@ -544,7 +562,8 @@ function run(argv) {
         if (!target) throw new Error(`notification "${b}" not found`);
         if (!flags.until) throw new Error("--until is required");
         const until = snoozeUntil(flags.until);
-        for (const item of draft.notifications) if (item.issue_id === target.issue_id) item.snoozed_until = until;
+        const now = new Date().toISOString();
+        for (const item of draft.notifications) if (item.issue_id === target.issue_id) Object.assign(item, { snoozed_until: until, snoozed_at: now });
         return { ok: true };
       });
   }
