@@ -15,12 +15,14 @@ import { startLive } from "./watch/live.ts";
 import { pushHook, pushSender } from "./watch/notify.ts";
 import { localPushHooks } from "./watch/local-push.ts";
 import { runMultica } from "./cli.ts";
+import { jsonBytes, perfEnabled, perfSpan } from "./perf.ts";
 import { registerAgentTools } from "./agent-tools.ts";
 import { chatArchiveRpc, chatCreateRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc } from "../shared/contracts.ts";
 import { permissionRespondRpc, archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, linkScopeRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 
 // Everything the plugin's server entry registers (index.server.ts), importable by the tests.
-export function contribute(server: PluginServerContext) {
+export function contribute(host: PluginServerContext) {
+  const server = perfEnabled ? instrumented(host) : host;
   const all = connections(server);
   // Every RPC runs inside the connection its input names, so the CLI calls and API requests it
   // makes go to that Multica instance.
@@ -102,4 +104,12 @@ export function contribute(server: PluginServerContext) {
     stopTools();
     commands.stop();
   };
+}
+
+// With PASEO_MULTICA_PERF set (server/perf.ts), every RPC is a span: its time, the processes and
+// requests it made and the size of its reply. Subscriptions (an `event` contract) are left as they are.
+function instrumented(host: PluginServerContext): PluginServerContext {
+  const handle = ((contract: { name: string; output?: unknown }, handler: (input: unknown, context: unknown) => Promise<unknown>) =>
+    host.handle(contract as never, (contract.output ? (input: unknown, context: unknown) => perfSpan(`rpc ${contract.name}`, () => handler(input, context), jsonBytes) : handler) as never)) as PluginServerContext["handle"];
+  return new Proxy(host, { get: (target, key, receiver) => (key === "handle" ? handle : Reflect.get(target, key, receiver)) });
 }

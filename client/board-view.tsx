@@ -18,6 +18,7 @@ import { COLUMN_GAP, COLUMN_LABELS, columnsToRight, columnWidthFor, groupByCateg
 import { TapTarget } from "./tap-target";
 import { avatarSize, cardMetrics, font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { countRender } from "./perf";
 const PREFERRED_PHONE_COLUMN = "in_progress";
 
 interface BoardViewProps {
@@ -134,6 +135,7 @@ const MAX_LABELS = 2;
 // `focused`: the card J and K moved to on a wide board (O opens it).
 // `columnWidth`: the board column it sits in, when it is one of the wide board's columns.
 export function Card({ theme, issue, onPress, focused = false, columnWidth }: { theme: PluginTheme; issue: IssueCard; onPress(): void; focused?: boolean; columnWidth?: number }) {
+  countRender("Card");
   const narrow = columnWidth !== undefined && shortCardAge(columnWidth);
   const colors = paletteOf(theme);
   const customStatus = issue.statusName !== issue.statusCategory && issue.statusName !== COLUMN_LABELS[issue.statusCategory];

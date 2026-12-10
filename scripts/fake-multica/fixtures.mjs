@@ -5,6 +5,8 @@ import { seedChats } from "./chat.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { scaleTarget, scaleUp } from "./scale.mjs";
+
 const WORKSPACE_ID = "0f000000-0000-4000-8000-000000000001";
 const OPS_WORKSPACE_ID = "0f000000-0000-4000-8000-000000000002";
 
@@ -295,6 +297,8 @@ export function seed(now = Date.now(), variant = process.env.FAKE_MULTICA_FIXTUR
   const alt = VARIANTS[variant ?? ""];
   Object.assign(state, seedChats(now, ids, ids.me, alt ? "ops" : "default"));
   setWorkDirs(state, alt ? "ops" : "lumen");
+  const scale = scaleTarget();
+  if (scale > state.issues.length) scaleUp(state, scale, now);
   if (!alt) return state;
   state.workspace_name = alt.workspaceName;
   state.workspace_id = alt.workspaceId;

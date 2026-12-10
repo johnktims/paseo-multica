@@ -3,6 +3,7 @@ import { existsSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { configPath } from "./api.ts";
 import { connectionArgs } from "./connection.ts";
+import { noteSpawn, perfEnabled } from "./perf.ts";
 
 const HOMEBREW_MULTICA = "/opt/homebrew/bin/multica";
 // PASEO_MULTICA_BIN lets the dev harness point the plugin at its fake CLI.
@@ -68,11 +69,13 @@ export function runMultica(args: string[]): Promise<unknown> {
 }
 
 async function execMultica(full: string[], args: string[]): Promise<unknown> {
+  const started = perfEnabled ? performance.now() : 0;
   try {
     const { stdout } = await execCommand(multicaBinary, full, {
       timeout: 30_000,
       maxBuffer: 32 * 1024 * 1024,
     });
+    if (perfEnabled) noteSpawn(args, performance.now() - started, Buffer.byteLength(stdout));
     return stdout.trim() ? JSON.parse(stdout) : null;
   } catch (error) {
     const stderr = (error as { stderr?: string }).stderr?.trim();
@@ -98,6 +101,7 @@ export function runMulticaWithStdin(args: string[], input: string, options: { ti
     } catch (error) {
       return reject(error);
     }
+    const started = perfEnabled ? performance.now() : 0;
     const child = spawnProcess(multicaBinary, full, { stdio: "pipe" });
     let stdout = "";
     let stderr = "";
@@ -114,6 +118,7 @@ export function runMulticaWithStdin(args: string[], input: string, options: { ti
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      if (perfEnabled) noteSpawn(args, performance.now() - started, Buffer.byteLength(stdout));
       const what = `multica ${args.slice(0, 3).join(" ")}`;
       if (timedOut) return reject(new CliTimeoutError(`${what} got no answer within ${Math.round(timeoutMs / 1000)} seconds`));
       if (code !== 0) return reject(new Error(`${what} failed: ${stderr.trim() || `exit ${code}`}`));
