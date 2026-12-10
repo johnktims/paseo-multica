@@ -1,7 +1,8 @@
 import { useSettings } from "@getpaseo/plugin/client";
-import { SettingsCard, SettingsRow, SettingsSection, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { SettingsCard, SettingsRow, SettingsSection, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { Text } from "react-native";
 import { keyboardSettings } from "../shared/contracts";
+import { SEND_KEY_OPTIONS, resolveSendKey, type SendKeySetting } from "./composer-keys";
 import { shortcutSupport } from "./shortcut-runtime";
 import { font } from "./tokens";
 
@@ -15,21 +16,22 @@ export function KeyboardSettings() {
   return (
     <SettingsSection title="Keyboard">
       <SettingsCard>
-        <SettingsSwitch
-          testID="multica-enter-sends"
-          label="Enter sends (Shift+Enter for a new line)"
-          hint="In every Multica comment box: ticket comments and replies, the PR quick comment, review summaries, line comments and new tickets. Mod+Enter (Cmd on a Mac, Ctrl elsewhere) sends either way. Hardware keyboards on wide layouts only; a phone's return key always types a new line. Applies to this device."
-          value={ready?.values.enterSends ?? false}
+        <SettingsSelect<SendKeySetting>
+          testID="multica-send-key"
+          label="Send messages with"
+          hint="Ticket comments and replies, chats, PR comments and new tickets. Follow Paseo: Enter sends and Shift+Enter types a new line, as in Paseo (a plugin cannot read a key you changed there). Cmd/Ctrl+Enter: Enter types a new line. Cmd/Ctrl+Enter sends either way. Wide layouts with a hardware keyboard; on a phone Return types a new line and Send sends. This device only."
+          value={ready ? resolveSendKey(ready.values) : "paseo"}
+          options={SEND_KEY_OPTIONS}
           disabled={!ready || settings.saving}
           error={settings.saveError ?? (settings.status === "invalid" ? settings.error : undefined)}
-          onValueChange={(value) => ready && void ready.save({ ...ready.values, enterSends: value }, ready.revision)}
+          onValueChange={(value) => ready && void ready.save({ sendKey: value }, ready.revision)}
         />
         <SettingsRow
           label="Shortcuts"
           hint={
             shortcuts
               ? "Press ? on a Multica screen to see them all. Change them in Settings → Shortcuts, under multica."
-              : "Keyboard shortcuts need a newer Paseo app (after 0.19.2). This one keeps Mod+Enter to send."
+              : "Keyboard shortcuts need a newer Paseo app (after 0.19.2). This one sends with Mod+Enter, and with Enter unless set to Cmd/Ctrl+Enter above."
           }
         />
       </SettingsCard>

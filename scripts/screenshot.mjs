@@ -22,6 +22,9 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // connection and switching to it (run against a fresh dev daemon: the connection is saved on the host).
 // --only latest: a ticket opened at its latest update, Jump to latest and the setting (every other set turns
 // that setting off, so tickets open at the top as their shots expect).
+// --only enter: the send key (issue #121; desktop only, a fresh daemon): Enter sends in the ticket comment box, a
+// thread reply, the chat panel and a PR comment box, Shift+Enter makes a new line, Enter picks a mention, and
+// the setting switched to Cmd/Ctrl+Enter restores the old behaviour.
 // --only loading: the ticket and the inbox while a slow host is still answering (skeletons).
 // --only search: Search across two hosts (needs --second-home, like hosts).
 // --only local: the "Local (Paseo)" connection (issue #88): adds it in the settings, then the board and a
@@ -1956,6 +1959,185 @@ async function shootSend(page, label, compact) {
   if (!ok) throw new Error(`${label}: a sent comment was not left in view above the composer, or the page moved more than once`);
 }
 
+// The send key (issue #121): with the default ("Follow Paseo": Enter sends) Enter sends in the ticket
+// comment box, a thread reply, the chat panel and a PR comment box, exactly once each; Shift+Enter
+// types a new line; with the mention suggestions open Enter picks and sends nothing. Then the
+// setting is switched to Cmd/Ctrl+Enter, where Enter types a new line and Ctrl+Enter sends. Desktop
+// only (a phone's Return key types a new line). Needs a fresh daemon.
+async function waitUntil(check, what, ms = 20_000) {
+  const deadline = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
+    await new Promise((done) => setTimeout(done, 250));
+  }
+}
+
+async function chooseSendKey(page, option, current) {
+  await page.goto(`${url}settings`);
+  await page.getByText("Plugins", { exact: true }).first().click();
+  await page.getByText("multica", { exact: true }).first().click();
+  await page.getByText("Keyboard", { exact: true }).first().click();
+  const select = page.getByTestId("multica-send-key").first();
+  await select.waitFor({ timeout: 30_000 });
+  await select.scrollIntoViewIfNeeded();
+  await select.getByText(current, { exact: true }).click();
+  await page.getByRole("option", { name: option }).or(page.getByText(option, { exact: true })).last().click();
+  await settle(page, 800);
+}
+
+// Back on the board after a reload: the sidebar reopens whatever was open last, so step out of it.
+async function enterBoard(page, compact) {
+  await page.goto(url);
+  await passOnboarding(page, compact);
+  await page.getByTestId("plugin-sidebar-multica-board").click();
+  const back = page.getByRole("button", { name: "Back to board" }).filter({ visible: true }).first();
+  const card = page.getByRole("button", { name: /^[A-Z]+-\d+: / }).filter({ visible: true }).first();
+  for (let i = 0; i < 4; i++) {
+    await back.or(card).waitFor({ timeout: 30_000 });
+    if (await card.isVisible()) break;
+    await back.click();
+  }
+  await boardReady(page);
+  await settle(page);
+}
+
+async function shootEnter(page, label, compact) {
+  if (compact) {
+    console.log(`${label}: skipped (a phone's Return key types a new line and Send sends)`);
+    return;
+  }
+  const failures = [];
+  const check = (what, ok) => {
+    console.log(`${label}: ${ok ? "ok  " : "FAIL"} ${what}`);
+    if (!ok) failures.push(what);
+  };
+  // The placeholder names the key that sends.
+  await shoot(page, `${label}-enter-board`);
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  const box = page.getByRole("textbox", { name: "Comment", exact: true });
+  await box.scrollIntoViewIfNeeded();
+  check("placeholder says Enter to send", ((await box.getAttribute("placeholder")) ?? "").includes("Enter to send"));
+
+  // Shift+Enter: a new line, nothing sent.
+  await box.click();
+  await box.pressSequentially("first line");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("second line");
+  check("Shift+Enter makes a new line", (await box.inputValue()) === "first line\nsecond line");
+  check("Shift+Enter sent nothing", !fakeComments("LUM-1").some((text) => text.includes("first line")));
+
+  // Enter on a draft sends it, once, with the new line kept.
+  const text = `Enter check: ticket comment (${label})`;
+  await box.fill("");
+  await box.pressSequentially(text);
+  await page.keyboard.press("Enter");
+  await waitForComments("LUM-1", [text], 20_000);
+  check("Enter sent the ticket comment once, and emptied the box", (await box.inputValue()) === "");
+
+  // Enter on an empty box sends nothing.
+  const before = fakeComments("LUM-1").length;
+  await page.keyboard.press("Enter");
+  await settle(page, 1500);
+  check("Enter on an empty box sent nothing", fakeComments("LUM-1").length === before);
+
+  // The mention picker: Enter picks, and sends nothing.
+  await box.click();
+  await box.pressSequentially("hello @Bui");
+  await page.getByRole("button", { name: /^Mention Builder/ }).first().waitFor({ timeout: 10_000 });
+  await shoot(page, `${label}-enter-mention`);
+  await page.keyboard.press("Enter");
+  await settle(page, 800);
+  check("Enter with the mention picker open picked the agent", (await box.inputValue()).includes("mention://agent/"));
+  check("...and sent nothing", !fakeComments("LUM-1").some((value) => value.includes("hello")));
+  await box.fill("");
+
+  // Ctrl+Enter also sends, with Enter sending.
+  const withCtrl = `Enter check: ctrl+enter (${label})`;
+  await box.pressSequentially(withCtrl);
+  await page.keyboard.press("Control+Enter");
+  await waitForComments("LUM-1", [text, withCtrl], 20_000);
+  check("Ctrl+Enter also sent, once", true);
+
+  // A thread reply (LUM-3's review thread).
+  await page.getByRole("button", { name: "Open sub-issue LUM-3" }).click();
+  await page.getByText("Review notes", { exact: false }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  const open = page.getByRole("button", { name: /^Reply to / }).first();
+  const replyBox = page.getByRole("textbox", { name: /^Reply to / }).first();
+  if (await open.count()) {
+    await open.scrollIntoViewIfNeeded();
+    await open.click();
+  } else await replyBox.scrollIntoViewIfNeeded();
+  await replyBox.waitFor({ timeout: 5_000 });
+  const reply = `Enter check: thread reply (${label})`;
+  await replyBox.pressSequentially(reply);
+  await page.keyboard.press("Enter");
+  await waitForComments("LUM-3", [reply], 20_000);
+  check("Enter sent the thread reply once", true);
+
+  // The chat panel beside the ticket.
+  const chatBox = page.getByRole("textbox", { name: "Message", exact: true }).filter({ visible: true }).first();
+  await chatButtonOf(page, false).click();
+  const newChat = page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first();
+  if (await newChat.isVisible().catch(() => false)) {
+    await newChat.click();
+    await page.getByRole("button", { name: /^Chat with Builder/ }).first().click();
+  }
+  await chatBox.waitFor({ timeout: 15_000 });
+  chatControl({ replyMs: 1500 });
+  const chat = `Enter check: chat message (${label})`;
+  await chatBox.pressSequentially(chat);
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("more");
+  check("Shift+Enter in the chat box made a new line", (await chatBox.inputValue()).includes("\n"));
+  await chatBox.fill(chat);
+  await page.keyboard.press("Enter");
+  await waitForChat(chat, sentOnce([chat]), "the chat message");
+  check("Enter sent the chat message once", true);
+  await shoot(page, `${label}-enter-chat`);
+  await page.getByRole("button", { name: "Close chat", exact: true }).filter({ visible: true }).first().click();
+
+  // A PR comment box.
+  await enterBoard(page, compact);
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  await page.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 101" }).click();
+  await page.getByText("Outdated, or outside the lines shown").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await page.getByRole("tab", { name: "Show Conversation" }).click();
+  const prBox = page.getByRole("textbox", { name: "Comment on the pull request" }).first();
+  await prBox.scrollIntoViewIfNeeded();
+  const prText = `Enter check: PR comment (${label})`;
+  await prBox.pressSequentially(prText);
+  await shoot(page, `${label}-enter-pr`);
+  await page.keyboard.press("Enter");
+  await waitUntil(() => readFileSync(join(home, "fake-gh", "calls.log"), "utf8").includes(prText), "the PR comment reaches the fake gh");
+  await settle(page, 1500);
+  const posted = readFileSync(join(home, "fake-gh", "calls.log"), "utf8").split(prText).length - 1;
+  check("Enter posted the PR comment", posted >= 1);
+  console.log(`${label}: PR comment text appears ${posted} time(s) in the fake gh log (a ticket's agent is told too)`);
+
+  // The setting: Cmd/Ctrl+Enter makes Enter type a new line.
+  await chooseSendKey(page, "Cmd/Ctrl+Enter", "Follow Paseo (Enter sends)");
+  await shoot(page, `${label}-enter-settings`);
+  await enterBoard(page, compact);
+  await page.getByRole("button", { name: TICKET }).first().click();
+  const box2 = page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first();
+  await box2.waitFor({ timeout: 30_000 });
+  await box2.scrollIntoViewIfNeeded();
+  check("placeholder says Ctrl+Enter to send", ((await box2.getAttribute("placeholder")) ?? "").includes("Ctrl+Enter to send"));
+  const old = `Enter check: old behaviour (${label})`;
+  await box2.click();
+  await box2.pressSequentially(old);
+  await page.keyboard.press("Enter");
+  await settle(page, 1500);
+  check("Enter typed a new line and sent nothing", (await box2.inputValue()) === `${old}\n` && !fakeComments("LUM-1").includes(old));
+  await box2.fill(old);
+  await page.keyboard.press("Control+Enter");
+  await waitForComments("LUM-1", [text, withCtrl, old], 20_000);
+  check("Ctrl+Enter sent once", true);
+  await chooseSendKey(page, "Follow Paseo (Enter sends)", "Cmd/Ctrl+Enter");
+  if (failures.length) throw new Error(`${label}: ${failures.join("; ")}`);
+}
+
 // Scrolling up with a box open (issue #113): the page stays where the user put it. For a thread's
 // reply box (in LUM-1's thread with Builder's run in flight), the main comment box and the chat
 // composer (Docs Bot's reply is in flight in the fake), it types a draft, scrolls up by 600 px (wheel,
@@ -2163,7 +2345,7 @@ async function shootKeys(page, label, compact) {
   await page.getByText("Plugins", { exact: true }).first().click();
   await page.getByText("multica", { exact: true }).first().click();
   await page.getByText("Keyboard", { exact: true }).first().click();
-  await page.getByTestId("multica-enter-sends").first().waitFor({ timeout: 30_000 });
+  await page.getByTestId("multica-send-key").first().waitFor({ timeout: 30_000 });
   await settle(page, 800);
   await shoot(page, `${label}-keys-settings`);
   await page.goto(`${url}settings`);
@@ -3809,6 +3991,11 @@ try {
     }
     if (only === "send") {
       await shootSend(page, label, compact);
+      await context.close();
+      continue;
+    }
+    if (only === "enter") {
+      await shootEnter(page, label, compact);
       await context.close();
       continue;
     }

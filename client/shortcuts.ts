@@ -122,7 +122,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: "pr.comment", title: "Comment", group: "Pull request", combo: "R", scope: "pr" },
   { id: "pr.merge", title: "Merge", group: "Pull request", combo: "M", scope: "pr" },
 
-  { id: "send", title: "Send", group: "Writing", combo: "Mod+Enter", scope: "composer" },
+  { id: "send", title: "Send (Enter also sends, unless set to Cmd/Ctrl+Enter in Multica settings)", group: "Writing", combo: "Mod+Enter", scope: "composer" },
 
 ];
 

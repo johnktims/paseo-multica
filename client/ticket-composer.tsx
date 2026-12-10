@@ -148,6 +148,7 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
             if (reply) setTimeout(() => !focusedNow.current && !latest().length && setOpen(false), 200);
           }}
           onSend={send}
+          onPick={suggestions.length > 0 ? () => setDraft(applyMention(draft, suggestions[0]!)) : undefined}
           canSend={canSend}
           multiline
           numberOfLines={expanded ? 2 : 1}

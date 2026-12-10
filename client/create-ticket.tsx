@@ -355,7 +355,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
           <Text style={{ ...font.label, fontWeight: weight.medium, color: canSubmit ? colors.primaryText : colors.textMuted }}>
             {send.isPending ? (local && assigneeId && statusCategory !== "backlog" ? "Starting..." : "Creating...") : local && assigneeId && statusCategory !== "backlog" ? "Start now" : "Create"}
           </Text>
-          <KeyHint action="send" />
+          <KeyHint action="send" theme={theme} onPrimary />
         </View>
       </Pressable>
     </View>

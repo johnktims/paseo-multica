@@ -14,8 +14,8 @@
 //   keyboard or the scroll view changes size, and any scroll of the user's ends it at once.
 // - `TextInput` is the host's sheet-aware input that reports focus and growth to the nearest
 //   `KeyboardAwareScrollView`. Given `onSend`, it is a comment box: Paseo's `send` action
-//   (Mod+Enter) sends it while it has focus, and so does Enter with "Enter sends" on (a hardware
-//   keyboard on a wide layout only; see client/composer-keys.ts).
+//   (Mod+Enter) sends it while it has focus, and so does Enter unless the setting says
+//   Cmd/Ctrl+Enter (a hardware keyboard on a wide layout only; see client/composer-keys.ts).
 // - `KeyboardInHostSheet` wraps the body of a `Modal.Content`: the sheet already lifts itself, so
 //   `KeyboardAwareView`s inside it stay put while scroll views inside still reveal their inputs.
 //
@@ -53,9 +53,8 @@ import {
   type TextInputProps,
   type ViewProps,
 } from "react-native";
-import { useSettings } from "@getpaseo/plugin/client";
-import { keyboardSettings } from "../shared/contracts";
-import { composerKeyAction, type ComposerKey } from "./composer-keys";
+import { composerKeyAction, enterSendsFor, sendKeyHint, type ComposerKey } from "./composer-keys";
+import { useSendKey } from "./send-key";
 import { keyboardOverlap, keyboardTop, revealDelta } from "./keyboard-geometry";
 import { begin, cancel, IDLE, mayScroll, scrolled, scrollEvent, type AutoScroll } from "./auto-scroll";
 import { KeypressGate } from "./send-guard";
@@ -310,8 +309,10 @@ export const KeyboardAwareScrollView = forwardRef<ScrollView, ScrollViewProps>(f
 // --- TextInput -----------------------------------------------------------------------------------
 
 export interface ComposerProps {
-  // Makes the input a comment box: called for Mod+Enter (or Enter, with "Enter sends" on).
+  // Makes the input a comment box: called for Mod+Enter (or Enter, unless the setting says Cmd/Ctrl+Enter).
   onSend?(): void;
+  // Given while a popup is open (the mention suggestions): Enter calls it, to pick, and sends nothing.
+  onPick?(): void;
   // False while there is nothing to send or a send is in flight; the keys then do nothing.
   canSend?: boolean;
 }
@@ -319,14 +320,18 @@ export interface ComposerProps {
 // The send keys of a comment box. Mod+Enter is Paseo's `send` action, taken while this box has focus
 // (its `composer` scope is active only then); the field's own key handler covers Enter with "Enter
 // sends" on, and Mod+Enter on apps without actions. One press sends once, whichever path it takes.
-function useComposerKeys(onSend: (() => void) | undefined, canSend: boolean) {
+function isMac(): boolean {
+  const nav = (globalThis as { navigator?: { platform?: string; userAgent?: string } }).navigator;
+  return /Mac|iPhone|iPad/.test(nav?.platform || nav?.userAgent || "");
+}
+
+function useComposerKeys(onSend: (() => void) | undefined, canSend: boolean, onPick: (() => void) | undefined) {
   const compact = useCompactKeys();
-  const keyboard = useSettings(keyboardSettings);
-  const enterSends = keyboard.status === "ready" && keyboard.values.enterSends;
+  const enterSends = enterSendsFor(useSendKey());
   const [focused, setFocused] = useState(false);
   const gate = useRef(new KeypressGate()).current;
-  const latest = useRef({ onSend, canSend });
-  latest.current = { onSend, canSend };
+  const latest = useRef({ onSend, canSend, onPick });
+  latest.current = { onSend, canSend, onPick };
   const fire = () => {
     const { onSend: send, canSend: ready } = latest.current;
     if (!send || !ready || !gate.claim()) return false;
@@ -341,7 +346,12 @@ function useComposerKeys(onSend: (() => void) | undefined, canSend: boolean) {
       // Native apps: the soft keyboard's return key keeps typing a new line, and a hardware
       // keyboard's Mod+Enter reaches the `send` action through Paseo.
       if (!onSend || Platform.OS !== "web") return;
-      const action = composerKeyAction(event.nativeEvent as unknown as ComposerKey, { enterSends: enterSends && !compact, modEnter: !shortcutSupport().actions });
+      const action = composerKeyAction(event.nativeEvent as unknown as ComposerKey, { enterSends: enterSends && !compact, modEnter: !shortcutSupport().actions, popup: Boolean(onPick) && !compact });
+      if (action === "pick") {
+        event.preventDefault();
+        latest.current.onPick?.();
+        return;
+      }
       if (action !== "send") return;
       // No new line, even when there is nothing to send yet.
       event.preventDefault();
@@ -352,15 +362,21 @@ function useComposerKeys(onSend: (() => void) | undefined, canSend: boolean) {
 
 // The host's TextInput (it registers focus with a host sheet so the sheet can lift it), reporting
 // focus and growth to the nearest KeyboardAwareScrollView.
-export const TextInput = forwardRef<NativeTextInput, TextInputProps & ComposerProps>(function TextInput({ onFocus, onBlur, onContentSizeChange, onKeyPress, onSend, canSend = true, ...rest }, forwardedRef) {
+export const TextInput = forwardRef<NativeTextInput, TextInputProps & ComposerProps>(function TextInput({ onFocus, onBlur, onContentSizeChange, onKeyPress, onSend, onPick, canSend = true, placeholder, ...rest }, forwardedRef) {
   const reveal = useContext(RevealContext);
   const ref = useRef<NativeTextInput>(null);
   const setRef = useMergedRef(ref, forwardedRef);
-  const keys = useComposerKeys(onSend, canSend);
+  const keys = useComposerKeys(onSend, canSend, onPick);
+  // A comment box says which key sends, when a hardware keyboard can press it (not on a phone
+  // layout, where Return types a new line and the Send button sends).
+  const compact = useCompactKeys();
+  const setting = useSendKey();
+  const hinted = onSend && rest.multiline && rest.editable !== false && !compact && Platform.OS === "web" && typeof placeholder === "string";
   return (
     <HostTextInput
       ref={setRef}
       {...rest}
+      placeholder={hinted ? `${placeholder} (${sendKeyHint(setting, isMac())})` : placeholder}
       onFocus={(event) => {
         if (ref.current) reveal?.focus(ref.current);
         keys.focused(true);

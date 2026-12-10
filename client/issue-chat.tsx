@@ -195,6 +195,7 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
           value={draft}
           onChangeText={setDraft}
           onSend={submit}
+          onPick={suggestions.length > 0 ? () => setDraft(applyMention(draft, suggestions[0]!)) : undefined}
           canSend={canSend}
           multiline
           style={{ ...font.body, minHeight: 72, color: colors.text, textAlignVertical: "top" }}
