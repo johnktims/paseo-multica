@@ -102,7 +102,7 @@ function Prompt({ theme, compact, issueId, identifier, dir, focusRequest }: { th
         <Text numberOfLines={1} style={{ flex: 1, color: colors.textMuted, fontFamily: MONO, ...mono.base }}>
           in {shortDir(dir)}
         </Text>
-        {running && !open ? <Text style={{ color: colors.warning, ...font.caption }}>Running</Text> : null}
+        {running && !open ? <Text style={{ color: colors.warningText, ...font.caption }}>Running</Text> : null}
         <Icon name={open ? "ChevronUp" : "ChevronDown"} size={iconSize.md} color={colors.textMuted} />
       </Pressable>
       {open && (

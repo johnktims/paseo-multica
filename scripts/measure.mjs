@@ -1,8 +1,13 @@
 // Measures the plugin's density in the dev daemon's web UI: the sizes, line heights, paddings and
-// counts that issue #102 compares with Multica's own app (and #103/#104 reuse for colours and motion).
+// counts that issue #102 compares with Multica's own app, and the colours of the roles issue #103
+// compares with Multica's (#104 reuses it for motion).
 //
 //   scripts/dev-daemon.sh start
-//   node scripts/measure.mjs [--size desktop|phone] [--json out.json] [--shots dir]
+//   node scripts/measure.mjs [--size desktop|phone] [--scheme light|dark] [--multica-theme on|off]
+//                            [--json out.json] [--shots dir]
+//
+// --scheme sets the browser's colour scheme, which Paseo's default theme follows. --multica-theme
+// sets the plugin's Appearance setting on this browser (default: on, the setting's default).
 //
 // It reads the fake's invented fixtures only, prints one line per metric and, with --json, writes them
 // all. It also checks the layout issue #111 asks for and exits non-zero when one fails: on a wide
@@ -17,7 +22,9 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 
-const { values } = parseArgs({ options: { url: { type: "string" }, size: { type: "string" }, json: { type: "string" }, shots: { type: "string" } } });
+const { values } = parseArgs({ options: { url: { type: "string" }, size: { type: "string" }, json: { type: "string" }, shots: { type: "string" }, scheme: { type: "string" }, "multica-theme": { type: "string" } } });
+const scheme = values.scheme === "dark" ? "dark" : "light";
+const multicaTheme = values["multica-theme"] !== "off";
 const home = process.env.PASEO_DEV_HOME || join(process.env.TMPDIR || tmpdir(), "paseo-multica-dev");
 const url = values.url ?? `http://127.0.0.1:${readFileSync(join(home, "port"), "utf8").trim()}/`;
 const SIZES = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } };
@@ -54,6 +61,23 @@ function helpers() {
     return out;
   };
   window.__icons = (el) => [...el.querySelectorAll("svg")].map((s) => s.getBoundingClientRect()).filter((r) => r.width > 0).map((r) => Math.round(r.width));
+  // A computed colour as #rrggbb (with /alpha when translucent); null when fully transparent.
+  window.__hex = (value) => {
+    const m = /rgba?\(([^)]+)\)/.exec(value || "");
+    if (!m) return null;
+    const [r, g, b, a = 1] = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+    if (a === 0) return null;
+    const hex = "#" + [r, g, b].map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+    return a < 1 ? `${hex}/${Math.round(a * 100) / 100}` : hex;
+  };
+  // The background an element sits on: its own, else the nearest ancestor's.
+  window.__backdrop = (el) => {
+    for (let e = el; e; e = e.parentElement) {
+      const bg = window.__hex(getComputedStyle(e).backgroundColor);
+      if (bg && !bg.includes("/")) return bg;
+    }
+    return null;
+  };
   window.__visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
   // The nearest ancestor (or el) that draws a box: a border or a background.
   window.__boxed = (el) => {
@@ -90,12 +114,13 @@ async function passOnboarding(page, compact) {
 async function openApp(page, compact) {
   await page.goto(url);
   await passOnboarding(page, compact);
-  // Tickets open at the top, as Multica's do.
-  await page.evaluate(() => {
+  // Tickets open at the top, as Multica's do; the Multica theme as --multica-theme says.
+  await page.evaluate((on) => {
     const key = "@paseo:plugin-device-settings:multica/navigation";
     const saved = JSON.parse(localStorage.getItem(key) || '{"version":1,"values":{}}');
     localStorage.setItem(key, JSON.stringify({ version: saved.version, values: { ...saved.values, openAtLatest: false } }));
-  });
+    localStorage.setItem("@paseo:plugin-device-settings:multica/appearance", JSON.stringify({ version: 1, values: { multicaTheme: on } }));
+  }, multicaTheme);
   await page.reload();
   await passOnboarding(page, compact);
   if (compact) {
@@ -308,21 +333,114 @@ async function measureNav(page) {
   });
 }
 
+// Colours (issue #103): the roles the issue's table names, read from what the browser draws.
+async function boardColors(page) {
+  return page.evaluate(() => {
+    const cs = (el) => (el ? getComputedStyle(el) : null);
+    const card = [...document.querySelectorAll('[role=button][aria-label^="LUM-"]')].find((e) => /^LUM-\d+: /.test(e.getAttribute("aria-label")) && window.__visible(e));
+    const box = card ? window.__boxed(card) : null;
+    const texts = card ? [...card.querySelectorAll("div")].filter((e) => e.childElementCount === 0 && e.textContent.trim()) : [];
+    const key = texts.find((e) => /^LUM-\d+$/.test(e.textContent));
+    const title = texts.find((e) => parseFloat(cs(e).fontSize) === 14);
+    const chip = box ? [...box.querySelectorAll("div")].find((e) => parseFloat(cs(e).borderTopLeftRadius) >= 100 && e.getBoundingClientRect().height < 24 && e.textContent.trim()) : null;
+    // A column header: its status icon, then its name.
+    const label = (name) => [...document.querySelectorAll("div")].find((e) => e.childElementCount === 0 && e.textContent === name && window.__visible(e) && e.parentElement.querySelector("svg"));
+    let column = label("Backlog") ?? label("Todo") ?? label("In Progress");
+    while (column && parseFloat(cs(column).borderTopLeftRadius) < 12) column = column.parentElement;
+    const status = {};
+    for (const name of ["Backlog", "Todo", "In Progress", "In Review", "Done", "Blocked"]) {
+      const svg = label(name)?.parentElement.querySelector("svg");
+      // An outlined icon draws with its stroke; the done mark is a filled circle around a check.
+      if (!svg) continue;
+      const drawn = [svg, ...svg.querySelectorAll("*")].map((e) => window.__hex(cs(e).stroke)).find((v) => v);
+      status[name] = name === "Done" ? window.__hex(cs(svg.parentElement.parentElement).backgroundColor) ?? drawn : drawn;
+    }
+    const priority = {};
+    for (const level of ["high", "medium", "low"]) {
+      const bars = document.querySelector(`[aria-label="${level} priority"]`);
+      if (bars) priority[level] = [...bars.children].map((b) => `${window.__hex(cs(b).backgroundColor)}${cs(b).opacity !== "1" ? "@" + cs(b).opacity : ""}`).join(" ");
+    }
+    return {
+      page: column ? window.__backdrop(column.parentElement) : null,
+      column: column ? window.__hex(cs(column).backgroundColor) : null,
+      card: box ? window.__hex(cs(box).backgroundColor) : null,
+      cardBorder: box ? window.__hex(cs(box).borderTopColor) : null,
+      cardShadow: box ? cs(box).boxShadow : null,
+      text: title ? window.__hex(cs(title).color) : null,
+      textMuted: key ? window.__hex(cs(key).color) : null,
+      chip: chip ? window.__hex(cs(chip).backgroundColor) : null,
+      status,
+      priority,
+    };
+  });
+}
+
+async function navColors(page) {
+  return page.evaluate(() => {
+    const cs = (el) => getComputedStyle(el);
+    const issues = [...document.querySelectorAll("[role=button][aria-label]")].find((e) => /^Issues/.test(e.getAttribute("aria-label")) && window.__visible(e) && window.__hex(cs(e).backgroundColor));
+    const inbox = [...document.querySelectorAll("[role=button][aria-label]")].find((e) => /^Inbox, \d+ unread$/.test(e.getAttribute("aria-label")) && window.__visible(e));
+    const count = inbox ? [...inbox.querySelectorAll("div")].filter((e) => e.childElementCount === 0 && /^\d+$/.test(e.textContent)).pop() : null;
+    return { sidebar: inbox ? window.__backdrop(inbox) : null, navActive: issues ? window.__hex(cs(issues).backgroundColor) : null, unreadCount: count ? window.__hex(cs(count).color) : null };
+  });
+}
+
+async function inboxColors(page) {
+  return page.evaluate(() => {
+    const cs = (el) => getComputedStyle(el);
+    const rows = [...document.querySelectorAll("[role=button][aria-label]")].filter((e) => /, unread$/.test(e.getAttribute("aria-label")) && window.__visible(e));
+    const row = rows[0];
+    const dot = row ? [...row.querySelectorAll("div")].find((e) => e.getBoundingClientRect().width === 6 && e.getBoundingClientRect().height === 6) : null;
+    const texts = row ? window.__texts(row) : [];
+    const time = row ? [...row.querySelectorAll("div")].find((e) => e.childElementCount === 0 && /^(\d+[smhdw]|now|\w{3} \d+)$/.test(e.textContent.trim())) : null;
+    return { unread: dot ? window.__hex(cs(dot).backgroundColor) : null, page: row ? window.__backdrop(row) : null, title: texts[0]?.color ? window.__hex(texts[0].color) : null, textFaint: time ? window.__hex(cs(time).color) : null };
+  });
+}
+
+async function ticketColors(page) {
+  return page.evaluate(() => {
+    const cs = (el) => getComputedStyle(el);
+    const reply = [...document.querySelectorAll("[role=button][aria-label^='Reply to ']")][0];
+    let card = reply;
+    while (card && !(parseFloat(cs(card).borderTopWidth) > 0)) card = card.parentElement;
+    const composer = document.querySelector('[aria-label="Comment"]');
+    let box = composer;
+    while (box && !(parseFloat(cs(box).borderTopWidth) > 0)) box = box.parentElement;
+    const send = document.querySelector('[aria-label="Send comment"]');
+    return {
+      commentCard: card ? window.__hex(cs(card).backgroundColor) : null,
+      commentBorder: card ? window.__hex(cs(card).borderTopColor) : null,
+      composerBorder: box ? window.__hex(cs(box).borderTopColor) : null,
+      sendDisabled: send ? window.__hex(cs(send).backgroundColor) ?? window.__hex(cs(send.firstElementChild ?? send).backgroundColor) : null,
+    };
+  });
+}
+
+async function chatColors(page) {
+  return page.evaluate(() => {
+    const cs = (el) => getComputedStyle(el);
+    const input = document.querySelector('[aria-label="Message"]');
+    let box = input;
+    while (box && !(parseFloat(cs(box).borderTopWidth) > 0)) box = box.parentElement;
+    return { composerBorder: box ? window.__hex(cs(box).borderTopColor) : null, composer: box ? window.__hex(cs(box).backgroundColor) : null, page: input ? window.__backdrop(box?.parentElement ?? input) : null };
+  });
+}
+
 const results = {};
 const browser = await chromium.launch();
 try {
   for (const size of sizes) {
     const compact = size === "phone";
-    const context = await browser.newContext({ viewport: SIZES[size], deviceScaleFactor: 1, isMobile: compact, hasTouch: compact });
+    const context = await browser.newContext({ viewport: SIZES[size], deviceScaleFactor: 1, isMobile: compact, hasTouch: compact, colorScheme: scheme });
     const page = await context.newPage();
     await page.addInitScript(helpers);
     await openApp(page, compact);
     const r = (results[size] = {});
-    if (!compact) r.nav = await measureNav(page);
+    if (!compact) r.nav = { ...(await measureNav(page)), colors: await navColors(page) };
     if (compact) await navTo(page, compact, /^Issues/);
     await page.getByRole("button", { name: /^LUM-\d+: / }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
     await settle(page, 1000);
-    r.board = await measureBoard(page);
+    r.board = { ...(await measureBoard(page)), colors: await boardColors(page) };
     await shot(page, size, "board");
     let reference = null;
     if (!compact) {
@@ -348,7 +466,7 @@ try {
     await page.getByRole("button", { name: /^LUM-1: / }).first().click();
     await page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
     await settle(page, 1500);
-    r.ticket = await measureTicket(page);
+    r.ticket = { ...(await measureTicket(page)), colors: await ticketColors(page) };
     await shot(page, size, "ticket");
     if (!compact) checkPlacement(size, "ticket", await chatPlacement(page, compact), reference);
     if (compact) await page.goBack();
@@ -357,7 +475,7 @@ try {
     await navTo(page, compact, /^Inbox, \d+ unread$/);
     await page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
     await settle(page, 1000);
-    r.inbox = await measureInbox(page);
+    r.inbox = { ...(await measureInbox(page)), colors: await inboxColors(page) };
     await shot(page, size, "inbox");
     if (compact) {
       const clear = await fabClearance(page, ", (un)?read$");
@@ -400,7 +518,7 @@ try {
       await first.click();
       await page.getByRole("textbox", { name: "Message", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
       await settle(page, 1200);
-      r.chat = { ...(await measureChat(page)), listRow: listRow.listRow, listRowTexts: listRow.listRowTexts };
+      r.chat = { ...(await measureChat(page)), listRow: listRow.listRow, listRowTexts: listRow.listRowTexts, colors: await chatColors(page) };
       await shot(page, size, "chat");
     }
     await context.close();
@@ -451,6 +569,14 @@ for (const [size, r] of Object.entries(results)) {
     add("chat bubble radius", r.chat.bubble?.radius);
     add("chat bubble text", font(r.chat.bubbleText));
     add("chat composer height", r.chat.composer?.h);
+  }
+}
+for (const [size, r] of Object.entries(results)) {
+  for (const [where, part] of Object.entries(r)) {
+    for (const [role, value] of Object.entries(part?.colors ?? {})) {
+      const shown = value && typeof value === "object" ? Object.entries(value).map(([k, v]) => `${k} ${v}`).join(", ") : value;
+      lines.push(`${size.padEnd(8)} ${`colour ${where} ${role}`.padEnd(30)} ${shown ?? "-"}`);
+    }
   }
 }
 console.log(lines.join("\n"));

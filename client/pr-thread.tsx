@@ -85,7 +85,7 @@ export function ThreadCard({ theme, thread, file, busy, onReply, onResolve, onDe
     >
       {(thread.isOutdated || thread.isResolved || thread.startLine) && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[2.5], paddingTop: space[2] }}>
-          {thread.isOutdated && <Pill theme={theme} label="Outdated" color={colors.warning} />}
+          {thread.isOutdated && <Pill theme={theme} label="Outdated" color={colors.warningText} />}
           {thread.isResolved && <Pill theme={theme} label="Resolved" color={colors.success} />}
           <Text style={{ color: colors.textMuted, ...font.caption }}>
             {thread.isOutdated ? `was line ${thread.originalLine ?? "?"}` : thread.startLine ? `lines ${range}` : ""}
@@ -98,11 +98,11 @@ export function ThreadCard({ theme, thread, file, busy, onReply, onResolve, onDe
         </Text>
       ) : null}
       {thread.comments.map((comment, index) => (
-        <View key={comment.id} style={{ paddingHorizontal: space[2.5], paddingVertical: space[2], gap: space[1], borderTopWidth: index ? 1 : 0, borderTopColor: colors.border }}>
+        <View key={comment.id} style={{ paddingHorizontal: space[2.5], paddingVertical: space[2], gap: space[1], borderTopWidth: index ? 1 : 0, borderTopColor: colors.divider }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
             <Text style={{ color: colors.text, fontWeight: weight.semibold, ...font.label }}>{comment.author}</Text>
             <Text style={{ color: colors.textMuted, ...font.caption }}>{timeAgo(comment.at)}</Text>
-            {comment.pending && <Pill theme={theme} label="Pending" color={colors.warning} />}
+            {comment.pending && <Pill theme={theme} label="Pending" color={colors.warningText} />}
             <View style={{ flex: 1 }} />
             {comment.pending && (
               <Pressable accessibilityRole="button" accessibilityLabel="Remove this pending comment" onPress={() => onDeletePending(comment.id)} disabled={busy} hitSlop={6}>
@@ -114,7 +114,7 @@ export function ThreadCard({ theme, thread, file, busy, onReply, onResolve, onDe
         </View>
       ))}
       {!pendingOnly && (
-        <View style={{ flexDirection: "row", gap: space[2], padding: space[2], borderTopWidth: 1, borderTopColor: colors.border, justifyContent: "flex-end" }}>
+        <View style={{ flexDirection: "row", gap: space[2], padding: space[2], borderTopWidth: 1, borderTopColor: colors.divider, justifyContent: "flex-end" }}>
           {thread.canReply && <Button theme={theme} small label="Reply" accessibilityLabel={`Reply to ${first?.author ?? "thread"}`} onPress={() => onReply(thread)} />}
           {thread.isResolved
             ? thread.canUnresolve && <Button theme={theme} small label="Unresolve" accessibilityLabel="Unresolve thread" disabled={busy} onPress={() => onResolve(thread, false)} />

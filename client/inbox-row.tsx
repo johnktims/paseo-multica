@@ -83,7 +83,7 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
 
   const titleColor = row.unread ? colors.text : colors.textMuted;
   return (
-    <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border, overflow: "hidden", backgroundColor: colors.page }}>
+    <View style={{ borderBottomWidth: 1, borderBottomColor: colors.divider, overflow: "hidden", backgroundColor: colors.page }}>
       {swipeable && (
         <Pressable
           accessibilityRole="button"
@@ -112,7 +112,7 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
               <Text numberOfLines={1} style={{ flex: 1, color: titleColor, ...font.body, fontWeight: row.unread ? weight.medium : weight.regular }}>
                 {row.title}
               </Text>
-              <Text style={{ color: colors.textMuted, ...font.caption }}>{row.age}</Text>
+              <Text style={{ color: colors.textFaint, ...font.caption }}>{row.age}</Text>
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
               <ActivityBadge theme={theme} activity={row.activity} compact />

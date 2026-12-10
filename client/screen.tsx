@@ -222,7 +222,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
                 setChoosingHost(false);
                 setCreating(source);
               }}
-              style={{ paddingVertical: space[3], paddingHorizontal: space[1], borderBottomWidth: 1, borderBottomColor: colors.border }}
+              style={{ paddingVertical: space[3], paddingHorizontal: space[1], borderBottomWidth: 1, borderBottomColor: colors.divider }}
             >
               <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
                 <HostPip color={hosts.tint(source.hostId, theme)} size={8} />
@@ -326,7 +326,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   }
   return (
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.page }}>
-      {sidebarShown ? null : <View style={{ width: RAIL_WIDTH, borderRightWidth: 1, borderRightColor: colors.border }}>{nav}</View>}
+      {sidebarShown ? null : <View style={{ width: RAIL_WIDTH, borderRightWidth: 1, borderRightColor: colors.divider }}>{nav}</View>}
       <View style={{ flex: 1, minWidth: 0 }}>{content}</View>
       {dialogs}
     </View>

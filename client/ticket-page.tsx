@@ -371,7 +371,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const waitingOn = data?.activity?.state === "waiting" ? data.activity : null;
   const chip = waitingOn ? activityPhrase("waiting", waitingOn.agentName) : liveShown ? null : workingLabel(runs);
   const chipRun = runs.find((run) => isActive(run) && run.status !== "queued") ?? runs.find(isActive);
-  const chipRingColor = waitingOn ? colors.warning : chipRun?.status === "queued" ? colors.border : colors.working;
+  const chipRingColor = waitingOn ? colors.warning : chipRun?.status === "queued" ? colors.queued : colors.working;
   const agents = comments.data?.agents ?? data?.agents ?? [];
 
   function refresh() {
@@ -437,7 +437,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const menuButton = menu?.length ? <HeaderButton theme={theme} compact={compact} icon="Ellipsis" label="More actions" active={menuOpen} onPress={() => setMenuOpen(!menuOpen)} /> : null;
   const menuPanel =
     menuOpen && menu?.length ? (
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5], justifyContent: "flex-end", paddingHorizontal: compact ? space[3] : space[4], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.border }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5], justifyContent: "flex-end", paddingHorizontal: compact ? space[3] : space[4], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
         {menu.map((item) => (
           <Pressable
             key={item.label}
@@ -465,7 +465,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     paddingHorizontal: compact ? space[3] : space[4],
     paddingVertical: compact ? space[0.5] : space[1.5],
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    borderBottomColor: colors.divider,
     backgroundColor: colors.page,
   };
   // A phone: one context row under Paseo's title (which names the ticket): status, what is running,
@@ -631,7 +631,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
                   minHeight: heights.listRow,
                   paddingHorizontal: space[3],
                   borderTopWidth: index === 0 ? 0 : 1,
-                  borderTopColor: colors.border,
+                  borderTopColor: colors.divider,
                   backgroundColor: pressed ? colors.pressed : "transparent",
                 })}
               >
@@ -738,11 +738,11 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
               <JumpToLatest theme={theme} compact={compact} unseen={floating.unseen} onPress={() => jumpToLatest(true)} />
             </Fade>
             {footer}
-            <View style={{ borderTopWidth: compact ? 1 : 0, borderTopColor: colors.border }}>{composer}</View>
+            <View style={{ borderTopWidth: compact ? 1 : 0, borderTopColor: colors.divider }}>{composer}</View>
           </ChatFabClearance>
         </View>
         {!compact && panelOpen && (
-          <View style={{ width: PANEL_WIDTH, borderLeftWidth: 1, borderLeftColor: colors.border, backgroundColor: colors.page }}>
+          <View style={{ width: PANEL_WIDTH, borderLeftWidth: 1, borderLeftColor: colors.divider, backgroundColor: colors.page }}>
             <KeyboardAwareScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: space[4], gap: space[1] }}>
               <Text style={{ color: colors.text, ...font.label, fontWeight: weight.medium, minHeight: heights.button, paddingTop: space[1] }}>Properties</Text>
               {properties}

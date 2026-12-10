@@ -39,6 +39,10 @@ Then:
 
 Plugins are trusted code: the server half runs unsandboxed on the daemon machine, with your `multica` and `gh` logins.
 
+### Colours
+
+The Multica screens use Multica's own colours, light or dark to match your Paseo theme. To have them follow your Paseo theme instead, turn off **Multica theme** under **Settings → Plugins → Multica → Appearance** (per device). For Paseo's own chrome to match as well, pick **Multica Light** or **Multica Dark** under **Settings → Appearance → Theme**.
+
 ### More than one host
 
 Install the plugin on every Paseo host you want to see; each host talks to its own Multica. A row of host buttons then appears at the top of the Multica navigation (with one host there is no row). Each button turns that host on or off in the merged inbox; at least one stays on. Each host has its own colour, which you can change under **Settings → Plugins → Multica → Navigation**.

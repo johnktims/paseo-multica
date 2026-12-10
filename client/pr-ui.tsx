@@ -51,7 +51,7 @@ interface ButtonProps {
 export function Button({ theme, label, onPress, accessibilityLabel, tone = "plain", disabled, small, tall, icon, style, shortcut }: ButtonProps) {
   const colors = paletteOf(theme);
   const fill = tone === "primary" ? colors.primary : tone === "danger" ? colors.danger : null;
-  const text = disabled ? colors.textMuted : fill ? colors.primaryText : tone === "warning" ? colors.warning : colors.text;
+  const text = disabled ? colors.textMuted : fill ? colors.primaryText : tone === "warning" ? colors.warningText : colors.text;
   return (
     <Pressable
       accessibilityRole="button"

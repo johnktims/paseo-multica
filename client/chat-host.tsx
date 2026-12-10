@@ -183,7 +183,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
         <View style={{ flex: 1, minWidth: 0, display: expanded ? "none" : "flex" }}>{children}</View>
         {/* The column takes its width at once (the screen beside it reflows once, not every frame);
             the panel in it slides in from the right and fades (150 ms), and fades out (100 ms). */}
-        <Presence testID="chat-panel" show={open} appear from="right" by={distance.panel} enterMs={duration.base} style={expanded ? { flex: 1, minWidth: 0 } : { width: CHAT_PANEL_WIDTH, borderLeftWidth: 1, borderLeftColor: colors.border }}>
+        <Presence testID="chat-panel" show={open} appear from="right" by={distance.panel} enterMs={duration.base} style={expanded ? { flex: 1, minWidth: 0 } : { width: CHAT_PANEL_WIDTH, borderLeftWidth: 1, borderLeftColor: colors.divider }}>
           {home(expanded ? "full" : "panel")}
         </Presence>
       </View>

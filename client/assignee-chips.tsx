@@ -107,7 +107,7 @@ export function AssigneeFilterButton({ theme, issues, me, updated }: { theme: Pl
         <Icon name="ListFilter" size={iconSize.md} color={narrowed ? colors.brand : colors.textMuted} />
       </Pressable>
       <Modal title="Filter by assignee" icon={<Icon name="ListFilter" size={iconSize.lg} color={colors.text} />} open={open} onOpenChange={setOpen}>
-        <Modal.Content style={{ backgroundColor: colors.page }}>
+        <Modal.Content style={{ backgroundColor: colors.dialog }}>
           {updated ? <Text style={{ ...font.caption, color: colors.textMuted }}>Board {updated.charAt(0).toLowerCase() + updated.slice(1)}</Text> : null}
           <AssigneeChips theme={theme} issues={issues} me={me} wrap />
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[1] }}>

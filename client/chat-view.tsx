@@ -128,7 +128,7 @@ export function ChatHome({ theme, compact, mode, newRequest, focusRequest, viewH
 
 function Header({ theme, compact, children }: { theme: PluginTheme; compact: boolean; children: ReactNode }) {
   const colors = paletteOf(theme);
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], minHeight: 44, paddingHorizontal: compact ? space[3] : space[3], paddingVertical: space[1], borderBottomWidth: 1, borderBottomColor: colors.border }}>{children}</View>;
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], minHeight: 44, paddingHorizontal: compact ? space[3] : space[3], paddingVertical: space[1], borderBottomWidth: 1, borderBottomColor: colors.divider }}>{children}</View>;
 }
 
 function HeadButton({ theme, icon, label, onPress, active = false, hint }: { theme: PluginTheme; icon: string; label: string; onPress(): void; active?: boolean; hint?: string }) {
@@ -237,7 +237,7 @@ function ChatRowView({ theme, compact, row, hostLabel, onPress }: { theme: Plugi
           <Text numberOfLines={1} style={{ flex: 1, color: unread ? colors.text : colors.text, ...font.body, fontWeight: unread ? weight.semibold : weight.medium }}>
             {chat.title}
           </Text>
-          <Text style={{ color: colors.textMuted, ...font.micro }}>{chat.updatedAt ? timeAgo(chat.updatedAt) : ""}</Text>
+          <Text style={{ color: colors.textFaint, ...font.micro }}>{chat.updatedAt ? timeAgo(chat.updatedAt) : ""}</Text>
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
           {chat.replying ? <Spinner size={iconSize.xs} color={colors.textMuted} ms={period.spinChat} /> : null}
@@ -272,7 +272,7 @@ function NewChatDialog({ theme, open, onClose, onCreated }: { theme: PluginTheme
   const colors = paletteOf(theme);
   return (
     <Modal title={source && hosts.multi ? `New chat on ${hosts.label(source.hostId)}` : "New chat"} open={open} onOpenChange={(next) => !next && onClose()}>
-      <Modal.Content style={{ backgroundColor: colors.page }}>
+      <Modal.Content style={{ backgroundColor: colors.dialog }}>
         {!open ? null : source ? (
           <SourceProvider source={source}>
             <AgentChoices theme={theme} onCreated={(chat) => onCreated(source, chat)} />
@@ -288,7 +288,7 @@ function NewChatDialog({ theme, open, onClose, onCreated }: { theme: PluginTheme
                 accessibilityRole="button"
                 accessibilityLabel={`New chat on ${hosts.label(choice.hostId)}`}
                 onPress={() => setPicked(choice)}
-                style={{ paddingVertical: space[3], paddingHorizontal: space[1], borderBottomWidth: 1, borderBottomColor: colors.border }}
+                style={{ paddingVertical: space[3], paddingHorizontal: space[1], borderBottomWidth: 1, borderBottomColor: colors.divider }}
               >
                 <Text style={{ color: colors.text, ...font.body }}>{hosts.label(choice.hostId)}</Text>
               </Pressable>
@@ -435,7 +435,7 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
         {windowButtons}
       </Header>
       {menuOpen ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5], justifyContent: "flex-end", paddingHorizontal: space[3], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.border }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5], justifyContent: "flex-end", paddingHorizontal: space[3], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
           {menu.map((item) => (
             <Pressable
               key={item.label}
@@ -534,7 +534,7 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
       >
         {body}
       </ScrollView>
-      <View style={{ borderTopWidth: 1, borderTopColor: colors.border }}>{composer}</View>
+      <View style={{ borderTopWidth: 1, borderTopColor: colors.divider }}>{composer}</View>
       {ticketing && chat && data ? (
         <CreateTicketDialog
           theme={theme}

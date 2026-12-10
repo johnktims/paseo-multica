@@ -14,7 +14,7 @@ function stateStyle(theme: PluginTheme, state: Activity["state"]): { color: stri
     case "running":
       return { color: colors.working, strong: true, ring: colors.working };
     case "waiting":
-      return { color: colors.warning, strong: true, ring: colors.warning };
+      return { color: colors.warningText, strong: true, ring: colors.waiting };
     case "queued":
       return { color: colors.textMuted, strong: false, ring: null };
     default:

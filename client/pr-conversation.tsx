@@ -94,7 +94,7 @@ export function QuickSend({ theme, page, issueId, compact, onSent, onClose }: { 
   };
   return (
     // A phone stacks the buttons under the field, so the field gets the full width.
-    <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "flex-end", gap: space[2], paddingHorizontal: compact ? space[3] : space[6], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface }}>
+    <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "flex-end", gap: space[2], paddingHorizontal: compact ? space[3] : space[6], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider, backgroundColor: colors.surface }}>
       <TextInput
         accessibilityLabel="Quick comment"
         placeholder={verdict.ok ? "Comment on the PR and tell the agent" : (verdict.reason ?? "")}
@@ -106,7 +106,7 @@ export function QuickSend({ theme, page, issueId, compact, onSent, onClose }: { 
         onSend={send}
         canSend={Boolean(draft.text.trim()) && verdict.ok}
         multiline
-        style={{ ...font.body, flex: compact ? undefined : 1, minHeight: 40, maxHeight: 140, color: colors.text, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2], backgroundColor: colors.page }}
+        style={{ ...font.body, flex: compact ? undefined : 1, minHeight: 40, maxHeight: 140, color: colors.text, textAlignVertical: "top", borderWidth: 1, borderColor: colors.inputBorder, borderRadius: radii.md, padding: space[2], backgroundColor: colors.input }}
       />
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
         <Button theme={theme} small={!compact} label="Cancel" accessibilityLabel="Close quick comment" onPress={onClose} />
@@ -183,7 +183,7 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
           onSend={issueId ? postBoth : post}
           canSend={Boolean(body.trim()) && (issueId ? true : !busy) && verdict.ok}
           multiline
-          style={{ ...font.body, minHeight: 80, color: colors.text, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2], backgroundColor: colors.page }}
+          style={{ ...font.body, minHeight: 80, color: colors.text, textAlignVertical: "top", borderWidth: 1, borderColor: colors.inputBorder, borderRadius: radii.md, padding: space[2], backgroundColor: colors.input }}
         />
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2], flexWrap: "wrap" }}>
           {issueId && (

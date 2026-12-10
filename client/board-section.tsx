@@ -211,7 +211,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
                 backgroundColor: selected ? colors.selected : colors.surface,
               }}
             >
-              <StarIcon filled size={iconSize.xs} color={colors.warning} />
+              <StarIcon filled size={iconSize.xs} color={colors.star} />
               <Text numberOfLines={1} style={{ color: colors.text, maxWidth: 180, ...(layout.compact ? font.label : font.caption) }}>
                 {name}
               </Text>
@@ -253,7 +253,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
           hitSlop={4}
           style={({ pressed }) => ({ width: heights.button, height: heights.button, alignItems: "center", justifyContent: "center", borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : "transparent" })}
         >
-          <StarIcon filled={pinnedIds.has(selection.id)} size={iconSize.sm} color={pinnedIds.has(selection.id) ? colors.warning : colors.textMuted} />
+          <StarIcon filled={pinnedIds.has(selection.id)} size={iconSize.sm} color={pinnedIds.has(selection.id) ? colors.star : colors.textMuted} />
         </Pressable>
       )}
       <ViewSwitcher theme={theme} view={view} onChange={setView} />
@@ -326,7 +326,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
         />
       ) : (
         liveUpdates.error && (
-          <Text style={{ color: colors.warning, ...font.caption }}>Live updates paused: {liveUpdates.error}</Text>
+          <Text style={{ color: colors.warningText, ...font.caption }}>Live updates paused: {liveUpdates.error}</Text>
         )
       )}
 

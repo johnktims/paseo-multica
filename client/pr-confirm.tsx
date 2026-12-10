@@ -98,7 +98,7 @@ export function ConfirmOp({ theme, repo, number, op, label, tone = "primary", un
       <Text
         selectable
         accessibilityLabel="Command to run"
-        style={{ color: command.error ? colors.danger : colors.text, ...mono.base, fontFamily: MONO, backgroundColor: colors.page, borderWidth: 1, borderColor: colors.border, padding: space[2], borderRadius: radii.md }}
+        style={{ color: command.error ? colors.danger : colors.text, ...mono.base, fontFamily: MONO, backgroundColor: colors.code, borderWidth: 1, borderColor: colors.border, padding: space[2], borderRadius: radii.md }}
       >
         {command.isPending ? "Building the command…" : command.error ? command.error.message : command.data!.commands.join("\n")}
       </Text>

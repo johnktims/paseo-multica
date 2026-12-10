@@ -253,7 +253,7 @@ export function PeopleEditor({ theme, page, onDone }: { theme: PluginTheme; page
         placeholderTextColor={colors.textMuted}
         value={query}
         onChangeText={setQuery}
-        style={{ ...font.body, color: colors.text, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2] }}
+        style={{ ...font.body, color: colors.text, borderWidth: 1, borderColor: colors.inputBorder, borderRadius: radii.md, padding: space[2] }}
       />
       {options.error ? <Text style={{ ...font.body, color: colors.danger }}>{options.error.message}</Text> : null}
       <Section theme={theme} title="Assignees">
@@ -312,13 +312,13 @@ function EditDetails({ theme, page, onDone }: { theme: PluginTheme; page: PrPage
   const op = editOp(pr, { ...initialChoice(pr), title, body });
   return (
     <View style={{ gap: space[2] }}>
-      <TextInput accessibilityLabel="Pull request title" value={title} onChangeText={setTitle} style={{ ...font.body, color: colors.text, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2], fontWeight: weight.semibold }} />
+      <TextInput accessibilityLabel="Pull request title" value={title} onChangeText={setTitle} style={{ ...font.body, color: colors.text, borderWidth: 1, borderColor: colors.inputBorder, borderRadius: radii.md, padding: space[2], fontWeight: weight.semibold }} />
       <TextInput
         accessibilityLabel="Pull request description"
         value={body}
         onChangeText={setBody}
         multiline
-        style={{ minHeight: 160, color: colors.text, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2], fontFamily: MONO, ...mono.base }}
+        style={{ minHeight: 160, color: colors.text, textAlignVertical: "top", borderWidth: 1, borderColor: colors.inputBorder, borderRadius: radii.md, padding: space[2], fontFamily: MONO, ...mono.base }}
       />
       <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={op} label="Save title and description" onDone={onDone} />
     </View>
@@ -339,7 +339,7 @@ function CloseForm({ theme, page, onDone }: { theme: PluginTheme; page: PrPage; 
         value={comment}
         onChangeText={setComment}
         multiline
-        style={{ ...font.body, minHeight: 60, color: colors.text, textAlignVertical: "top", borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2] }}
+        style={{ ...font.body, minHeight: 60, color: colors.text, textAlignVertical: "top", borderWidth: 1, borderColor: colors.inputBorder, borderRadius: radii.md, padding: space[2] }}
       />
       <CheckBox theme={theme} label={`Delete ${pr.headRef}`} checked={deleteBranch} onChange={setDeleteBranch} />
       <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={{ kind: "close", deleteBranch, comment }} label="Close pull request" tone="danger" onDone={onDone} />
@@ -385,7 +385,7 @@ export function ManageSheet({ theme, page, issueId, onMerged, view, onView, open
   );
   return (
     <Modal title={VIEW_TITLE[view]} icon={<Icon name="GitPullRequest" size={iconSize.lg} color={colors.text} />} open={open} onOpenChange={onOpenChange}>
-      <Modal.Content style={{ backgroundColor: colors.page }}>
+      <Modal.Content style={{ backgroundColor: colors.dialog }}>
         <KeyboardInHostSheet>
           <View style={{ gap: space[2.5] }}>
             {view !== "menu" ? (
@@ -397,7 +397,7 @@ export function ManageSheet({ theme, page, issueId, onMerged, view, onView, open
             {view === "menu" ? (
               <View>
                 {items?.length ? (
-                  <View style={{ paddingBottom: space[1.5], marginBottom: space[1.5], borderBottomWidth: 1, borderBottomColor: colors.border }}>
+                  <View style={{ paddingBottom: space[1.5], marginBottom: space[1.5], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
                     {items.map((item) => (
                       <Pressable
                         key={item.label}
@@ -427,7 +427,7 @@ export function ManageSheet({ theme, page, issueId, onMerged, view, onView, open
                 ) : (
                   <Item to="close" icon="CircleX" label="Close…" reason={verdicts.close.reason} />
                 )}
-                <View style={{ gap: space[1.5], paddingTop: space[2], borderTopWidth: 1, borderTopColor: colors.border }}>
+                <View style={{ gap: space[1.5], paddingTop: space[2], borderTopWidth: 1, borderTopColor: colors.divider }}>
                   {pr.isDraft ? (
                     <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={{ kind: "ready" }} label="Ready for review" unavailable={verdicts.ready.reason} />
                   ) : (
@@ -467,7 +467,7 @@ export function DismissReview({ theme, page, reviewId, author }: { theme: Plugin
         placeholderTextColor={colors.textMuted}
         value={message}
         onChangeText={setMessage}
-        style={{ ...font.body, color: colors.text, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, padding: space[2] }}
+        style={{ ...font.body, color: colors.text, borderWidth: 1, borderColor: colors.inputBorder, borderRadius: radii.md, padding: space[2] }}
       />
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2], alignItems: "flex-start" }}>
         <Button theme={theme} small label="Cancel" accessibilityLabel="Cancel dismissing" onPress={() => setOpen(false)} />

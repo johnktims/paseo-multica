@@ -79,9 +79,9 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
   );
   if (compact) return <View style={{ flex: 1 }}>{list}</View>;
   return (
-    <View style={{ flex: 1, flexDirection: "row", borderTopWidth: 1, borderTopColor: colors.border }}>
+    <View style={{ flex: 1, flexDirection: "row", borderTopWidth: 1, borderTopColor: colors.divider }}>
       {/* At most half the width, so the ticket keeps room beside it when the chat panel is open. */}
-      <View style={{ width: selected ? LIST_WIDTH : "45%", maxWidth: "50%", borderRightWidth: 1, borderRightColor: colors.border }}>{list}</View>
+      <View style={{ width: selected ? LIST_WIDTH : "45%", maxWidth: "50%", borderRightWidth: 1, borderRightColor: colors.divider }}>{list}</View>
       <View style={{ flex: 1 }}>
         {selected ? (
           <InboxTicket

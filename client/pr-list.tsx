@@ -53,7 +53,7 @@ export function usePrsFor(issueId: string): PrListRow[] {
 
 function toneColor(theme: PluginTheme, tone: ReviewTone) {
   const colors = paletteOf(theme);
-  return tone === "success" ? colors.success : tone === "danger" ? colors.danger : tone === "warning" ? colors.warning : colors.textMuted;
+  return tone === "success" ? colors.success : tone === "danger" ? colors.danger : tone === "warning" ? colors.warningText : colors.textMuted;
 }
 
 // "#101" with a PR icon, coloured by failing checks first, then review state. Display only: it sits
@@ -92,7 +92,7 @@ function PrRow({ theme, compact, row, onOpenPr, onOpenTicket }: { theme: PluginT
       accessibilityRole="button"
       accessibilityLabel={`Open pull request ${row.repo} number ${row.number}: ${row.title}`}
       onPress={() => onOpenPr(row)}
-      style={({ pressed }) => ({ flexDirection: "row", gap: space[2.5], paddingVertical: space[2], paddingHorizontal: compact ? space[3] : space[4], borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: pressed ? colors.pressed : colors.page })}
+      style={({ pressed }) => ({ flexDirection: "row", gap: space[2.5], paddingVertical: space[2], paddingHorizontal: compact ? space[3] : space[4], borderBottomWidth: 1, borderBottomColor: colors.divider, backgroundColor: pressed ? colors.pressed : colors.page })}
     >
       <Icon name={row.isDraft ? "GitPullRequestDraft" : "GitPullRequest"} size={iconSize.md} color={row.isDraft ? colors.textMuted : colors.success} />
       <View style={{ flex: 1, gap: space[1] }}>
@@ -160,7 +160,7 @@ export function PrListView({ theme, compact, onOpenPr, onOpenTicket }: { theme: 
       ) : (
         groups.map((group) => (
           <View key={group.group} accessibilityLabel={`${group.title}, ${group.rows.length}`}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[3], paddingBottom: space[1.5], borderBottomWidth: 1, borderBottomColor: colors.border }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[3], paddingBottom: space[1.5], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
               <Text style={{ ...font.body, color: colors.text, fontWeight: weight.semibold }}>{group.title}</Text>
               <Text style={{ ...font.body, color: colors.textMuted }}>{group.rows.length}</Text>
             </View>

@@ -76,7 +76,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       onPress={onPress}
-      style={{ paddingVertical: space[3], paddingHorizontal: space[1], borderBottomWidth: 1, borderBottomColor: colors.border }}
+      style={{ paddingVertical: space[3], paddingHorizontal: space[1], borderBottomWidth: 1, borderBottomColor: colors.divider }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Text style={{ flex: 1, color: danger ? colors.danger : colors.text, ...font.body }}>{label}</Text>
@@ -155,7 +155,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
           paddingRight: space[1],
           paddingVertical: compact ? 0 : space[2],
           borderBottomWidth: 1,
-          borderBottomColor: colors.border,
+          borderBottomColor: colors.divider,
         }}
       >
         <View style={{ flexDirection: "row", gap: space[0.5] }}>

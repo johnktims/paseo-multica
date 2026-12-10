@@ -783,6 +783,16 @@ export const navSettings = defineSettings({
   }),
 });
 
+// Appearance (issue #103), per device: whether the plugin's screens use Multica's colours (on, the
+// default) or follow the Paseo theme.
+export const appearanceSettings = defineSettings({
+  id: "appearance",
+  scope: "device",
+  version: 1,
+  schema: z.object({ multicaTheme: z.boolean().catch(true).default(true) }),
+});
+export type AppearanceSettings = z.infer<typeof appearanceSettings.schema>;
+
 // Search (issue #61), per device: the last searches, the last tickets opened (on any host, so each
 // names its source: the host and connection, see client/source-key.ts), and whether closed tickets
 // are searched.

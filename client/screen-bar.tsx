@@ -23,7 +23,7 @@ export function ScreenBar({ theme, title, border = true, children }: { theme: Pl
         minHeight: SCREEN_BAR_HEIGHT,
         paddingHorizontal: space[4],
         borderBottomWidth: border ? 1 : 0,
-        borderBottomColor: colors.border,
+        borderBottomColor: colors.divider,
         backgroundColor: colors.page,
         zIndex: 20,
       }}

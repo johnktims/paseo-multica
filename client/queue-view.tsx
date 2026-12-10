@@ -140,7 +140,7 @@ export function QueueView({ theme, issues, initialIssueId, scope, compact, onRef
           paddingHorizontal: compact ? space[3] : space[6],
           paddingVertical: space[2.5],
           borderBottomWidth: 1,
-          borderBottomColor: colors.border,
+          borderBottomColor: colors.divider,
           backgroundColor: colors.page,
         }}
       >

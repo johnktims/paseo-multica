@@ -112,7 +112,7 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
         onPress={() => onTogglePin(projectId)}
         style={{ paddingHorizontal: space[2], paddingVertical: space[2] }}
       >
-        <StarIcon filled={pinned} size={16} color={pinned ? colors.warning : colors.textMuted} />
+        <StarIcon filled={pinned} size={16} color={pinned ? colors.star : colors.textMuted} />
       </Pressable>
     );
   }
@@ -301,7 +301,7 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
             <>
           <Row label="All projects" depth={0} active={selection.kind === "all"} onPress={() => choose({ kind: "all" })} />
           {tree.foldersError && (
-            <Text style={{ ...font.body, color: colors.warning, paddingHorizontal: space[2], paddingVertical: space[1] }}>
+            <Text style={{ ...font.body, color: colors.warningText, paddingHorizontal: space[2], paddingVertical: space[1] }}>
               Folders unavailable: {tree.foldersError}
             </Text>
           )}

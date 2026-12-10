@@ -2,13 +2,18 @@
 // (client/palette.test.ts checks that no other client file names a theme token or a colour literal).
 //
 // A role says what a colour is for ("the background of a selected row"), not which token it is.
-// Each role has a value from Paseo's theme (paseoPalette: what the plugin drew before roles
-// existed, so it follows whichever Paseo theme the user picked).
+// Each role has two sources:
+// - Paseo's theme (paseoPalette): what the plugin drew before roles existed, so it follows
+//   whichever Paseo theme the user picked.
+// - Multica's own colours (multicaPalette), light and dark, measured from Multica's running web app
+//   (issue #103: getComputedStyle, converted to sRGB hex). Light or dark follows the Paseo theme.
+// Settings -> Plugins -> Multica -> Appearance -> "Multica theme" (per device, on by default) picks
+// between them (client/appearance.ts).
 //
 // Components read the palette with paletteOf(theme). The screen roots (index.client.tsx) call
 // usePalette(theme) and hand their tree a theme that carries the palette, so a change reaches every
 // component at once, memoised ones included.
-import type { PluginTheme } from "@getpaseo/plugin";
+import type { PluginTheme, PluginThemeContribution } from "@getpaseo/plugin";
 import { useMemo } from "react";
 import type { ViewStyle } from "react-native";
 
@@ -16,6 +21,8 @@ type ThemeColors = PluginTheme["colors"];
 
 // The theme tokens a host can be tinted with (client/host-color.ts stores these names).
 export type HostTint = "accent" | "statusWarning" | "statusDanger" | "statusSuccess" | "foregroundMuted";
+
+export type PriorityRole = "urgent" | "high" | "medium" | "low";
 
 export type StatusRole = "backlog" | "todo" | "in_progress" | "in_review" | "done" | "blocked" | "cancelled";
 
@@ -46,9 +53,10 @@ export interface Palette {
   navActive: string;
   // A neutral filled control: a pill, a disabled button, a switch's track when off.
   control: string;
-  // A small chip on a card (project, labels).
+  // A small chip on a card (project, labels), and its outline.
   chip: string;
-  // A board column behind its cards.
+  chipBorder: string;
+  // A board column behind its cards (Paseo: none).
   column: string;
 
   // Borders.
@@ -91,7 +99,10 @@ export interface Palette {
   // Meaning.
   success: string;
   warning: string;
+  // Words in the warning colour (an icon can be lighter than text may be).
+  warningText: string;
   danger: string;
+  info: string;
   // Text and icons on a danger fill (the swipe-to-archive action).
   onDanger: string;
   // An agent working on a ticket, one waiting on you, one queued.
@@ -109,10 +120,11 @@ export interface Palette {
   status: Record<StatusRole, string>;
   // The mark inside a done status circle.
   statusDoneMark: string;
-  priorityUrgent: string;
-  // A priority bar that is filled, and one that isn't.
-  priorityBar: string;
-  priorityBarEmpty: string;
+  // Priority marks: the urgent square and the bars' colour per level.
+  priority: Record<PriorityRole, string>;
+  // A bar that isn't filled: a colour of its own, or (null) the level's colour at emptyBarOpacity.
+  priorityBarEmpty: string | null;
+  emptyBarOpacity: number;
 
   // Pull requests and diffs.
   merged: string;
@@ -192,7 +204,8 @@ export function paseoPalette(colors: ThemeColors): Palette {
     navActive: colors.surface2,
     control: colors.surface2,
     chip: colors.surface0,
-    column: colors.surface0,
+    chipBorder: colors.border,
+    column: "transparent",
     border: colors.border,
     divider: colors.border,
     inputBorder: colors.border,
@@ -213,7 +226,9 @@ export function paseoPalette(colors: ThemeColors): Palette {
     primaryDisabledText: colors.foregroundMuted,
     success: colors.statusSuccess,
     warning: colors.statusWarning,
+    warningText: colors.statusWarning,
     danger: colors.statusDanger,
+    info: colors.accent,
     onDanger: colors.accentForeground,
     working: colors.accent,
     waiting: colors.statusWarning,
@@ -232,9 +247,9 @@ export function paseoPalette(colors: ThemeColors): Palette {
       cancelled: colors.statusDanger,
     },
     statusDoneMark: colors.accentForeground,
-    priorityUrgent: colors.statusDanger,
-    priorityBar: colors.foregroundMuted,
+    priority: { urgent: colors.statusDanger, high: colors.foregroundMuted, medium: colors.foregroundMuted, low: colors.foregroundMuted },
     priorityBarEmpty: colors.border,
+    emptyBarOpacity: 1,
     merged: MERGED_PURPLE,
     diffAdd: colors.statusSuccess,
     diffRemove: colors.statusDanger,
@@ -254,15 +269,121 @@ export function paseoPalette(colors: ThemeColors): Palette {
   };
 }
 
-// The palette for a theme. Built once per theme object.
-const built = new WeakMap<object, Palette>();
-export function buildPalette(colors: ThemeColors): Palette {
-  let palette = built.get(colors);
-  if (!palette) {
-    palette = paseoPalette(colors);
-    built.set(colors, palette);
+// Multica's colours, measured from its web app (issue #103; the table in the issue, and the roles it
+// lacks measured the same way). Our own palette: the names are the plugin's roles, not Multica's.
+// Light first, dark second.
+function pick(dark: boolean) {
+  return (light: string, darkValue: string) => (dark ? darkValue : light);
+}
+
+export function multicaPalette(dark: boolean): Palette {
+  const v = pick(dark);
+  const text = v("#09090b", "#fafafa");
+  const textMuted = v("#64646e", "#9f9fa9");
+  const textFaint = v("#81818b", "#7f7f89");
+  const page = v("#fbfbfb", "#111114");
+  const surface = v("#ffffff", "#18181b");
+  const muted = v("#f4f4f5", "#27272a");
+  const selected = v("#eeeef0", "#2d2d31");
+  const border = v("#e4e4e7", "rgba(255, 255, 255, 0.10)");
+  const brand = v("#0070e3", "#4390ee");
+  const info = v("#0073d5", "#0f92f7");
+  const success = v("#1c882d", "#4aa651");
+  const warning = v("#dca400", "#cb9400");
+  const danger = v("#e7000b", "#ff6467");
+  const focusRing = v("#9f9fa9", "#71717b");
+  return {
+    dark,
+    page,
+    // Multica's navigation column is the page canvas, with a divider on its right.
+    sidebar: page,
+    surface,
+    dialog: surface,
+    popover: v("#ffffff", "#1e1e21"),
+    input: surface,
+    // Inline code: 3 % black on light (Multica); dark is the same idea in white.
+    code: v("rgba(0, 0, 0, 0.03)", "rgba(255, 255, 255, 0.04)"),
+    hover: muted,
+    pressed: selected,
+    selected,
+    navActive: v("#e9e9eb", "#27272a"),
+    control: muted,
+    chip: v("rgba(243, 243, 245, 0.60)", "rgba(39, 39, 42, 0.60)"),
+    // Multica's pills have no outline.
+    chipBorder: "transparent",
+    column: v("rgba(245, 245, 245, 0.40)", "rgba(39, 39, 42, 0.40)"),
+    border,
+    divider: v("#ececef", "rgba(255, 255, 255, 0.06)"),
+    inputBorder: v("#e4e4e7", "rgba(255, 255, 255, 0.15)"),
+    // Multica marks a chosen chip or option with its focus grey rather than a colour.
+    selectedBorder: focusRing,
+    focusRing,
+    skeleton: muted,
+    text,
+    textMuted,
+    textFaint,
+    link: brand,
+    brand,
+    onBrand: "#fafafa",
+    // Multica's menus tick a chosen item in the text colour, and name agents like people.
+    checkMark: text,
+    agent: text,
+    primary: v("#18181b", "#e4e4e7"),
+    primaryText: v("#fafafa", "#18181b"),
+    primaryDisabled: muted,
+    primaryDisabledText: textFaint,
+    success,
+    warning,
+    // Multica's amber (#dca400) is 2.2:1 on its light page, too faint for words; this darker amber
+    // of the same hue is 4.5:1. Dark mode's amber already reads.
+    warningText: v("#8f6b00", "#cb9400"),
+    danger,
+    info,
+    // White on Multica's dark-mode red is too faint; near-black reads.
+    onDanger: v("#ffffff", "#18181b"),
+    working: brand,
+    waiting: warning,
+    queued: focusRing,
+    unread: brand,
+    badge: brand,
+    badgeText: "#fafafa",
+    star: warning,
+    status: { backlog: textMuted, todo: textMuted, in_progress: warning, in_review: success, done: info, blocked: danger, cancelled: textMuted },
+    // The check is cut out of the done circle, so it shows the page behind it.
+    statusDoneMark: page,
+    priority: { urgent: danger, high: v("#ec6f00", "#f67f2f"), medium: warning, low: info },
+    priorityBarEmpty: null,
+    emptyBarOpacity: 0.35,
+    merged: MERGED_PURPLE,
+    diffAdd: success,
+    diffRemove: danger,
+    avatar: muted,
+    avatarBorder: v("#e4e4e7", "rgba(255, 255, 255, 0.06)"),
+    avatarText: textMuted,
+    host: { accent: brand, statusWarning: warning, statusDanger: danger, statusSuccess: success, foregroundMuted: textMuted },
+    beam: BEAM,
+    // Multica's card shadow is 0 1px 2px at 4 % slate on light, 20 % black on dark; one RN shadow.
+    cardShadow: dark
+      ? { shadowColor: "#000000", shadowOpacity: 0.2, shadowRadius: 2, shadowOffset: { width: 0, height: 1 }, elevation: 1 }
+      : { shadowColor: "#0f172a", shadowOpacity: 0.05, shadowRadius: 2, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
+    popoverShadow: dark
+      ? { shadowColor: "#000000", shadowOpacity: 0.4, shadowRadius: 24, shadowOffset: { width: 0, height: 8 }, elevation: 6 }
+      : { shadowColor: "#0f172a", shadowOpacity: 0.08, shadowRadius: 24, shadowOffset: { width: 0, height: 8 }, elevation: 6 },
+  };
+}
+
+// Which colours the screens use: Multica's (the default) or the Paseo theme's.
+export type PaletteSource = "multica" | "paseo";
+
+// The palette for a theme and source. Built once per theme object and source.
+const built = new WeakMap<object, Partial<Record<PaletteSource, Palette>>>();
+export function buildPalette(colors: ThemeColors, source: PaletteSource = "paseo"): Palette {
+  let entry = built.get(colors);
+  if (!entry) {
+    entry = {};
+    built.set(colors, entry);
   }
-  return palette;
+  return (entry[source] ??= source === "multica" ? multicaPalette(isDarkTheme(colors)) : paseoPalette(colors));
 }
 
 // A theme that carries its palette: what the screen roots hand down. A component given a plain theme
@@ -275,17 +396,70 @@ export function withPalette(theme: PluginTheme, palette: Palette): PluginTheme {
   return carrier;
 }
 
+// A component's palette: the one its root attached, else built from the theme with the source the
+// device last chose (lastSource), for a component that didn't come through a root.
+let lastSource: PaletteSource = "multica";
 export function paletteOf(theme: PluginTheme): Palette {
-  return attached.get(theme) ?? buildPalette(theme.colors);
+  return attached.get(theme) ?? buildPalette(theme.colors, lastSource);
 }
 
-// The palette for a screen root's theme, rebuilt when the theme changes.
-export function usePalette(theme: PluginTheme): Palette {
-  return useMemo(() => paletteOf(theme), [theme]);
+// The palette for a screen root's theme and the device's choice, rebuilt when either changes.
+export function usePalette(theme: PluginTheme, source: PaletteSource): Palette {
+  lastSource = source;
+  return useMemo(() => buildPalette(theme.colors, source), [theme, source]);
 }
 
 // A root's theme with its palette attached, the same object until the theme or palette changes.
-export function usePaletteTheme(theme: PluginTheme): PluginTheme {
-  const palette = usePalette(theme);
+export function usePaletteTheme(theme: PluginTheme, source: PaletteSource): PluginTheme {
+  const palette = usePalette(theme, source);
   return useMemo(() => withPalette(theme, palette), [theme, palette]);
 }
+
+// Paseo themes the plugin contributes (index.client.tsx): "Multica Light" and "Multica Dark", for
+// Paseo's own chrome around these screens. Optional: Paseo's theme setting lists them, nothing picks
+// them. Paseo's theme takes opaque colours, so Multica's translucent dark borders are given as the
+// colour they make on Multica's dark surface.
+export const PASEO_THEMES = [
+  {
+    id: "multica-light",
+    name: "Multica Light",
+    appearance: "light",
+    colors: {
+      background: "#fbfbfb",
+      foreground: "#09090b",
+      raised: "#ffffff",
+      control: "#f4f4f5",
+      border: "#e4e4e7",
+      accent: "#0070e3",
+      mutedForeground: "#64646e",
+      ring: "#9f9fa9",
+      sidebar: "#f3f3f4",
+      sidebarHover: "#e9e9eb",
+      sidebarSelected: "#e9e9eb",
+      surface3: "#eeeef0",
+      surface4: "#e4e4e7",
+      foregroundExtraMuted: "#81818b",
+    },
+  },
+  {
+    id: "multica-dark",
+    name: "Multica Dark",
+    appearance: "dark",
+    colors: {
+      background: "#111114",
+      foreground: "#fafafa",
+      raised: "#1e1e21",
+      control: "#27272a",
+      border: "#2f2f32",
+      accent: "#4390ee",
+      mutedForeground: "#9f9fa9",
+      ring: "#71717b",
+      sidebar: "#0c0c0e",
+      sidebarHover: "#27272a",
+      sidebarSelected: "#27272a",
+      surface3: "#2d2d31",
+      surface4: "#3f3f46",
+      foregroundExtraMuted: "#7f7f89",
+    },
+  },
+] as const satisfies readonly PluginThemeContribution[];

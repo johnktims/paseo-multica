@@ -120,8 +120,8 @@ function Chip({ theme, children, label, shrink = false }: { theme: PluginTheme; 
         paddingVertical: 1,
         borderRadius: radii.full,
         borderWidth: 1,
-        borderColor: colors.border,
-        backgroundColor: colors.page,
+        borderColor: colors.chipBorder,
+        backgroundColor: colors.chip,
       }}
     >
       {children}
@@ -157,6 +157,7 @@ export function Card({ theme, issue, onPress, focused = false, columnWidth }: { 
         borderWidth: 1,
         borderColor: focused ? colors.focusRing : colors.border,
         backgroundColor: state.pressed ? colors.pressed : isHovered(state) ? colors.hover : colors.surface,
+        ...colors.cardShadow,
         ...hover,
       })}
     >
@@ -202,7 +203,7 @@ export function Card({ theme, issue, onPress, focused = false, columnWidth }: { 
           )}
           {issue.blockedCount > 0 && (
             <Chip theme={theme}>
-              <Text style={{ ...chipText, color: colors.warning }}>Blocked by {issue.blockedCount}</Text>
+              <Text style={{ ...chipText, color: colors.warningText }}>Blocked by {issue.blockedCount}</Text>
             </Chip>
           )}
         </View>
@@ -410,7 +411,7 @@ function DesktopBoard({
             minHeight: 120,
             borderRadius: radii.xl,
             padding: space[1],
-            backgroundColor: hover === column.category ? colors.hover : "transparent",
+            backgroundColor: hover === column.category ? colors.hover : colors.column,
             ...webHover,
           }}
         >

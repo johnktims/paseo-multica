@@ -7,7 +7,7 @@ import { space } from "./tokens";
 import { paletteOf } from "./palette";
 
 function Bar({ theme, height, width, radius = 4 }: { theme: PluginTheme; height: number; width: number | `${number}%`; radius?: number }) {
-  return <View style={{ height, width, borderRadius: radius, backgroundColor: paletteOf(theme).border }} />;
+  return <View style={{ height, width, borderRadius: radius, backgroundColor: paletteOf(theme).skeleton }} />;
 }
 
 // A ticket: a 26 px title bar and two 14 px lines.
