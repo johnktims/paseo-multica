@@ -72,6 +72,11 @@ const SIZES = {
 };
 const TICKET = /^LUM-1: /;
 
+// The board has loaded: a card shows (its header has no "Updated" line since issue #111).
+async function boardReady(page) {
+  await page.getByRole("button", { name: /^[A-Z]+-\d+: / }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+}
+
 async function settle(page, ms = 800) {
   await page.waitForLoadState("networkidle").catch(() => {});
   await page.waitForTimeout(ms);
@@ -156,7 +161,7 @@ async function openBoard(page, compact) {
     await shoot(page, `${compact ? "phone" : "desktop"}-nav`);
     await navTo(page, compact, /^Issues/);
   }
-  await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await boardReady(page);
   await settle(page);
 }
 
@@ -1110,7 +1115,7 @@ async function shootChat(page, label, compact) {
       const comment = page.getByRole("textbox", { name: "Comment", exact: true });
       if (!(await comment.isVisible().catch(() => false))) {
         await openMultica(page, compact).catch(() => {});
-        await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+        await boardReady(page);
         await openTicket(page, TICKET, "Understood, timeouts only");
       }
       await box.waitFor({ timeout: 15_000 });
@@ -1174,7 +1179,8 @@ async function shootChat(page, label, compact) {
 function chatButtonOf(page, compact) {
   return compact
     ? page.getByRole("button", { name: "Chat", exact: true }).filter({ visible: true }).first()
-    : page.getByLabel("Chat dock", { exact: true }).filter({ visible: true }).first().getByRole("button", { name: "Chat", exact: true });
+    : // Wide: the one at the right end of the screen's top row (issue #111), after Paseo's own sidebar in the page.
+      page.getByRole("button", { name: "Chat", exact: true }).filter({ visible: true }).last();
 }
 
 const rounded = (box) => ({ x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) });
@@ -1185,6 +1191,19 @@ async function chatButtonBox(page, compact, where) {
   await button.waitFor({ timeout: 30_000 });
   await page.waitForTimeout(400);
   const box = rounded(await button.boundingBox());
+  if (!compact) {
+    // Issue #111: one Chat button, 28 high, in the screen's top row (Paseo's header ends at 36), not
+    // in a strip of its own (an ancestor under 100 wide and over 300 high).
+    const shape = await button.evaluate((node) => {
+      for (let el = node.parentElement; el && el !== document.body; el = el.parentElement) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 100 && r.height > 300) return `a ${Math.round(r.width)} x ${Math.round(r.height)} column`;
+      }
+      return null;
+    });
+    const count = await page.evaluate(() => [...document.querySelectorAll('[role=button][aria-label="Chat"]')].filter((b) => b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().x > innerWidth / 2).length);
+    if (shape || count !== 1 || box.height !== 28 || box.y < 36 || box.y + box.height > 84) throw new Error(`${where}: the Chat button is not in the top row (${shape ?? ""} ${count} buttons, ${JSON.stringify(box)})`);
+  }
   return box;
 }
 
@@ -1246,9 +1265,11 @@ async function shootChatEverywhere(page, label, compact) {
   const comment = page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first();
 
   if (!compact) {
-    // The board: the dock's button opens the panel; pick a chat and leave a draft in it.
+    // The board: the button at the end of its top row opens the panel; pick a chat and leave a draft
+    // in it. With the panel open the button sits at the end of the same row, left of the panel.
     const reference = await chatButtonBox(page, compact, "board");
     await openChatHere(page, compact, label, "board", false);
+    const openReference = await chatButtonBox(page, compact, "board, panel open");
     await chatRow("Why the retry test flakes on Mondays").click();
     await message.waitFor({ timeout: 15_000 });
     const draft = `Half a thought for Builder (${label})`;
@@ -1261,7 +1282,7 @@ async function shootChatEverywhere(page, label, compact) {
     const sameChat = async (where) => {
       await page.getByText("Why the retry test flakes on Mondays", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
       if ((await message.inputValue()) !== draft) throw new Error(`${where}: the chat's draft is gone`);
-      sameBox(await chatButtonBox(page, compact, where), reference, where);
+      sameBox(await chatButtonBox(page, compact, where), openReference, where);
       results.push({ screen: where, button: await chatButtonBox(page, compact, where), opens: true, panelKept: true });
     };
     await openTicket(page, TICKET, "Understood, timeouts only");
@@ -1277,13 +1298,15 @@ async function shootChatEverywhere(page, label, compact) {
     console.log(`${label}: the panel stayed open on the same chat, draft and all, from the board to a ticket to the inbox`);
     await message.fill("");
 
-    // Expanded over the screen: the dock stays put.
+    // Expanded over the screen: the screen (and its top row with the Chat button) is hidden; the
+    // panel's own Collapse and Close take over.
     await page.getByRole("button", { name: "Expand chat", exact: true }).click();
     await page.getByRole("button", { name: "Collapse chat to the side", exact: true }).waitFor({ timeout: 10_000 });
-    sameBox(await chatButtonBox(page, compact, "expanded"), reference, "expanded chat");
     await settle(page, 400);
+    const stray = await page.evaluate(() => [...document.querySelectorAll('[role=button][aria-label="Chat"]')].filter((b) => b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().x > innerWidth / 2).length);
+    if (stray) throw new Error("expanded chat: a Chat button still shows over it");
     await shoot(page, `${label}-everywhere-expanded`);
-    results.push({ screen: "chat (expanded)", button: await chatButtonBox(page, compact, "expanded"), opens: true });
+    results.push({ screen: "chat (expanded)", button: null, opens: true });
     await page.getByRole("button", { name: "Collapse chat to the side", exact: true }).click();
     await closeChatHere(page);
 
@@ -1879,7 +1902,7 @@ async function shootHosts(context, label, compact) {
   await shoot(page, `${label}-hosts-single`);
   if (!compact) {
     await navTo(page, compact, /^Issues/);
-    await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await boardReady(page);
     await settle(page, 1200);
     await shoot(page, `${label}-hosts-single-board`);
   }
@@ -2776,7 +2799,7 @@ async function shootPaseo(context, label, compact) {
 
   // A ticket whose agent works inside the "Agent runs" workspace.
   await navTo(page, compact, /^Issues on Laptop/);
-  await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await boardReady(page);
   // LUM-1: its run directory is inside "Agent runs", and its PR's branch is the "Retry timeouts" checkout.
   await openTicket(page, TICKET, "Understood, timeouts only");
   const here = page.getByRole("button", { name: "Open terminal in LUM-1's run directory" }).filter({ visible: true }).first();
@@ -2842,7 +2865,7 @@ async function shootCommand(context, label, compact) {
   await openMultica(page, compact);
   await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
   await navTo(page, compact, /^Issues on Laptop/);
-  await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await boardReady(page);
   await openTicket(page, TICKET, "Understood, timeouts only");
   await openCommandBox(page);
   await runCommand(page, "pwd", "Exit 0");
@@ -2876,7 +2899,7 @@ async function shootCommand(context, label, compact) {
     // A ticket on the second host runs there.
     await page.getByRole("button", { name: "Back to board" }).click();
     await navTo(page, compact, /^Issues on Build box/);
-    await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await boardReady(page);
     await page.getByRole("button", { name: /^OPS-1: / }).first().click();
     await openCommandBox(page);
     await runCommand(page, "pwd; printf 'on this host\\n'", "Exit 0");
@@ -2903,7 +2926,7 @@ async function shootCommand(context, label, compact) {
   const comment = page.getByRole("textbox", { name: "Comment", exact: true });
   if (await comment.waitFor({ timeout: 10_000 }).then(() => true, () => false)) await closeTicket(page, compact);
   await navTo(page, compact, /^Issues on Laptop/);
-  await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await boardReady(page);
   await page.getByRole("button", { name: TICKET }).filter({ visible: true }).first().click();
   await page.getByText("Understood, timeouts only", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page, 2000);

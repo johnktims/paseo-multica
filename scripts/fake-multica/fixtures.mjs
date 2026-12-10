@@ -99,6 +99,11 @@ const ISSUES = [
   [16, 6, "todo", "low", "docsBot", "Write a getting started guide for new contributors", "Cover the local setup, the test commands and how to open a PR.", 600, {}],
   [17, null, "todo", "none", null, "Tidy up the shared drive", "No project yet.", 3000, {}],
   [18, 6, "done", "none", "me", "Publish the glossary page", "", 12000, {}],
+  // A full Backlog column, so the board shows how many cards fit (issue #111).
+  [19, 6, "backlog", "low", "docsBot", "Add diagrams to the contributor guide", "", 8000, {}],
+  [20, 5, "backlog", "medium", null, "Show an offline banner on the order screen", "", 9500, { labels: [2] }],
+  [21, null, "backlog", "none", null, "Rename the staging bucket", "", 11000, {}],
+  [22, 4, "backlog", "low", "me", "Haptic feedback on long press", "", 13000, { labels: [4] }],
 ];
 
 const PEOPLE = {
@@ -270,6 +275,10 @@ const VARIANTS = {
       16: "Write the incident commander guide",
       17: "Clean up unused dashboards",
       18: "Publish the escalation policy",
+      19: "Diagram the alert routing",
+      20: "Silence alerts during deploys",
+      21: "Rename the logs bucket",
+      22: "Tag hosts by owning team",
     },
   },
 };

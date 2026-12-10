@@ -34,7 +34,8 @@ import { SearchView, type SearchOpen } from "./search-view";
 import { selectionKey } from "./picker";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 import { ChatHome } from "./chat-view";
-import { useChatHost } from "./chat-panel";
+import { useChatHost, useFabInset } from "./chat-panel";
+import { ScreenBar } from "./screen-bar";
 import { font, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 
@@ -344,16 +345,21 @@ function TicketPane({ theme, ticket, onBack, backLabel, openScreen }: { theme: P
 // Pull requests linked to tickets, one list per shown host (each host runs its own gh).
 function PrsSection({ theme, compact, sources, onOpenPr, onOpenTicket }: { theme: PluginTheme; compact: boolean; sources: Source[]; onOpenPr(source: Source, row: PrListRow): void; onOpenTicket(source: Source, row: PrListRow): void }) {
   const hosts = useShownHosts();
+  const bar = compact ? null : <ScreenBar theme={theme} title="Pull requests" />;
   if (sources.length === 1) {
     const [source] = sources;
     return (
-      <SourceProvider source={source}>
-        <PrListView theme={theme} compact={compact} onOpenPr={(row) => onOpenPr(source, row)} onOpenTicket={(row) => onOpenTicket(source, row)} />
-      </SourceProvider>
+      <View style={{ flex: 1 }}>
+        {bar}
+        <SourceProvider source={source}>
+          <PrListView theme={theme} compact={compact} onOpenPr={(row) => onOpenPr(source, row)} onOpenTicket={(row) => onOpenTicket(source, row)} />
+        </SourceProvider>
+      </View>
     );
   }
   return (
     <View style={{ flex: 1 }}>
+      {bar}
       {sources.map((source) => (
         <SourceProvider key={sourceKey(source)} source={source}>
           <Text style={{ color: paletteOf(theme).textMuted, ...font.caption, fontWeight: weight.semibold, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[3] }}>{hosts.label(source.hostId).toUpperCase()}</Text>
@@ -366,8 +372,11 @@ function PrsSection({ theme, compact, sources, onOpenPr, onOpenTicket }: { theme
 
 function AgentsSection({ theme, compact, sources, onOpen }: { theme: PluginTheme; compact: boolean; sources: Source[]; onOpen(ticket: TicketRef): void }) {
   const hosts = useShownHosts();
+  const fabInset = useFabInset();
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: paletteOf(theme).page }} contentContainerStyle={{ padding: compact ? space[3] : space[6], gap: space[4] }}>
+    <View style={{ flex: 1, backgroundColor: paletteOf(theme).page }}>
+    {compact ? null : <ScreenBar theme={theme} title="Agents" />}
+    <ScrollView style={{ flex: 1, backgroundColor: paletteOf(theme).page }} contentContainerStyle={{ padding: compact ? space[3] : space[6], paddingBottom: Math.max(compact ? space[3] : space[6], fabInset), gap: space[4] }}>
       {sources.map((source) => (
         <SourceProvider key={sourceKey(source)} source={source}>
           {hosts.multi && <Text style={{ color: paletteOf(theme).textMuted, ...font.caption, fontWeight: weight.semibold }}>{hosts.label(source.hostId).toUpperCase()}</Text>}
@@ -375,6 +384,7 @@ function AgentsSection({ theme, compact, sources, onOpen }: { theme: PluginTheme
         </SourceProvider>
       ))}
     </ScrollView>
+    </View>
   );
 }
 

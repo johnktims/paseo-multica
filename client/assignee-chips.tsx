@@ -66,8 +66,9 @@ export function AssigneeChips({ theme, issues, me, onToggle, wrap = false }: { t
 }
 
 // The board's single filter button: opens the assignee chips in a sheet (phone) or dialog (wide).
-// Marked with an accent dot while it hides someone.
-export function AssigneeFilterButton({ theme, issues, me }: { theme: PluginTheme; issues: IssueCard[]; me: Me }) {
+// Marked with an accent dot while it hides someone. `updated` ("Updated 03:29 AM", when the board
+// last loaded) is its hint and the dialog's first line; the header has no room for it.
+export function AssigneeFilterButton({ theme, issues, me, updated }: { theme: PluginTheme; issues: IssueCard[]; me: Me; updated?: string }) {
   const updateViewPrefs = useUpdateViewPrefs();
   const colors = paletteOf(theme);
   const [open, setOpen] = useState(false);
@@ -89,6 +90,7 @@ export function AssigneeFilterButton({ theme, issues, me }: { theme: PluginTheme
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={narrowed ? "Filter by assignee, filtered" : "Filter by assignee"}
+        accessibilityHint={updated}
         onPress={() => setOpen(true)}
         hitSlop={4}
         style={({ pressed }) => ({
@@ -106,6 +108,7 @@ export function AssigneeFilterButton({ theme, issues, me }: { theme: PluginTheme
       </Pressable>
       <Modal title="Filter by assignee" icon={<Icon name="ListFilter" size={iconSize.lg} color={colors.text} />} open={open} onOpenChange={setOpen}>
         <Modal.Content style={{ backgroundColor: colors.page }}>
+          {updated ? <Text style={{ ...font.caption, color: colors.textMuted }}>Board {updated.charAt(0).toLowerCase() + updated.slice(1)}</Text> : null}
           <AssigneeChips theme={theme} issues={issues} me={me} wrap />
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[1] }}>
             {action("Everyone", () => updateViewPrefs({ assignees: null }))}

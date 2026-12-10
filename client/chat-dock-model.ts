@@ -57,9 +57,9 @@ export function chatButtonState(rows: readonly { chat: { unread: number; replyin
 }
 
 // Whether the chat button shows: some shown host has a Multica connection with chats and can be
-// reached now. `reserve`: the wide layout keeps the button's column while the first answers are on
-// their way, so it doesn't appear later and push the screen aside (a host with only a local
-// connection drops it once it answers).
+// reached now. `reserve`: the wide layout keeps the button's place in each screen's top row while
+// the first answers are on their way, so it doesn't appear later and push the row's controls aside
+// (a host with only a local connection drops it once it answers).
 export function chatAvailability(input: { supportedHosts: readonly string[]; staleHosts: readonly string[]; loading: boolean }): { available: boolean; reserve: boolean } {
   const reachable = input.supportedHosts.filter((host) => !input.staleHosts.includes(host));
   const available = reachable.length > 0;

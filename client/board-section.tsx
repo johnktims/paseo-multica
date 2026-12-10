@@ -29,6 +29,11 @@ import { parseSelection, Picker, projectIdsFor, selectionKey, selectionLabel, ty
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 import { font, heights, iconSize, radii, space } from "./tokens";
 import { paletteOf } from "./palette";
+import { HeaderChatButton, useFabInset } from "./chat-panel";
+import { SCREEN_BAR_HEIGHT } from "./screen-bar";
+
+// Below this the wide header drops the pinned projects and the word "Done".
+const TIGHT_HEADER = 640;
 
 // Polling only when the host can't stream live updates (see client/live.ts).
 const REFRESH_INTERVAL_MS = 30_000;
@@ -64,6 +69,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
   const source = useSource();
   const selection = parseSelection(prefs.prefs.selection);
   const [showDone, setShowDone] = useState(false);
+  const [headerWidth, setHeaderWidth] = useState(0);
 
   const liveUpdates = useLiveUpdates();
   const poll = liveUpdates.live ? false : REFRESH_INTERVAL_MS;
@@ -152,6 +158,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
     updateViewPrefs({ selection: selectionKey(next), lastTicket: null });
   }
 
+  const fabInset = useFabInset();
   const refresh = () => Promise.all([tree.refetch(), active.refetch()]);
   const pull = usePullRefresh(refresh);
 
@@ -160,10 +167,10 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
       accessibilityRole="button"
       accessibilityLabel="New ticket"
       onPress={() => setCreating({ category: null })}
-      hitSlop={4}
-      style={{ height: heights.button, width: heights.button, alignItems: "center", justifyContent: "center", borderRadius: radii.md }}
+      hitSlop={layout.compact ? 8 : 4}
+      style={({ pressed }) => ({ height: heights.button, width: heights.button, alignItems: "center", justifyContent: "center", borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : "transparent" })}
     >
-      <Icon name="Plus" size={iconSize.lg} color={colors.textMuted} />
+      <Icon name="Plus" size={layout.compact ? iconSize.lg : iconSize.md} color={colors.textMuted} />
     </Pressable>
   );
   const workingChip = (
@@ -176,9 +183,12 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
       onPress={() => setView(view === "working" ? "all" : "working")}
     />
   );
+  // When the board last loaded: the filter's hint and the top of its dialog, not a line of its own.
+  const updated = active.dataUpdatedAt > 0 && !error ? `Updated ${formatTime(active.dataUpdatedAt)}` : undefined;
+  const filterButton = issues.data && me ? <AssigneeFilterButton theme={theme} issues={issues.data} me={me} updated={updated} /> : null;
   const favorites =
     pinnedIds.size > 0 && tree.data ? (
-      <HostScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space[1.5], paddingHorizontal: layout.compact ? space[2] : 0, paddingVertical: layout.compact ? space[1] : 0 }}>
+      <HostScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space[1.5], alignItems: "center", paddingHorizontal: layout.compact ? space[2] : 0, paddingVertical: layout.compact ? space[1] : 0 }}>
         {[...pinnedIds].map((projectId) => {
           const selected = selection.kind === "project" && selection.id === projectId;
           const name = selectionLabel(tree.data, { kind: "project", id: projectId });
@@ -193,7 +203,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
                 flexDirection: "row",
                 alignItems: "center",
                 gap: space[1],
-                paddingHorizontal: space[2.5],
+                paddingHorizontal: space[2],
                 height: heights.chip,
                 borderRadius: radii.full,
                 borderWidth: 1,
@@ -201,8 +211,8 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
                 backgroundColor: selected ? colors.selected : colors.surface,
               }}
             >
-              <StarIcon filled size={12} color={colors.warning} />
-              <Text numberOfLines={1} style={{ color: colors.text, maxWidth: 220, ...font.label }}>
+              <StarIcon filled size={iconSize.xs} color={colors.warning} />
+              <Text numberOfLines={1} style={{ color: colors.text, maxWidth: 180, ...(layout.compact ? font.label : font.caption) }}>
                 {name}
               </Text>
             </Pressable>
@@ -213,16 +223,67 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
 
   const hostTag = hosts.multi ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null;
 
+  // Wide layouts (issue #111): one 44 px row above the columns, like Multica's, holding every control:
+  // the project picker (as wide as its name), its star, the view, the filter and the pinned projects
+  // (scrolling sideways when there are many) on the left; the host, the working chip, New, Done and
+  // the Chat button on the right. It stays put while the board scrolls.
+  // Squeezed (the chat panel open beside a narrow window), the pinned projects and the word "Done"
+  // give way first, so the picker keeps its name.
+  const tight = headerWidth > 0 && headerWidth < TIGHT_HEADER;
+  const wideHeader = (
+    <View
+      onLayout={(event) => setHeaderWidth(Math.round(event.nativeEvent.layout.width))}
+      style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], height: SCREEN_BAR_HEIGHT, paddingHorizontal: space[4], zIndex: 30 }}
+    >
+      <Picker
+        theme={theme}
+        tree={tree.data}
+        selection={selection}
+        onSelect={select}
+        pinnedIds={pinnedIds}
+        onTogglePin={(projectId) => togglePin.mutate(projectId)}
+        openRequest={pickerRequest}
+        fit
+      />
+      {selection.kind === "project" && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={pinnedIds.has(selection.id) ? "Unfavorite this project" : "Favorite this project"}
+          onPress={() => togglePin.mutate(selection.id)}
+          hitSlop={4}
+          style={({ pressed }) => ({ width: heights.button, height: heights.button, alignItems: "center", justifyContent: "center", borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : "transparent" })}
+        >
+          <StarIcon filled={pinnedIds.has(selection.id)} size={iconSize.sm} color={pinnedIds.has(selection.id) ? colors.warning : colors.textMuted} />
+        </Pressable>
+      )}
+      <ViewSwitcher theme={theme} view={view} onChange={setView} />
+      {filterButton}
+      {favorites && !tight ? <View style={{ flexShrink: 1, minWidth: 0, marginLeft: space[1] }}>{favorites}</View> : null}
+      <View style={{ flex: 1 }} />
+      {hostTag}
+      {workingChip}
+      {newButton}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+        {tight ? null : <Text style={{ ...font.label, color: colors.textMuted }}>Done</Text>}
+        <Switch accessibilityLabel="Show done issues" value={showDone} onValueChange={setShowDone} />
+      </View>
+      <HeaderChatButton theme={theme} />
+    </View>
+  );
+
   return (
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.page }}>
+    {layout.compact ? null : wideHeader}
     <KeyboardAwareScrollView
       ref={scrollRef}
       style={{ flex: 1 }}
-      contentContainerStyle={{ padding: layout.compact ? space[3] : space[4], gap: space[2] }}
+      contentContainerStyle={{ paddingHorizontal: layout.compact ? space[3] : space[4], paddingTop: layout.compact ? space[3] : 0, paddingBottom: Math.max(layout.compact ? space[3] : space[4], fabInset), gap: space[2] }}
       refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.textMuted} />}
     >
       <View style={{ gap: space[2] }}>
       {layout.compact ? (
+        // A phone: the pickers row (project, view, filter, New); the status tabs with the working
+        // chip follow in the board itself, so two rows sit above the cards.
         <View style={{ zIndex: 20 }}>
           <Picker
             theme={theme}
@@ -236,51 +297,14 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
             accessory={
               <>
                 <ViewSwitcher theme={theme} view={view} onChange={setView} />
+                {filterButton}
                 {hostTag}
                 {newButton}
               </>
             }
           />
         </View>
-      ) : (
-        <>
-          <View style={{ flexDirection: "row", gap: space[3], alignItems: "flex-start" }}>
-            <View style={{ flexDirection: "row", alignItems: "center", flex: 1, maxWidth: 470 }}>
-              <View style={{ flex: 1 }}>
-                <Picker
-                  theme={theme}
-                  tree={tree.data}
-                  selection={selection}
-                  onSelect={select}
-                  pinnedIds={pinnedIds}
-                  onTogglePin={(projectId) => togglePin.mutate(projectId)}
-                  openRequest={pickerRequest}
-                />
-              </View>
-              {selection.kind === "project" && (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={pinnedIds.has(selection.id) ? "Unfavorite this project" : "Favorite this project"}
-                  onPress={() => togglePin.mutate(selection.id)}
-                  style={{ padding: space[1.5] }}
-                >
-                  <StarIcon filled={pinnedIds.has(selection.id)} size={18} color={pinnedIds.has(selection.id) ? colors.warning : colors.textMuted} />
-                </Pressable>
-              )}
-            </View>
-            <View style={{ flex: 1 }} />
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], height: heights.row }}>
-              {hostTag}
-              {newButton}
-              <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], marginLeft: space[2] }}>
-                <Text style={{ ...font.body, color: colors.textMuted }}>Done</Text>
-                <Switch accessibilityLabel="Show done issues" value={showDone} onValueChange={setShowDone} />
-              </View>
-            </View>
-          </View>
-          {favorites}
-        </>
-      )}
+      ) : null}
 
       <HostDownBanner
         theme={theme}
@@ -306,18 +330,6 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
         )
       )}
 
-      {!layout.compact && issues.data && me && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], zIndex: 20 }}>
-          <ViewSwitcher theme={theme} view={view} onChange={setView} />
-          <AssigneeFilterButton theme={theme} issues={issues.data} me={me} />
-          {active.dataUpdatedAt > 0 && !error && (
-            <Text style={{ color: colors.textMuted, ...font.caption, marginLeft: space[1] }}>Updated {formatTime(active.dataUpdatedAt)}</Text>
-          )}
-          <View style={{ flex: 1 }} />
-          {workingChip}
-        </View>
-      )}
-
       {emptyBoard ? (
         local && noProjects ? (
           <ListEmpty theme={theme} title="No projects yet" hint="A ticket here is a Paseo workspace, so it needs a project: add one with Add project in Paseo's sidebar, then come back to create tickets in it." />
@@ -339,12 +351,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
             onOpenIssue={openIssue}
             onMoveToColumn={(issue, category) => void moveToColumn(issue, category)}
             onCreateInColumn={(category) => setCreating({ category })}
-            switcherAccessory={
-              <>
-                <AssigneeFilterButton theme={theme} issues={issues.data} me={me} />
-                {workingChip}
-              </>
-            }
+            switcherAccessory={workingChip}
           />
           </StaleRow>
         ) : (

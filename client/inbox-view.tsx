@@ -13,6 +13,7 @@ import { useOpener } from "./open-on";
 import { INBOX_TICKET_SCOPE } from "./ticket-queue";
 import { font } from "./tokens";
 import { paletteOf } from "./palette";
+import { ScreenBar } from "./screen-bar";
 
 export const LIST_WIDTH = 360;
 
@@ -79,7 +80,8 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
   if (compact) return <View style={{ flex: 1 }}>{list}</View>;
   return (
     <View style={{ flex: 1, flexDirection: "row", borderTopWidth: 1, borderTopColor: colors.border }}>
-      <View style={{ width: selected ? LIST_WIDTH : "45%", borderRightWidth: 1, borderRightColor: colors.border }}>{list}</View>
+      {/* At most half the width, so the ticket keeps room beside it when the chat panel is open. */}
+      <View style={{ width: selected ? LIST_WIDTH : "45%", maxWidth: "50%", borderRightWidth: 1, borderRightColor: colors.border }}>{list}</View>
       <View style={{ flex: 1 }}>
         {selected ? (
           <InboxTicket
@@ -91,8 +93,11 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
             openScreen={openScreen}
           />
         ) : (
-          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.page }}>
-            <Text style={{ ...font.body, color: colors.textMuted }}>Select a notification to view details</Text>
+          <View style={{ flex: 1, backgroundColor: colors.page }}>
+            <ScreenBar theme={theme} />
+            <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+              <Text style={{ ...font.body, color: colors.textMuted }}>Select a notification to view details</Text>
+            </View>
           </View>
         )}
       </View>

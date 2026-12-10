@@ -14,7 +14,7 @@ import { ActivityIndicator, Pressable, RefreshControl, type ScrollView, Text, Vi
 import { commentsRpc, issueRpc, navSettings, ticketActivityRpc } from "../shared/contracts";
 import { contextBarShown, followOffset, initialScroll, latestItem, latestOffscreen, latestOffset, spanVisible, unseenAfter, type ScrollGeometry } from "./ticket-scroll";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
-import { ChatFabClearance } from "./chat-panel";
+import { ChatFabClearance, HeaderChatButton, useFabInset } from "./chat-panel";
 import { useLiveUpdates } from "./live";
 import { scrollToView } from "./scroll";
 import { StopUnavailable, TicketActivity } from "./ticket-activity";
@@ -374,6 +374,8 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     setTimeout(() => scrollToView(scrollRef, contentRef, target), 50);
   }
 
+  // A phone's last activity scrolls clear of the floating chat button.
+  const fabInset = useFabInset();
   const hostShowsKey = compact && Boolean(hostKey) && data?.identifier === hostKey;
   // Whose ticket: whenever Paseo knows more than one host, or this screen's host (Paseo's header) is
   // another. With a connection other than the host's default, the tag names it too. A phone leaves
@@ -390,7 +392,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const chipView = chip ? (
     <View
       accessibilityLabel={chip}
-      style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[2], paddingVertical: space[0.5], borderRadius: radii.full, backgroundColor: colors.control, flexShrink: compact ? 1 : 0, minWidth: 0 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[2], paddingVertical: space[0.5], borderRadius: radii.full, backgroundColor: colors.control, flexShrink: 1, minWidth: 0 }}
     >
       {waitingOn ? <Icon name="ShieldAlert" size={iconSize.xs} color={colors.warning} /> : chip.endsWith("queued") ? <Icon name="Clock" size={iconSize.xs} color={colors.textMuted} /> : <ActivityIndicator size="small" color={colors.working} style={{ transform: [{ scale: 0.6 }], width: 12, height: 12 }} />}
       <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.text, ...font.caption }}>
@@ -488,8 +490,11 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       {menuButton}
     </View>
   );
+  // Wide: the Chat button ends the row (issue #111); whatever doesn't fit beside it (a narrow pane
+  // with the chat panel open) is cut off rather than pushing the button out of sight.
   const wideBar = (
     <View style={barStyle}>
+      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[1.5], overflow: "hidden" }}>
       {onBack && <HeaderButton theme={theme} compact={compact} icon="ArrowLeft" label={backLabel} onPress={onBack} />}
       {hosts && hostTagShown ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null}
       {data && floating.bar ? (
@@ -519,6 +524,8 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       {actions}
       {menuButton}
       <HeaderButton theme={theme} icon="PanelRight" label={panelOpen ? "Hide properties" : "Show properties"} active={panelOpen} onPress={() => setPanelOpen(!panelOpen)} />
+      </View>
+      <HeaderChatButton theme={theme} />
     </View>
   );
   const bar = barEmpty && !barFloats ? null : compact ? compactBar : wideBar;
@@ -677,7 +684,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
             <KeyboardAwareScrollView
               ref={scrollRef}
               style={{ flex: 1 }}
-              contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[8], paddingTop: padTop, paddingBottom: space[6] }}
+              contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[8], paddingTop: padTop, paddingBottom: Math.max(space[6], fabInset) }}
               refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.textMuted} />}
               scrollEventThrottle={32}
               onScroll={(event) => {

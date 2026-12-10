@@ -1,6 +1,7 @@
-// The chat on every Multica screen (issue #105), mounted once per screen by ScreenRoot. Wide: a
-// column at the right edge with the Chat button, and the side panel beside whatever the screen shows
-// (open, expanded and the chat shown are the device's, so every screen shows the same panel). Phone:
+// The chat on every Multica screen (issue #105), mounted once per screen by ScreenRoot. Wide: the
+// Chat button sits at the right end of each screen's own top row (HeaderChatButton, issue #111), and
+// the side panel beside whatever the screen shows (open, expanded and the chat shown are the
+// device's, so every screen shows the same panel). Phone:
 // a floating button at the bottom right, above whatever the screen docks there, that opens the chat
 // as a sheet over the screen; the screen stays mounted under it, so closing the sheet finds it as it
 // was (scroll, open ticket, unsent text, tab). Hidden while no shown host has chats (a local
@@ -11,7 +12,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { BackHandler, View } from "react-native";
 import { useChatLists, useChatPrefs } from "./chat-data";
 import { chatAvailability, chatButtonState, fabBottom, panelAfter, type PanelAction } from "./chat-dock-model";
-import { ChatButton, ChatDock, ChatHostContext, CHAT_DOCK_WIDTH, CHAT_PANEL_WIDTH, FabClearanceContext, type ChatHostControl } from "./chat-panel";
+import { ChatButton, ChatHostContext, CHAT_PANEL_WIDTH, FAB_INSET, FabClearanceContext, FabInsetContext, type ChatHostControl } from "./chat-panel";
 import { ChatHome } from "./chat-view";
 import { useShownHosts } from "./hosts";
 import { useKeyboard } from "./keyboard";
@@ -108,6 +109,9 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
 
   const control: ChatHostControl = {
     available,
+    header: !compact,
+    reserve,
+    state,
     open,
     toggle,
     openChat,
@@ -147,6 +151,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
     return (
       <ChatHostContext.Provider value={control}>
         <FabClearanceContext.Provider value={report}>
+          <FabInsetContext.Provider value={available && fab !== null ? FAB_INSET : 0}>
           <View style={{ flex: 1 }}>
             <View style={{ flex: 1 }} accessibilityElementsHidden={open} importantForAccessibility={open ? "no-hide-descendants" : "auto"}>
               {children}
@@ -162,6 +167,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
               </View>
             ) : null}
           </View>
+          </FabInsetContext.Provider>
         </FabClearanceContext.Provider>
       </ChatHostContext.Provider>
     );
@@ -173,12 +179,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
         {/* Hidden, not unmounted, while the chat is expanded: the screen keeps its place. */}
         <View style={{ flex: 1, minWidth: 0, display: expanded ? "none" : "flex" }}>{children}</View>
         {open ? <View style={expanded ? { flex: 1, minWidth: 0 } : { width: CHAT_PANEL_WIDTH, borderLeftWidth: 1, borderLeftColor: colors.border }}>{home(expanded ? "full" : "panel")}</View> : null}
-        {reserve ? available ? <ChatDock theme={theme} open={open} state={state} onPress={toggle} /> : <ChatDockPlaceholder theme={theme} /> : null}
       </View>
     </ChatHostContext.Provider>
   );
-}
-
-function ChatDockPlaceholder({ theme }: { theme: PluginTheme }) {
-  return <View style={{ width: CHAT_DOCK_WIDTH, borderLeftWidth: 1, borderLeftColor: paletteOf(theme).border }} />;
 }

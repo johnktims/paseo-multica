@@ -15,6 +15,7 @@ import { ChecksBadge } from "./ticket-prs";
 import { timeAgo } from "./format";
 import { font, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { useFabInset } from "./chat-panel";
 
 // One list per source: ["multica", <source>, "pr-list"].
 export function usePrList(enabled = true) {
@@ -134,13 +135,14 @@ export function PrListView({ theme, compact, onOpenPr, onOpenTicket }: { theme: 
     queryClient.setQueryData(qk("pr-list"), fresh);
   };
   const pull = usePullRefresh(refresh);
+  const fabInset = useFabInset();
   const hostId = source.hostId;
   if (!query.data) {
     return <View style={{ flex: 1, paddingVertical: space[2] }}><HostDownBanner theme={theme} hostIds={[hostId]} onRetry={() => void query.refetch()} />{hosts.isStale(hostId) ? null : query.error ? <ListError theme={theme} host={hosts.label(hosts.screenHost)} message={query.error.message} onRetry={() => void query.refetch()} /> : <ListSkeleton theme={theme} />}</View>;
   }
   const groups = groupPrs(query.data.rows);
   return (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[6] }} refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.textMuted} />}>
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: Math.max(space[6], fabInset) }} refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.textMuted} />}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: compact ? space[3] : space[4], paddingVertical: space[1.5] }}>
         <Text style={{ flex: 1, color: colors.textMuted, ...font.caption }}>
           {query.data.rows.length} open, linked to tickets · updated {timeAgo(query.data.fetchedAt, { ago: true })}

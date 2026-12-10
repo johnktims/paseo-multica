@@ -18,6 +18,7 @@ import { SourceProvider, sourceOf } from "./source";
 import { KeyHint } from "./shortcut-runtime";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { useFabInset } from "./chat-panel";
 
 interface InboxListProps {
   theme: PluginTheme;
@@ -48,6 +49,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
   }
   const list = useInboxRows(filter, hosts.shown);
   const pull = usePullRefresh(list.refetch);
+  const fabInset = useFabInset();
   const { rows } = list;
   const counts = useUnreadCounts(hosts.shown);
   const unread = filter === "inbox" ? unreadCount(rows) : counts.total;
@@ -184,7 +186,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
         style={{ flex: 1 }}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.textMuted} />}
-        contentContainerStyle={{ paddingBottom: space[6], minHeight: keep.minHeight }}
+        contentContainerStyle={{ paddingBottom: Math.max(space[6], fabInset), minHeight: keep.minHeight }}
         scrollEventThrottle={32}
         onScroll={keep.onScroll}
         onLayout={keep.onViewport}
