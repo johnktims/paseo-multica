@@ -14,6 +14,7 @@ import { HeaderButton } from "./ticket-page";
 import type { TicketNav } from "./rapid";
 import type { Source } from "./source";
 import { ScreenRoot } from "./screen-root";
+import { ChatFabClearance } from "./chat-panel";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -155,7 +156,7 @@ export function PrScreen(props: PrScreenProps) {
     return <MovedScreen {...props} screenId="pr" label={`${repo.split("/").pop()}#${number}`} draftKey={prDraftKey(sourceKey(source), repo, Number(number))} />;
   }
   return (
-    <ScreenRoot screenHost={props.host.id} source={source} keys={{ theme: props.theme, compact: props.layout.compact }}>
+    <ScreenRoot screenHost={props.host.id} source={source} keys={{ theme: props.theme, compact: props.layout.compact }} chat={{ theme: props.theme, compact: props.layout.compact, params: props.params, openScreen: props.openScreen }}>
       <PrBody {...props} />
     </ScreenRoot>
   );
@@ -360,6 +361,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
             onDeletePending={(commentId) => threadOp.mutate({ kind: "delete_pending_comment", commentId })}
             header={compact ? <View style={{ paddingHorizontal: pad, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}>{title}</View> : undefined}
           />
+          <ChatFabClearance>
           <DraftNotes theme={theme} drafts={review.drafts} dispatch={dispatch} />
           {review.composer ? (
             <LineComposer
@@ -375,6 +377,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
           ) : (
             <PendingBar theme={theme} count={pending} saving={saving} onFinish={() => dispatch({ type: "sheet", open: true })} />
           )}
+          </ChatFabClearance>
         </View>
       ) : (
         <KeyboardAwareScrollView

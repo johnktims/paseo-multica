@@ -26,7 +26,7 @@ export function MovedScreen({ screenId, label, draftKey, ...props }: MovedScreen
   const section = movedSection(screenId, params);
   const recordHost = params.host || params[ON_HOST];
   return (
-    <ScreenRoot screenHost={props.host.id} keys={{ theme, compact: layout.compact }}>
+    <ScreenRoot screenHost={props.host.id} keys={{ theme, compact: layout.compact }} chat={{ theme, compact: layout.compact, openScreen }}>
       <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
         <MovedNote theme={theme} compact={layout.compact} label={label} recordHost={recordHost} draft={draftKey !== null && hasDraft(draftKey)} openScreen={openScreen} back={{ screenId, params }} />
         <View style={{ flex: 1 }}>

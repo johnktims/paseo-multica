@@ -47,6 +47,10 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // whose answer is lost on the way back, retried and delivered exactly once.
 // --only hop: archiving an inbox ticket whose next one is on the other host keeps Undo (needs
 // --second-home), then measures the small controls' tap areas.
+// --only chat-everywhere: the Chat button on every Multica screen (issue #105): same place, opens the
+// chat; the wide panel kept across screens; the phone's sheet over a ticket mid-thread (scroll and
+// draft kept); the settings tabs' button; Mod+J, the Command Center and the sidebar from outside
+// Multica. A fresh daemon per size.
 // --only keys: keyboard shortcuts (needs a Paseo app after 0.19.2, so start the dev daemon with PASEO_DEV_BIN).
 // --only outbox: sending comments (issue #68) with the fake's latency and failures; checks order, exactly
 // once, Retry, a reload mid-send and the alert after moving on. A fresh daemon per size.
@@ -1158,6 +1162,365 @@ async function shootChat(page, label, compact) {
   } finally {
     chatControl(null);
   }
+}
+
+// Chat everywhere (issue #105, --only chat-everywhere, a fresh daemon per size): on every Multica
+// screen the Chat button is there, in the same place (bounding boxes compared), and opens the chat;
+// the wide panel stays open on the same chat from the board to a ticket to the inbox; on a phone the
+// floating button stays clear of the Send button, the Latest pill and the Undo row, and the sheet,
+// opened mid-thread on a ticket with a half-typed comment, sends a message and closes back to the same
+// scroll offset (within 2 px) with the comment intact; a chat's draft survives closing it; Esc closes
+// the sheet; the sidebar's Chat, the Command Center and Mod+J open it from outside Multica.
+function chatButtonOf(page, compact) {
+  return compact
+    ? page.getByRole("button", { name: "Chat", exact: true }).filter({ visible: true }).first()
+    : page.getByLabel("Chat dock", { exact: true }).filter({ visible: true }).first().getByRole("button", { name: "Chat", exact: true });
+}
+
+const rounded = (box) => ({ x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) });
+const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+async function chatButtonBox(page, compact, where) {
+  const button = chatButtonOf(page, compact);
+  await button.waitFor({ timeout: 30_000 });
+  await page.waitForTimeout(400);
+  const box = rounded(await button.boundingBox());
+  return box;
+}
+
+function sameBox(box, reference, where, keys = ["x", "y", "width", "height"]) {
+  for (const key of keys) if (Math.abs(box[key] - reference[key]) > 1) throw new Error(`${where}: the Chat button moved (${key} ${box[key]} vs ${reference[key]})`);
+}
+
+async function panelShown(page) {
+  return page.getByRole("button", { name: "Close chat", exact: true }).filter({ visible: true }).first();
+}
+
+async function openChatHere(page, compact, label, where, shot = true) {
+  await chatButtonOf(page, compact).click();
+  await (await panelShown(page)).waitFor({ timeout: 15_000 });
+  await settle(page, 500);
+  if (shot) await shoot(page, `${label}-everywhere-${where}`);
+}
+
+async function closeChatHere(page) {
+  const close = await panelShown(page);
+  await close.click();
+  await close.waitFor({ state: "hidden", timeout: 10_000 });
+  await settle(page, 300);
+}
+
+// Checks the button on the screen in view against the first screen's, opens the chat there, shoots
+// it and closes it again.
+async function everywhereStep(page, compact, label, where, reference, results, options = {}) {
+  const box = await chatButtonBox(page, compact, where);
+  if (reference) sameBox(box, reference, where, options.keys);
+  // A phone's shot shows the screen with its floating button; a wide one the panel open beside it.
+  if (compact && (options.shot ?? true)) await shoot(page, `${label}-everywhere-${where}`);
+  await openChatHere(page, compact, label, where, !compact && (options.shot ?? true));
+  results.push({ screen: where, button: box, opens: true });
+  await closeChatHere(page);
+  return box;
+}
+
+async function scrollTopOf(page, text) {
+  return page.getByText(text, { exact: false }).filter({ visible: true }).first().evaluate((node) => {
+    for (let el = node; el; el = el.parentElement) {
+      const style = getComputedStyle(el);
+      if (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight) return el.scrollTop;
+    }
+    return null;
+  });
+}
+
+async function boxOf(locator) {
+  const box = await locator.boundingBox();
+  return box ? rounded(box) : null;
+}
+
+async function shootChatEverywhere(page, label, compact) {
+  const results = [];
+  const fab = () => chatButtonOf(page, compact);
+  const chatRow = (name) => page.getByRole("button", { name: new RegExp(`^Chat ${name} with `) }).filter({ visible: true }).first();
+  const message = page.getByRole("textbox", { name: "Message", exact: true }).filter({ visible: true }).first();
+  const comment = page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first();
+
+  if (!compact) {
+    // The board: the dock's button opens the panel; pick a chat and leave a draft in it.
+    const reference = await chatButtonBox(page, compact, "board");
+    await openChatHere(page, compact, label, "board", false);
+    await chatRow("Why the retry test flakes on Mondays").click();
+    await message.waitFor({ timeout: 15_000 });
+    const draft = `Half a thought for Builder (${label})`;
+    await message.fill(draft);
+    await settle(page, 400);
+    await shoot(page, `${label}-everywhere-board`);
+    results.push({ screen: "board", button: reference, opens: true });
+
+    // Board → ticket (in place) → inbox: the panel stays open on the same chat, with the draft.
+    const sameChat = async (where) => {
+      await page.getByText("Why the retry test flakes on Mondays", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+      if ((await message.inputValue()) !== draft) throw new Error(`${where}: the chat's draft is gone`);
+      sameBox(await chatButtonBox(page, compact, where), reference, where);
+      results.push({ screen: where, button: await chatButtonBox(page, compact, where), opens: true, panelKept: true });
+    };
+    await openTicket(page, TICKET, "Understood, timeouts only");
+    await sameChat("ticket");
+    await shoot(page, `${label}-everywhere-ticket`);
+    await navTo(page, compact, /^Inbox, \d+ unread$/);
+    await page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await sameChat("inbox");
+    await shoot(page, `${label}-everywhere-inbox`);
+    await page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: "Archive this ticket", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await sameChat("inbox ticket");
+    console.log(`${label}: the panel stayed open on the same chat, draft and all, from the board to a ticket to the inbox`);
+    await message.fill("");
+
+    // Expanded over the screen: the dock stays put.
+    await page.getByRole("button", { name: "Expand chat", exact: true }).click();
+    await page.getByRole("button", { name: "Collapse chat to the side", exact: true }).waitFor({ timeout: 10_000 });
+    sameBox(await chatButtonBox(page, compact, "expanded"), reference, "expanded chat");
+    await settle(page, 400);
+    await shoot(page, `${label}-everywhere-expanded`);
+    results.push({ screen: "chat (expanded)", button: await chatButtonBox(page, compact, "expanded"), opens: true });
+    await page.getByRole("button", { name: "Collapse chat to the side", exact: true }).click();
+    await closeChatHere(page);
+
+    // The other sections, one after another: same place, and it opens there. The message box has the
+    // cursor when the panel opens on a chat.
+    for (const [where, name, ready] of [
+      ["working", /^Working, /, () => page.getByText("LUM-1", { exact: false }).filter({ visible: true }).first()],
+      ["agents", "Agents", () => page.getByText("Builder", { exact: true }).filter({ visible: true }).first()],
+      ["search", "Open Search", () => page.getByRole("textbox", { name: "Search Multica", exact: true }).filter({ visible: true }).first()],
+      ["pr-list", /^Pull requests/, () => page.getByText("Needs my review", { exact: true }).filter({ visible: true }).first()],
+    ]) {
+      await navTo(page, compact, name);
+      await ready().waitFor({ timeout: 30_000 });
+      await everywhereStep(page, compact, label, where, reference, results, { shot: where === "pr-list" });
+    }
+    // The Paseo section is part of the rail on wide layouts: shown beside the board.
+    await page.getByRole("button", { name: /^(Show|Hide) Paseo workspaces$/ }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    // A pull request is a screen of its own: the panel opens beside it on the chat shown last.
+    await page.getByRole("button", { name: /^Open pull request lumen-demo\/checkout-web number 101: / }).first().click();
+    await page.getByText("Retry card payments once on a gateway timeout").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    const prBox = await chatButtonBox(page, compact, "pr");
+    sameBox(prBox, reference, "pull request");
+    await chatButtonOf(page, compact).click();
+    await page.getByText("Why the retry test flakes on Mondays", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    await page.waitForTimeout(500);
+    const focused = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? null);
+    if (focused !== "Message") throw new Error(`opening the panel left the focus on ${focused}`);
+    await settle(page, 400);
+    await shoot(page, `${label}-everywhere-pr`);
+    results.push({ screen: "pull request", button: prBox, opens: true, focus: focused });
+    await closeChatHere(page);
+  } else {
+    // The phone starts on the board (Issues).
+    const reference = await everywhereStep(page, compact, label, "board", null, results);
+    const back = async () => {
+      await page.goBack();
+      await settle(page, 600);
+    };
+    // The navigation (with its Paseo section) is a screen of its own.
+    await back();
+    await page.getByRole("button", { name: /^(Show|Hide) Paseo workspaces$/ }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    await everywhereStep(page, compact, label, "navigation", reference, results);
+    for (const [where, name, ready] of [
+      ["working", /^Working, /, () => page.getByText("LUM-1", { exact: false }).filter({ visible: true }).first()],
+      ["agents", "Agents", () => page.getByText("Builder", { exact: true }).filter({ visible: true }).first()],
+      ["search", "Open Search", () => page.getByRole("textbox", { name: "Search Multica", exact: true }).filter({ visible: true }).first()],
+      ["inbox", /^Inbox, \d+ unread$/, () => page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).first()],
+      ["pr-list", /^Pull requests/, () => page.getByText("Needs my review", { exact: true }).filter({ visible: true }).first()],
+    ]) {
+      await navTo(page, compact, name);
+      await ready().waitFor({ timeout: 30_000 });
+      await everywhereStep(page, compact, label, where, reference, results, { shot: where !== "search" });
+    }
+    // A pull request: above its bottom bar (the line comment box, when one is open).
+    await page.getByRole("button", { name: /^Open pull request lumen-demo\/checkout-web number 101: / }).first().click();
+    await page.getByText("Retry card payments once on a gateway timeout").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await everywhereStep(page, compact, label, "pr", reference, results, { keys: ["x", "width", "height"] });
+
+    // The phone's own Chat screen has no button to itself.
+    await navTo(page, compact, /^Chat, \d+ unread$/);
+    await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    if (await fab().isVisible().catch(() => false)) throw new Error("the Chat screen shows the floating button");
+    results.push({ screen: "chat list (its own screen)", button: null, opens: "n/a: it is the chat" });
+
+    // The inbox's ticket: archive it, and the Undo row and the comment box stay clear of the button.
+    await navTo(page, compact, /^Inbox, \d+ unread$/);
+    await page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).first().click();
+    const archive = page.getByRole("button", { name: "Archive this ticket", exact: true }).filter({ visible: true }).first();
+    await archive.waitFor({ timeout: 30_000 });
+    await settle(page, 800);
+    await archive.click();
+    const undo = page.getByRole("button", { name: "Undo", exact: true }).filter({ visible: true }).first();
+    await undo.waitFor({ timeout: 10_000 });
+    await settle(page, 400);
+    const undoRow = await boxOf(page.getByLabel(/^Archived /).filter({ visible: true }).first());
+    const inboxFab = await chatButtonBox(page, compact, "inbox ticket");
+    const inboxSend = await boxOf(page.getByRole("button", { name: "Send comment", exact: true }).filter({ visible: true }).first());
+    for (const [what, box] of [["the Undo row", undoRow], ["Send", inboxSend]]) if (box && overlaps(inboxFab, box)) throw new Error(`inbox ticket: the floating button overlaps ${what}`);
+    sameBox(inboxFab, reference, "inbox ticket", ["x", "width", "height"]);
+    await shoot(page, `${label}-everywhere-inbox-undo`);
+    results.push({ screen: "inbox ticket", button: inboxFab, undoRow, send: inboxSend, overlaps: false });
+    await openChatHere(page, compact, label, "inbox-ticket", false);
+    await closeChatHere(page);
+
+    // A ticket mid-thread with a half-typed comment: open the chat, send a message, close.
+    await navTo(page, compact, /^Issues/);
+    await openTicket(page, TICKET, "Understood, timeouts only");
+    const description = "Card declines caused by network blips";
+    // Halfway down the ticket's scroll, with the wheel, as a person would.
+    const span = await page.getByText(description, { exact: false }).filter({ visible: true }).first().evaluate((node) => {
+      for (let el = node; el; el = el.parentElement) {
+        const style = getComputedStyle(el);
+        if (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight) return { top: el.scrollTop, max: el.scrollHeight - el.clientHeight };
+      }
+      return null;
+    });
+    if (!span || span.max < 200) throw new Error(`the ticket is too short to scroll mid-thread: ${JSON.stringify(span)}`);
+    await page.mouse.move(195, 400);
+    await page.mouse.wheel(0, Math.round(span.max / 2) - span.top);
+    await settle(page, 800);
+    const half = `Half-typed comment, not sent yet (${label})`;
+    await comment.fill(half);
+    await comment.blur();
+    await page.getByRole("button", { name: /^Jump to latest/ }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+    await settle(page, 600);
+    const before = await scrollTopOf(page, description);
+    const ticketFab = await chatButtonBox(page, compact, "ticket");
+    const send = await boxOf(page.getByRole("button", { name: "Send comment", exact: true }).filter({ visible: true }).first());
+    const latest = await boxOf(page.getByRole("button", { name: /^Jump to latest/ }).filter({ visible: true }).first());
+    const composerBox = await boxOf(comment);
+    for (const [what, box] of [["Send", send], ["the Latest pill", latest], ["the comment box", composerBox]]) if (box && overlaps(ticketFab, box)) throw new Error(`ticket: the floating button overlaps ${what}`);
+    sameBox(ticketFab, reference, "ticket", ["x", "width", "height"]);
+    if (ticketFab.width < 44 || ticketFab.height < 44) throw new Error(`the floating button is ${ticketFab.width}x${ticketFab.height}`);
+    await shoot(page, `${label}-everywhere-ticket`);
+
+    await openChatHere(page, compact, label, "ticket-sheet", false);
+    const sheetDraft = `A chat draft that survives closing (${label})`;
+    const opened = chatRow("Why the retry test flakes on Mondays");
+    if (await opened.isVisible().catch(() => false)) await opened.click();
+    await message.waitFor({ timeout: 15_000 });
+    const text = `Chat everywhere check: please look at the flaky retry test (${label})`;
+    await message.fill(text);
+    await page.getByRole("button", { name: "Send message", exact: true }).filter({ visible: true }).first().click();
+    await waitForChat(text, (messages) => messages.some((line) => line === `user: ${text}`), "the message from the sheet arrives");
+    await message.fill(sheetDraft);
+    await settle(page, 400);
+    await shoot(page, `${label}-everywhere-sheet`);
+    await closeChatHere(page);
+    await settle(page, 600);
+    const after = await scrollTopOf(page, description);
+    const kept = await comment.inputValue();
+    if (before === null || after === null || Math.abs(after - before) > 2) throw new Error(`the ticket's scroll moved: ${before} → ${after}`);
+    if (kept !== half) throw new Error(`the comment draft changed: ${JSON.stringify(kept)}`);
+    await page.getByText("LUM-1", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 5_000 });
+    await shoot(page, `${label}-everywhere-ticket-back`);
+    results.push({ screen: "ticket", button: ticketFab, send, latest, composer: composerBox, overlaps: false, scrollBefore: before, scrollAfter: after, commentDraftKept: kept === half });
+    console.log(`${label}: the sheet sent a message; closing it left the ticket at ${after} px (was ${before}) with the comment draft intact`);
+    // The chat's own draft is still there when the sheet opens again; Esc closes it.
+    await chatButtonOf(page, compact).click();
+    await message.waitFor({ timeout: 15_000 });
+    if ((await message.inputValue()) !== sheetDraft) throw new Error("the chat's draft didn't survive closing the sheet");
+    await message.fill("");
+    await page.keyboard.press("Escape");
+    const escaped = await (await panelShown(page)).waitFor({ state: "hidden", timeout: 5_000 }).then(() => true, () => false);
+    console.log(`${label}: the chat's draft survived closing the sheet; Esc ${escaped ? "closed" : "did not close"} it`);
+    if (!escaped) await closeChatHere(page);
+    await comment.fill("");
+  }
+
+  // Settings → Plugins → multica: each tab starts with the Chat button; it opens Multica's chat.
+  await page.goto(`${url}settings`);
+  await page.getByText("Plugins", { exact: true }).first().click();
+  await page.getByText("multica", { exact: true }).first().click();
+  const settingsButton = page.getByRole("button", { name: "Chat", exact: true }).filter({ visible: true }).last();
+  await page.getByTestId("multica-push-enabled").waitFor({ timeout: 30_000 });
+  await settingsButton.waitFor({ timeout: 30_000 });
+  const settingsBox = rounded(await settingsButton.boundingBox());
+  await settle(page, 600);
+  await shoot(page, `${label}-everywhere-settings`);
+  await settingsButton.click();
+  await (await panelShown(page)).waitFor({ timeout: 30_000 });
+  results.push({ screen: "settings (each Multica tab)", button: settingsBox, opens: "the Multica screen, chat open" });
+  await closeChatHere(page);
+
+  // Outside Multica: Mod+J on Paseo's settings, Mod+J and the Command Center on a Paseo workspace
+  // (`seed-paseo` first), and the sidebar's Chat each open the Multica screen with the chat open.
+  // Paseo 0.20 lists plugin rows in the Command Center only on a screen of a host (a workspace, an
+  // agent, a plugin screen), so on its settings the row isn't offered: logged, not failed.
+  const opened = async () => {
+    const ok = await (await panelShown(page)).waitFor({ timeout: 15_000 }).then(() => true, () => false);
+    if (ok) await closeChatHere(page);
+    return ok;
+  };
+  const outside = {};
+  await page.goto(`${url}settings`);
+  await page.getByText("Plugins", { exact: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  await page.keyboard.press("Control+j");
+  outside.modJOnSettings = await opened();
+  await page.goto(`${url}settings`);
+  await page.getByText("Plugins", { exact: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("Chat with an agent");
+  await page.waitForTimeout(800);
+  outside.commandCenterOnSettings = await page.getByTestId("command-center-results").getByText("Chat with an agent", { exact: true }).isVisible().catch(() => false);
+  await page.keyboard.press("Escape");
+  // A Paseo workspace, opened from the navigation's Paseo section.
+  let workspaceUrl = null;
+  const toWorkspace = async () => {
+    if (workspaceUrl) {
+      await page.goto(workspaceUrl);
+      await passOnboarding(page, compact);
+      await settle(page, 1500);
+      await blurTerminal();
+      return;
+    }
+    await page.goto(url);
+    await passOnboarding(page, compact);
+    if (compact) {
+      const menu = page.getByTestId("menu-button").filter({ visible: true }).first();
+      if (await menu.isVisible().catch(() => false)) await menu.click();
+    }
+    // Paseo's own sidebar lists the seeded workspaces.
+    await page.getByText("Release notes", { exact: true }).filter({ visible: true }).first().click();
+    await page.waitForURL(/\/workspace\//, { timeout: 30_000 });
+    workspaceUrl = page.url();
+    await settle(page, 1500);
+    await blurTerminal();
+  };
+  // The workspace's terminal takes the focus, and with it every key: move it off to the page.
+  const blurTerminal = () => page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+  await toWorkspace();
+  await page.keyboard.press("Control+j");
+  outside.modJOnWorkspace = await opened();
+  await toWorkspace();
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("Chat with an agent");
+  const row = page.getByTestId("command-center-results").getByText("Chat with an agent", { exact: true });
+  await row.waitFor({ timeout: 10_000 }).catch(() => {});
+  await settle(page, 300);
+  await page.keyboard.press("Enter");
+  outside.commandCenterOnWorkspace = await opened();
+  await page.goto(url);
+  await passOnboarding(page, compact);
+  if (compact) {
+    const menu = page.getByTestId("menu-button").filter({ visible: true }).first();
+    if (await menu.isVisible().catch(() => false)) await menu.click();
+  }
+  await page.getByTestId("plugin-sidebar-multica-chat").click();
+  outside.sidebar = await (await panelShown(page)).waitFor({ timeout: 15_000 }).then(() => true, () => false);
+  if (outside.sidebar) {
+    await settle(page, 500);
+    await shoot(page, `${label}-everywhere-from-sidebar`);
+  }
+  console.log(JSON.stringify({ size: label, results, outside }, null, 1));
+  if (!outside.modJOnSettings || !outside.modJOnWorkspace || !outside.commandCenterOnWorkspace || !outside.sidebar) throw new Error(`from outside Multica: ${JSON.stringify(outside)}`);
 }
 
 // Samples where `target` and a fixed reference (the Activity heading) are every 100 ms for `ms`:
@@ -2739,6 +3102,11 @@ try {
     }
     if (only === "outbox") {
       await shootOutbox(page, label, compact);
+      await context.close();
+      continue;
+    }
+    if (only === "chat-everywhere") {
+      await shootChatEverywhere(page, label, compact);
       await context.close();
       continue;
     }

@@ -1,4 +1,5 @@
-import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import type { PluginClientContext, PluginSidebarItemProps, PluginSurfaceProps } from "@getpaseo/plugin/client";
+import type { ComponentType } from "react";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { registerInstallation } from "./client/host-links";
 import { IssueScreen, isInboxScope } from "./client/issue-screen";
@@ -20,6 +21,7 @@ import { openOn } from "./client/open-on";
 import { movedByPicker } from "./client/routing";
 import { ownHostId } from "./client/host-links";
 import { issueScreenTitle } from "./client/screen-title";
+import { ChatSidebarItem, SettingsChatRow } from "./client/chat-sidebar";
 
 // Opens Multica. The first open of a session returns to the last ticket, opened by its own host's
 // copy of the plugin (routing.ts) so Paseo's header names that host.
@@ -61,16 +63,28 @@ export default function contribute(client: PluginClientContext) {
   // A phone shows the title in its header bar, so it names the pull request ("checkout-web#101").
   client.addScreen({ id: "pr", title: (params) => (movedHere(params) ? "Pull requests" : params.repo && params.number ? `${params.repo.split("/").pop()}#${params.number}` : "Pull request"), Component: (props) => <PrScreen {...props} openScreen={client.openScreen} /> });
   client.addSidebarHeaderItem({ id: "board", title: "Multica", Component: MulticaItem });
+  // Chat with an agent from anywhere in Paseo (issue #105): opens the Multica screen with the chat open.
+  client.addSidebarHeaderItem({ id: "chat", title: "Chat", Component: (props) => <ChatSidebarItem {...props} /> });
   // Older apps have no sidebar views; the screen's rail covers them.
   if (typeof client.addSidebarView === "function") {
     client.addSidebarView({ id: "navigation", title: "Multica", Component: (props) => <MulticaSidebarView {...props} openScreen={client.openScreen} /> });
   }
-  client.addSettingsScreen({ id: "notifications", title: "Notifications", icon: "Bell", Component: PushSettings });
-  client.addSettingsScreen({ id: "navigation", title: "Navigation", icon: "PanelLeft", Component: NavSettings });
-  client.addSettingsScreen({ id: "connections", title: "Connections", icon: "Database", Component: ConnectionSettings });
-  client.addSettingsScreen({ id: "rapid-review", title: "Rapid review", icon: "FastForward", Component: RapidSettings });
-  client.addSettingsScreen({ id: "keyboard", title: "Keyboard", icon: "Keyboard", Component: KeyboardSettings });
-  client.addSettingsScreen({ id: "commands", title: "Commands", icon: "SquareTerminal", Component: CommandSettings });
+  // Each settings tab starts with the Chat button (issue #105; client/chat-sidebar.tsx).
+  const withChat = (Settings: ComponentType<PluginSurfaceProps>) =>
+    function SettingsWithChat(props: PluginSurfaceProps) {
+      return (
+        <>
+          <SettingsChatRow theme={props.theme} host={props.host} openScreen={client.openScreen} />
+          <Settings {...props} />
+        </>
+      );
+    };
+  client.addSettingsScreen({ id: "notifications", title: "Notifications", icon: "Bell", Component: withChat(PushSettings) });
+  client.addSettingsScreen({ id: "navigation", title: "Navigation", icon: "PanelLeft", Component: withChat(NavSettings) });
+  client.addSettingsScreen({ id: "connections", title: "Connections", icon: "Database", Component: withChat(ConnectionSettings) });
+  client.addSettingsScreen({ id: "rapid-review", title: "Rapid review", icon: "FastForward", Component: withChat(RapidSettings) });
+  client.addSettingsScreen({ id: "keyboard", title: "Keyboard", icon: "Keyboard", Component: withChat(KeyboardSettings) });
+  client.addSettingsScreen({ id: "commands", title: "Commands", icon: "SquareTerminal", Component: withChat(CommandSettings) });
   // Keyboard shortcuts (client/shortcuts.ts), on apps that have them. An action run from the
   // Command Center, or with keys on a Multica screen that doesn't take them, opens the Multica
   // screen; that screen shows the hosts the navigation has selected on this device.
@@ -85,8 +99,10 @@ export default function contribute(client: PluginClientContext) {
       } else if (run.kind === "create") {
         context.openScreen({ screenId: "board", params: { create: "1", at } });
       } else if (run.kind === "chat") {
-        // The Multica screen opens (or toggles) its chat: a side panel on wide layouts (issue #100).
-        context.openScreen({ screenId: "board", params: { chat: run.action, at } });
+        // No Multica screen took the key or the row, so no chat is in view: the Multica screen opens
+        // with its chat open (issue #105), the side panel on wide layouts, the sheet over the
+        // navigation on a phone. Toggle opens it; New chat opens it on New chat.
+        context.openScreen({ screenId: "board", params: { chat: run.action === "new" ? "new" : "open", at } });
       } else {
         context.openScreen({ screenId: "board", params: { section: run.section, at, ...(run.view ? { boardView: run.view } : {}), ...(run.projects ? { projects: "1" } : {}) } });
       }
