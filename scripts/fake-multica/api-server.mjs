@@ -3,12 +3,13 @@
 // Listens on 127.0.0.1, then writes a throwaway multica config ({ server_url, token,
 // workspace_id }) to --config so the plugin (via PASEO_MULTICA_CONFIG) talks to this server.
 import { randomBytes } from "node:crypto";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PROFILES } from "./fixtures.mjs";
 import { createServer } from "node:http";
 import { parseArgs } from "node:util";
-import { createIssue, load, mutate, nextId, notify, selectWorkspace } from "./store.mjs";
+import { createIssue, issueView, load, mutate, nextId, notify, selectWorkspace } from "./store.mjs";
 import { advance, allPending, DEFAULT_REPLY_MS, bareSession, listSessions, pendingTask, readChatControl, sendMessage, takeSendControl, visibleMessages } from "./chat.mjs";
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -86,6 +87,20 @@ async function route(request) {
     });
     return [204, undefined];
   }
+  // The routes `multica issue list`, `issue comment list` and `issue pull-requests` call (issue #128),
+  // with the same rows as the fake CLI. Slowed like the CLI's reads by comment-control.json's readDelayMs.
+  if (method === "GET" && (url.pathname === "/api/issues" || /^\/api\/issues\/[^/]+\/(comments|pull-requests)$/.test(url.pathname))) {
+    const { readDelayMs } = readCommentControl();
+    if (readDelayMs) await sleep(readDelayMs);
+    selectWorkspace({ workspaceId: request.headers["x-workspace-id"] || null });
+    const state = load();
+    if (url.pathname === "/api/issues") return [200, listIssues(state, url.searchParams)];
+    const [, ref, what] = url.pathname.match(/^\/api\/issues\/([^/]+)\/([a-z-]+)$/).map(decodeURIComponent);
+    const issue = state.issues.find((item) => item.id === ref || item.identifier.toLowerCase() === ref.toLowerCase());
+    if (!issue) return [404, { error: "issue not found" }];
+    if (what === "comments") return [200, state.comments.filter((comment) => comment.issue_id === issue.id)];
+    return [200, { pull_requests: state.pullRequests?.[issue.id] ?? [], auto_complete: { state: "off", issue_disabled: false, workspace_enabled: false, pull_request_ids: [], target_status: "" } }];
+  }
   if (method === "POST" && url.pathname === "/api/issues/quick-create") {
     const { agent_id: agentId, prompt, project_id: projectId } = body;
     return [202, mutate((state) => {
@@ -103,6 +118,32 @@ async function route(request) {
     })];
   }
   return [404, { error: `fake multica API has no ${method} ${url.pathname}` }];
+}
+
+// GET /api/issues: limit (at most 100), offset, project_id, ids (comma-separated) and an updated_at
+// window (date_field=updated_at, date_start, date_end), like the real route; { issues, total }.
+function listIssues(state, params) {
+  const limit = Math.min(Math.max(Number(params.get("limit") ?? 50), 1), 100);
+  const offset = Math.max(Number(params.get("offset") ?? 0), 0);
+  const project = params.get("project_id");
+  const ids = params.get("ids") ? new Set(params.get("ids").split(",")) : null;
+  const windowed = params.get("date_field") === "updated_at";
+  const start = windowed && params.get("date_start") ? new Date(params.get("date_start")).toISOString() : null;
+  const end = windowed && params.get("date_end") ? new Date(params.get("date_end")).toISOString() : null;
+  const all = state.issues
+    .filter((issue) => !project || issue.project_id === project)
+    .filter((issue) => !ids || ids.has(issue.id))
+    .filter((issue) => (!start || issue.updated_at >= start) && (!end || issue.updated_at < end));
+  return { issues: all.slice(offset, offset + limit).map((issue) => issueView(state, issue)), total: all.length };
+}
+
+function readCommentControl() {
+  const path = join(dirname(process.env.FAKE_MULTICA_STATE || join(tmpdir(), "fake-multica-state.json")), "comment-control.json");
+  try {
+    return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+  } catch {
+    return {};
+  }
 }
 
 // Multica's Chat routes (chat.mjs has the model). Each read first writes the replies of turns that

@@ -171,7 +171,8 @@ export const treeRpc = defineRpc({
 
 export const issuesRpc = defineRpc({
   name: "multica.issues",
-  input: z.object({ projectIds: z.array(recordId).nullable() }),
+  // `fresh`: list every ticket again instead of answering from the server's copy (pull to refresh).
+  input: z.object({ projectIds: z.array(recordId).nullable(), fresh: z.boolean().optional() }),
   output: z.array(issueCard),
 });
 

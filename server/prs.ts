@@ -1,6 +1,8 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PrSummary, ticketPrsRpc } from "../shared/contracts.ts";
+import { ApiError, multicaApi } from "./api.ts";
 import { runMultica } from "./cli.ts";
+import { connectionKey } from "./connection.ts";
 import { graphql } from "./gh.ts";
 import { extractPrRefs, summarizeChecks, type PrRef, type RawCheck } from "./pr-refs.ts";
 
@@ -94,14 +96,35 @@ export async function fetchPrs<T = RawPr>(refs: PrRef[], extraFields = ""): Prom
   return refs.map((_, i) => data?.[`p${i}`]?.pullRequest ?? null);
 }
 
-export async function ticketPrRefs(issueId: string): Promise<PrRef[]> {
-  const [issue, comments, linked] = await Promise.all([
-    runMultica(["issue", "get", issueId]) as Promise<{ description: string | null }>,
-    runMultica(["issue", "comment", "list", issueId]) as Promise<{ content: string }[] | null>,
-    (runMultica(["issue", "pull-requests", issueId]) as Promise<{ pull_requests?: { url?: string; html_url?: string }[] }>).catch(() => ({ pull_requests: [] })),
+// A ticket's comments and linked PRs over HTTP (the routes `multica issue comment list` and `issue
+// pull-requests` call), with the CLI as the fallback; a connection whose server refuses the routes
+// goes straight to the CLI after the first refusal.
+const cliOnly = new Set<string>();
+
+async function readTicket<T>(path: string, cli: string[]): Promise<T> {
+  const key = connectionKey();
+  if (!cliOnly.has(key)) {
+    try {
+      return (await multicaApi("GET", path)) as T;
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 404 || error.status === 405)) cliOnly.add(key);
+      else throw error;
+    }
+  }
+  return (await runMultica(cli)) as T;
+}
+
+// `description`: the ticket's, when the caller has it (the PR list reads the server's ticket copy),
+// which saves asking for the ticket.
+export async function ticketPrRefs(issueId: string, description?: string | null): Promise<PrRef[]> {
+  const id = encodeURIComponent(issueId);
+  const [text, comments, linked] = await Promise.all([
+    description !== undefined ? description : (runMultica(["issue", "get", issueId]) as Promise<{ description: string | null }>).then((issue) => issue.description),
+    readTicket<{ content: string }[] | null>(`/api/issues/${id}/comments`, ["issue", "comment", "list", issueId]),
+    readTicket<{ pull_requests?: { url?: string; html_url?: string }[] }>(`/api/issues/${id}/pull-requests`, ["issue", "pull-requests", issueId]).catch(() => ({ pull_requests: [] })),
   ]);
   const linkedUrls = (linked.pull_requests ?? []).map((pr) => pr.url ?? pr.html_url ?? null);
-  return extractPrRefs([...linkedUrls, issue.description, ...(comments ?? []).map((comment) => comment.content)]);
+  return extractPrRefs([...linkedUrls, text, ...(comments ?? []).map((comment) => comment.content)]);
 }
 
 export async function getTicketPrs({ issueId }: RpcInput<typeof ticketPrsRpc>): Promise<RpcOutput<typeof ticketPrsRpc>> {
