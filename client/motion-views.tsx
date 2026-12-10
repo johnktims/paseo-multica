@@ -4,10 +4,16 @@
 // one clock per period (useLoop) and stop when nothing on screen uses them. LayoutAnimation is a no-op
 // on the web, so heights animate here with Animated (Collapse), only on the row that changes.
 //
+// On the web the looping pieces (Spinner, Spokes, Pulse, SkeletonPulse, Shimmer, Beam) are CSS
+// keyframe animations instead (cssLoop): react-native-web's Animated re-renders the component on
+// every frame, about 60 React commits a second for each spinner, which kept a board with working
+// agents busy while nothing else happened (issue #128). The browser runs CSS animations without
+// JavaScript. They lock to the wall clock, so every loop of a period still moves together.
+//
 // Reduced motion (the system setting, or prefers-reduced-motion on the web): nothing moves; things that
 // would slide or fade just appear or go, loops stand still in their resting look.
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Animated, Easing, Platform, Pressable, type PressableProps, type StyleProp, Text, type TextStyle, View, type ViewStyle } from "react-native";
+import { AccessibilityInfo, Animated, Easing, Platform, Pressable, type PressableProps, type StyleProp, StyleSheet, Text, type TextStyle, View, type ViewStyle } from "react-native";
 import { paletteOf } from "./palette";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { font } from "./tokens";
@@ -90,6 +96,35 @@ export function useLoop(ms: number, enabled: boolean): Animated.Value {
     };
   }, [enabled, clock, ms]);
   return clock.value;
+}
+
+// A looping CSS animation for the web: `frames` are keyframes ("0%", "50%", ...), run every `ms`
+// with `curve` between frames, phase-locked to the wall clock (shifted `lagMs` behind it). The
+// keyframes live in a stylesheet rule (react-native-web only takes animationKeyframes there), made
+// once per shape; the delay is fixed at mount, so a re-render never restarts the animation.
+const cssLoops = new Map<string, ViewStyle>();
+type Frames = Record<string, Record<string, unknown>>;
+function cssCurve(name: EasingName | "linear"): string {
+  if (name === "linear") return "linear";
+  return `cubic-bezier(${easing[name].join(",")})`;
+}
+function loopRule(frames: Frames, ms: number, curve: EasingName | "linear"): ViewStyle {
+  const key = `${ms}|${curve}|${JSON.stringify(frames)}`;
+  let rule = cssLoops.get(key);
+  if (!rule) {
+    rule = StyleSheet.create({ loop: { animationKeyframes: [frames], animationDuration: `${ms}ms`, animationTimingFunction: cssCurve(curve), animationIterationCount: "infinite" } as ViewStyle }).loop;
+    cssLoops.set(key, rule);
+  }
+  return rule;
+}
+function useCssLoop(frames: Frames, ms: number, curve: EasingName | "linear", lagMs = 0): StyleProp<ViewStyle> {
+  const [delay] = useState(() => -((((Date.now() - lagMs) % ms) + ms) % ms));
+  return [loopRule(frames, ms, curve), { animationDelay: `${delay}ms` } as ViewStyle];
+}
+const cssLoopsOn = Platform.OS === "web";
+const SPIN_FRAMES: Frames = { "0%": { transform: [{ rotate: "0deg" }] }, "100%": { transform: [{ rotate: "360deg" }] } };
+function breathe(low: number): Frames {
+  return { "0%": { opacity: 1 }, "50%": { opacity: low }, "100%": { opacity: 1 } };
 }
 
 // How many shared clocks are running, for the motion test page and the screenshot script.
@@ -239,7 +274,15 @@ export function Collapse({ open, children, onClosed, style, testID, ms = duratio
 // mobile app's working dot). Still under reduced motion.
 export function Pulse({ children, ms = period.pulse, low = 0.4, style, testID }: { children?: ReactNode; ms?: number; low?: number; style?: StyleProp<ViewStyle>; testID?: string }) {
   const reduced = useReducedMotion();
-  const clock = useLoop(ms, !reduced);
+  const clock = useLoop(ms, !reduced && !cssLoopsOn);
+  const css = useCssLoop(breathe(low), ms, "inOut");
+  if (cssLoopsOn) {
+    return (
+      <View testID={testID} style={[style, reduced ? null : css]}>
+        {children}
+      </View>
+    );
+  }
   const opacity = reduced ? 1 : clock.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, low, 1], easing: ease("inOut") });
   return (
     <Animated.View testID={testID} style={[style, { opacity }]}>
@@ -257,7 +300,15 @@ export function SkeletonPulse({ children, style, accessibilityLabel }: { childre
     const timer = setTimeout(() => setShown(true), duration.skeletonHold);
     return () => clearTimeout(timer);
   }, []);
-  const clock = useLoop(period.skeleton, shown && !reduced);
+  const clock = useLoop(period.skeleton, shown && !reduced && !cssLoopsOn);
+  const css = useCssLoop(breathe(SKELETON_LOW), period.skeleton, "skeleton");
+  if (cssLoopsOn) {
+    return (
+      <View accessibilityLabel={accessibilityLabel} style={[style, !shown ? { opacity: 0 } : reduced ? null : css]}>
+        {children}
+      </View>
+    );
+  }
   const opacity = !shown ? 0 : reduced ? 1 : clock.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, SKELETON_LOW, 1], easing: ease("skeleton") });
   return (
     <Animated.View accessibilityLabel={accessibilityLabel} style={[style, { opacity }]}>
@@ -271,9 +322,9 @@ export function SkeletonPulse({ children, style, accessibilityLabel }: { childre
 export function Shimmer({ text, color, highlight, style, testID }: { text: string; color: string; highlight: string; style?: TextStyle; testID?: string }) {
   const reduced = useReducedMotion();
   const [width, setWidth] = useState(0);
-  const clock = useLoop(period.shimmer, !reduced && width > 0);
-  // The web runs Animated in JavaScript: one window there (a harder edge, a third of the work per frame).
-  const band = shimmerBand(width, nativeDriver ? 3 : 1);
+  const clock = useLoop(period.shimmer, !reduced && width > 0 && !cssLoopsOn);
+  // Three windows, the middle brightest (on the web too, now that CSS runs them).
+  const band = shimmerBand(width);
   return (
     <View testID={testID} style={{ overflow: "hidden", flexShrink: 1, minWidth: 0 }}>
       <Text numberOfLines={1} onLayout={(event) => setWidth(Math.round(event.nativeEvent.layout.width))} style={{ ...(style ?? font.body), color }}>
@@ -281,15 +332,19 @@ export function Shimmer({ text, color, highlight, style, testID }: { text: strin
       </Text>
       {!reduced && width > 0
         ? band.windows.map((window, index) => {
-            const left = clock.interpolate({ inputRange: [0, 1], outputRange: [band.from - window.width / 2, band.to - window.width / 2] });
-            const back = clock.interpolate({ inputRange: [0, 1], outputRange: [window.width / 2 - band.from, window.width / 2 - band.to] });
+            const left = [band.from - window.width / 2, band.to - window.width / 2] as const;
+            const back = [window.width / 2 - band.from, window.width / 2 - band.to] as const;
+            const highlightText = (
+              <Text numberOfLines={1} style={{ ...(style ?? font.body), color: highlight }}>
+                {text}
+              </Text>
+            );
+            const outer: ViewStyle = { position: "absolute", top: 0, bottom: 0, left: 0, width: window.width, overflow: "hidden", opacity: window.opacity };
+            const inner: ViewStyle = { position: "absolute", top: 0, left: 0, width };
+            if (cssLoopsOn) return <ShimmerWindow key={index} outer={outer} inner={inner} left={left} back={back} content={highlightText} />;
             return (
-              <Animated.View key={index} pointerEvents="none" style={{ position: "absolute", top: 0, bottom: 0, left: 0, width: window.width, overflow: "hidden", opacity: window.opacity, transform: [{ translateX: left }] }}>
-                <Animated.View style={{ position: "absolute", top: 0, left: 0, width, transform: [{ translateX: back }] }}>
-                  <Text numberOfLines={1} style={{ ...(style ?? font.body), color: highlight }}>
-                    {text}
-                  </Text>
-                </Animated.View>
+              <Animated.View key={index} pointerEvents="none" style={[outer, { transform: [{ translateX: clock.interpolate({ inputRange: [0, 1], outputRange: [...left] }) }] }]}>
+                <Animated.View style={[inner, { transform: [{ translateX: clock.interpolate({ inputRange: [0, 1], outputRange: [...back] }) }] }]}>{highlightText}</Animated.View>
               </Animated.View>
             );
           })
@@ -298,15 +353,33 @@ export function Shimmer({ text, color, highlight, style, testID }: { text: strin
   );
 }
 
+function slide([from, to]: readonly [number, number]): Frames {
+  return { "0%": { transform: [{ translateX: `${from}px` }] }, "100%": { transform: [{ translateX: `${to}px` }] } };
+}
+
+// One shimmer window on the web: the window slides over the text while its copy of the text slides
+// back, so the highlight stays put under it.
+function ShimmerWindow({ outer, inner, left, back, content }: { outer: ViewStyle; inner: ViewStyle; left: readonly [number, number]; back: readonly [number, number]; content: ReactNode }) {
+  const windowCss = useCssLoop(slide(left), period.shimmer, "linear");
+  const textCss = useCssLoop(slide(back), period.shimmer, "linear");
+  return (
+    <View pointerEvents="none" style={[outer, windowCss]}>
+      <View style={[inner, textCss]}>{content}</View>
+    </View>
+  );
+}
+
 // A turning ring with a gap (Multica's loader): 900 ms a turn. Under reduced motion it stands still.
 export function Spinner({ size = 14, color, ms = period.spin, testID = "spinner" }: { size?: number; color: string; ms?: number; testID?: string }) {
   const reduced = useReducedMotion();
-  const clock = useLoop(ms, !reduced);
+  const clock = useLoop(ms, !reduced && !cssLoopsOn);
+  const css = useCssLoop(SPIN_FRAMES, ms, "linear");
   const rotate = clock.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
   const stroke = Math.max(1.5, Math.round(size / 8));
+  const ring: ViewStyle = { width: size - 2, height: size - 2, borderRadius: size, borderWidth: stroke, borderColor: color, borderTopColor: "transparent" };
   return (
     <View testID={testID} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
-      <Animated.View style={{ width: size - 2, height: size - 2, borderRadius: size, borderWidth: stroke, borderColor: color, borderTopColor: "transparent", transform: reduced ? [] : [{ rotate }] }} />
+      {cssLoopsOn ? <View style={[ring, reduced ? null : css]} /> : <Animated.View style={[ring, { transform: reduced ? [] : [{ rotate }] }]} />}
     </View>
   );
 }
@@ -315,7 +388,7 @@ export function Spinner({ size = 14, color, ms = period.spin, testID = "spinner"
 // the next 100 ms behind. Under reduced motion they stand at full.
 export function Spokes({ size = 14, color, testID = "spokes" }: { size?: number; color: string; testID?: string }) {
   const reduced = useReducedMotion();
-  const clock = useLoop(period.spokes, !reduced);
+  const clock = useLoop(period.spokes, !reduced && !cssLoopsOn);
   const length = size * 0.28;
   const thickness = Math.max(1.5, size / 9);
   return (
@@ -328,14 +401,22 @@ export function Spokes({ size = 14, color, testID = "spokes" }: { size?: number;
           : offset === 0
             ? clock.interpolate({ inputRange: [0, 1], outputRange: [1, SPOKE_LOW] })
             : clock.interpolate({ inputRange: [0, offset - 0.0001, offset, 1], outputRange: [atStart, SPOKE_LOW, 1, atStart] });
+        const bar: ViewStyle = { width: thickness, height: length, borderRadius: thickness, backgroundColor: color };
         return (
           <View key={index} style={{ position: "absolute", left: 0, top: 0, width: size, height: size, alignItems: "center", transform: [{ rotate: `${index * (360 / SPOKES)}deg` }] }}>
-            <Animated.View style={{ width: thickness, height: length, borderRadius: thickness, backgroundColor: color, opacity }} />
+            {cssLoopsOn ? <Spoke bar={bar} lag={offset * period.spokes} still={reduced} /> : <Animated.View style={[bar, { opacity }]} />}
           </View>
         );
       })}
     </View>
   );
+}
+
+// One spoke on the web: fades from full to SPOKE_LOW over the period, `lag` ms behind the first.
+const SPOKE_FRAMES: Frames = { "0%": { opacity: 1 }, "100%": { opacity: SPOKE_LOW } };
+function Spoke({ bar, lag, still }: { bar: ViewStyle; lag: number; still: boolean }) {
+  const css = useCssLoop(SPOKE_FRAMES, period.spokes, "linear", lag);
+  return <View style={[bar, still ? null : css]} />;
 }
 
 // A 1 px ring round its children with Multica's coloured light running round it every 3.2 s (the
@@ -345,7 +426,8 @@ export function Beam({ theme, active, radius, fill, rest, children, style, testI
   const reduced = useReducedMotion();
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
   const running = active && !reduced && box !== null;
-  const clock = useLoop(period.beam, running);
+  const clock = useLoop(period.beam, running && !cssLoopsOn);
+  const css = useCssLoop(SPIN_FRAMES, period.beam, "linear");
   const rotate = clock.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
   const beam = paletteOf(theme).beam;
   const geometry = box ? beamGeometry(box.w, box.h, beam.length) : null;
@@ -356,7 +438,10 @@ export function Beam({ theme, active, radius, fill, rest, children, style, testI
       style={[style, { borderRadius: radius, overflow: "hidden", padding: 1, backgroundColor: running ? "transparent" : rest }]}
     >
       {running && geometry ? (
-        <Animated.View pointerEvents="none" style={{ position: "absolute", left: box.w / 2 - geometry.radius, top: box.h / 2 - geometry.radius, width: geometry.radius * 2, height: geometry.radius * 2, transform: [{ rotate }] }}>
+        <Animated.View
+          pointerEvents="none"
+          style={[{ position: "absolute", left: box.w / 2 - geometry.radius, top: box.h / 2 - geometry.radius, width: geometry.radius * 2, height: geometry.radius * 2 }, cssLoopsOn ? css : { transform: [{ rotate }] }]}
+        >
           {geometry.angles.map((angle, index) => (
             <View key={index} style={{ position: "absolute", left: 0, top: 0, width: geometry.radius * 2, height: geometry.radius * 2, transform: [{ rotate: `${angle}deg` }] }}>
               <View

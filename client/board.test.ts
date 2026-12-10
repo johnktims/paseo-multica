@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { IssueCard } from "../shared/contracts.ts";
-import { columnsToRight, columnWidthFor, groupByCategory, shortCardAge } from "./board.ts";
+import { BOARD_PAGE, columnsToRight, columnWidthFor, groupByCategory, restoreLimit, shortCardAge } from "./board.ts";
 
 const card = (id: string, statusCategory: string, statusName = statusCategory): IssueCard => ({
   id,
@@ -54,4 +54,13 @@ test("columnsToRight counts the columns cut off or out of sight on the right", (
   assert.equal(columnsToRight(0, 1000, 1100, 260), 1, "one cut off");
   assert.equal(columnsToRight(0, 1000, 1000 + 2 * 272, 260), 2);
   assert.equal(columnsToRight(544, 1000, 1544, 260), 0, "scrolled to the end");
+});
+
+test("coming back to a scrolled board draws enough cards to reach the scroll, not all it had (issue #128)", () => {
+  // At the top: a couple of screens' worth (12 drawn first, 23 reach two 1000 px screens).
+  assert.equal(restoreLimit(0, 100), 23);
+  assert.equal(restoreLimit(0, 10), BOARD_PAGE);
+  assert.equal(restoreLimit(4500, 100), 73);
+  assert.equal(restoreLimit(4500, 40), 40);
+  assert.equal(restoreLimit(50_000, 400), 400);
 });
