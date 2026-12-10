@@ -41,7 +41,7 @@ export interface ShownHosts {
   tintKey(hostId: string): HostColorKey;
   // Just the host's name.
   hostName(hostId: string): string;
-  // Turns a host on or off; false (and nothing changes) when it is the last one on.
+  // Turns a host on or off; false (and nothing changes) when it is the last one on; the chip then shakes.
   toggle(hostId: string): boolean;
   setBoardHost(hostId: string): void;
   // Hosts on show that can't be reached now (client/host-down.ts): their last rows stay, dimmed.

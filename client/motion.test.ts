@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { RunEntry } from "../shared/contracts.ts";
-import { arrivals, beamGeometry, duration, durationFor, easing, period, shimmerBand } from "./motion.ts";
+import { arrivals, beamGeometry, duration, durationFor, easing, period, shakeOffsets, shimmerBand } from "./motion.ts";
 import { settleMemory, settleRuns } from "./run-settle.ts";
 
 // Issue #104: every animation's timing comes from client/motion.ts, the values measured from Multica's
@@ -39,6 +39,8 @@ test("the timings are the ones measured from Multica", () => {
   assert.equal(duration.toast, 400);
   assert.equal(duration.highlight, 700);
   assert.equal(duration.skeletonHold, 200);
+  assert.equal(duration.shake, 150);
+  assert.deepEqual([...shakeOffsets], [3, -3, 3, -3, 0]);
   assert.deepEqual(period, { spin: 900, spinChat: 1000, spokes: 800, pulse: 1600, shimmer: 2500, beam: 3200, skeleton: 2000, dot: 2000 });
   assert.deepEqual(easing.standard, [0.4, 0, 0.2, 1]);
   assert.deepEqual(easing.emphasised, [0.23, 1, 0.32, 1]);
