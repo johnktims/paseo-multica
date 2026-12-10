@@ -131,6 +131,30 @@ A side conversation with one agent, outside any ticket, backed by Multica's own 
 - Not on a Local (Paseo) connection: Paseo has no chat outside a workspace, so on a host with only a local connection the Chat list says "Chat needs a Multica connection", and New chat doesn't offer that connection.
 - Keys: Mod+J shows or hides the chat (the panel, or the sheet on a phone), Mod+Shift+J starts a new chat, G C opens it (Multica's own keys), from any Paseo screen; Esc closes the phone's sheet.
 
+## Performance
+
+Issue #128: with hundreds of tickets the plugin stays about as quick as Multica's own web app. What makes it so:
+
+- One copy of the tickets per connection, on the plugin server (`server/issue-store.ts`). It is loaded over `GET /api/issues` (100 a page, four pages at a time), patched from each watcher poll's updated tickets (full rows), reloaded in full every 5 minutes and on pull to refresh, and touched after the plugin's own writes. The board, ticket facts, the inbox, the Agents page and the PR list read it instead of paging the CLI. Names (agents, members, projects) are cached per connection for 60 s, and runs come from the watcher's last poll while it is under 12 s old. A board RPC is about 10 ms at 500 tickets and runs no CLI process (was 0.5 s and 8 processes; 3.6 s and 23 at 2,000).
+- The PR list reads each open ticket's PR links over HTTP once and again only when the ticket's `updated_at` moves (it used to run 3 CLI processes per open ticket on every build: 650 at 500 tickets).
+- A watcher poll is three calls (see How it works); the chat list is a fourth only when a chat turn started or ended, or once a minute.
+- The board is drawn in pages: 12 cards per column first (a tall screen's worth), then two more per column each time the board sits idle for 250 ms, up to 100; past that, scrolling near the end draws more. Going back to a scrolled board draws only what reaches the scroll, and the scroll (down and sideways) is remembered per board for the session.
+- Cards are memoised with stable props, so a live update re-renders the card that changed (1-2 renders, was every card on the board).
+- On the web the looping animations (spinners, "Working" shimmer, the beam, pulses, skeletons) are CSS animations: react-native-web's Animated re-rendered each one every frame, about 100 ms of script a second with agents working. Phones keep Animated on the native driver.
+
+Measured with `scripts/perf.mjs` (see AGENTS.md) on 500 tickets, desktop 1440x900 and phone 390x844 at 4x CPU throttling, on the fake and on a local Multica test instance; numbers are user-visible times measured from the test driver, so they include about 50-100 ms of its own overhead:
+
+| 500 tickets | plugin desktop | Multica web desktop | plugin phone | Multica web phone |
+|---|---|---|---|---|
+| first content | 0.25 s | 0.64 s | 1.6 s | 7.0 s |
+| cached board | 0.23 s | 0.34 s | 0.7 s | 4.8 s |
+| board to ticket | 0.16 s | 0.23 s | 0.5 s | 1.4 s |
+| back, scroll kept | 0.28 s | 0.22 s | 0.21 s | 1.1 s |
+| scroll | 58 fps | 59 fps | 60 fps | 60 fps |
+| idle script | 1 ms/s | 30 ms/s | 1-3 ms/s | 67 ms/s |
+
+`node scripts/perf.mjs --budgets` fails when a 500-ticket budget is exceeded by more than its margin: first content 1 s, cached board 150 ms, board to ticket 150 ms, back 150 ms with the scroll kept, no task over 50 ms while a live update lands, 60 fps scrolling on desktop and 50 on a phone, under 5 ms/s of script while idle, three calls per watcher poll. At 2,000 tickets the board opens in 0.3 s on desktop (2.2 s on the throttled phone) and scrolls at 50-60 fps.
+
 ## Keyboard shortcuts
 
 On a Paseo app newer than 0.19.2 the plugin registers its shortcuts as Paseo actions, so they show up and can be changed or turned off in Settings → Shortcuts (under "multica"), and Paseo keeps letter keys from firing while you type in a field, a terminal or the Command Center. Press ? on any Multica screen for a sheet listing them all with the keys this device uses. Wide layouts draw the key next to the buttons it presses (New issue C, Archive E, Snooze H, Merge M, ...); phone layouts draw none, and a phone works as before. On older apps (0.18.2–0.19.2) the plugin registers nothing, draws no hints, and the comment boxes handle the send key themselves.

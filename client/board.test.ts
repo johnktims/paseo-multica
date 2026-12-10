@@ -57,7 +57,8 @@ test("columnsToRight counts the columns cut off or out of sight on the right", (
 });
 
 test("coming back to a scrolled board draws enough cards to reach the scroll, not all it had (issue #128)", () => {
-  assert.equal(restoreLimit(0, 100), BOARD_PAGE);
+  // At the top: a couple of screens' worth (12 drawn first, 23 reach two 1000 px screens).
+  assert.equal(restoreLimit(0, 100), 23);
   assert.equal(restoreLimit(0, 10), BOARD_PAGE);
   assert.equal(restoreLimit(4500, 100), 73);
   assert.equal(restoreLimit(4500, 40), 40);

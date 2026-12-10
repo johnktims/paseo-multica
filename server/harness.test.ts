@@ -94,14 +94,16 @@ test("board covers every status", async () => {
   assert.equal(inbox.find((entry) => entry.identifier === "LUM-1")?.activity?.state, "running");
 });
 
-test("the task snapshot route has every active task and each agent's latest finished one", async () => {
+test("the task snapshot route has every active task and each agent's latest finished one, chat turns too", async () => {
   const { multicaApi } = await import("./api.ts");
-  const tasks = (await multicaApi("GET", "/api/agent-task-snapshot")) as { agent_id: string; issue_id: string; status: string; started_at: string | null }[];
+  const tasks = (await multicaApi("GET", "/api/agent-task-snapshot")) as { agent_id: string; issue_id: string | null; chat_session_id?: string; status: string; started_at: string | null }[];
   const active = tasks.filter((task) => ["queued", "dispatched", "running", "waiting_local_directory"].includes(task.status));
-  assert.equal(active.length, 4);
+  // Four ticket runs and Docs Bot's chat reply in flight (issue #128: the watcher reads chats on a turn's change).
+  assert.equal(active.filter((task) => task.issue_id).length, 4);
+  assert.equal(active.filter((task) => task.chat_session_id && task.issue_id === null).length, 1);
   const finished = tasks.filter((task) => !active.includes(task));
   assert.equal(new Set(finished.map((task) => task.agent_id)).size, finished.length);
-  assert.ok(tasks.every((task) => typeof task.issue_id === "string" && "started_at" in task));
+  assert.ok(tasks.every((task) => (typeof task.issue_id === "string" || task.chat_session_id) && "started_at" in task));
 });
 
 test("cards carry project, labels and updated time from the list call alone", async () => {
