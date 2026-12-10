@@ -103,6 +103,22 @@ A ticket whose latest run has a working directory on its host gets a "Run a comm
 - Log: each run adds one line to the plugin log (`paseo plugin logs multica`) with the ticket key, the exit status and the duration. The command and its output are never logged.
 - Several hosts: a ticket's command runs on the ticket's host, through that host's own copy of the plugin.
 
+## Chat
+
+A side conversation with one agent, outside any ticket, backed by Multica's own chat (the Chat page in Multica's web app), so the same chats show in both. `multica chat` in the CLI is the agent's side only (an agent replying to a chat it was started for), so the plugin server calls Multica's HTTP routes with the CLI's token, as it does for pins and the inbox: `GET` and `POST /api/chat/sessions` (list, create with an agent and a title), `GET /api/chat/sessions/{id}`, `GET` and `POST …/{id}/messages`, `GET …/{id}/pending-task` (the turn in flight and the messages queued behind it), `POST …/{id}/read` and `PATCH …/{id}/archive`. The routes and their answers were read from Multica at commit 49e38a0 (CLI 0.14.1); nothing was sent to a real Multica server while building it.
+
+- Where: a "Chat" entry after Inbox in the navigation, with the number of chats that have unread replies (summed over the shown hosts). On wide screens it opens a 400-wide panel at the right of the Multica screen, beside the board, a ticket or any section; the panel remembers on each device whether it is open and the last chat shown, and its expand button shows chat in the section's place (collapse goes back to the section, and the ticket that was open in it). On a phone Chat is a screen of its own. A ticket's header has a chat button too (wide screens).
+- List: every chat on the shown hosts, newest first, each with its agent, the last message as one line of plain text (or "Builder is replying…"), the time, an unread count and, with several hosts, the host's tag. Opening a chat marks it read. Archived chats are left out of the list; a chat's "…" menu archives or restores it.
+- New chat: the agent picker (agents you can invoke), and with several hosts first the host. The chat is created without a title and shows as "New chat" until Multica gives it one.
+- Conversation: the ticket page's pieces (comment rows with avatar, name, time and markdown; the composer, with Enter sends and Mod+Enter as on tickets; no @ mentions, since the chat has one agent). Under each reply, how long it took ("Replied in 12s"); a failed turn shows Multica's failure reason. While the agent works, a row says "Builder is replying · 14s".
+- Each message gets its own turn: Multica queues a message sent while the agent is replying as a turn of its own after the current one (it doesn't fold it in), and holds it back from the message list until that turn starts. The plugin shows such a message at the end of the conversation, dimmed, with "Queued · Builder answers this after the current reply" (or "after 2 earlier messages"); when its turn starts Multica moves it after the previous reply, so the conversation reads message, reply, message, reply.
+- Sending, exactly once: a message goes through the same per-device outbox as ticket comments (see Sending comments), in a lane of its own per chat: the box clears at once, "Sending…", "Waiting to send", "Not sent" with Retry, Edit and Discard, one at a time and in order, and it survives a reload. The server turns the outbox entry's id into a UUID (a SHA-256 of it, shaped as a version-5 UUID) and sends it as Multica's `submission_id`, which Multica keeps per chat: a repeat with the same id returns the first acceptance instead of a second message, and different text under the same id is refused (409). So a retry after a lost answer, a reload mid-send or a second device's copy of the entry can't post twice. On a retry the server reads the chat first only to say whether the message was already there.
+- Live replies: the watcher that drives live updates (see How it works) also reads `GET /api/chat/sessions` on each poll and tells the clients which chats changed, so the list and the Chat count update without a refresh. An open chat whose agent is replying, or with a message of yours on its way, also asks for the chat every 2 seconds, so a reply shows within about 2 seconds of the agent finishing (measured against the dev harness's fake: 0.9–1.9 s).
+- Make this a ticket: in a chat's "…" menu. It opens New ticket on "Write it myself" with the title from your first message, the conversation quoted in the description (newest last) and the chat's agent as the assignee; creating it opens the ticket.
+- A chat that no longer exists (deleted in Multica) goes back to the list with "That chat isn't there any more."
+- Not on a Local (Paseo) connection: Paseo has no chat outside a workspace, so on a host with only a local connection the Chat list says "Chat needs a Multica connection", and New chat doesn't offer that connection.
+- Keys: Mod+J shows or hides the chat panel (on a phone it opens Chat), Mod+Shift+J starts a new chat, G C goes to Chat (Multica's own keys).
+
 ## Keyboard shortcuts
 
 On a Paseo app newer than 0.19.2 the plugin registers its shortcuts as Paseo actions, so they show up and can be changed or turned off in Settings → Shortcuts (under "multica"), and Paseo keeps letter keys from firing while you type in a field, a terminal or the Command Center. Press ? on any Multica screen for a sheet listing them all with the keys this device uses. Wide layouts draw the key next to the buttons it presses (New issue C, Archive E, Snooze H, Merge M, ...); phone layouts draw none, and a phone works as before. On older apps (0.18.2–0.19.2) the plugin registers nothing, draws no hints, and the comment boxes keep their own Cmd/Ctrl+Enter.
@@ -116,6 +132,9 @@ Defaults follow Multica's own apps where Paseo leaves the key free. Mod is Cmd o
 | | ? | This sheet (press ? again in it for Paseo's own) |
 | | Shift+N | Toggle Jump to next |
 | | G I, G M, G T, G P, G R, G A, G W, G S | Inbox, My issues, Issues, Projects (opens the picker), Pull requests, Agents, Working, Paseo workspaces |
+| | G C | Chat |
+| | Mod+J | Show or hide the chat panel (a phone opens Chat) |
+| | Mod+Shift+J | New chat |
 | Search | ↑ / ↓, Enter, Esc | In the input: move, open the highlighted result, clear (then leave Search) |
 | | J / K, O | Outside the input: move, open |
 | Inbox | J / K | Next / previous notification (marks it read and opens it) |
@@ -134,7 +153,7 @@ Defaults follow Multica's own apps where Paseo leaves the key free. Mod is Cmd o
 
 Changed from Multica's defaults because Paseo 0.20 already uses the key: search is / (Mod+K is Paseo's Command Center), properties is Mod+I (Mod+/ switches the model, even outside the composer). ? is also Paseo's shortcuts sheet: the plugin takes it only on a Multica screen, and Settings → Shortcuts marks the pair "Also used by". The board has no arrow keys or Enter, because Paseo doesn't hold those back while you type.
 
-Search, New issue, Toggle Jump to next and the Go to entries are also in the Command Center (Mod+K), and work from there or their keys anywhere a Multica screen is open.
+Search, New issue, Toggle Jump to next, Toggle chat, New chat and the Go to entries are also in the Command Center (Mod+K), and work from there or their keys anywhere a Multica screen is open.
 
 Every Multica comment box (ticket comments and replies, the PR quick comment and Conversation box, line comments, review summaries, new tickets) sends with Mod+Enter, once per press. Settings → Plugins → multica → Keyboard → "Enter sends" (per device, off by default) makes Enter send and Shift+Enter add a line, on wide layouts with a hardware keyboard; a phone's return key always types a new line, and Enter while an input method is composing never sends.
 
@@ -147,4 +166,5 @@ The dev harness runs in a desktop browser, so these need a phone with the Paseo 
 - Swipe to archive: swiping an inbox row left reveals Archive without archiving, a vertical scroll never reveals it, and tapping Archive removes the row.
 - Push delivery and deep link: with the app in the background, a new mention or agent reply arrives as a push titled "LUM-12 · …" (with the connection's name when the host has several), and tapping it opens that ticket on the host and connection that sent it; a burst of more than three opens the inbox list.
 - Host buttons: a tap toggles a host in the merged inbox, Working and Next.
+- Chat: the message box stays above the keyboard, the conversation follows a new reply while you are at the end and stays put when you have scrolled up, and a message sent with the app about to go to the background is sent once when it comes back.
 - PR diff scrolling: long diffs scroll smoothly with Wrap on and off, sideways scrolling works with Wrap off, tapping a line opens the composer, and a long press then a tap selects a range.

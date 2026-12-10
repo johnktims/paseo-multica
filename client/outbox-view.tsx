@@ -6,7 +6,7 @@ import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { Avatar } from "./avatar";
-import { heldBy, laneOf, statusLine, type OutboxEntry } from "./outbox";
+import { heldBy, isChatEntry, laneOf, statusLine, type OutboxEntry } from "./outbox";
 import { discardEntry, dismissEntry, editEntry, retryEntry, useOutboxEntries, useShownLanes } from "./outbox-store";
 import { transportFor } from "./host-links";
 import { parseSourceKey } from "./source-key";
@@ -45,8 +45,8 @@ export function OutboxStatus({ theme, entry, all }: { theme: PluginTheme; entry:
       {failed && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4, marginLeft: 13 }}>
           <LinkButton theme={theme} label="Retry" accessibilityLabel="Retry sending" onPress={() => retryEntry(entry.id)} />
-          <LinkButton theme={theme} label="Edit" accessibilityLabel="Edit unsent comment" onPress={() => editEntry(entry.id)} />
-          <LinkButton theme={theme} label="Discard" accessibilityLabel="Discard unsent comment" danger onPress={() => discardEntry(entry.id)} />
+          <LinkButton theme={theme} label="Edit" accessibilityLabel={isChatEntry(entry) ? "Edit unsent message" : "Edit unsent comment"} onPress={() => editEntry(entry.id)} />
+          <LinkButton theme={theme} label="Discard" accessibilityLabel={isChatEntry(entry) ? "Discard unsent message" : "Discard unsent comment"} danger onPress={() => discardEntry(entry.id)} />
         </View>
       )}
     </View>
@@ -79,7 +79,7 @@ export function useRecentlySent(entries: OutboxEntry[]): ReadonlySet<string> {
 export function PendingComment({ theme, entry, all, small }: { theme: PluginTheme; entry: OutboxEntry; all: OutboxEntry[]; small: boolean }) {
   const { colors } = theme;
   return (
-    <View accessibilityLabel={`Your comment, ${entry.status === "failed" ? "not sent" : entry.status === "sent" ? "sent" : "sending"}`} style={{ flexDirection: "row", gap: 10 }}>
+    <View accessibilityLabel={`Your ${isChatEntry(entry) ? "message" : "comment"}, ${entry.status === "failed" ? "not sent" : entry.status === "sent" ? "sent" : "sending"}`} style={{ flexDirection: "row", gap: 10 }}>
       <Avatar theme={theme} name="You" size={small ? 22 : 26} dim={entry.status !== "sent"} />
       <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
         <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>
@@ -109,7 +109,8 @@ export function OutboxAlert({ theme, compact, onOpen }: { theme: PluginTheme; co
   const { colors } = theme;
   const entries = useOutboxEntries();
   const shown = useShownLanes();
-  const failed = entries.filter((entry) => entry.status === "failed" && !entry.dismissed && !shown.has(laneOf(entry)));
+  // Chat messages show their failures in the chat and its list row, not here (this opens tickets).
+  const failed = entries.filter((entry) => entry.status === "failed" && !entry.dismissed && !shown.has(laneOf(entry)) && !isChatEntry(entry));
   if (failed.length === 0) return null;
   const entry = failed[failed.length - 1]!;
   const ticket = entry.identifier ?? "a ticket";

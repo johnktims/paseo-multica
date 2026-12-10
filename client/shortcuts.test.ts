@@ -55,9 +55,9 @@ test("single keys are ones Paseo keeps from firing while you type", () => {
   assert.equal(typesText("Mod+I"), false);
 });
 
-test("the Command Center lists the main destinations, Search, New issue and Jump to next", () => {
+test("the Command Center lists the main destinations, Search, New issue, chat and Jump to next", () => {
   const listed = SHORTCUTS.filter((item) => item.commandCenter).map((item) => item.id);
-  assert.deepEqual(listed.sort(), ["go.agents", "go.inbox", "go.issues", "go.my-issues", "go.pull-requests", "issue.create", "rapid.toggle", "search"]);
+  assert.deepEqual(listed.sort(), ["chat.new", "chat.toggle", "go.agents", "go.inbox", "go.issues", "go.my-issues", "go.pull-requests", "issue.create", "rapid.toggle", "search"]);
   for (const item of SHORTCUTS.filter((entry) => entry.commandCenter)) assert.ok(item.run, `${item.id} needs a run for the Command Center`);
 });
 
@@ -74,4 +74,11 @@ test("the sheet's groups cover every action, in order", () => {
     SHORTCUT_GROUPS.filter((group) => SHORTCUTS.some((item) => item.group === group)),
   );
   assert.equal(groups.reduce((sum, entry) => sum + entry.items.length, 0), SHORTCUTS.length);
+});
+
+test("chat uses Multica's keys: Mod+J, Mod+Shift+J and G C", () => {
+  const combo = (id: string) => SHORTCUTS.find((item) => item.id === id)?.combo;
+  assert.equal(combo("chat.toggle"), "Mod+J");
+  assert.equal(combo("chat.new"), "Mod+Shift+J");
+  assert.equal(combo("go.chat"), "G C");
 });

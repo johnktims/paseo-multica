@@ -718,6 +718,13 @@ export function migrateViewSettings(values: unknown, fromVersion: number): unkno
   };
 }
 
+const chatPanel = z.object({
+  open: z.boolean().catch(false).default(false),
+  last: z.object({ source: z.string(), chatId: z.string() }).nullable().catch(null).default(null),
+});
+export type ChatPanelPrefs = z.infer<typeof chatPanel>;
+export const CHAT_PANEL_DEFAULTS: ChatPanelPrefs = { open: false, last: null };
+
 export const viewSettings = defineSettings({
   id: "view",
   scope: "device",
@@ -741,6 +748,9 @@ export const viewSettings = defineSettings({
     paseoOpen: z.boolean().catch(true).default(true),
     lastTicket: lastTicket.nullable().catch(null).default(null),
     sources: z.record(z.string(), sourcePrefs).default({}),
+    // Chat (issue #100): whether the side panel is open on wide layouts, and the chat it showed last
+    // (its source and id). Absent means closed.
+    chat: chatPanel.catch(CHAT_PANEL_DEFAULTS).default(CHAT_PANEL_DEFAULTS),
   }),
   migrate: migrateViewSettings,
 });

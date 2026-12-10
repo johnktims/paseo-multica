@@ -46,6 +46,23 @@ export type NewEntry = Pick<OutboxEntry, "id" | "source" | "issueId" | "identifi
 // A sent entry is shown until the ticket's comments include it; one nobody looks at goes after this.
 export const SENT_KEEP_MS = 120_000;
 
+// A message in a Multica chat (issue #100) goes through the same outbox, in a lane of its own per
+// chat. Its `issueId` is "chat:<chat id>": no ticket id has a colon, so a copy of the plugin from
+// before chats (which would post it as a comment) is refused by the RPC's own id check.
+export const CHAT_PREFIX = "chat:";
+
+export function chatLane(chatId: string): string {
+  return `${CHAT_PREFIX}${chatId}`;
+}
+
+export function isChatEntry(entry: Pick<OutboxEntry, "issueId">): boolean {
+  return entry.issueId.startsWith(CHAT_PREFIX);
+}
+
+export function chatIdOf(entry: Pick<OutboxEntry, "issueId">): string | null {
+  return isChatEntry(entry) ? entry.issueId.slice(CHAT_PREFIX.length) : null;
+}
+
 export function laneOf(entry: Pick<OutboxEntry, "source" | "issueId">): string {
   return `${entry.source}:${entry.issueId}`;
 }
@@ -192,6 +209,11 @@ export function sendInput(entry: OutboxEntry) {
   return { issueId: entry.issueId, content: entry.content, parentId: entry.parentId, clientId: entry.id, retry: entry.attempts > 1, since: entry.createdAt };
 }
 
+// The same for a chat message.
+export function chatSendInput(entry: OutboxEntry) {
+  return { chatId: chatIdOf(entry)!, content: entry.content, clientId: entry.id, retry: entry.attempts > 1, since: entry.createdAt };
+}
+
 // The line under a pending comment.
 export function statusLine(entry: OutboxEntry, held: OutboxEntry | null, hostReachable: boolean): string {
   if (entry.status === "sent") return "Sent";
@@ -199,7 +221,7 @@ export function statusLine(entry: OutboxEntry, held: OutboxEntry | null, hostRea
     const where = entry.failedStep === "pr" ? "Not posted on the pull request" : entry.pr?.done ? "Posted on the pull request; not sent to the ticket" : "Not sent";
     return entry.error ? `${where} · ${entry.error}` : where;
   }
-  if (held) return "Waiting: the comment above wasn't sent";
+  if (held) return isChatEntry(entry) ? "Waiting: the message above wasn't sent" : "Waiting: the comment above wasn't sent";
   if (entry.status === "queued" && entry.error?.startsWith(WAITING_PREFIX)) return entry.error;
   if (!hostReachable) return "Waiting for the host to connect";
   if (entry.status === "sending") return entry.pr && !entry.pr.done ? "Posting on the pull request…" : "Sending…";

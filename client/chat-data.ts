@@ -1,0 +1,111 @@
+// Chat's data (issue #100): one chat list per shown host, merged; one chat with its messages; the
+// panel's place on this device. Live updates refresh them ("chats", "chat:<id>"); an open chat also
+// polls while the agent's turn or one of your messages is in flight, since a reply lands without
+// any other change the watcher would see sooner.
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+import { chatReadRpc, chatRpc, chatsRpc, CHAT_PANEL_DEFAULTS, type ChatPanelPrefs } from "../shared/contracts";
+import { mergeChats, unreadTotal, type ChatRow } from "./chat-model";
+import { liveStateOf, useLiveSources, useLiveUpdates } from "./live";
+import { callOn, keyFor, sourceKey, useKey, useRpc, useSource, type Source } from "./source";
+import { updateViewSettings, useViewSettings } from "./view-prefs";
+
+// While the agent works on a reply (or a message of yours is on its way), the open chat looks every
+// this often; the fake's agent answers in about 4 s, so a reply shows within 2 s of landing.
+export const REPLYING_POLL_MS = 2_000;
+// Otherwise live updates refresh it; without them, it polls slowly.
+const IDLE_POLL_MS = 15_000;
+const LIST_POLL_MS = 30_000;
+
+export const chatsKey = (source: Source, archived = false) => keyFor(source, "chats", archived ? "archived" : "active");
+
+export interface ChatLists {
+  rows: ChatRow[];
+  // Hosts whose connection has chats (a local connection has none), once they answered.
+  supported: Source[];
+  // True until every host answered once.
+  loading: boolean;
+  errors: { hostId: string; message: string }[];
+  unread: number;
+  refetch(): Promise<unknown>;
+}
+
+export function useChatLists(sources: readonly Source[], archived = false): ChatLists {
+  useLiveSources(sources);
+  const queries = useQueries({
+    queries: sources.map((source) => ({
+      queryKey: chatsKey(source, archived),
+      queryFn: () => callOn(source, chatsRpc, archived ? { archived: true } : {}),
+      refetchInterval: liveStateOf(source).live ? (false as const) : LIST_POLL_MS,
+      staleTime: 5_000,
+    })),
+  });
+  const answered = sources.map((source, index) => ({ source, data: queries[index]?.data }));
+  const lists = answered.filter((entry) => entry.data?.supported).map(({ source, data }) => ({ hostId: source.hostId, connection: source.connection, chats: data!.chats }));
+  return {
+    rows: mergeChats(lists),
+    supported: answered.filter((entry) => entry.data?.supported).map((entry) => entry.source),
+    loading: queries.some((query) => query.data === undefined && !query.error),
+    // A host whose plugin predates chats answers with an unknown-RPC error: it has none to show.
+    errors: queries.flatMap((query, index) => (query.error && !olderHost(query.error.message) ? [{ hostId: sources[index]!.hostId, message: query.error.message }] : [])),
+    unread: unreadTotal(lists),
+    refetch: () => Promise.all(queries.map((query) => query.refetch())),
+  };
+}
+
+function olderHost(message: string): boolean {
+  return /multica\.chats/.test(message) && /unknown|not found|no handler|not registered/i.test(message);
+}
+
+// The navigation's count: unread chat replies over the shown hosts, and whether any of them has chats
+// at all (no entry otherwise). The same queries as the list, so the two agree.
+export function useChatCount(sources: readonly Source[]): { unread: number; available: boolean } {
+  const lists = useChatLists(sources);
+  return { unread: lists.unread, available: lists.supported.length > 0 || lists.loading };
+}
+
+// One chat, within its source's provider. `busy`: one of your messages to it is still in the outbox.
+export function useChat(chatId: string, busy: boolean) {
+  const qk = useKey();
+  const getChat = useRpc(chatRpc);
+  const live = useLiveUpdates();
+  const query = useQuery({
+    queryKey: qk("chat", chatId),
+    queryFn: () => getChat({ chatId }),
+    refetchInterval: (current) => (current.state.data?.turn || busy ? REPLYING_POLL_MS : live.live ? false : IDLE_POLL_MS),
+  });
+  return query;
+}
+
+// Marks the chat read while it is on screen: when it opens and whenever a reply arrives meanwhile.
+export function useMarkRead(chatId: string, unread: number | undefined) {
+  const source = useSource();
+  const read = useRpc(chatReadRpc);
+  const queryClient = useQueryClient();
+  const sent = useRef<string | null>(null);
+  useEffect(() => {
+    if (!unread) return;
+    const marker = `${chatId}:${unread}`;
+    if (sent.current === marker) return;
+    sent.current = marker;
+    // The badge drops at once; the server's list settles it.
+    for (const archived of [false, true]) {
+      queryClient.setQueryData(chatsKey(source, archived), (current: { supported: boolean; reason: string | null; chats: { id: string; unread: number }[] } | undefined) =>
+        current ? { ...current, chats: current.chats.map((chat) => (chat.id === chatId ? { ...chat, unread: 0 } : chat)) } : current,
+      );
+    }
+    void read({ chatId })
+      .catch(() => (sent.current = null))
+      .finally(() => void queryClient.invalidateQueries({ queryKey: keyFor(source, "chats") }));
+  }, [chatId, unread, sourceKey(source)]);
+}
+
+// --- The panel's place on this device -------------------------------------------------------------
+
+export function useChatPrefs(): ChatPanelPrefs {
+  return useViewSettings().settings.chat ?? CHAT_PANEL_DEFAULTS;
+}
+
+export function updateChatPrefs(change: Partial<ChatPanelPrefs>) {
+  updateViewSettings((current) => ({ ...current, chat: { ...(current.chat ?? CHAT_PANEL_DEFAULTS), ...change } }));
+}

@@ -14,6 +14,7 @@ import { ActivityIndicator, Pressable, RefreshControl, type ScrollView, Text, Vi
 import { commentsRpc, issueRpc, navSettings, ticketActivityRpc } from "../shared/contracts";
 import { contextBarShown, followOffset, initialScroll, latestItem, latestOffscreen, latestOffset, spanVisible, unseenAfter, type ScrollGeometry } from "./ticket-scroll";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
+import { ChatToggleButton } from "./chat-panel";
 import { useLiveUpdates } from "./live";
 import { scrollToView } from "./scroll";
 import { StopUnavailable, TicketActivity } from "./ticket-activity";
@@ -515,6 +516,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       {actions}
       {menuButton}
       <HeaderButton theme={theme} icon="PanelRight" label={panelOpen ? "Hide properties" : "Show properties"} active={panelOpen} onPress={() => setPanelOpen(!panelOpen)} />
+      <ChatToggleButton theme={theme} />
     </View>
   );
   const bar = barEmpty && !barFloats ? null : compact ? compactBar : wideBar;

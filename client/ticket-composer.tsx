@@ -31,6 +31,8 @@ interface ComposerProps {
   onSent?(): void;
   // Each new value focuses the box (the ticket's Comment shortcut).
   focusRequest?: number;
+  // The send button's label (default "Send comment" or "Send reply").
+  sendLabel?: string;
 }
 
 // A comment box: @ suggests the agents you can invoke, Send posts it. The main composer docks at the
@@ -40,7 +42,9 @@ interface ComposerProps {
 // Send hands the text to the device's outbox (client/outbox.ts) and clears the box at once: the
 // comment shows in the timeline as it goes out, the box stays free for the next one, and nothing
 // typed is lost if the send fails or the screen goes away.
-export function Composer({ theme, issueId, identifier, parentId, agents, placeholder, accessibilityLabel, onFocus, onQueued, onSent, focusRequest }: ComposerProps) {
+// A chat (issue #100) uses the same box: its `issueId` is the chat's outbox lane (outbox.ts
+// chatLane) and it passes no agents, which leaves out @ mentions.
+export function Composer({ theme, issueId, identifier, parentId, agents, placeholder, accessibilityLabel, onFocus, onQueued, onSent, focusRequest, sendLabel }: ComposerProps) {
   const { colors } = theme;
   const source = sourceKey(useSource());
   // The text survives leaving the ticket (drafts.ts).
@@ -159,7 +163,7 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
         {expanded && (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
             {/* 28 and 30 drawn, 44 × 44 to tap (tap-target.tsx). */}
-            <TapTarget
+            {agents.length > 0 && <TapTarget
               size={28}
               label="Mention an agent"
               onPress={() => {
@@ -168,8 +172,8 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
               }}
             >
               <Icon name="AtSign" size={16} color={colors.foregroundMuted} />
-            </TapTarget>
-            <TapTarget size={30} label={reply ? "Send reply" : "Send comment"} state={{ disabled: !canSend }} disabled={!canSend} onPress={send} face={() => ({ borderRadius: 15, backgroundColor: canSend ? colors.accent : colors.surface2 })}>
+            </TapTarget>}
+            <TapTarget size={30} label={sendLabel ?? (reply ? "Send reply" : "Send comment")} state={{ disabled: !canSend }} disabled={!canSend} onPress={send} face={() => ({ borderRadius: 15, backgroundColor: canSend ? colors.accent : colors.surface2 })}>
               <Icon name="ArrowUp" size={16} color={canSend ? colors.accentForeground : colors.foregroundMuted} />
             </TapTarget>
           </View>

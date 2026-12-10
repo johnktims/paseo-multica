@@ -913,6 +913,253 @@ async function shootOutbox(page, label, compact) {
   }
 }
 
+// Chat (issue #100) against the fake's chat switches (chat-control.json beside its state): the list,
+// a conversation, New chat, two messages sent while the agent replies (each its own turn, in order),
+// a slow send, a failed send held with Retry (failing before and after posting: one message each),
+// a reload mid-send, the side panel beside a ticket, expanded, "Make this a ticket" and the empty
+// state. Needs a fresh daemon per size.
+function chatControl(value) {
+  const path = join(home, "fake-multica", "chat-control.json");
+  if (value) writeFileSync(path, JSON.stringify(value));
+  else rmSync(path, { force: true });
+}
+
+function fakeState() {
+  return JSON.parse(readFileSync(join(home, "fake-multica", "state.json"), "utf8"));
+}
+
+// The messages of the fake chat holding a message with `marker`, oldest first, as "role: text".
+function fakeChatWith(marker) {
+  const state = fakeState();
+  const hit = (state.chatMessages ?? []).find((message) => message.content.includes(marker));
+  if (!hit) return [];
+  return state.chatMessages
+    .filter((message) => message.chat_session_id === hit.chat_session_id)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    .map((message) => `${message.role}: ${message.content}`);
+}
+
+async function waitForChat(marker, check, what, ms = 30_000) {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const messages = fakeChatWith(marker);
+    if (check(messages)) {
+      await new Promise((done) => setTimeout(done, 1500));
+      const again = fakeChatWith(marker);
+      if (!check(again)) throw new Error(`${what}: changed to ${JSON.stringify(again)}`);
+      return again;
+    }
+    if (Date.now() > deadline) throw new Error(`${what}: got ${JSON.stringify(messages)}`);
+    await new Promise((done) => setTimeout(done, 250));
+  }
+}
+
+// Exactly these user messages, once each and in this order, in the chat holding the first.
+function sentOnce(texts) {
+  return (messages) => {
+    const mine = messages.filter((line) => line.startsWith("user: ")).map((line) => line.slice(6)).filter((text) => texts.includes(text));
+    return mine.length >= texts.length && JSON.stringify(mine) === JSON.stringify(texts);
+  };
+}
+
+async function openChatSection(page, compact) {
+  if (compact) await navTo(page, compact, /^Chat/);
+  else {
+    const list = page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true });
+    if (!(await list.count())) await page.getByRole("button", { name: /^Chat/ }).first().click();
+  }
+  await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 600);
+}
+
+// Two hosts (--second-home, an Operations fake): one list with both hosts' chats, each row naming
+// its host, and a chat on the second host opened from it. Run on its own (the main set's steps
+// assume one host).
+async function shootChatHosts(page, label, compact) {
+  await addSecondHost(page, compact);
+  await openMultica(page, compact).catch(() => {});
+  await openChatSection(page, compact);
+  const ops = page.getByRole("button", { name: /^Chat Why the nightly export stalls on Sundays with Builder/ }).first();
+  await ops.waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: /^Chat Why the retry test flakes on Mondays with Builder/ }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 600);
+  await shoot(page, `${label}-chat-hosts`);
+  await ops.click();
+  await page.getByText("Why the nightly export stalls on Sundays", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  console.log(`${label}: both hosts' chats in one list; a Build box chat opened from it`);
+}
+
+async function shootChat(page, label, compact) {
+  if (secondHome) return shootChatHosts(page, label, compact);
+  const box = page.getByRole("textbox", { name: "Message", exact: true }).filter({ visible: true }).first();
+  const send = page.getByRole("button", { name: "Send message", exact: true }).filter({ visible: true }).first();
+  const retry = page.getByRole("button", { name: "Retry sending" }).filter({ visible: true }).first();
+  const say = async (text) => {
+    await box.fill(text);
+    await send.click();
+    if ((await box.inputValue()) !== "") throw new Error("the box kept the text after Send");
+  };
+  const allChats = async () => {
+    await page.getByRole("button", { name: "All chats", exact: true }).filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  };
+  try {
+    // The list: three invented chats, one unread, one whose reply is still coming.
+    await openChatSection(page, compact);
+    await page.getByRole("button", { name: /^Chat What to check in a payments PR with Reviewer, 1 unread/ }).first().waitFor({ timeout: 15_000 });
+    await shoot(page, `${label}-chat-list`);
+
+    // A conversation: opening it marks it read.
+    await page.getByRole("button", { name: /^Chat What to check in a payments PR with Reviewer/ }).first().click();
+    await page.getByText("Amounts", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    await settle(page, 600);
+    await shoot(page, `${label}-chat-conversation`);
+    await allChats();
+    await page.getByRole("button", { name: /^Chat What to check in a payments PR with Reviewer$/ }).first().waitFor({ timeout: 15_000 });
+    console.log(`${label}: opening a chat marked it read`);
+
+    // New chat with the agent picker.
+    await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: /^Chat with Builder/ }).first().waitFor({ timeout: 15_000 });
+    await settle(page, 400);
+    await shoot(page, `${label}-chat-new`);
+    await page.getByRole("button", { name: /^Chat with Builder/ }).first().click();
+    await box.waitFor({ timeout: 15_000 });
+
+    // Two messages while the agent replies: the second queues behind the first and each gets its reply.
+    chatControl({ replyMs: 6000 });
+    const first = `Chat check: why does the build cache miss after a rebase? (${label})`;
+    const second = `Chat check: and is it the same on CI? (${label})`;
+    await say(first);
+    await waitForChat(first, (messages) => messages.length >= 1, "the first message arrives");
+    await page.getByText(/Builder is replying/).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    await say(second);
+    await page.getByLabel("Your message, queued").filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    await settle(page, 300);
+    await shoot(page, `${label}-chat-replying`);
+    // Live: how long after the scripted turn ended (the reply's time in the fake) the page shows it.
+    await page.getByText(`On "${second}`, { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 40_000 });
+    const shownAt = Date.now();
+    const order = await waitForChat(first, (messages) => messages.length >= 4, "two replies", 10_000);
+    const roles = order.map((line) => line.split(":")[0]).join(",");
+    if (roles !== "user,assistant,user,assistant" || !order[0].includes(first) || !order[2].includes(second)) throw new Error(`chat order ${JSON.stringify(order)}`);
+    const reply = fakeState().chatMessages.find((message) => message.role === "assistant" && message.content.includes(second));
+    console.log(`${label}: the second reply showed ${shownAt - Date.parse(reply.created_at)} ms after its turn ended in the fake`);
+    await page.getByText(/Builder is replying|Waiting for Builder/).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 10_000 });
+    await settle(page, 400);
+    await shoot(page, `${label}-chat-replied`);
+    sentOnce([first, second])(order) || (() => { throw new Error("sent twice"); })();
+    console.log(`${label}: two messages sent mid-reply arrived once each, message/reply/message/reply`);
+
+    // A slow send: the box is free at once and the message shows as sending.
+    chatControl({ delayMs: 4000, replyMs: 1500 });
+    const slow = `Chat check: slow send (${label})`;
+    await say(slow);
+    await page.getByText(/^Sending/).filter({ visible: true }).first().waitFor({ timeout: 3_000 });
+    await shoot(page, `${label}-chat-sending`);
+    await waitForChat(first, sentOnce([first, second, slow]), "the slow send");
+
+    // Not sent: the text stays with Retry, and the next one waits behind it.
+    chatControl({ fail: "before", replyMs: 1500 });
+    const failing = [`Chat check: fails first (${label})`, `Chat check: waits behind it (${label})`];
+    for (const text of failing) await say(text);
+    await retry.waitFor({ timeout: 15_000 });
+    await page.getByText("Waiting: the message above wasn't sent", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 5_000 });
+    await settle(page, 1000);
+    await shoot(page, `${label}-chat-failed`);
+    if (fakeChatWith(first).some((line) => failing.some((text) => line.includes(text)))) throw new Error("a failed chat message was posted");
+    chatControl({ replyMs: 1500 });
+    await retry.click();
+    await waitForChat(first, sentOnce([first, second, slow, ...failing]), "Retry sends both in order");
+    console.log(`${label}: a failed message kept its text, held the next, and Retry sent both once, in order`);
+
+    // Posted, but the answer is lost: Retry finds it instead of sending it again.
+    chatControl({ fail: "after", times: 1, replyMs: 1500 });
+    const lost = `Chat check: answer lost (${label})`;
+    await say(lost);
+    await retry.waitFor({ timeout: 15_000 });
+    await retry.click();
+    await retry.waitFor({ state: "hidden", timeout: 15_000 });
+    await waitForChat(first, sentOnce([first, second, slow, ...failing, lost]), "a lost answer retried");
+    console.log(`${label}: a send whose answer was lost was retried without a second message`);
+
+    // A reload mid-send: the outbox finishes it once, and the chat (the panel's last one) comes back.
+    chatControl({ delayMs: 4000, replyMs: 1500 });
+    const reload = `Chat check: survives a reload (${label})`;
+    await say(reload);
+    await page.waitForTimeout(800);
+    await page.reload();
+    await passOnboarding(page, compact);
+    await waitForChat(first, sentOnce([first, second, slow, ...failing, lost, reload]), "a reload mid-send", 40_000);
+    chatControl(null);
+    // A phone reloads onto the Chat screen, which reopens the chat shown last.
+    if (compact && !(await page.getByText(reload, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15_000 }).then(() => true, () => false))) {
+      await openMultica(page, compact).catch(() => {});
+      await openChatSection(page, compact);
+      await page.getByRole("button", { name: /^Chat .* with Builder/ }).first().click();
+    }
+    await page.getByText(reload, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    console.log(`${label}: a reload mid-send resumed it and sent it once${compact ? "" : "; the panel reopened on the same chat"}`);
+
+    if (!compact) {
+      // The panel beside a ticket, then expanded to the full screen and back.
+      const comment = page.getByRole("textbox", { name: "Comment", exact: true });
+      if (!(await comment.isVisible().catch(() => false))) {
+        await openMultica(page, compact).catch(() => {});
+        await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+        await openTicket(page, TICKET, "Understood, timeouts only");
+      }
+      await box.waitFor({ timeout: 15_000 });
+      await settle(page, 600);
+      await shoot(page, `${label}-chat-beside-ticket`);
+      await page.getByRole("button", { name: "Expand chat", exact: true }).click();
+      await page.getByRole("button", { name: "Collapse chat to the side", exact: true }).waitFor({ timeout: 10_000 });
+      await settle(page, 600);
+      await shoot(page, `${label}-chat-expanded`);
+      await page.getByRole("button", { name: "Collapse chat to the side", exact: true }).click();
+      await comment.waitFor({ timeout: 10_000 });
+      console.log(`${label}: the panel sat beside a ticket, expanded and collapsed back to it`);
+    }
+
+    // Make this a ticket: the New ticket dialog, prefilled from the chat.
+    await page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: "Make this a ticket", exact: true }).filter({ visible: true }).first().click();
+    const title = page.getByRole("textbox", { name: "Title", exact: true }).filter({ visible: true }).first();
+    await title.waitFor({ timeout: 10_000 });
+    if (!(await title.inputValue()).startsWith("Chat check: why does the build cache miss")) throw new Error(`ticket title ${await title.inputValue()}`);
+    await settle(page, 400);
+    await shoot(page, `${label}-chat-ticket`);
+    const before = fakeState().issues.length;
+    await page.getByRole("button", { name: /^Create(?! another)/ }).filter({ visible: true }).first().click();
+    const deadline = Date.now() + 15_000;
+    while (fakeState().issues.length === before) {
+      if (Date.now() > deadline) throw new Error("Make this a ticket created nothing");
+      await page.waitForTimeout(250);
+    }
+    const made = fakeState().issues.at(-1);
+    if (!made.title.startsWith("Chat check: why does the build cache miss") || !made.description?.includes("> Chat check:")) throw new Error(`made ${JSON.stringify(made.title)}`);
+    console.log(`${label}: Make this a ticket created ${made.identifier} with the chat quoted`);
+    await settle(page, 800);
+
+    // The empty state: no chats at all (the fake's chats removed, then a reload).
+    const statePath = join(home, "fake-multica", "state.json");
+    const state = fakeState();
+    writeFileSync(statePath, JSON.stringify({ ...state, chatSessions: [], chatMessages: [], chatTasks: [] }, null, 2));
+    await page.reload();
+    await passOnboarding(page, compact);
+    // The chat shown last (a phone reloads onto the Chat screen) is gone now: the list comes back.
+    if (compact && !(await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15_000 }).then(() => true, () => false))) {
+      await openMultica(page, compact).catch(() => {});
+      await openChatSection(page, compact);
+    }
+    await page.getByText("Ask an agent about anything that isn't a ticket yet.", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await settle(page, 600);
+    await shoot(page, `${label}-chat-empty`);
+  } finally {
+    chatControl(null);
+  }
+}
+
 // Samples where `target` and a fixed reference (the Activity heading) are every 100 ms for `ms`:
 // the bottom of the target against the top of the composer, and how many separate times the page
 // moved (a run of samples in which the reference moved counts once).
@@ -2492,6 +2739,11 @@ try {
     }
     if (only === "outbox") {
       await shootOutbox(page, label, compact);
+      await context.close();
+      continue;
+    }
+    if (only === "chat") {
+      await shootChat(page, label, compact);
       await context.close();
       continue;
     }

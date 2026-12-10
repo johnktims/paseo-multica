@@ -1,0 +1,517 @@
+// Chat with an agent outside any ticket (issue #100), backed by Multica's own chats. One component,
+// ChatHome, shown three ways: a right-hand panel on wide layouts that stays open beside the board or
+// a ticket, the same expanded to the whole Multica screen, and a screen of its own on a phone. It has
+// the chat list (every shown host's chats merged, newest first) and a conversation, which is drawn
+// with the ticket page's pieces: the comment view (avatar, name, time, markdown, "✓ Sent"), the
+// comment box with its Enter-to-send and keyboard handling, and the outbox, so a message goes out
+// exactly once, in order, with "Sending…", "Waiting to send", Retry, Edit and Discard.
+import type { PluginTheme } from "@getpaseo/plugin";
+import { Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
+import { chatArchiveRpc, chatCreateRpc, usableAgentsRpc, type ChatMessage, type ChatSummary } from "../shared/contracts";
+import { Avatar } from "./avatar";
+import { choiceLabel, groupChoices } from "./assignee-picker";
+import { updateChatPrefs, useChat, useChatLists, useChatPrefs, useMarkRead } from "./chat-data";
+import { chatGone, messageHint, pendingFor, queuePositions, rowPreview, ticketFromChat, turnLine, type ChatRow } from "./chat-model";
+import { CreateTicketDialog } from "./create-ticket";
+import { Option, Options } from "./field-editors";
+import { timeAgo } from "./format";
+import { HostTag } from "./host-tag";
+import { useShownHosts } from "./hosts";
+import { KeyboardAwareView } from "./keyboard";
+import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
+import { Modal } from "./modal";
+import { chatLane } from "./outbox";
+import { forgetShown, useOutboxEntries, useShownTicket } from "./outbox-store";
+import { PendingComment, useRecentlySent } from "./outbox-view";
+import { KeyHint } from "./shortcut-runtime";
+import { ListSkeleton } from "./skeleton";
+import { callOn, keyFor, parseSourceKey, sourceKey, SourceProvider, sourceOf, useRpc, useSource, type Source } from "./source";
+import { CommentView } from "./ticket-activity";
+import { Composer } from "./ticket-composer";
+import { useNow } from "./use-now";
+
+export { CHAT_PANEL_WIDTH, ChatPanelContext, ChatToggleButton, type ChatPanelControl } from "./chat-panel";
+
+type Mode = "panel" | "full" | "screen";
+
+interface ChatHomeProps {
+  theme: PluginTheme;
+  compact: boolean;
+  mode: Mode;
+  // Each new value opens New chat (Mod+Shift+J, the Command Center).
+  newRequest?: number;
+  onClose?(): void;
+  onExpand?(): void;
+  onCollapse?(): void;
+  // A ticket made from a chat opens where tickets open.
+  onOpenTicket(source: Source, issueId: string): void;
+}
+
+interface OpenChat {
+  source: Source;
+  chatId: string;
+}
+
+export function ChatHome({ theme, compact, mode, newRequest, onClose, onExpand, onCollapse, onOpenTicket }: ChatHomeProps) {
+  const { colors } = theme;
+  const hosts = useShownHosts();
+  const prefs = useChatPrefs();
+  const shownKeys = new Set(hosts.shown.map(sourceKey));
+  // The chat shown last on this device, while its host and connection are still on show.
+  const remembered = prefs.last && shownKeys.has(prefs.last.source) ? { source: parseSourceKey(prefs.last.source), chatId: prefs.last.chatId } : null;
+  const current: OpenChat | null = remembered;
+  const [creating, setCreating] = useState(false);
+  useEffect(() => {
+    if (newRequest) setCreating(true);
+  }, [newRequest]);
+
+  function openChat(next: OpenChat | null) {
+    updateChatPrefs({ last: next ? { source: sourceKey(next.source), chatId: next.chatId } : null });
+  }
+
+  const windowButtons = (
+    <>
+      {mode === "panel" && onExpand ? <HeadButton theme={theme} icon="Maximize2" label="Expand chat" onPress={onExpand} /> : null}
+      {mode === "full" && onCollapse ? <HeadButton theme={theme} icon="Minimize2" label="Collapse chat to the side" onPress={onCollapse} /> : null}
+      {onClose ? <HeadButton theme={theme} icon="X" label="Close chat" onPress={onClose} /> : null}
+    </>
+  );
+
+  const body = current ? (
+    <SourceProvider key={`${sourceKey(current.source)}:${current.chatId}`} source={current.source}>
+      <ChatConversation theme={theme} compact={compact} mode={mode} chatId={current.chatId} onBack={() => openChat(null)} windowButtons={windowButtons} onOpenTicket={onOpenTicket} />
+    </SourceProvider>
+  ) : (
+    <View style={{ flex: 1 }}>
+      <Header theme={theme} compact={compact}>
+        <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontSize: compact ? 17 : 15, fontWeight: "600" }}>
+          Chat
+        </Text>
+        <HeadButton theme={theme} icon="SquarePen" label="New chat" onPress={() => setCreating(true)} hint="chat.new" />
+        {windowButtons}
+      </Header>
+      <ChatList theme={theme} compact={compact} onOpen={(row) => openChat({ source: sourceOf(row), chatId: row.chat.id })} onNew={() => setCreating(true)} />
+    </View>
+  );
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.surface0 }}>
+      {body}
+      <NewChatDialog
+        theme={theme}
+        open={creating}
+        onClose={() => setCreating(false)}
+        onCreated={(source, chat) => {
+          setCreating(false);
+          openChat({ source, chatId: chat.id });
+        }}
+      />
+    </View>
+  );
+}
+
+function Header({ theme, compact, children }: { theme: PluginTheme; compact: boolean; children: ReactNode }) {
+  const { colors } = theme;
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: compact ? 12 : 12, paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: colors.border }}>{children}</View>;
+}
+
+function HeadButton({ theme, icon, label, onPress, active = false, hint }: { theme: PluginTheme; icon: string; label: string; onPress(): void; active?: boolean; hint?: string }) {
+  const { colors } = theme;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: active }}
+      onPress={onPress}
+      // 16 drawn + 2 × 8 padding = 32, and 6 of slop all round makes 44.
+      hitSlop={6}
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 4, padding: 8, borderRadius: 6, backgroundColor: pressed || active ? colors.surface2 : "transparent" })}
+    >
+      <Icon name={icon} size={16} color={colors.foregroundMuted} />
+      {hint ? <KeyHint action={hint} /> : null}
+    </Pressable>
+  );
+}
+
+// --- The list ------------------------------------------------------------------------------------
+
+function ChatList({ theme, compact, onOpen, onNew }: { theme: PluginTheme; compact: boolean; onOpen(row: ChatRow): void; onNew(): void }) {
+  const hosts = useShownHosts();
+  const lists = useChatLists(hosts.shown);
+  const supportedKeys = new Set(lists.supported.map(sourceKey));
+  return (
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 6 }}>
+      <HostDownBanner theme={theme} onRetry={() => void lists.refetch()} />
+      {lists.errors.map((error) => (
+        <ListError key={error.hostId} theme={theme} message={error.message} where={hosts.multi ? hosts.label(error.hostId) : null} host={hosts.label(error.hostId)} onRetry={() => void lists.refetch()} />
+      ))}
+      {lists.rows.length === 0 && lists.loading ? <ListSkeleton theme={theme} rows={3} /> : null}
+      {lists.rows.length === 0 && !lists.loading && lists.errors.length === 0 ? (
+        lists.supported.length === 0 ? (
+          <ListEmpty theme={theme} title="Chat needs a Multica connection" hint="A local (Paseo) connection has no chats yet." />
+        ) : (
+          <ListEmpty theme={theme} title="Ask an agent about anything that isn't a ticket yet." action={{ label: "New chat", onPress: onNew }} />
+        )
+      ) : null}
+      {lists.rows.map((row) => (
+        <StaleRow key={`${sourceKey(sourceOf(row))}:${row.chat.id}`} stale={hosts.isStale(row.hostId) || !supportedKeys.has(sourceKey(sourceOf(row)))}>
+          <ChatRowView theme={theme} compact={compact} row={row} hostLabel={hosts.multi ? hosts.label(row.hostId) : null} onPress={() => onOpen(row)} />
+        </StaleRow>
+      ))}
+    </ScrollView>
+  );
+}
+
+function ChatRowView({ theme, compact, row, hostLabel, onPress }: { theme: PluginTheme; compact: boolean; row: ChatRow; hostLabel: string | null; onPress(): void }) {
+  const { colors } = theme;
+  const { chat } = row;
+  const failedHere = useOutboxEntries().some((entry) => entry.source === sourceKey(sourceOf(row)) && entry.issueId === chatLane(chat.id) && entry.status === "failed");
+  const unread = chat.unread > 0;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Chat ${chat.title} with ${chat.agentName}${unread ? `, ${chat.unread} unread` : ""}${chat.replying ? ", replying" : ""}`}
+      onPress={onPress}
+      style={({ pressed }) => ({ flexDirection: "row", gap: 10, paddingHorizontal: compact ? 14 : 12, paddingVertical: 10, marginHorizontal: compact ? 0 : 4, borderRadius: compact ? 0 : 6, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+    >
+      <Avatar theme={theme} name={chat.agentName} emoji={chat.agentEmoji} agent size={compact ? 34 : 28} />
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          {unread ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.accent }} /> : null}
+          <Text numberOfLines={1} style={{ flex: 1, color: unread ? colors.foreground : colors.foreground, fontSize: compact ? 15 : 14, fontWeight: unread ? "600" : "500" }}>
+            {chat.title}
+          </Text>
+          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{chat.updatedAt ? timeAgo(chat.updatedAt) : ""}</Text>
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          {chat.replying ? <ActivityIndicator size="small" color={colors.foregroundMuted} style={{ transform: [{ scale: 0.6 }], width: 13, height: 13 }} /> : null}
+          {failedHere ? <Icon name="CircleAlert" size={13} color={colors.statusDanger} /> : null}
+          <Text numberOfLines={1} style={{ flex: 1, color: failedHere ? colors.statusDanger : colors.foregroundMuted, fontSize: 13 }}>
+            {failedHere ? "A message wasn't sent" : rowPreview(chat)}
+          </Text>
+          {unread ? (
+            <View style={{ minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, alignItems: "center", justifyContent: "center", backgroundColor: colors.accent }}>
+              <Text style={{ color: colors.accentForeground, fontSize: 11, fontWeight: "700" }}>{chat.unread}</Text>
+            </View>
+          ) : null}
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+            {chat.agentName}
+          </Text>
+          {hostLabel ? <HostTag theme={theme} label={hostLabel} hostId={row.hostId} /> : null}
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+// --- New chat ------------------------------------------------------------------------------------
+
+function NewChatDialog({ theme, open, onClose, onCreated }: { theme: PluginTheme; open: boolean; onClose(): void; onCreated(source: Source, chat: ChatSummary): void }) {
+  const hosts = useShownHosts();
+  const lists = useChatLists(hosts.shown);
+  const choices = lists.supported;
+  const [picked, setPicked] = useState<Source | null>(null);
+  useEffect(() => {
+    if (!open) setPicked(null);
+  }, [open]);
+  const source = picked ?? (choices.length === 1 ? choices[0]! : null);
+  const { colors } = theme;
+  return (
+    <Modal title={source && hosts.multi ? `New chat on ${hosts.label(source.hostId)}` : "New chat"} open={open} onOpenChange={(next) => !next && onClose()}>
+      <Modal.Content style={{ backgroundColor: colors.surface0 }}>
+        {!open ? null : source ? (
+          <SourceProvider source={source}>
+            <AgentChoices theme={theme} onCreated={(chat) => onCreated(source, chat)} />
+          </SourceProvider>
+        ) : choices.length === 0 ? (
+          <Text style={{ color: colors.foregroundMuted }}>{lists.loading ? "Loading…" : "None of the hosts on show has a Multica connection with chats."}</Text>
+        ) : (
+          <View style={{ gap: 4 }}>
+            <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>Which host's Multica?</Text>
+            {choices.map((choice) => (
+              <Pressable
+                key={sourceKey(choice)}
+                accessibilityRole="button"
+                accessibilityLabel={`New chat on ${hosts.label(choice.hostId)}`}
+                onPress={() => setPicked(choice)}
+                style={{ paddingVertical: 12, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: colors.border }}
+              >
+                <Text style={{ color: colors.foreground, fontSize: 15 }}>{hosts.label(choice.hostId)}</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+      </Modal.Content>
+    </Modal>
+  );
+}
+
+// The agents you can invoke, as the new-ticket form's assignee picker lists them.
+function AgentChoices({ theme, onCreated }: { theme: PluginTheme; onCreated(chat: ChatSummary): void }) {
+  const source = useSource();
+  const { colors } = theme;
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const listAgents = useRpc(usableAgentsRpc);
+  const agents = useQuery({ queryKey: keyFor(source, "usable-agents"), queryFn: () => listAgents({}), staleTime: 5 * 60_000 });
+  const create = useRpc(chatCreateRpc);
+  const mutation = useMutation({
+    mutationFn: (agentId: string) => create({ agentId }),
+    onSuccess: (chat) => {
+      void queryClient.invalidateQueries({ queryKey: keyFor(source, "chats") });
+      onCreated(chat);
+    },
+    onError: (error: Error) => toast.error(`Couldn't start the chat: ${error.message}`),
+  });
+  if (agents.error) return <Text style={{ color: colors.statusDanger }}>{`Couldn't load the agents: ${agents.error.message}`}</Text>;
+  if (!agents.data) return <ActivityIndicator color={colors.foregroundMuted} />;
+  return (
+    <View style={{ gap: 10 }}>
+      <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>Chat with which agent? It answers each message you send, one after another.</Text>
+      {agents.data.length === 0 ? <Text style={{ color: colors.foregroundMuted }}>No agents you can invoke here.</Text> : null}
+      {groupChoices(agents.data).map(({ group, items }) => (
+        <View key={group ?? ""} style={{ gap: 4 }}>
+          {group ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{group}</Text> : null}
+          <Options>
+            {items.map((agent) => (
+              <Option key={agent.id} theme={theme} label={agent.name} accessibilityLabel={`Chat with ${choiceLabel(agent)}`} selected={mutation.variables === agent.id && mutation.isPending} disabled={mutation.isPending} onPress={() => mutation.mutate(agent.id)} />
+            ))}
+          </Options>
+        </View>
+      ))}
+      {mutation.isPending ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>Starting…</Text> : null}
+    </View>
+  );
+}
+
+// --- One chat ------------------------------------------------------------------------------------
+
+interface ConversationProps {
+  theme: PluginTheme;
+  compact: boolean;
+  mode: Mode;
+  chatId: string;
+  onBack(): void;
+  windowButtons: ReactNode;
+  onOpenTicket(source: Source, issueId: string): void;
+}
+
+function ChatConversation({ theme, compact, mode, chatId, onBack, windowButtons, onOpenTicket }: ConversationProps) {
+  const { colors } = theme;
+  const source = useSource();
+  const hosts = useShownHosts();
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const lane = chatLane(chatId);
+  const outbox = useOutboxEntries();
+  const mine = outbox.filter((entry) => entry.source === sourceKey(source) && entry.issueId === lane);
+  const busy = mine.some((entry) => entry.status === "queued" || entry.status === "sending");
+  const query = useChat(chatId, busy);
+  const data = query.data;
+  const known = new Set((data?.messages ?? []).map((message) => message.id));
+  const pending = pendingFor(outbox, sourceKey(source), chatId, known);
+  const sent = useRecentlySent(mine);
+  useShownTicket(`${sourceKey(source)}:${lane}`);
+  useMarkRead(chatId, data?.chat.unread);
+  // A sent message the chat now shows is drawn as itself and leaves the outbox.
+  const shownSent = mine.some((entry) => entry.status === "sent" && known.has(entry.commentId ?? ""));
+  useEffect(() => {
+    if (shownSent) forgetShown(known);
+  }, [shownSent, query.dataUpdatedAt]);
+  // A chat that is gone (deleted, or the one remembered here no longer exists): back to the list.
+  const gone = Boolean(query.error && !data && chatGone(query.error.message));
+  useEffect(() => {
+    if (!gone) return;
+    toast.show("That chat isn't there any more.");
+    onBack();
+  }, [gone]);
+  const now = useNow(Boolean(data?.turn));
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [ticketing, setTicketing] = useState(false);
+
+  // Follows the newest message, unless you scrolled up to read.
+  const scrollRef = useRef<ScrollView>(null);
+  const atEnd = useRef(true);
+  const scrolled = useRef(false);
+
+  const archive = useMutation({
+    mutationFn: (archived: boolean) => callOn(source, chatArchiveRpc, { chatId, archived }),
+    onSuccess: (_result, archived) => {
+      void queryClient.invalidateQueries({ queryKey: keyFor(source, "chats") });
+      void queryClient.invalidateQueries({ queryKey: keyFor(source, "chat", chatId) });
+      toast.show(archived ? "Chat archived." : "Chat restored.");
+      if (archived) onBack();
+    },
+    onError: (error: Error, archived: boolean) => toast.error(`Couldn't ${archived ? "archive" : "restore"} the chat: ${error.message}`),
+  });
+
+  const chat = data?.chat;
+  const agentName = chat?.agentName ?? "the agent";
+  const positions = queuePositions(data?.messages ?? []);
+  const menu = chat
+    ? [
+        { label: "Make this a ticket", onPress: () => setTicketing(true) },
+        chat.archived ? { label: "Restore chat", onPress: () => archive.mutate(false) } : { label: "Archive chat", onPress: () => archive.mutate(true) },
+      ]
+    : [];
+
+  const header = (
+    <>
+      <Header theme={theme} compact={compact}>
+        <HeadButton theme={theme} icon="ArrowLeft" label="All chats" onPress={onBack} />
+        {chat ? <Avatar theme={theme} name={chat.agentName} emoji={chat.agentEmoji} agent size={22} /> : null}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text accessibilityRole="header" numberOfLines={1} style={{ color: colors.foreground, fontSize: 14, fontWeight: "600" }}>
+            {chat?.title ?? "Chat"}
+          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+              {chat ? `with ${chat.agentName}${chat.archived ? " · archived" : ""}` : ""}
+            </Text>
+            {hosts.multi ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null}
+          </View>
+        </View>
+        {menu.length ? <HeadButton theme={theme} icon="Ellipsis" label="More actions" active={menuOpen} onPress={() => setMenuOpen(!menuOpen)} /> : null}
+        {windowButtons}
+      </Header>
+      {menuOpen ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "flex-end", paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+          {menu.map((item) => (
+            <Pressable
+              key={item.label}
+              accessibilityRole="button"
+              accessibilityLabel={item.label}
+              onPress={() => {
+                setMenuOpen(false);
+                item.onPress();
+              }}
+              hitSlop={4}
+              style={({ pressed }) => ({ minHeight: compact ? 36 : undefined, justifyContent: "center", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface1 })}
+            >
+              <Text style={{ color: colors.foreground, fontSize: 13 }}>{item.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+    </>
+  );
+
+  let body: ReactNode;
+  if (query.error && !data) {
+    body = <ListError theme={theme} message={query.error.message} host={hosts.label(source.hostId)} onRetry={() => void query.refetch()} />;
+  } else if (!data) {
+    body = <ListSkeleton theme={theme} rows={3} />;
+  } else {
+    body = (
+      <View style={{ gap: 16 }}>
+        {data.messages.length === 0 && pending.length === 0 ? (
+          <Text style={{ color: colors.foregroundMuted, textAlign: "center", paddingVertical: 24 }}>{`Ask ${agentName} anything. Each message gets its own reply.`}</Text>
+        ) : null}
+        {data.messages.map((message) => (
+          <MessageView key={message.id} theme={theme} message={message} chat={data.chat} hint={messageHint(message, agentName, positions.get(message.id) ?? 1)} justSent={sent.has(message.id)} now={now} />
+        ))}
+        {data.turn ? <TurnRow theme={theme} chat={data.chat} line={turnLine(agentName, data.turn, now)} /> : null}
+        {pending.map((entry) => (
+          <PendingComment key={entry.id} theme={theme} entry={entry} all={outbox} small={false} />
+        ))}
+      </View>
+    );
+  }
+
+  const composer = chat?.archived ? (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12 }}>
+      <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13 }}>This chat is archived. Restore it to keep chatting.</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Restore chat" onPress={() => archive.mutate(false)} hitSlop={6} style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6, backgroundColor: colors.accent }}>
+        <Text style={{ color: colors.accentForeground, fontWeight: "600" }}>Restore</Text>
+      </Pressable>
+    </View>
+  ) : (
+    <View style={{ paddingHorizontal: compact ? 8 : 12, paddingTop: 8, paddingBottom: compact ? 8 : 12 }}>
+      <Composer
+        theme={theme}
+        issueId={lane}
+        identifier={chat?.agentName ?? null}
+        parentId={null}
+        agents={[]}
+        placeholder={`Message ${agentName}…`}
+        accessibilityLabel="Message"
+        sendLabel="Send message"
+        onQueued={() => {
+          atEnd.current = true;
+        }}
+      />
+    </View>
+  );
+
+  return (
+    <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.surface0 }}>
+      {header}
+      <ScrollView
+        ref={scrollRef}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingHorizontal: compact ? 12 : 16, paddingVertical: 16, width: "100%", maxWidth: mode === "full" && !compact ? 760 : undefined, alignSelf: "center" }}
+        // Every scroll event: a throttled one can drop the last of a burst (a clamp, then the scroll
+        // to the end), which would leave "at the end" wrong.
+        onScroll={(event) => {
+          const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+          atEnd.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - 48;
+        }}
+        onContentSizeChange={() => {
+          // Opens at the newest message; after that follows it only while you're at the end. Not
+          // animated: an animation's scroll events land short of the end and would stop the following.
+          if (!scrolled.current || atEnd.current) {
+            scrollRef.current?.scrollToEnd({ animated: false });
+            if (data) scrolled.current = true;
+          }
+        }}
+      >
+        {body}
+      </ScrollView>
+      <View style={{ borderTopWidth: 1, borderTopColor: colors.border }}>{composer}</View>
+      {ticketing && chat && data ? (
+        <CreateTicketDialog
+          theme={theme}
+          compact={compact}
+          open
+          project={null}
+          prefill={ticketFromChat(chat, data.messages)}
+          onClose={() => setTicketing(false)}
+          onCreated={(issueId) => onOpenTicket(source, issueId)}
+        />
+      ) : null}
+    </KeyboardAwareView>
+  );
+}
+
+function MessageView({ theme, message, chat, hint, justSent, now }: { theme: PluginTheme; message: ChatMessage; chat: ChatSummary; hint: string | null; justSent: boolean; now: number }) {
+  const { colors } = theme;
+  const comment = { id: message.id, authorName: message.fromAgent ? chat.agentName : "You", authorIsAgent: message.fromAgent, content: message.content, createdAt: message.at };
+  return (
+    <View accessibilityLabel={message.queued ? "Your message, queued" : undefined} style={{ opacity: message.queued ? 0.75 : 1 }}>
+      <CommentView theme={theme} comment={comment} now={now} highlighted={false} small={false} hint={hint} justSent={justSent} emoji={message.fromAgent ? chat.agentEmoji : null} />
+      {message.failure ? (
+        <View accessibilityLabel={`The reply failed: ${message.failure}`} style={{ flexDirection: "row", alignItems: "center", gap: 6, marginLeft: 36, marginTop: 4 }}>
+          <Icon name="CircleAlert" size={13} color={colors.statusDanger} />
+          <Text style={{ flex: 1, color: colors.statusDanger, fontSize: 12 }}>{`The reply failed: ${message.failure}`}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+// The agent's turn in flight: its avatar, a spinner and how long it has been at it.
+function TurnRow({ theme, chat, line }: { theme: PluginTheme; chat: ChatSummary; line: string }) {
+  const { colors } = theme;
+  return (
+    <View accessibilityLabel={line} accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+      <Avatar theme={theme} name={chat.agentName} emoji={chat.agentEmoji} agent size={26} />
+      <ActivityIndicator size="small" color={colors.foregroundMuted} />
+      <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 13 }}>{line}</Text>
+    </View>
+  );
+}

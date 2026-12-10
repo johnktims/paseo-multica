@@ -23,6 +23,7 @@ import { allIssuesKey, useWorking } from "./working";
 import { usePrNeedsReviewAcross } from "./pr-list";
 import { KeyHint } from "./shortcut-runtime";
 import { PaseoSection } from "./paseo-section";
+import { useChatCount } from "./chat-data";
 
 import type { Section } from "./nav-sections";
 export { SECTIONS, parseSection, type Section } from "./nav-sections";
@@ -30,7 +31,7 @@ export { SECTIONS, parseSection, type Section } from "./nav-sections";
 // Where a navigation entry leads. Board entries can also pick the board's host, its project or
 // folder, and its view.
 export type NavTarget =
-  | { section: "search" | "inbox" | "working" | "prs" | "agents" }
+  | { section: "search" | "inbox" | "chat" | "working" | "prs" | "agents" }
   | { section: "board"; view?: BoardViewName; hostId?: string; selection?: string }
   | { section: "ticket"; ticket: TicketRef };
 
@@ -175,6 +176,8 @@ interface NavProps {
   compact: boolean;
   // What the screen shows now, to highlight it; null on the phone home screen and in the sidebar.
   current: { section: Section; view: BoardViewName } | null;
+  // Wide layouts: the chat side panel is open (the Chat entry toggles it).
+  chatOpen?: boolean;
   onNavigate(target: NavTarget): void;
   onNewIssue(): void;
 }
@@ -202,12 +205,13 @@ export function orderProjects(projects: readonly ProjectSummary[], pinnedIds: re
   return [...pinned, ...rest];
 }
 
-export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProps) {
+export function Nav({ theme, compact, current, chatOpen = false, onNavigate, onNewIssue }: NavProps) {
   const { colors } = theme;
   const hosts = useShownHosts();
   const unread = useUnreadCounts(hosts.shown);
   const working = useWorking(hosts.shown);
   const needsReview = usePrNeedsReviewAcross(hosts.shown);
+  const chats = useChatCount(hosts.shown);
   const trees = useTrees(hosts.shown);
   const pins = usePins(hosts.shown);
   const { settings } = useViewSettings();
@@ -324,6 +328,7 @@ export function Nav({ theme, compact, current, onNavigate, onNewIssue }: NavProp
         </View>
         {row("search", "Search", "Search", on("search"), () => onNavigate({ section: "search" }), <KeyHint action="search" />, 0, "Open Search")}
         {row("inbox", "Inbox", "Inbox", on("inbox"), () => onNavigate({ section: "inbox" }), count(unread.total, true), 0, `Inbox, ${unread.total} unread`)}
+        {chats.available ? row("chat", "Chat", "MessageCircle", on("chat") || chatOpen, () => onNavigate({ section: "chat" }), count(chats.unread, true), 0, `Chat, ${chats.unread} unread`) : null}
         {row("mine", "My issues", "CircleUser", on("board", "mine"), () => onNavigate({ section: "board", view: "mine" }))}
         {row("working", "Working", "Activity", on("working"), () => onNavigate({ section: "working" }), count(working.running), 0, working.waiting > 0 ? `Working, ${working.waiting} waiting on you, ${working.running - working.waiting} running` : `Working, ${working.running} running`)}
         {heading("Workspace")}
