@@ -2,6 +2,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { Connection } from "../../shared/contracts.ts";
 import { liveSubscription } from "../../shared/contracts.ts";
 import { runMultica } from "../cli.ts";
+import { jsonBytes, perfEnabled, perfSpan } from "../perf.ts";
 import { isLocalConnection } from "../../shared/contracts.ts";
 import { connectionKey, withConnection } from "../connection.ts";
 import { localPaseo, NO_LOCAL_API } from "../paseo-api.ts";
@@ -37,7 +38,7 @@ export function startLive(server: PluginServerContext, all: Connections, hooks: 
     if (watcher) return watcher;
     const which = configured.size > 1 ? ` (${connection.label})` : "";
     watcher = new Watcher<WatchSnapshot>({
-      poll: (previous) => withConnection(connection, () => pollSnapshot(runMultica, previous)),
+      poll: (previous) => withConnection(connection, () => perfSpan("watcher tick", () => pollSnapshot(runMultica, previous))),
       async onSnapshot(previous, next) {
         const topics = diffTopics(previous, next);
         if (topics.length > 0) send(key, { topics });
@@ -90,7 +91,10 @@ export function startLive(server: PluginServerContext, all: Connections, hooks: 
 
   async function watch(input: { connection?: string | null }, { push, signal, paseo }: { push: (event: { topics: string[]; error?: string | null }) => Promise<void>; signal: AbortSignal; paseo: Parameters<typeof localPaseo>[0] }) {
     if (signal.aborted) return;
-    const deliver = (event: { topics: string[]; error?: string | null }) => void push(event).catch(() => {});
+    const deliver = (event: { topics: string[]; error?: string | null }) => {
+      if (perfEnabled) void perfSpan("live push", async () => event, jsonBytes);
+      void push(event).catch(() => {});
+    };
     let connection: Connection;
     try {
       connection = await all.resolve(input.connection, paseo);

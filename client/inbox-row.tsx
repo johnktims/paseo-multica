@@ -1,4 +1,5 @@
 import { PrChips, usePrsFor } from "./pr-list";
+import { countRender } from "./perf";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef } from "react";
@@ -33,6 +34,7 @@ interface InboxRowViewProps {
 }
 
 export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen, onOpen, onMenu, onArchive, hostTag, hostTagId, compact = false }: InboxRowViewProps) {
+  countRender("InboxRow");
   const colors = paletteOf(theme);
   const hosts = useOptionalShownHosts();
   const hasPrs = usePrsFor(row.issueId).length > 0;

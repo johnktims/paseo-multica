@@ -51,6 +51,8 @@ export FAKE_AGENT_CONTROL="$home/fake-agent/control.json"
 # Where the fake's agent runs "worked" (fixtures.mjs): the existing ones are created on seeding.
 export FAKE_MULTICA_WORKDIRS="$home/multica-runs"
 no_multica=${PASEO_DEV_NO_MULTICA:-}
+# PASEO_DEV_PERF=1: the plugin logs each RPC's and watcher tick's cost to <home>/perf.jsonl (scripts/perf.mjs).
+if [ "${PASEO_DEV_PERF:-}" = 1 ]; then export PASEO_MULTICA_PERF="$home/perf.jsonl"; else unset PASEO_MULTICA_PERF; fi
 if [ -n "${PASEO_DEV_SNOOZE_SECONDS:-}" ]; then export PASEO_MULTICA_SNOOZE_SECONDS="$PASEO_DEV_SNOOZE_SECONDS"; else unset PASEO_MULTICA_SNOOZE_SECONDS; fi
 if [ "$real_multica" = 1 ]; then
   unset PASEO_MULTICA_BIN PASEO_MULTICA_CONFIG
@@ -101,7 +103,7 @@ start() {
     exit 0
   fi
   mkdir -p "$home/fake-multica" "$home/fake-gh" "$home/fake-agent"
-  if [ "${KEEP_STATE:-}" != 1 ]; then rm -rf "$FAKE_AGENT_CONTROL" "$FAKE_MULTICA_STATE" "${FAKE_MULTICA_STATE%.json}"-*.json "$FAKE_MULTICA_LOG" "$FAKE_GH_STATE" "$FAKE_GH_LOG" "$FAKE_MULTICA_WORKDIRS" "$home/code"; fi
+  if [ "${KEEP_STATE:-}" != 1 ]; then rm -rf "$home/perf.jsonl" "$FAKE_AGENT_CONTROL" "$FAKE_MULTICA_STATE" "${FAKE_MULTICA_STATE%.json}"-*.json "$FAKE_MULTICA_LOG" "$FAKE_GH_STATE" "$FAKE_GH_LOG" "$FAKE_MULTICA_WORKDIRS" "$home/code"; fi
   [ "$real_gh" = 1 ] && echo "PASEO_DEV_REAL_GH=1: the plugin will run your real gh; its actions change GitHub" >&2
   [ "$real_multica" = 1 ] && echo "PASEO_DEV_REAL_MULTICA=1: the plugin will use your real multica CLI and its server" >&2
 

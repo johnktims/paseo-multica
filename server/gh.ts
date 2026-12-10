@@ -1,5 +1,6 @@
 import { execCommand } from "@getpaseo/plugin/server";
 import { existsSync } from "node:fs";
+import { noteGh, perfEnabled } from "./perf.ts";
 
 const GH_CANDIDATES = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"];
 // PASEO_GH_BIN lets the dev harness point the plugin at its fake gh. It wins over the usual
@@ -9,8 +10,10 @@ const ENV = { ...process.env, GH_PROMPT_DISABLED: "1", GH_PAGER: "cat", NO_COLOR
 const MAX_BUFFER = 64 * 1024 * 1024;
 
 export async function gh(args: string[], timeout = 60_000): Promise<string> {
+  const started = perfEnabled ? performance.now() : 0;
   try {
     const { stdout } = await execCommand(ghPath, args, { timeout, env: ENV, maxBuffer: MAX_BUFFER });
+    if (perfEnabled) noteGh(args, performance.now() - started, Buffer.byteLength(stdout));
     return stdout;
   } catch (error) {
     const e = error as { stderr?: string; message?: string };

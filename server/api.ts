@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { currentConnection } from "./connection.ts";
 import * as tls from "node:tls";
 import type { RawFolders } from "./tree.ts";
+import { noteHttp, perfEnabled } from "./perf.ts";
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const trustedCertificates =
@@ -91,6 +92,7 @@ export async function multicaApi(method: "GET" | "POST" | "PATCH" | "DELETE", pa
   const url = `${config.server_url}${path}`;
   const secure = !url.startsWith("http:");
   const request = secure ? httpsRequest : httpRequest;
+  const started = perfEnabled ? performance.now() : 0;
   return new Promise((resolve, reject) => {
     const call = request(
       url,
@@ -110,6 +112,7 @@ export async function multicaApi(method: "GET" | "POST" | "PATCH" | "DELETE", pa
         response.on("data", (chunk: string) => (text += chunk));
         response.on("end", () => {
           const status = response.statusCode ?? 0;
+          if (perfEnabled) noteHttp(method, path, performance.now() - started, Buffer.byteLength(text));
           if (status < 200 || status >= 300) {
             const reason = errorReason(text);
             return reject(new ApiError(`${method} ${path}: HTTP ${status}${reason ? `: ${reason}` : ""}`, status, reason));
