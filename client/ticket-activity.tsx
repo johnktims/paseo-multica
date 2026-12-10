@@ -71,6 +71,10 @@ interface ActivityProps {
   followRef?: RefObject<View | null>;
   onFollowLayout?(): void;
   onQueued?(id: string): void;
+  // Every timeline item's view (null when it goes) and a call when it is laid out, so the page can
+  // keep the one being read still when something above it changes height (client/auto-scroll.ts).
+  itemRef?(id: string, view: View | null): void;
+  onItemLayout?(id: string): void;
   // Each live run row's view (null when it goes), so the page can hide the header's working chip
   // while a live row is on screen; `onLiveLayout` runs when one is laid out.
   liveRowRef?(runId: string, view: View | null): void;
@@ -81,7 +85,7 @@ interface ActivityProps {
 
 // The Activity section: event lines (grouped, older groups collapsed), comment cards with their own
 // reply box, and a live row for each run in flight.
-export function TicketActivity({ theme, compact, issueId, identifier, items, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, latestId, latestRef, onLatestLayout, followId, followRef, onFollowLayout, onQueued, liveRowRef, onLiveLayout, settling }: ActivityProps) {
+export function TicketActivity({ theme, compact, issueId, identifier, items, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, latestId, latestRef, onLatestLayout, followId, followRef, onFollowLayout, onQueued, itemRef, onItemLayout, liveRowRef, onLiveLayout, settling }: ActivityProps) {
   const colors = paletteOf(theme);
   const sent = useRecentlySent(outbox);
   // Comments and activity that come in while the page is open fade and rise into place (issue #104);
@@ -110,17 +114,25 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
       <Text style={{ color: colors.text, ...font.heading, fontWeight: weight.semibold }}>Activity</Text>
       {items.length === 0 && loose.length === 0 && <Text style={{ ...font.body, color: colors.textMuted }}>No activity yet.</Text>}
       {items.map((item) => {
-        const node = (
-          <Arrive key={item.id} animate={arrived.has(item.id) && !sent.has(item.id)}>
-            {activityItem(item)}
-          </Arrive>
-        );
-        return item.id === latest && latestRef ? (
-          <View key={item.id} ref={latestRef} collapsable={false} onLayout={onLatestLayout}>
-            {node}
+        // Every item has the same wrapper, newest or not: one that becomes (or stops being) the
+        // newest keeps its view, so an open reply box in it keeps its text, its focus and its place.
+        const newest = item.id === latest;
+        return (
+          <View
+            key={item.id}
+            ref={(view) => {
+              itemRef?.(item.id, view);
+              // Detaching runs before attaching within a render, so the newest item's view wins.
+              if (latestRef && newest) latestRef.current = view;
+            }}
+            collapsable={false}
+            onLayout={() => {
+              onItemLayout?.(item.id);
+              if (newest) onLatestLayout?.();
+            }}
+          >
+            <Arrive animate={arrived.has(item.id) && !sent.has(item.id)}>{activityItem(item)}</Arrive>
           </View>
-        ) : (
-          node
         );
       })}
       {loose.map((entry) =>

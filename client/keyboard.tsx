@@ -8,8 +8,10 @@
 // - `KeyboardAwareView` is the root of a screen with inputs. It pads its bottom by however much of it
 //   the keyboard covers, so a composer docked at the bottom rides on top of the keyboard and a
 //   scroll view above it shrinks to the visible part.
-// - `KeyboardAwareScrollView` scrolls the focused input (one of ours, below) into that visible part,
-//   when it gains focus, when the keyboard opens and as a multiline input grows.
+// - `KeyboardAwareScrollView` scrolls the focused input (one of ours, below) into that visible part
+//   once, when it gains focus (following the keyboard as it opens and the layout settles under it).
+//   After that it never scrolls on its own (issue #113): not as the input grows, nor when the
+//   keyboard or the scroll view changes size, and any scroll of the user's ends it at once.
 // - `TextInput` is the host's sheet-aware input that reports focus and growth to the nearest
 //   `KeyboardAwareScrollView`. Given `onSend`, it is a comment box: Paseo's `send` action
 //   (Mod+Enter) sends it while it has focus, and so does Enter with "Enter sends" on (a hardware
@@ -55,6 +57,7 @@ import { useSettings } from "@getpaseo/plugin/client";
 import { keyboardSettings } from "../shared/contracts";
 import { composerKeyAction, type ComposerKey } from "./composer-keys";
 import { keyboardOverlap, keyboardTop, revealDelta } from "./keyboard-geometry";
+import { begin, cancel, IDLE, mayScroll, scrolled, scrollEvent, type AutoScroll } from "./auto-scroll";
 import { KeypressGate } from "./send-guard";
 import { shortcutSupport, useCompactKeys, useShortcut, useShortcutScope } from "./shortcut-runtime";
 
@@ -195,8 +198,11 @@ export function KeyboardAwareView({ style, onLayout, children, ...rest }: ViewPr
 interface Reveal {
   focus(input: NativeTextInput): void;
   blur(input: NativeTextInput): void;
-  grow(input: NativeTextInput): void;
 }
+
+// How long after an input gains focus the scroll view may bring it into view: the keyboard opening,
+// and the layout settling under it (the second look 300 ms after the keyboard moves).
+export const REVEAL_MS = 1000;
 
 const RevealContext = createContext<Reveal | null>(null);
 
@@ -213,13 +219,15 @@ function measureRect(node: Measurable | null): Promise<Rect | null> {
 // A vertical ScrollView (the host's, so it also works inside a sheet) that keeps the focused input
 // above the keyboard. Taps on buttons inside it act while the keyboard is open.
 export const KeyboardAwareScrollView = forwardRef<ScrollView, ScrollViewProps>(function KeyboardAwareScrollView(
-  { onScroll, onLayout, scrollEventThrottle, keyboardShouldPersistTaps = "handled", children, ...rest },
+  { onScroll, onScrollBeginDrag, onLayout, scrollEventThrottle, keyboardShouldPersistTaps = "handled", children, ...rest },
   forwardedRef,
 ) {
   const scrollRef = useRef<ScrollView>(null);
   const setRef = useMergedRef(scrollRef, forwardedRef);
   const offset = useRef(0);
   const focused = useRef<NativeTextInput | null>(null);
+  // The one reveal a focus asks for (client/auto-scroll.ts): any later trigger finds it gone.
+  const auto = useRef<AutoScroll>(IDLE);
   const { top } = useKeyboard();
   const topRef = useRef(top);
   topRef.current = top;
@@ -227,9 +235,9 @@ export const KeyboardAwareScrollView = forwardRef<ScrollView, ScrollViewProps>(f
   const reveal = useCallback(() => {
     const input = focused.current;
     const scroll = scrollRef.current;
-    if (!ENABLED || !input || !scroll || topRef.current === null) return;
+    if (!ENABLED || !input || !scroll || topRef.current === null || !mayScroll(auto.current, "reveal", Date.now())) return;
     void Promise.all([measureRect(input), measureRect(scroll as unknown as Measurable)]).then(([target, viewport]) => {
-      if (!target || !viewport || focused.current !== input) return;
+      if (!target || !viewport || focused.current !== input || !mayScroll(auto.current, "reveal", Date.now())) return;
       const delta = revealDelta({
         targetTop: target.top,
         targetBottom: target.bottom,
@@ -237,11 +245,14 @@ export const KeyboardAwareScrollView = forwardRef<ScrollView, ScrollViewProps>(f
         viewportBottom: viewport.bottom,
         keyboardTop: topRef.current,
       });
-      if (delta !== 0) scroll.scrollTo({ y: Math.max(0, offset.current + delta), animated: true });
+      if (delta === 0) return;
+      auto.current = scrolled(auto.current, Date.now(), true);
+      scroll.scrollTo({ y: Math.max(0, offset.current + delta), animated: true });
     });
   }, []);
 
-  // After the keyboard moves, and again once the layout has settled under it.
+  // After the keyboard moves, and again once the layout has settled under it: only while a focus's
+  // reveal is still live, so a keyboard that changes size later (a suggestion bar) moves nothing.
   useEffect(() => {
     if (top === null) return;
     reveal();
@@ -253,14 +264,14 @@ export const KeyboardAwareScrollView = forwardRef<ScrollView, ScrollViewProps>(f
     () => ({
       focus(input) {
         focused.current = input;
+        auto.current = begin(auto.current, "reveal", Date.now(), REVEAL_MS);
         // Already open: the keyboard may not move, so reveal now.
         setTimeout(reveal, 50);
       },
       blur(input) {
-        if (focused.current === input) focused.current = null;
-      },
-      grow(input) {
-        if (focused.current === input) reveal();
+        if (focused.current !== input) return;
+        focused.current = null;
+        auto.current = cancel(auto.current);
       },
     }),
     [reveal],
@@ -275,10 +286,17 @@ export const KeyboardAwareScrollView = forwardRef<ScrollView, ScrollViewProps>(f
         scrollEventThrottle={scrollEventThrottle ?? 16}
         onScroll={(event: NativeSyntheticEvent<NativeScrollEvent>) => {
           offset.current = event.nativeEvent.contentOffset.y;
+          // The user's scroll ends the reveal: the input stays focused, the page stays put.
+          auto.current = scrollEvent(auto.current, Date.now()).state;
           onScroll?.(event);
         }}
+        onScrollBeginDrag={(event: NativeSyntheticEvent<NativeScrollEvent>) => {
+          auto.current = cancel(auto.current);
+          onScrollBeginDrag?.(event);
+        }}
         onLayout={(event: LayoutChangeEvent) => {
-          // The scroll view shrank under the keyboard: the focused input may now be below its edge.
+          // The scroll view shrank under the opening keyboard: the input just focused may now be
+          // below its edge. Only then: later layouts (Jump to latest showing up as you scroll) don't.
           reveal();
           onLayout?.(event);
         }}
@@ -353,10 +371,8 @@ export const TextInput = forwardRef<NativeTextInput, TextInputProps & ComposerPr
         keys.focused(false);
         onBlur?.(event);
       }}
-      onContentSizeChange={(event) => {
-        if (ref.current) reveal?.grow(ref.current);
-        onContentSizeChange?.(event);
-      }}
+      // Growing a line never scrolls the page on its own (issue #113).
+      onContentSizeChange={onContentSizeChange}
       onKeyPress={(event) => {
         onKeyPress?.(event);
         keys.onKeyPress(event);
