@@ -98,10 +98,12 @@ export interface Tagged<T> {
   item: T;
 }
 
-// Several hosts' lists as one, newest first. Ties keep host order, then each list's own order.
-export function mergeNewestFirst<T>(lists: readonly { hostId: string; connection?: string | null; items: readonly T[] }[], at: (item: T) => string | null | undefined): Tagged<T>[] {
-  const tagged = lists.flatMap((list, hostIndex) => list.items.map((item, index) => ({ hostId: list.hostId, connection: list.connection ?? null, item, hostIndex, index })));
-  tagged.sort((a, b) => (at(b.item) ?? "").localeCompare(at(a.item) ?? "") || a.hostIndex - b.hostIndex || a.index - b.index);
+// Several hosts' lists as one, newest first. Ties keep host order, then each list's own order. A
+// list's `wave` (client/host-waves.ts) puts a host that answered later below the rows of those that
+// answered before it, instead of among them; lists without one share the first wave.
+export function mergeNewestFirst<T>(lists: readonly { hostId: string; connection?: string | null; wave?: number; items: readonly T[] }[], at: (item: T) => string | null | undefined): Tagged<T>[] {
+  const tagged = lists.flatMap((list, hostIndex) => list.items.map((item, index) => ({ hostId: list.hostId, connection: list.connection ?? null, wave: list.wave ?? 0, item, hostIndex, index })));
+  tagged.sort((a, b) => (a.wave === b.wave ? 0 : a.wave < b.wave ? -1 : 1) || (at(b.item) ?? "").localeCompare(at(a.item) ?? "") || a.hostIndex - b.hostIndex || a.index - b.index);
   return tagged.map(({ hostId, connection, item }) => ({ hostId, connection, item }));
 }
 

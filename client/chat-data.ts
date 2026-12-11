@@ -5,6 +5,7 @@
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { chatReadRpc, chatRpc, chatsRpc, CHAT_PANEL_DEFAULTS, type ChatPanelPrefs } from "../shared/contracts";
+import { useHostWaves } from "./host-waves";
 import { mergeChats, unreadTotal, type ChatRow } from "./chat-model";
 import { liveStateOf, useLiveSources, useLiveUpdates } from "./live";
 import { callOn, keyFor, sourceKey, useKey, useRpc, useSource, type Source } from "./source";
@@ -51,7 +52,9 @@ export function useChatLists(sources: readonly Source[], archived = false, watch
     })),
   });
   const answered = sources.map((source, index) => ({ source, data: queries[index]?.data }));
-  const lists = answered.filter((entry) => entry.data?.supported).map(({ source, data }) => ({ hostId: source.hostId, connection: source.connection, chats: data!.chats }));
+  // A host that answers after another is shown below its chats, not among them (client/host-waves.ts).
+  const waves = useHostWaves(sources.map((source) => `${archived}:${sourceKey(source)}`), queries.map((query) => query.data !== undefined || Boolean(query.error)));
+  const lists = answered.flatMap(({ source, data }, index) => (data?.supported ? [{ hostId: source.hostId, connection: source.connection, wave: waves[index], chats: data.chats }] : []));
   return {
     rows: mergeChats(lists),
     supported: answered.filter((entry) => entry.data?.supported).map((entry) => entry.source),

@@ -27,6 +27,7 @@ import {
 } from "../shared/contracts";
 import { HostPip, HostTag } from "./host-tag";
 import type { HostButton } from "./host-selection";
+import { useHostWaves, waveOrder } from "./host-waves";
 import { useShownHosts, type ShownHosts } from "./hosts";
 import { blurAfterPointerPress } from "./pointer-focus";
 import { useUnreadCounts, type TicketRef } from "./inbox-data";
@@ -431,6 +432,10 @@ export function Nav({
   const chatState = chatButtonState(chatLists.rows);
   const trees = useTrees(hosts.shown);
   const pins = usePins(hosts.shown);
+  // Hosts' project lists and pins go in the order the hosts answered, so a slow host's lands below
+  // the rows already shown instead of above them (issue #155).
+  const treeOrder = waveOrder(useHostWaves(hosts.shown.map(sourceKey), trees.map((query) => query.data !== undefined || Boolean(query.error))));
+  const pinOrder = waveOrder(useHostWaves(hosts.shown.map(sourceKey), pins.map((query) => query.data !== undefined || Boolean(query.error))));
   const { settings } = useViewSettings();
   const projectsOpen = settings.projectsOpen;
   // Multica's sidebar rows: 32 high, 12 in from an 8 px gutter. A phone keeps the type and grows
@@ -559,7 +564,8 @@ export function Nav({
       ];
 
   const projectRows = projectsOpen
-    ? hosts.shown.flatMap((source, index) => {
+    ? treeOrder.flatMap((index) => {
+        const source = hosts.shown[index]!;
         const tree = trees[index]?.data;
         const pinned = pins[index]?.data?.projectIds ?? [];
         if (!tree) return [];
@@ -617,7 +623,8 @@ export function Nav({
       })
     : [];
 
-  const pinnedRows = hosts.shown.flatMap((source, index) => {
+  const pinnedRows = pinOrder.flatMap((index) => {
+    const source = hosts.shown[index]!;
     const data: Pins | undefined = pins[index]?.data;
     const tree = trees[index]?.data;
     if (!data) return [];

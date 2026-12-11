@@ -150,7 +150,7 @@ async function openMultica(page, compact) {
 }
 
 // The Multica navigation: a rail on wide layouts, the home screen on a phone (back returns to it).
-async function navTo(page, compact, name) {
+async function navTo(page, compact, name, { track = false } = {}) {
   if (compact) {
     const home = page.getByRole("button", { name: "New issue", exact: true });
     for (let i = 0; i < 4 && !(await home.isVisible().catch(() => false)); i++) {
@@ -159,6 +159,10 @@ async function navTo(page, compact, name) {
     }
   }
   await page.getByRole("button", { name }).first().click();
+  if (track) {
+    await page.waitForTimeout(150);
+    await page.evaluate(() => window.__moves.seen.clear());
+  }
   await settle(page, 500);
 }
 
@@ -2679,6 +2683,104 @@ async function shootDown(context, label, compact) {
   await settle(page, 1500);
   await shoot(page, `${label}-host-back`);
   console.log(`${label}: Build box back, banner gone`);
+}
+
+// Issue #155 item 1: when a host answers slowly, nothing already on screen may move when it lands.
+// With both hosts on, one host's reads are slowed (comment-control.json / chat-control.json's
+// readDelayMs) and each merged list is opened on a fresh page load. A sampler in the page records,
+// every frame, the top of every labelled element and heading; the check fails when one that was on
+// screen has moved more than 2 px by the time both hosts have answered. Run for each host as the slow one.
+const SLOW_MS = 3500;
+
+async function installMoveSampler(page) {
+  await page.evaluate(() => {
+    // By DOM node, so two rows with the same text are told apart and a row that is re-rendered in place
+    // (a skeleton filled in) isn't a move. The navigation rail (the 320 px column at x 320-560 on a wide
+    // layout) is left out: rows under its Projects list shift by the section a host adds, which is
+    // counted separately ("rail").
+    const seen = new Map();
+    window.__moves = { seen, frames: 0 };
+    const tick = () => {
+      for (const el of document.querySelectorAll("[aria-label], [role=heading], [dir=auto]")) {
+        const box = el.getBoundingClientRect();
+        if (box.width === 0 || box.height === 0 || box.bottom < 0 || box.top > innerHeight) continue;
+        const style = getComputedStyle(el);
+        if (style.visibility === "hidden" || style.display === "none") continue;
+        const name = el.getAttribute("aria-label") || el.textContent || "";
+        // Placeholders aren't content: a skeleton gives way to what it stands for.
+        if (/^Loading/.test(name)) continue;
+        // The chat list's footer link sits under the list, so it goes down with the list's own end.
+        if (/^(Show )?[Aa]rchived chats$/.test(name)) continue;
+        const rail = innerWidth > 700 && box.left >= 320 && box.right <= 560;
+        const entry = seen.get(el);
+        if (!entry) seen.set(el, { name, rail, first: box.top, last: box.top, max: 0 });
+        else {
+          entry.last = box.top;
+          entry.max = Math.max(entry.max, Math.abs(box.top - entry.first));
+        }
+      }
+      window.__moves.frames++;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+async function readMoves(page) {
+  return page.evaluate(() => [...window.__moves.seen.values()].filter((entry) => entry.max > 0).map((entry) => ({ key: entry.name, rail: entry.rail, first: entry.first, last: entry.last, max: entry.max })));
+}
+
+function setReadDelay(dir, ms) {
+  const base = join(dir, "fake-multica");
+  for (const name of ["comment-control.json", "chat-control.json"]) {
+    if (ms) writeFileSync(join(base, name), JSON.stringify({ readDelayMs: ms }));
+    else rmSync(join(base, name), { force: true });
+  }
+}
+
+async function checkSlowHost(context, label, compact) {
+  const dirs = { Laptop: home, "Build box": secondHome };
+  const lists = [
+    { name: "agents", nav: /^Agents/ },
+    { name: "working", nav: /^Working, / },
+    { name: "pull-requests", nav: /^Pull requests, \d+ need your review$/ },
+    { name: "inbox", nav: /^Inbox, \d+ unread$/ },
+    { name: "chat", nav: /^Chat, \d+ unread$/ },
+  ];
+  const failures = [];
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await addSecondHost(page, compact);
+  try {
+    for (const slow of Object.keys(dirs)) {
+      for (const list of lists) {
+        for (const dir of Object.values(dirs)) setReadDelay(dir, 0);
+        // A cold start: the slow host's reads are slow from the first request, so nothing of it is cached.
+        setReadDelay(dirs[slow], SLOW_MS);
+        await page.goto(url);
+        await passOnboarding(page, compact);
+        await openMultica(page, compact);
+        await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
+        await installMoveSampler(page);
+        // Tracking starts once the screen has changed (the old screen's elements going away aren't moves).
+        await navTo(page, compact, list.nav, { track: true });
+        await page.waitForTimeout(500);
+        await shoot(page, `${label}-slow-host-${list.name}-${slow === "Laptop" ? "first" : "second"}-early`);
+        await page.waitForTimeout(SLOW_MS + 2500);
+        const all = await readMoves(page);
+        const moved = all.filter((entry) => !entry.rail);
+        const railWorst = all.filter((entry) => entry.rail).reduce((max, entry) => Math.max(max, entry.max), 0);
+        const worst = moved.reduce((max, entry) => Math.max(max, entry.max), 0);
+        console.log(`${label}: ${list.name}, ${slow} slow: largest move of anything on screen ${worst.toFixed(1)} px (rail ${railWorst.toFixed(1)} px)${moved.length ? ` (${moved.slice(0, 12).map((entry) => `${entry.key.slice(0, 40)} ${entry.first.toFixed(0)}->${entry.last.toFixed(0)}`).join("; ")})` : ""}`);
+        if (worst > 2) failures.push(`${list.name} with ${slow} slow moved ${worst.toFixed(1)} px`);
+        await shoot(page, `${label}-slow-host-${list.name}-${slow === "Laptop" ? "first" : "second"}-late`);
+      }
+    }
+  } finally {
+    setReadDelay(dirs.Laptop, 0);
+    setReadDelay(dirs["Build box"], 0);
+  }
+  if (failures.length) throw new Error(`${label}: something on screen moved when a slow host landed: ${failures.join("; ")}`);
 }
 
 // Paseo's header host picker (it shows once the plugin is on two hosts): the host it names.
@@ -5264,6 +5366,18 @@ try {
       await context.close();
     }
   }
+  if (only === "slow-host") {
+    if (!secondHome) throw new Error("--only slow-host needs --second-home");
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      await checkSlowHost(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `slow-host-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
+      await context.close();
+    }
+  }
   if (only === "hosts") {
     if (!secondHome) throw new Error("--only hosts needs --second-home");
     for (const label of sizes) {
@@ -5273,7 +5387,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" ? [] : sizes) {
+  for (const label of only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" ? [] : sizes) {
     if (only === "theme") {
       await shootTheme(label);
       continue;

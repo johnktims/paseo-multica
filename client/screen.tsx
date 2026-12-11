@@ -1,11 +1,10 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/client";
-import { Loading } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { agentsRpc, type IssueCard, type PrListRow } from "../shared/contracts";
+import { agentsRpc, prListRpc, type IssueCard, type PrListRow } from "../shared/contracts";
 import { AgentsView } from "./agents-view";
 import { BoardSection, type DialogTarget } from "./board-section";
 import { CreateTicketDialog } from "./create-ticket";
@@ -19,8 +18,10 @@ import { applyNavTarget, Nav, parseSection, type NavTarget, type Section } from 
 import { useSharedCurrent, useSidebarViewShown } from "./sidebar-presence";
 import { useIsLocal } from "./local";
 import { ListEmpty, ListError } from "./list-state";
+import { useSectionOrder } from "./host-sections";
+import { ListSkeleton } from "./skeleton";
 import { ScreenRoot } from "./screen-root";
-import { keyFor, recordSource, SourceProvider, useKey, useRpc, type Source, sourceKey, sourceOf, sourceParams } from "./source";
+import { callOn, keyFor, recordSource, SourceProvider, useKey, useRpc, type Source, sourceKey, sourceOf, sourceParams } from "./source";
 import { useOpenOn } from "./open-on";
 import { MovedNote } from "./moved-note";
 import { hasDraft, ticketDraftPrefix } from "./drafts";
@@ -363,6 +364,8 @@ function TicketPane({ theme, ticket, onBack, backLabel, openScreen }: { theme: P
 // Pull requests linked to tickets, one list per shown host (each host runs its own gh).
 function PrsSection({ theme, compact, sources, onOpenPr, onOpenTicket }: { theme: PluginTheme; compact: boolean; sources: Source[]; onOpenPr(source: Source, row: PrListRow): void; onOpenTicket(source: Source, row: PrListRow): void }) {
   const hosts = useShownHosts();
+  // The hosts in the order they answered; one still waiting shows its skeleton below the rest.
+  const ordered = useSectionOrder(sources, "pr-list", (source) => callOn(source, prListRpc, {}));
   const bar = compact ? null : <ScreenBar theme={theme} title="Pull requests" />;
   if (sources.length === 1) {
     const [source] = sources;
@@ -378,9 +381,9 @@ function PrsSection({ theme, compact, sources, onOpenPr, onOpenTicket }: { theme
   return (
     <View style={{ flex: 1 }}>
       {bar}
-      {sources.map((source) => (
+      {ordered.map(({ source, landed }) => (
         <SourceProvider key={sourceKey(source)} source={source}>
-          <Text style={{ color: paletteOf(theme).textMuted, ...font.caption, fontWeight: weight.semibold, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[3] }}>{hosts.label(source.hostId).toUpperCase()}</Text>
+          {landed ? <Text style={{ color: paletteOf(theme).textMuted, ...font.caption, fontWeight: weight.semibold, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[3] }}>{hosts.label(source.hostId).toUpperCase()}</Text> : null}
           <PrListView theme={theme} compact={compact} onOpenPr={(row) => onOpenPr(source, row)} onOpenTicket={(row) => onOpenTicket(source, row)} />
         </SourceProvider>
       ))}
@@ -391,13 +394,15 @@ function PrsSection({ theme, compact, sources, onOpenPr, onOpenTicket }: { theme
 function AgentsSection({ theme, compact, sources, onOpen }: { theme: PluginTheme; compact: boolean; sources: Source[]; onOpen(ticket: TicketRef): void }) {
   const hosts = useShownHosts();
   const fabInset = useFabInset();
+  // The hosts in the order they answered; one still waiting shows its skeleton below the rest.
+  const ordered = useSectionOrder(sources, "agents", (source) => callOn(source, agentsRpc, {}));
   return (
     <View style={{ flex: 1, backgroundColor: paletteOf(theme).page }}>
     {compact ? null : <ScreenBar theme={theme} title="Agents" />}
     <ScrollView style={{ flex: 1, backgroundColor: paletteOf(theme).page }} contentContainerStyle={{ padding: compact ? space[3] : space[6], paddingBottom: Math.max(compact ? space[3] : space[6], fabInset), gap: space[4] }}>
-      {sources.map((source) => (
+      {ordered.map(({ source, landed }) => (
         <SourceProvider key={sourceKey(source)} source={source}>
-          {hosts.multi && <Text style={{ color: paletteOf(theme).textMuted, ...font.caption, fontWeight: weight.semibold }}>{hosts.label(source.hostId).toUpperCase()}</Text>}
+          {hosts.multi && landed && <Text style={{ color: paletteOf(theme).textMuted, ...font.caption, fontWeight: weight.semibold }}>{hosts.label(source.hostId).toUpperCase()}</Text>}
           <HostAgents theme={theme} onOpen={(issueId) => onOpen({ ...source, issueId })} />
         </SourceProvider>
       ))}
@@ -413,7 +418,7 @@ function HostAgents({ theme, onOpen }: { theme: PluginTheme; onOpen(issueId: str
   const agents = useQuery({ queryKey: qk("agents"), queryFn: () => getAgents({}), refetchInterval: live.live ? false : 30_000 });
   const local = useIsLocal();
   if (agents.error && !agents.data) return <ListError theme={theme} message={agents.error.message} onRetry={() => void agents.refetch()} />;
-  if (!agents.data) return <Loading />;
+  if (!agents.data) return <ListSkeleton theme={theme} />;
   if (agents.data.length === 0) return <ListEmpty theme={theme} title="No agents yet" hint={local ? "Turn on an agent provider in Paseo's Settings → Providers; its agents show here." : "Agents created in Multica show here."} />;
   return <AgentsView theme={theme} agents={agents.data} onOpenIssue={onOpen} />;
 }

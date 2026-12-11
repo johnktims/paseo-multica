@@ -5,7 +5,8 @@ import { isBusy, isWaiting } from "./activity";
 import { waitingFirst, workingCards } from "./views";
 import { mergeNewestFirst, type Tagged } from "./host-selection";
 import { liveStateOf, useLiveSources } from "./live";
-import { callOn, keyFor, type Source } from "./source";
+import { useHostWaves } from "./host-waves";
+import { callOn, keyFor, sourceKey, type Source } from "./source";
 
 // The board's "all projects" list; the Working list shares its cache and live updates.
 export const allIssuesKey = (source: Source) => keyFor(source, "issues", "all");
@@ -19,10 +20,12 @@ export function useWorking(sources: readonly Source[]) {
       refetchInterval: liveStateOf(source).live ? (false as const) : 30_000,
     })),
   });
+  // A host that answers after another is shown below its rows, not among them (client/host-waves.ts).
+  const waves = useHostWaves(sources.map(sourceKey), queries.map((query) => query.data !== undefined || Boolean(query.error)));
   // Waiting on you first (issue #96), then newest first.
   const tickets: Tagged<IssueCard>[] = waitingFirst(
     mergeNewestFirst(
-      sources.map((source, index) => ({ ...source, items: workingCards(queries[index]?.data ?? []) })),
+      sources.map((source, index) => ({ ...source, wave: waves[index], items: workingCards(queries[index]?.data ?? []) })),
       (card) => card.updatedAt ?? card.lastActivityAt,
     ),
     (tagged) => tagged.item,
