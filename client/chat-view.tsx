@@ -50,6 +50,8 @@ import { canCopy, canShare, COPIED_MS, copy, share, useFlash } from "./share";
 
 // Off screen the browser skips drawing a message (client/offscreen.ts).
 const MESSAGE_SKIP = offscreenSkip(96);
+// A chat row off screen in a list of hundreds: 56 high, with room for its focus ring.
+const CHAT_ROW_SKIP = offscreenSkip(56, 4);
 
 export { CHAT_PANEL_WIDTH } from "./chat-panel";
 
@@ -193,9 +195,11 @@ function ChatList({ theme, compact, onOpen, onNew }: { theme: PluginTheme; compa
         )
       ) : null}
       {lists.rows.slice(shown.first, shown.last + 1).map((row) => (
-        <StaleRow key={`${sourceKey(sourceOf(row))}:${row.chat.id}`} stale={hosts.isStale(row.hostId) || !supportedKeys.has(sourceKey(sourceOf(row)))}>
-          <ChatRowView theme={theme} compact={compact} row={row} hostLabel={hosts.multi ? hosts.label(row.hostId) : null} onOpen={open} />
-        </StaleRow>
+        <View key={`${sourceKey(sourceOf(row))}:${row.chat.id}`} style={CHAT_ROW_SKIP}>
+          <StaleRow stale={hosts.isStale(row.hostId) || !supportedKeys.has(sourceKey(sourceOf(row)))}>
+            <ChatRowView theme={theme} compact={compact} row={row} hostLabel={hosts.multi ? hosts.label(row.hostId) : null} onOpen={open} />
+          </StaleRow>
+        </View>
       ))}
       {lists.supported.length > 0 ? <ArchivedChats theme={theme} compact={compact} onOpen={onOpen} /> : null}
     </ScrollView>
