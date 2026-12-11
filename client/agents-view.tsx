@@ -1,3 +1,4 @@
+import { useProgressiveWindow } from "./progressive";
 import { countRender } from "./perf";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { memo, useCallback, useRef } from "react";
@@ -70,6 +71,13 @@ export function AgentsView({ theme, agents, onOpenIssue: givenOpen }: AgentsView
   const onOpenIssue = useCallback((id: string) => openRef.current(id), []);
   const busy = (agent: AgentSummary) => (agent.waiting ? 2 : agent.working ? 1 : 0);
   const grouped = agents.some((agent) => agent.group);
+  const sorted = grouped ? agents : [...agents].sort((a, b) => busy(b) - busy(a) || Number(b.runtimeOnline) - Number(a.runtimeOnline) || a.name.localeCompare(b.name));
+  // Dozens of agents draw the top of the list first and the rest while idle (client/progressive.ts).
+  const shown = useProgressiveWindow(
+    sorted.map((agent) => agent.id),
+    grouped ? "all" : "start",
+    "agents",
+  );
   if (grouped) {
     const groups = [...new Set(agents.map((agent) => agent.group ?? agent.name))];
     return (
@@ -89,10 +97,9 @@ export function AgentsView({ theme, agents, onOpenIssue: givenOpen }: AgentsView
       </View>
     );
   }
-  const sorted = [...agents].sort((a, b) => busy(b) - busy(a) || Number(b.runtimeOnline) - Number(a.runtimeOnline) || a.name.localeCompare(b.name));
   return (
     <View style={{ gap: space[2] }}>
-      {sorted.map((agent) => (
+      {sorted.slice(shown.first, shown.last + 1).map((agent) => (
         <AgentCard key={agent.id} theme={theme} agent={agent} onOpenIssue={onOpenIssue} />
       ))}
     </View>

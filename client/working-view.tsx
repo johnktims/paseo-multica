@@ -7,6 +7,7 @@ import { rememberTicketHint } from "./ticket-hint";
 import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
 import { ActivityBadge } from "./activity-badge";
 import { offscreenSkip } from "./offscreen";
+import { useProgressiveWindow } from "./progressive";
 import { activityOf, isWaiting } from "./activity";
 import { HostTag } from "./host-tag";
 import { useShownHosts } from "./hosts";
@@ -29,6 +30,13 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
   const colors = paletteOf(theme);
   const hosts = useShownHosts();
   const working = useWorking(hosts.shown);
+  // Dozens of tickets draw the top of the list first and the rest while idle (client/progressive.ts);
+  // the window starts at the top, so a row's index is its place in the whole list.
+  const shown = useProgressiveWindow(
+    working.tickets.map(({ hostId, connection, item }) => `${hostId}/${connection ?? ""}:${item.id}`),
+    "start",
+    "working",
+  );
   const pull = usePullRefresh(working.refetch);
   const fabInset = useFabInset();
   return (
@@ -47,7 +55,7 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
       {!working.loading && working.tickets.length === 0 && working.errors.length < Math.max(1, hosts.shown.length) && (
         <ListEmpty theme={theme} title="No agent is working" hint="Tickets show here while an agent is queued or running on them." />
       )}
-      {working.tickets.map(({ hostId, connection, item }, index) => {
+      {working.tickets.slice(shown.first, shown.last + 1).map(({ hostId, connection, item }, index) => {
         const updated = item.updatedAt ?? item.lastActivityAt;
         const waiting = isWaiting(item);
         // The waiting group's heading, and a plain "Working" one after it when both are present.
