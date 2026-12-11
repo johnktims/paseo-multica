@@ -309,7 +309,7 @@ async function shootMention(page, label, compact) {
   const box = page.getByRole("textbox", { name: "Comment", exact: true });
   const value = () => box.inputValue();
   const expectValue = async (expected, what) => {
-    const deadline = Date.now() + 3000;
+    const deadline = Date.now() + 10_000;
     while (Date.now() < deadline && (await value()) !== expected) await page.waitForTimeout(100);
     const seen = await value();
     if (seen !== expected) throw new Error(`${what}: the box has ${JSON.stringify(seen)}, wanted ${JSON.stringify(expected)}`);
