@@ -75,6 +75,11 @@ export function pumpChat(paseo: LocalPaseo, agentId: string): Promise<void> {
   return run;
 }
 
+// Resolves once no chat's queue is moving (tests).
+export async function chatQueuesIdle(): Promise<void> {
+  while (pumps.size) await Promise.all([...pumps.values()].map((run) => run.catch(() => {})));
+}
+
 // Every chat with waiting messages (the live updates' looks, after a turn ends anywhere).
 export async function pumpWaiting(paseo: LocalPaseo): Promise<void> {
   const store = await readStore().catch(() => null);
@@ -116,7 +121,6 @@ async function drain(paseo: LocalPaseo, agentId: string): Promise<void> {
     // Already with Paseo (an earlier attempt got through): it waits there or has gone in.
     if (await delivered(handle, next.id, waiting?.items ?? [])) {
       await drop(agentId, next.id);
-      publish(chatTopics(agentId));
       continue;
     }
     // One at a time in Paseo's queue, or it would fold them into one turn.
@@ -127,8 +131,8 @@ async function drain(paseo: LocalPaseo, agentId: string): Promise<void> {
       if (!agent || isBusy(agent)) return;
       await handle.send(next.text, { messageId: next.id });
     } else await handle.send(next.text, { messageId: next.id, activeTurnBehavior: "queue" });
+    // Each change to the store is a look for the live updates (local-live.ts), which tell the chat.
     await drop(agentId, next.id);
-    publish(chatTopics(agentId));
   }
 }
 

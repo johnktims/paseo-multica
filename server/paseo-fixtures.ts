@@ -302,7 +302,8 @@ export function stubPaseo(options: StubOptions = {}): StubPaseo {
               const agentId = `55555555-5555-4555-8555-${String(++made).padStart(12, "0")}`;
               const workspaceId = `wks_bg${encodeHex(startOptions.cwd)}`;
               const at = now();
-              agents.push(agent(agentId, workspaceId, { cwd: startOptions.cwd, createdAt: at, updatedAt: at, lastUserMessageAt: null, title: startOptions.title ?? null, metadata: structuredClone(startOptions.metadata ?? {}), background: Boolean(startOptions.background) }));
+              const [provider, ...model] = startOptions.config.provider.split("/");
+              agents.push(agent(agentId, workspaceId, { provider: provider!, model: model.join("/") || null, cwd: startOptions.cwd, createdAt: at, updatedAt: at, lastUserMessageAt: null, title: startOptions.title ?? null, metadata: structuredClone(startOptions.metadata ?? {}), background: Boolean(startOptions.background) }));
               stub.created.agents.push({ id: agentId, workspaceId, options: structuredClone(startOptions) });
               return { id: agentId };
             },

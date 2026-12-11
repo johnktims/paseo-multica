@@ -5,7 +5,8 @@
 // limit and message shape as Multica pushes (notify.ts, push.ts), naming the connection when the
 // host has several and opening the ticket on it.
 //
-// Not pushed: a turn that was stopped (by you, or by Paseo); an event already pushed (by its id,
+// Not pushed: a chat's reply or permission (issue #106: chats have no push yet; a chat's permission
+// shows in its inbox row); a turn that was stopped (by you, or by Paseo); an event already pushed (by its id,
 // and Paseo drops a repeated key too); an event you have already read, archived or snoozed; a kind
 // switched off. On a Paseo without hooks nothing is pushed for a local connection.
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -15,6 +16,7 @@ import type { Connections } from "../connections.ts";
 import { isRead, permissionEvent, placeOf, pushKindOf, type LocalEvent, type PermissionRequest } from "../local-inbox.ts";
 import { localPaseo } from "../paseo-api.ts";
 import { paseoBackend, ticketTopics, type TicketEventView } from "../paseo-backend.ts";
+import { chatTopics, pumpChat } from "../paseo-chat.ts";
 import { encodeId } from "../paseo-model.ts";
 import { TOPICS } from "./diff.ts";
 import { publish } from "./hub.ts";
@@ -97,7 +99,21 @@ export function localPushHooks(server: Partial<Pick<PluginServerContext, "addHoo
 
   const stopTurn = addHook("agent.turn.after", async (payload: never, context) => {
     const { agent, outcome } = payload as { agent: HookAgent; outcome: { kind: string } };
-    if (!agent.workspaceId || agent.background || outcome.kind === "canceled") return;
+    // A background agent may be a chat's (issue #106): the message waiting for its own turn goes
+    // now, and the chat hears of the reply. Chats aren't pushed.
+    if (agent.background) {
+      later(async () => {
+        const api = localPaseo(context.paseo);
+        const local = api ? await localConnection(context.paseo) : null;
+        if (!api || !local) return;
+        await withConnection(local.connection, async () => {
+          publish(chatTopics(agent.id));
+          await pumpChat(api, agent.id);
+        });
+      });
+      return;
+    }
+    if (!agent.workspaceId || outcome.kind === "canceled") return;
     const workspaceId = agent.workspaceId;
     later(() =>
       deliver(context.paseo, async (backend) => {
