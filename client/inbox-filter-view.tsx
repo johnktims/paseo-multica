@@ -7,7 +7,7 @@
 // shows how many rows it would leave. Models: client/inbox-filter.ts, shared/inbox-presets.ts.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { memo, useDeferredValue, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, Text, TextInput, View, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
 import type { InboxPreset } from "../shared/contracts";
 import { cyclePreset, deletePreset, EMPTY_FILTERS, movePreset, presetState, renamePreset, restorePreset, savePreset, updatePreset, type PresetState } from "../shared/inbox-presets";
@@ -521,9 +521,9 @@ function FilterMenu({ theme, compact, tab, prefs, filters, presets, state, rows,
   );
 
   // "is" / "is not" for a list filter with something picked, as in Multica.
-  const operator = (dimension: Dimension) => {
-    if (!negatable(dimension) || valuesOf(filters, dimension).length === 0) return null;
-    const negated = isNegated(filters, dimension);
+  const operator = (dimension: Dimension, shown = filters) => {
+    if (!negatable(dimension) || valuesOf(shown, dimension).length === 0) return null;
+    const negated = isNegated(shown, dimension);
     return (
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], paddingHorizontal: inset, paddingVertical: space[1] }}>
         <Text style={{ color: colors.textMuted, ...font.caption }}>Match</Text>
@@ -545,8 +545,8 @@ function FilterMenu({ theme, compact, tab, prefs, filters, presets, state, rows,
     );
   };
 
-  const valueRows = (dimension: Dimension, limit = Infinity) => {
-    const list = options(rows, filters, dimension, tab, context);
+  const valueRows = (dimension: Dimension, limit = Infinity, from: Lagging = { filters, rows }) => {
+    const list = options(from.rows, from.filters, dimension, tab, context);
     if (list.length === 0) return <Text style={{ paddingHorizontal: inset, paddingVertical: space[2], color: colors.textMuted, ...font.label }}>Nothing to pick yet</Text>;
     const open = expanded.includes(dimension);
     const shown = open ? list : list.slice(0, limit);
@@ -562,6 +562,23 @@ function FilterMenu({ theme, compact, tab, prefs, filters, presets, state, rows,
   const usableNote = (dimension: Dimension) =>
     appliesOn(tab, dimension) ? null : <Text style={{ paddingHorizontal: inset, color: colors.textFaint, ...font.caption }}>Not used on the {tab === "snoozed" ? "Snoozed" : "Archived"} tab</Text>;
   const divider = <View style={{ height: 1, marginVertical: space[1], backgroundColor: colors.divider }} />;
+  // A phone's sheet lists every filter's values with their counts, a few hundred elements, which a
+  // tap on a preset or value changes all at once. They follow a step behind (a deferred render React
+  // can interrupt), so the list behind and the presets update first, in one short task.
+  const stableFilters = useSameValue(filters);
+  const laggingFilters = useDeferredValue(stableFilters);
+  const laggingRows = useDeferredValue(rows);
+  const section = (dimension: Dimension, lagging: Lagging) => (
+    <View key={dimension} style={{ gap: space[0.5] }}>
+      {heading(DIMENSION_LABELS[dimension])}
+      {usableNote(dimension)}
+      {operator(dimension, lagging.filters)}
+      {valueRows(dimension, 6, lagging)}
+    </View>
+  );
+  const latest = useRef(section);
+  latest.current = section;
+  const [phoneValues] = useState(() => (dimension: Dimension, lagging: Lagging) => latest.current(dimension, lagging));
 
   if (compact) {
     return (
@@ -572,14 +589,7 @@ function FilterMenu({ theme, compact, tab, prefs, filters, presets, state, rows,
         ) : (
           <>
             {presetSection}
-            {offered.map((dimension) => (
-              <View key={dimension} style={{ gap: space[0.5] }}>
-                {heading(DIMENSION_LABELS[dimension])}
-                {usableNote(dimension)}
-                {operator(dimension)}
-                {valueRows(dimension, 6)}
-              </View>
-            ))}
+            <PhoneValues theme={theme} tab={tab} filters={laggingFilters} rows={laggingRows} context={context} offered={offered} expanded={expanded} render={phoneValues} />
           </>
         )}
         <View style={{ flexDirection: "row", gap: space[2], justifyContent: "flex-end" }}>
@@ -642,6 +652,37 @@ function FilterMenu({ theme, compact, tab, prefs, filters, presets, state, rows,
       <ScrollView style={{ flexGrow: 0 }}>{valueRows(page)}</ScrollView>
     </View>
   );
+}
+
+interface Lagging {
+  filters: InboxFilters;
+  rows: readonly FilterRow[];
+}
+
+// The phone sheet's filter sections, drawn from the deferred filters and rows: the render with the
+// new ones skips them (same props), React then draws them in a render it may interrupt.
+const PhoneValues = memo(
+  function PhoneValues({ filters, rows, offered, render }: { theme: PluginTheme; tab: Tab; filters: InboxFilters; rows: readonly FilterRow[]; context: OptionContext; offered: Dimension[]; expanded: Dimension[]; render(dimension: Dimension, lagging: Lagging): ReactNode }) {
+    return <>{offered.map((dimension) => render(dimension, { filters, rows }))}</>;
+  },
+  (a, b) =>
+    a.theme === b.theme &&
+    a.tab === b.tab &&
+    a.filters === b.filters &&
+    a.rows === b.rows &&
+    a.expanded === b.expanded &&
+    a.render === b.render &&
+    a.offered.join() === b.offered.join() &&
+    a.context.sources.join() === b.context.sources.join() &&
+    a.context.catalogs === b.context.catalogs,
+);
+
+// The same object while its value stays the same (filters are worked out afresh on every render).
+function useSameValue<T>(value: T): T {
+  const kept = useRef<{ key: string; value: T } | null>(null);
+  const key = JSON.stringify(value);
+  if (kept.current?.key !== key) kept.current = { key, value };
+  return kept.current.value;
 }
 
 // One value: its check box, icon (a label's colour, a person's or agent's avatar), name, host when

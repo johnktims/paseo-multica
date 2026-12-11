@@ -3,7 +3,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { ConfirmButtons } from "./pr-ui";
-import { useEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
@@ -75,6 +75,10 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
   // the same keys back, so it animates nothing.
   const shownRows = useLeaving(viewId, rows, (row) => row.key);
   const arrived = useArrivals(rows.map((row) => row.key), !list.loading, viewId);
+  // Another filter draws its first screenful at once and the rest straight after, in a render React
+  // can interrupt (mounting a few dozen rows on a slow phone is a long task otherwise).
+  const drawnView = useDeferredValue(viewId);
+  const drawn = drawnView === viewId ? Infinity : FIRST_SCREEN;
   const sourceKeys = hosts.shown.map(sourceKey);
   const filterContext: OptionContext = {
     sources: sourceKeys,
@@ -290,7 +294,7 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
             <ListEmpty theme={theme} title={empty.title} hint={empty.hint} />
           ))}
         {notes.length && rows.length === 0 ? <QuietNotes theme={theme} notes={notes} /> : null}
-        {shownRows.rows.map(({ item: row, leaving }) => (
+        {shownRows.rows.slice(0, drawn).map(({ item: row, leaving }) => (
           // Each row reads its own host's data (its PR chips).
           <Collapse key={row.key} testID={leaving ? "leaving-row" : undefined} open={!leaving} ms={duration.base} onClosed={() => shownRows.gone(row.key)}>
           <Arrive animate={arrived.has(row.key)}>
@@ -342,6 +346,9 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
   );
 }
 
+// Rows enough to fill a tall screen, drawn first when the filter changes.
+const FIRST_SCREEN = 16;
+
 // Keeps what is on screen still while rows come in above it (a newer event's ticket at the top):
 // the first row in view stays at the same height on screen, the list scrolls by what was added,
 // and "N new" floats over the list until you scroll up to them or tap it. A row you archive or
@@ -361,17 +368,22 @@ function useKeptPlace(listId: string, keys: readonly string[], loading: boolean)
   order.current = keys;
   // Another tab (or set of hosts) is another list: start again at its top.
   const keptFor = useRef(listId);
+  // Where the last list was scrolled to: at its top already, no scrollTo (on the web it forces a layout
+  // in the middle of switching filters).
+  const leftAt = useRef(0);
   if (keptFor.current !== listId) {
     keptFor.current = listId;
     rows.current = new Map();
     anchor.current = null;
     shown.current = null;
+    leftAt.current = y.current;
     y.current = 0;
   }
   useEffect(() => {
     setFresh([]);
     setSpare(0);
-    scrollRef.current?.scrollTo({ y: 0, animated: false });
+    if (leftAt.current > 0) scrollRef.current?.scrollTo({ y: 0, animated: false });
+    leftAt.current = 0;
   }, [listId]);
 
   // Where each row is now. Worked out from the order and the rows' heights, because a row that only
