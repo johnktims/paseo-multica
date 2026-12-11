@@ -243,7 +243,10 @@ export function heavySteps(ctx) {
     const longFrom = (await counters(page)).long;
     await arm(page, targets);
     await act();
-    const seen = await watched(page, timeout);
+    const seen = await watched(page, timeout).catch(async (error) => {
+      await page.screenshot({ path: join(home, "perf-timed.png") }).catch(() => {});
+      throw error;
+    });
     await untilQuiet(page, 300);
     const long = await longSince(page, longFrom);
     return { ...seen, longest: Math.round(Math.max(0, ...long.map((task) => task.ms))) };
@@ -258,7 +261,7 @@ export function heavySteps(ctx) {
   };
 
   async function openSearch() {
-    await navTo(page, "Open Search");
+    await nav("Open Search");
     const input = page.getByRole("textbox", { name: "Search Multica", exact: true }).filter({ visible: true }).first();
     await input.waitFor({ timeout: 30_000 });
     return input;
@@ -298,6 +301,27 @@ export function heavySteps(ctx) {
       const saved = JSON.parse(localStorage.getItem(key) || '{"version":1,"values":{}}');
       localStorage.setItem(key, JSON.stringify({ version: saved.version, values: { ...saved.values, openAtLatest: value } }));
     }, on);
+
+  // perf.mjs's navTo, but a phone that can't get back to the navigation in a few steps (Back may
+  // leave the app after a reload) starts the app again.
+  async function nav(name) {
+    await toHome();
+    await navTo(page, name);
+  }
+  async function toHome() {
+    if (compact) {
+      const home = page.getByRole("button", { name: "New issue", exact: true }).filter({ visible: true }).first();
+      for (let i = 0; i < 3 && !(await home.isVisible().catch(() => false)); i++) {
+        if (!page.url().startsWith(ctx.url)) break;
+        await page.goBack().catch(() => {});
+        await page.waitForTimeout(300);
+      }
+      if (!(await home.isVisible().catch(() => false))) {
+        await reload();
+        await home.waitFor({ timeout: 30_000 }).catch(() => {});
+      }
+    }
+  }
 
   async function reload() {
     // The app's start page, not the screen the page is on: a phone reloaded on a plugin screen shows
@@ -387,7 +411,7 @@ export function heavySteps(ctx) {
 
   // ---- chat --------------------------------------------------------------------------------------
   async function openChatList() {
-    if (compact) await navTo(page, /^Chat/);
+    if (compact) await nav(/^Chat/);
     else await button(/^Chat(, \d+ unread)?$/).click();
   }
   async function closeChat() {
@@ -404,7 +428,7 @@ export function heavySteps(ctx) {
     const row = { name: "row", kind: "label", pattern: "^Chat .+ with " };
     const out = { panelMs: [], panelLongestMs: [], listRows: [], listScrollFps: [], openLongMs: [], openLongLongestMs: [], keyMs: [], keyP95Ms: [], keyLongestMs: [], typingMessageRenders: [], scrollFps: [], scrollFpsDropped: [], replyMs: [], replyRenders: [], replyConversationRenders: [] };
     for (let run = 0; run < RUNS; run++) {
-      await navTo(page, /^Issues/);
+      await nav(/^Issues/);
       await waitCard(page);
       await untilQuiet(page, 300);
       const seen = await timed([row], () => openChatList());
@@ -424,7 +448,7 @@ export function heavySteps(ctx) {
         await untilQuiet(page, 300);
       }
       await longRow.scrollIntoViewIfNeeded().catch(() => {});
-      const seen = await timed([{ name: "latest", kind: "contains", text: "Update 319:" }, { name: "box", kind: "selector", selector: '[aria-label="Message"]' }], () => longRow.click()).catch(() => ({ latest: null, longest: null }));
+      const seen = await timed([{ name: "latest", kind: "contains", text: "Update 319:" }, { name: "box", kind: "selector", selector: '[aria-label="Message"]' }], () => longRow.click(), 90_000).catch(() => ({ latest: null, longest: null }));
       out.openLongMs.push(seen.latest);
       out.openLongLongestMs.push(seen.longest);
     }
@@ -452,7 +476,9 @@ export function heavySteps(ctx) {
         await page.keyboard.type(text);
         await untilQuiet(page, 300);
         const before = await renders();
-        await page.keyboard.press("Enter");
+        // A phone's Enter is a new line: it sends with the button.
+        if (compact) await page.getByRole("button", { name: "Send message", exact: true }).filter({ visible: true }).first().click();
+        else await page.keyboard.press("Enter");
         const t0 = Date.now();
         await page.waitForFunction((t) => globalThis.__perfHasText(`On "${t}"`), text, { timeout: 30_000 });
         out.replyMs.push(Date.now() - t0);
@@ -520,10 +546,10 @@ export function heavySteps(ctx) {
     const workingRow = { name: "row", kind: "label", pattern: CARD.source };
     const out = { openMs: [], openLongestMs: [], rows: [], idleScriptMsPerS: [], idleLayoutMsPerS: [], idleFramesPerS: [], idleCommitsPerS: [], eventMs: [], eventLongestMs: [], eventRenders: [], agentsOpenMs: [], agentsOpenLongestMs: [], agentsIdleScriptMsPerS: [], agentsEventLongestMs: [], agentsEventRenders: [] };
     for (let run = 0; run < RUNS; run++) {
-      await navTo(page, /^Issues/);
+      await nav(/^Issues/);
       await waitCard(page);
       await untilQuiet(page, 300);
-      const seen = await timed([workingRow], () => navTo(page, /^Working/));
+      const seen = await timed([workingRow], () => nav(/^Working/));
       out.openMs.push(seen.row);
       out.openLongestMs.push(seen.longest);
       out.rows.push(await page.getByRole("button", { name: CARD }).filter({ visible: true }).count());
@@ -556,10 +582,10 @@ export function heavySteps(ctx) {
     }
     // Agents.
     for (let run = 0; run < RUNS; run++) {
-      await navTo(page, /^Issues/);
+      await nav(/^Issues/);
       await waitCard(page);
       await untilQuiet(page, 300);
-      const seen = await timed([{ name: "agent", kind: "contains", text: "Worker 0" }], () => navTo(page, /^Agents/)).catch(() => ({ agent: null, longest: null }));
+      const seen = await timed([{ name: "agent", kind: "contains", text: "Worker 0" }], () => nav(/^Agents/)).catch(() => ({ agent: null, longest: null }));
       out.agentsOpenMs.push(seen.agent);
       out.agentsOpenLongestMs.push(seen.longest);
     }
@@ -659,10 +685,14 @@ export function heavySteps(ctx) {
   async function create() {
     const out = { formMs: [], formLongestMs: [], assigneeMs: [], assigneeOptions: [], projectMs: [], projectLongestMs: [], labelsMs: [], labelsLongestMs: [], ticketAssigneeMs: [], ticketAssigneeLongestMs: [], filterMenuMs: [], filterMenuLongestMs: [] };
     for (let run = 0; run < RUNS; run++) {
-      await navTo(page, /^Issues/);
-      await waitCard(page);
+      // The phone's New issue is on its navigation; wide layouts have it beside the board.
+      if (compact) await toHome();
+      else {
+        await nav(/^Issues/);
+        await waitCard(page);
+      }
       await untilQuiet(page, 300);
-      const form = await timed([{ name: "form", kind: "selector", selector: '[aria-label="What the ticket is about"], [aria-label="Title"]' }], () => page.getByRole("button", { name: /^New issue/ }).filter({ visible: true }).first().click());
+      const form = await timed([{ name: "form", kind: "contains", text: "Write it myself" }], () => page.getByRole("button", { name: /^New issue/ }).filter({ visible: true }).first().click());
       out.formMs.push(form.form);
       out.formLongestMs.push(form.longest);
       // Write it myself: assignee and project pickers.
@@ -721,7 +751,7 @@ export function heavySteps(ctx) {
     }
     await backFromTicket();
     // The inbox's Filter menu.
-    await navTo(page, /^Inbox/);
+    await nav(/^Inbox/);
     await page.getByRole("button", { name: INBOX_ROW }).first().waitFor({ timeout: 60_000 });
     await untilQuiet(page, 500);
     for (let run = 0; run < RUNS; run++) {
@@ -781,7 +811,7 @@ export function heavySteps(ctx) {
   async function burst() {
     const out = { lastMs: [], droppedFrames: [], worstFrameMs: [], longestTaskMs: [], longTasks: [], cardRenders: [], liveEvents: [], wireKB: [], finishLongestMs: [], finishDroppedFrames: [], finishWorkingRenders: [], finishWireKB: [], resyncLongestMs: [], resyncWireKB: [], resyncServerMs: [] };
     if (real) return out;
-    await navTo(page, /^Issues/);
+    await nav(/^Issues/);
     await waitCard(page);
     if (compact) await page.getByRole("tab", { name: /^Todo, \d+$/ }).first().click();
     await untilQuiet(page, 1000);
@@ -806,7 +836,7 @@ export function heavySteps(ctx) {
       out.rpcs = once.rpcs;
     }
     // 50 agents finishing at once, with Working open.
-    await navTo(page, /^Working/);
+    await nav(/^Working/);
     await page.getByRole("button", { name: CARD }).first().waitFor({ timeout: 30_000 });
     const once = await burstOnce(() =>
       writeState((state) => {
@@ -821,7 +851,7 @@ export function heavySteps(ctx) {
     out.finishWorkingRenders.push(once.workingRenders);
     out.finishWireKB.push(once.wireKB);
     // A reconnect: the plugin resyncs from the snapshot.
-    await navTo(page, /^Issues/);
+    await nav(/^Issues/);
     await waitCard(page);
     const offset = ctx.logSize();
     const control = join(home, "fake-multica", "stream-control.json");
@@ -839,7 +869,7 @@ export function heavySteps(ctx) {
   async function hidden() {
     const out = { cardRenders: [], boardRendersOnReturn: [], returnMs: [] };
     if (real || compact) return out;
-    await navTo(page, /^Issues/);
+    await nav(/^Issues/);
     await waitCard(page);
     await untilQuiet(page, 500);
     for (let run = 0; run < Math.min(RUNS, 3); run++) {
@@ -870,7 +900,7 @@ export function heavySteps(ctx) {
     const cycles = Number(process.env.PERF_MEMORY_CYCLES || 6);
     const samples = [];
     const visit = async () => {
-      await navTo(page, /^Issues/);
+      await nav(/^Issues/);
       await waitCard(page);
       const card = page.getByRole("button", { name: CARD }).filter({ visible: true }).first();
       await card.click();
@@ -883,10 +913,10 @@ export function heavySteps(ctx) {
         await backFromTicket();
       }
       for (const name of [/^Inbox/, /^Working/, /^Agents/, /^Pull requests/, "Open Search"]) {
-        await navTo(page, name).catch(() => {});
+        await nav(name).catch(() => {});
         await page.waitForTimeout(500);
       }
-      await navTo(page, /^Issues/);
+      await nav(/^Issues/);
       await waitCard(page);
       await openChatList().catch(() => {});
       await page.waitForTimeout(500);
@@ -912,7 +942,7 @@ export function heavySteps(ctx) {
     const out = { cycles, minutes: round((Date.now() - t0) / 60_000), samples: Object.fromEntries(samples.map(({ cycle, ...rest }) => [cycle, rest])), heapGrowthMBPerCycle: slope("heapMB"), listenerGrowthPerCycle: slope("listeners"), nodeGrowthPerCycle: slope("nodes"), timerGrowthPerCycle: slope("intervals"), timeoutGrowthPerCycle: slope("timeouts") };
     // 200 live events with the board open.
     if (!real) {
-      await navTo(page, /^Issues/);
+      await nav(/^Issues/);
       await waitCard(page);
       const before = await gcHeap();
       for (let batch = 0; batch < 10; batch++) {
@@ -1007,7 +1037,7 @@ export function heavySteps(ctx) {
           // A fresh page: what each host answers now, not the cache.
           await reload();
           await untilQuiet(page, 500);
-          const seen = await timed([laptop, buildBox], () => navTo(page, nav), 20_000).catch(() => null);
+          const seen = await timed([laptop, buildBox], () => nav(nav), 20_000).catch(() => null);
           add(`${tag}${tag ? screen[0].toUpperCase() + screen.slice(1) : screen}LaptopMs`, seen?.laptop);
           add(`${tag}${tag ? screen[0].toUpperCase() + screen.slice(1) : screen}BuildBoxMs`, seen?.buildBox);
           add(`${tag}${tag ? screen[0].toUpperCase() + screen.slice(1) : screen}LongestMs`, seen?.longest);

@@ -427,7 +427,15 @@ async function navTo(page, name) {
       await page.waitForTimeout(300);
     }
   }
-  await page.getByRole("button", { name }).filter({ visible: true }).first().click();
+  await page
+    .getByRole("button", { name })
+    .filter({ visible: true })
+    .first()
+    .click()
+    .catch(async (error) => {
+      await page.screenshot({ path: join(home, "perf-nav.png") }).catch(() => {});
+      throw error;
+    });
 }
 
 async function metrics(cdp) {
