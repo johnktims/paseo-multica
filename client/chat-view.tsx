@@ -86,12 +86,14 @@ interface DraftChat {
   agentId: string;
   agentName: string;
   projectId: string | null;
+  projectName: string | null;
 }
 
 export interface PickedAgent {
   agentId: string;
   agentName: string;
   projectId: string | null;
+  projectName: string | null;
 }
 
 interface OpenChat {
@@ -431,7 +433,7 @@ function AgentChoices({ theme, onPicked }: { theme: PluginTheme; onPicked(picked
           {group ? <Text style={{ color: colors.textMuted, ...font.caption, fontWeight: weight.semibold }}>{group}</Text> : null}
           <Options>
             {items.map((agent) => (
-              <Option key={agent.id} theme={theme} label={agent.name} selected={false} accessibilityLabel={`Chat with ${choiceLabel(agent)}`} onPress={() => onPicked({ agentId: agent.id, agentName: agent.name, projectId: local ? projectId : null })} />
+              <Option key={agent.id} theme={theme} label={agent.name} selected={false} accessibilityLabel={`Chat with ${choiceLabel(agent)}`} onPress={() => onPicked({ agentId: agent.id, agentName: agent.name, projectId: local ? projectId : null, projectName: local ? (projects.find((project) => project.id === projectId)?.title ?? null) : null })} />
             ))}
           </Options>
         </View>
@@ -793,7 +795,7 @@ function DraftChatView({ theme, compact, mode, draft, page, onBack, onNew, windo
             New chat
           </Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
-            <Text numberOfLines={1} style={{ color: colors.textMuted, ...font.caption }}>{`with ${draft.agentName}`}</Text>
+            <Text numberOfLines={1} style={{ color: colors.textMuted, ...font.caption }}>{`with ${draft.agentName}${draft.projectName ? ` · in ${draft.projectName}` : ""}`}</Text>
             {hosts.multi ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null}
           </View>
         </View>

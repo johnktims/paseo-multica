@@ -4395,6 +4395,20 @@ async function shootLocalChat(context, label, compact) {
 
     // Back to the chat (the panel stays on it on wide layouts).
     await reopen(chatRowName(first));
+    // The ticket just made is behind the chat: its key and title go ahead of the message as text, the
+    // form a local agent can use (issue #156), and the chat is still named from the message.
+    // (A phone's chat is its own screen here, not a sheet over the ticket.)
+    if (!compact) {
+      const aboutChip = page.getByLabel(/will go with your message/).filter({ visible: true }).first();
+      await aboutChip.waitFor({ timeout: 15_000 });
+      await shoot(page, `${label}-local-chat-context`);
+      const about = `Which file holds the cache key? (${label})`;
+      await say(about);
+      const sentAbout = await waitForLocalChat(client, first, (lines) => lines.some((line) => /^user: Context: \S+ "Why does the image cache miss[^"]*"\n\nWhich file holds the cache key\?/.test(line)), "the ticket as context");
+      if (sentAbout.lines.some((entry) => entry.line.includes("mention://"))) throw new Error("a local chat got a Multica mention");
+      console.log(`${label}: a local chat got the ticket's key and title as a Context line ahead of the message`);
+      await visible(`Done: Context:`).waitFor({ timeout: 40_000 }).catch(() => {});
+    }
     // A failed turn.
     const failing = `Check the payment logs [fail] (${label})`;
     await say(failing);
@@ -4705,6 +4719,17 @@ async function shootLocalEmpty(context, label, compact) {
   await settle(page, 500);
   await shoot(page, `${label}-local-empty-new`);
   console.log(`${label}: the empty board and New ticket say how to start`);
+  // Chat with no agent provider (issue #156): New chat says where to turn one on, and the list has no
+  // empty "Archived chats" fold.
+  await page.keyboard.press("Escape");
+  await settle(page, 400);
+  await openChatSection(page, compact);
+  if (await page.getByRole("button", { name: /archived chats$/i }).filter({ visible: true }).count()) throw new Error("an empty Archived chats fold is shown");
+  await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().click();
+  await page.getByText("Turn one on in Paseo's Settings → Providers.", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  await settle(page, 400);
+  await shoot(page, `${label}-local-empty-chat`);
+  console.log(`${label}: New chat with no provider says where to turn one on; no empty archive fold`);
   await page.close();
 }
 
