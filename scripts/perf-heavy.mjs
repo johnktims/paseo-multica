@@ -6,10 +6,10 @@
 // per run) that perf.mjs reports as medians with p25/p75. Nothing here runs by default; name the
 // steps with --steps.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const HEAVY_STEPS = ["thread", "chat", "search-keys", "working", "pr", "create", "burst", "hidden", "memory", "server"];
+export const HEAVY_STEPS = ["thread", "chat", "search-keys", "working", "pr", "create", "burst", "hidden", "memory", "server", "hosts"];
 
 // Budgets (performance round 3), per size: interaction feedback 100 ms desktop / 250 ms phone, typing
 // 50 ms a key, scrolling 55 fps, no long task over 50 / 150 ms after first content, one live event
@@ -54,6 +54,9 @@ export const HEAVY_BUDGETS = {
     "memory.heapGrowthMBPerCycle": { max: 0.5, margin: 2 },
     "memory.listenerGrowthPerCycle": { max: 5, margin: 2 },
     "memory.timerGrowthPerCycle": { max: 1, margin: 2 },
+    "hosts.slowInboxLaptopMs": { max: 1500, margin: 1 },
+    "hosts.slowWorkingLaptopMs": { max: 1500, margin: 1 },
+    "hosts.slowSearchLaptopMs": { max: 1500, margin: 1 },
   },
   phone: {
     "thread.firstPaintMs": { max: 300, margin: 1.25 },
@@ -94,6 +97,9 @@ export const HEAVY_BUDGETS = {
     "memory.heapGrowthMBPerCycle": { max: 0.5, margin: 2 },
     "memory.listenerGrowthPerCycle": { max: 5, margin: 2 },
     "memory.timerGrowthPerCycle": { max: 1, margin: 2 },
+    "hosts.slowInboxLaptopMs": { max: 2500, margin: 1 },
+    "hosts.slowWorkingLaptopMs": { max: 2500, margin: 1 },
+    "hosts.slowSearchLaptopMs": { max: 2500, margin: 1 },
   },
 };
 
@@ -962,5 +968,66 @@ export function heavySteps(ctx) {
     return { processes: Object.fromEntries(rows.map((r, i) => [`${i} ${r.cmd.replace(/\/tmp\/\S*/g, "…").slice(0, 60)}`, { rssMB: r.rssMB, cpuPct: r.cpuPct }])), rssMB: round(rows.reduce((sum, r) => sum + r.rssMB, 0)), idleCpuPct: round(rows.reduce((sum, r) => sum + r.cpuPct, 0)), slow: Object.fromEntries(slow.map(({ span, ...rest }) => [span, rest])), big: Object.fromEntries(big.map(({ span, ...rest }) => [span, rest])) };
   }
 
-  return { thread, chat, "search-keys": searchKeys, working, pr, create, burst, hidden, memory, server };
+  // ---- two hosts ---------------------------------------------------------------------------------
+  // PERF_SECOND_HOME names a second dev daemon (FAKE_MULTICA_FIXTURES=ops): it joins this browser as
+  // "Build box" (the step changes the page's hosts, so it runs last). The inbox, Working and Search
+  // are timed to each host's first row, then again with Build box's reads slowed to 2 s
+  // (readDelayMs in its fake's control files): Laptop's rows must not wait for it.
+  async function hosts() {
+    const second = process.env.PERF_SECOND_HOME;
+    if (!second || real) return { skipped: "PERF_SECOND_HOME not set" };
+    const serverId = readFileSync(join(second, "server-id"), "utf8").trim();
+    const port = readFileSync(join(second, "port"), "utf8").trim();
+    await page.evaluate(({ serverId, port }) => {
+      const registry = JSON.parse(localStorage.getItem("@paseo:daemon-registry") || "[]");
+      if (registry.some((entry) => entry.serverId === serverId)) return;
+      const now = new Date().toISOString();
+      const connection = { id: `direct:127.0.0.1:${port}`, type: "directTcp", endpoint: `127.0.0.1:${port}` };
+      registry.push({ serverId, label: "Build box", connections: [connection], preferredConnectionId: connection.id, createdAt: now, updatedAt: now });
+      localStorage.setItem("@paseo:daemon-registry", JSON.stringify(registry));
+    }, { serverId, port });
+    await page.reload();
+    await ctx.passOnboarding(page);
+    const allow = page.getByTestId("plugin-execution-approval-allow");
+    for (let deadline = Date.now() + 15_000; Date.now() < deadline; ) {
+      if (await allow.first().isVisible().catch(() => false)) await allow.first().click({ timeout: 2000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await reload();
+    const controls = ["comment-control.json", "chat-control.json"].map((file) => join(second, "fake-multica", file));
+    const laptop = { name: "laptop", kind: "label", pattern: "^LUM-\\d+" };
+    const buildBox = { name: "buildBox", kind: "label", pattern: "^OPS-\\d+" };
+    const out = {};
+    const add = (name, value) => (out[name] ??= []).push(value ?? null);
+    const pass = async (tag) => {
+      for (let run = 0; run < RUNS; run++) {
+        for (const [screen, nav] of [["inbox", /^Inbox/], ["working", /^Working/]]) {
+          // A fresh page: what each host answers now, not the cache.
+          await reload();
+          await untilQuiet(page, 500);
+          const seen = await timed([laptop, buildBox], () => navTo(page, nav), 20_000).catch(() => null);
+          add(`${tag}${tag ? screen[0].toUpperCase() + screen.slice(1) : screen}LaptopMs`, seen?.laptop);
+          add(`${tag}${tag ? screen[0].toUpperCase() + screen.slice(1) : screen}BuildBoxMs`, seen?.buildBox);
+          add(`${tag}${tag ? screen[0].toUpperCase() + screen.slice(1) : screen}LongestMs`, seen?.longest);
+        }
+        const input = await openSearch();
+        await input.fill("");
+        await untilQuiet(page, 300);
+        const words = ["re", "er", "in", "on", "an", "te", "st", "ar", "al", "or"];
+        const seen = await timed([laptop, buildBox], () => input.fill(`${words[(run + (tag ? 5 : 0)) % words.length]}`), 20_000).catch(() => null);
+        add(`${tag}${tag ? "Search" : "search"}LaptopMs`, seen?.laptop);
+        add(`${tag}${tag ? "Search" : "search"}BuildBoxMs`, seen?.buildBox);
+      }
+    };
+    await pass("");
+    try {
+      for (const file of controls) writeFileSync(file, JSON.stringify({ readDelayMs: 2000 }));
+      await pass("slow");
+    } finally {
+      for (const file of controls) rmSync(file, { force: true });
+    }
+    return out;
+  }
+
+  return { thread, chat, "search-keys": searchKeys, working, pr, create, burst, hidden, memory, server, hosts };
 }
