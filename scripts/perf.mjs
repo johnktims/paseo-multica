@@ -403,7 +403,8 @@ async function passOnboarding(page) {
     }
     await page.waitForTimeout(200);
   }
-  throw new Error("Paseo web UI did not get past onboarding and plugin approval");
+  await page.screenshot({ path: join(home, "perf-onboarding.png") }).catch(() => {});
+  throw new Error(`Paseo web UI did not get past onboarding and plugin approval (see ${join(home, "perf-onboarding.png")})`);
 }
 
 async function openMultica(page, click = true) {

@@ -45,6 +45,7 @@ export const HEAVY_BUDGETS = {
     "create.assigneeMs": { max: 100, margin: 1.25 },
     "create.projectMs": { max: 100, margin: 1.25 },
     "create.labelsMs": { max: 100, margin: 1.25 },
+    "create.ticketAssigneeMs": { max: 100, margin: 1.25 },
     "create.filterMenuMs": { max: 100, margin: 1.25 },
     "burst.longestTaskMs": { max: 50, margin: 1.5 },
     "burst.droppedFrames": { max: 3, margin: 1 },
@@ -84,6 +85,7 @@ export const HEAVY_BUDGETS = {
     "create.assigneeMs": { max: 250, margin: 1.25 },
     "create.projectMs": { max: 250, margin: 1.25 },
     "create.labelsMs": { max: 250, margin: 1.25 },
+    "create.ticketAssigneeMs": { max: 250, margin: 1.25 },
     "create.filterMenuMs": { max: 250, margin: 1.25 },
     "burst.longestTaskMs": { max: 150, margin: 1.5 },
     "burst.droppedFrames": { max: 10, margin: 1 },
@@ -578,7 +580,7 @@ export function heavySteps(ctx) {
     const chip = page.getByRole("button", { name: `Open pull request lumen-demo/checkout-web number ${number}` }).filter({ visible: true }).first();
     await chip.scrollIntoViewIfNeeded();
     await chip.click();
-    await button("Show Files").waitFor({ timeout: 30_000 });
+    await page.getByLabel(/^Show Files/).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
     await untilQuiet(page, 500);
   }
   async function pr() {
@@ -587,10 +589,10 @@ export function heavySteps(ctx) {
     await openPr(103);
     for (let run = 0; run < RUNS; run++) {
       if (run > 0) {
-        await button("Show Conversation").click();
+        await page.getByLabel(/^Show Conversation/).filter({ visible: true }).first().click();
         await untilQuiet(page, 300);
       }
-      const seen = await timed([{ name: "file", kind: "label", pattern: "^(Collapse|Expand) src/payments/module-" }], () => button("Show Files").click());
+      const seen = await timed([{ name: "file", kind: "label", pattern: "^(Collapse|Expand) src/payments/module-" }], () => page.getByLabel(/^Show Files/).filter({ visible: true }).first().click());
       out.filesMs.push(seen.file);
       out.filesLongestMs.push(seen.longest);
     }
@@ -607,7 +609,7 @@ export function heavySteps(ctx) {
       out.toggleLongestMs.push(seen.longest);
     }
     // A line comment: tap an added line, type.
-    const line = page.getByRole("button", { name: /^(Added|New) line? ?\d+ of src\/payments\/module-/ }).filter({ visible: true }).first();
+    const line = page.getByRole("button", { name: /^(Added \d+|New line \d+) of src\/payments\/module-/ }).filter({ visible: true }).first();
     if (await line.isVisible().catch(() => false)) {
       await line.click();
       const box = by("Line comment");
@@ -629,10 +631,10 @@ export function heavySteps(ctx) {
     await openPr(102);
     for (let run = 0; run < Math.min(RUNS, 3); run++) {
       if (run > 0) {
-        await button("Show Conversation").click();
+        await page.getByLabel(/^Show Conversation/).filter({ visible: true }).first().click();
         await untilQuiet(page, 300);
       }
-      const seen = await timed([{ name: "file", kind: "label", pattern: "^(Collapse|Expand) src/checkout/test-cards.ts$" }], () => button("Show Files").click());
+      const seen = await timed([{ name: "file", kind: "label", pattern: "^(Collapse|Expand) src/checkout/test-cards.ts$" }], () => page.getByLabel(/^Show Files/).filter({ visible: true }).first().click());
       out.longFilesMs.push(seen.file);
     }
     const longFps = { fps: [] };
@@ -647,7 +649,7 @@ export function heavySteps(ctx) {
 
   // ---- New issue form, pickers, the filter menu ---------------------------------------------------
   async function create() {
-    const out = { formMs: [], formLongestMs: [], assigneeMs: [], assigneeOptions: [], projectMs: [], projectLongestMs: [], labelsMs: [], labelsLongestMs: [], filterMenuMs: [], filterMenuLongestMs: [] };
+    const out = { formMs: [], formLongestMs: [], assigneeMs: [], assigneeOptions: [], projectMs: [], projectLongestMs: [], labelsMs: [], labelsLongestMs: [], ticketAssigneeMs: [], ticketAssigneeLongestMs: [], filterMenuMs: [], filterMenuLongestMs: [] };
     for (let run = 0; run < RUNS; run++) {
       await navTo(page, /^Issues/);
       await waitCard(page);
@@ -656,7 +658,7 @@ export function heavySteps(ctx) {
       out.formMs.push(form.form);
       out.formLongestMs.push(form.longest);
       // Write it myself: assignee and project pickers.
-      const manual = page.getByRole("button", { name: /Write it myself/ }).filter({ visible: true }).first();
+      const manual = page.getByRole("radio", { name: /Write it myself/ }).filter({ visible: true }).first();
       if (await manual.isVisible().catch(() => false)) {
         await manual.click();
         await untilQuiet(page, 300);
@@ -691,11 +693,21 @@ export function heavySteps(ctx) {
     await untilQuiet(page, 500);
     if (compact) await button("Show properties").click().catch(() => {});
     for (let run = 0; run < RUNS; run++) {
-      const labels = page.getByRole("button", { name: /^Labels?\b/ }).filter({ visible: true }).first();
-      if (!(await labels.isVisible().catch(() => false))) break;
+      // The ticket's assignee picker: every member and agent.
+      const people = page.getByRole("button", { name: "Change assignee" }).filter({ visible: true }).first();
+      if (await people.isVisible().catch(() => false)) {
+        const seen = await timed([{ name: "option", kind: "contains", text: "Worker 01" }], () => people.click()).catch(() => ({ option: null, longest: null }));
+        out.ticketAssigneeMs.push(seen.option);
+        out.ticketAssigneeLongestMs.push(seen.longest);
+        await people.click().catch(() => {});
+        await untilQuiet(page, 300);
+      }
+      const labels = page.getByRole("button", { name: /^Change labels?$/ }).filter({ visible: true }).first();
+      if (!(await labels.isVisible().catch(() => false))) continue;
       const seen = await timed([{ name: "option", kind: "contains", text: "api-bug" }], () => labels.click()).catch(() => ({ option: null, longest: null }));
       out.labelsMs.push(seen.option);
       out.labelsLongestMs.push(seen.longest);
+      await labels.click().catch(() => {});
       await page.keyboard.press("Escape");
       await untilQuiet(page, 300);
     }
@@ -889,7 +901,7 @@ export function heavySteps(ctx) {
       const den = points.reduce((s, p) => s + (p.cycle - mx) ** 2, 0);
       return round(num / den);
     };
-    const out = { cycles, minutes: round((Date.now() - t0) / 60_000), samples, heapGrowthMBPerCycle: slope("heapMB"), listenerGrowthPerCycle: slope("listeners"), nodeGrowthPerCycle: slope("nodes"), timerGrowthPerCycle: slope("intervals"), timeoutGrowthPerCycle: slope("timeouts") };
+    const out = { cycles, minutes: round((Date.now() - t0) / 60_000), samples: Object.fromEntries(samples.map(({ cycle, ...rest }) => [cycle, rest])), heapGrowthMBPerCycle: slope("heapMB"), listenerGrowthPerCycle: slope("listeners"), nodeGrowthPerCycle: slope("nodes"), timerGrowthPerCycle: slope("intervals"), timeoutGrowthPerCycle: slope("timeouts") };
     // 200 live events with the board open.
     if (!real) {
       await navTo(page, /^Issues/);
@@ -947,7 +959,7 @@ export function heavySteps(ctx) {
     const spans = ctx.serverSince(0) ?? {};
     const slow = Object.entries(spans).filter(([name, s]) => s.n && s.maxMs > 50).map(([name, s]) => ({ span: name, n: s.n, meanMs: Math.round(s.ms / s.n), maxMs: Math.round(s.maxMs), spawnsPerCall: round(s.spawns / s.n), httpPerCall: round(s.http / s.n), outKBPerCall: round(s.outBytes / s.n / 1024) }));
     const big = Object.entries(spans).filter(([, s]) => s.n && s.outBytes / s.n > 50 * 1024).map(([name, s]) => ({ span: name, n: s.n, outKBPerCall: round(s.outBytes / s.n / 1024) }));
-    return { processes: rows, rssMB: round(rows.reduce((sum, r) => sum + r.rssMB, 0)), idleCpuPct: round(rows.reduce((sum, r) => sum + r.cpuPct, 0)), slow, big };
+    return { processes: Object.fromEntries(rows.map((r, i) => [`${i} ${r.cmd.replace(/\/tmp\/\S*/g, "…").slice(0, 60)}`, { rssMB: r.rssMB, cpuPct: r.cpuPct }])), rssMB: round(rows.reduce((sum, r) => sum + r.rssMB, 0)), idleCpuPct: round(rows.reduce((sum, r) => sum + r.cpuPct, 0)), slow: Object.fromEntries(slow.map(({ span, ...rest }) => [span, rest])), big: Object.fromEntries(big.map(({ span, ...rest }) => [span, rest])) };
   }
 
   return { thread, chat, "search-keys": searchKeys, working, pr, create, burst, hidden, memory, server };
