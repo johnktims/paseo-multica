@@ -4,8 +4,8 @@ import { useRef } from "react";
 import { inboxFilterOptionsRpc, type InboxFilterCatalog } from "../shared/contracts";
 import { inboxActionRpc, inboxBulkRowsRpc, inboxBulkRpc, inboxCountRpc, inboxListRpc, type INBOX_TABS, type InboxListEntry } from "../shared/contracts";
 import { mergeNewestFirst } from "./host-selection";
-import { afterAction, afterBulk, afterRows, tagRows, toRows, unreadEntries, type BulkAction, type HostRow, type InboxRow } from "./inbox-list";
-import { keepOrder } from "./inbox-order";
+import { afterAction, afterBulk, afterRows, rowKey, tagRows, toRows, unreadEntries, type BulkAction, type HostRow, type InboxRow } from "./inbox-list";
+import { forgetPlaceBack, keepOrder, placeBack } from "./inbox-order";
 import { filterSignature, isFiltered, keepMatching, meBySource, shownFilters, type InboxFilters } from "./inbox-filter";
 import { useInboxFilters, type InboxFilterState } from "./inbox-filter-prefs";
 import { liveStateOf, useLiveSources } from "./live";
@@ -165,6 +165,10 @@ type ActedRow = Pick<HostRow, "hostId" | "connection" | "issueId" | "notificatio
 const UNDO: Partial<Record<Change, Change>> = { archive: "unarchive", snooze: "unsnooze", read: "unread", unread: "read" };
 let lastChange: { row: ActedRow; change: Change } | null = null;
 
+// The Inbox tab's entries a row's archive or snooze took out, so Undo puts them back at once instead
+// of waiting for the host's list (issue #151). Per row, until it is restored.
+const takenOut = new Map<string, InboxListEntry[]>();
+
 // Actions go to the row's own host. Bulk actions run on every shown host.
 export function useInboxActions() {
   const queryClient = useQueryClient();
@@ -186,7 +190,20 @@ export function useInboxActions() {
   function act(row: ActedRow, change: Change, until: Until | null = null, undoable = change === "archive" || change === "snooze") {
     if (undoable && UNDO[change]) lastChange = { row, change };
     const source = sourceOf(row);
+    const key = rowKey(row.hostId, row.issueId, row.connection);
     const leaves = LEAVES[change];
+    if (leaves === "inbox") {
+      forgetPlaceBack(key);
+      const entries = queryClient.getQueryData<InboxListEntry[]>(listKey(source, "inbox"))?.filter((entry) => entry.issueId === row.issueId);
+      if (entries?.length) takenOut.set(key, entries);
+    }
+    if (ENTERS.has(change)) {
+      // Undo, or Unarchive / Unsnooze from their tabs: the row goes back where it was (inbox-order.ts).
+      placeBack(key);
+      const entries = takenOut.get(key);
+      takenOut.delete(key);
+      if (entries) queryClient.setQueryData<InboxListEntry[]>(listKey(source, "inbox"), (current) => current && (current.some((entry) => entry.issueId === row.issueId) ? current : [...current, ...entries]));
+    }
     if (leaves) queryClient.setQueryData<InboxListEntry[]>(listKey(source, leaves), (current) => current && afterAction(current, row.issueId, "remove"));
     else queryClient.setQueryData<InboxListEntry[]>(listKey(source, "inbox"), (current) => current && afterAction(current, row.issueId, change as "read" | "unread"));
     if (!ENTERS.has(change)) syncCount(source);
@@ -238,7 +255,13 @@ export function useInboxActions() {
     return last.row;
   }
 
-  return { act, bulk, bulkRows, undo };
+  // The Undo button of an archive or snooze: reverses it, and Z then has nothing left to undo for it.
+  function restore(row: ActedRow, change: "archive" | "snooze") {
+    if (lastChange && lastChange.change === change && rowKey(lastChange.row.hostId, lastChange.row.issueId, lastChange.row.connection) === rowKey(row.hostId, row.issueId, row.connection)) lastChange = null;
+    act(row, change === "archive" ? "unarchive" : "unsnooze", null, false);
+  }
+
+  return { act, bulk, bulkRows, undo, restore };
 }
 
 // Unread tickets per shown host, and in all.

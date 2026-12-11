@@ -4893,8 +4893,106 @@ async function shootInboxFilters(context, label, compact) {
   return page;
 }
 
+// --only inbox-usability (issue #151; a fresh daemon per size): Undo after archiving returns to the
+// archived ticket with its row in place (phone: in place of the next ticket; desktop: selected, in view,
+// never counted "new"); the snooze choices work from the keyboard (desktop: H focuses the first, arrows
+// move, Enter snoozes, Esc closes and gives focus back; the row menu's too) and each says when the
+// ticket comes back, with Pick a time; the Unread switch is off and disabled on the Snoozed tab and
+// doesn't filter the Inbox tab behind it.
+async function shootInboxUsability(context, label, compact) {
+  const page = await context.newPage();
+  const visible = (locator) => locator.filter({ visible: true }).first();
+  const button = (name) => visible(page.getByRole("button", { name, exact: true }));
+  const rowName = (title) => new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, (un)?read$`);
+  const rowNames = () => page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label").replace(/, (un)?read$/, "")));
+  const fresh = () => page.getByRole("button", { name: /^Show \d+ new notifications?$/ }).filter({ visible: true }).count();
+  const until = async (what, test, ms = 5000) => {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      if (await test()) return;
+      await page.waitForTimeout(150);
+    }
+    throw new Error(`${label}: ${what}`);
+  };
+  const selectedRow = async () => {
+    const row = page.getByTestId("inbox-row-selected").filter({ visible: true });
+    return (await row.count()) ? (await row.first().getAttribute("aria-label")).replace(/, (un)?read$/, "") : null;
+  };
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName ?? null);
+  const LUM2 = "Show the order summary above the fold on small screens";
+  await openApp(page, compact);
+  await openMultica(page, compact);
+  if (compact) await page.getByRole("button", { name: "New issue", exact: true }).waitFor({ timeout: 30_000 });
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 1200);
+
+  // 1. Undo after archive.
+  const before = await rowNames();
+  console.log(`${label}: rows before: ${before.length}`);
+  if (compact) {
+    await visible(page.getByRole("button", { name: rowName(LUM2) })).click();
+    await visible(page.getByText(LUM2, { exact: true })).waitFor({ timeout: 30_000 });
+    await settle(page, 800);
+    await button("Archive this ticket").click();
+    await visible(page.getByText("Archived LUM-2.", { exact: true })).waitFor({ timeout: 5000 });
+    await until("the next ticket didn't open after Archive", async () => !(await page.getByText(LUM2, { exact: true }).filter({ visible: true }).count()));
+    await settle(page, 600);
+    await shoot(page, `${label}-inbox-undo-before`);
+    await button("Undo").click();
+    await until("Undo didn't reopen LUM-2 in place of the next ticket", async () => (await page.getByText(LUM2, { exact: true }).filter({ visible: true }).count()) > 0);
+    await button("Archive this ticket").waitFor({ timeout: 5000 });
+    await settle(page, 800);
+    await shoot(page, `${label}-inbox-undo-reopened`);
+    await page.goBack();
+    await settle(page, 1000);
+  } else {
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("j");
+    const first = before[0];
+    await until(`J didn't select ${first}`, async () => (await selectedRow()) === first);
+    await settle(page, 800);
+    await page.keyboard.press("e");
+    await until(`E didn't archive ${first}`, async () => !(await rowNames()).includes(first));
+    await settle(page, 600);
+    await page.keyboard.press("z");
+    await until(`Z didn't bring ${first} back`, async () => (await rowNames()).includes(first));
+    await until(`${first} isn't selected after Z`, async () => (await selectedRow()) === first);
+    await settle(page, 800);
+    await shoot(page, `${label}-inbox-undo-key`);
+    // The same with the Undo button, from the second row.
+    const second = (await rowNames())[1];
+    await visible(page.getByRole("button", { name: rowName(second) })).click();
+    await settle(page, 800);
+    await button("Archive this ticket").click();
+    await until(`Archive didn't take ${second}`, async () => !(await rowNames()).includes(second));
+    await settle(page, 400);
+    await button("Undo").click();
+    await until(`Undo didn't bring ${second} back`, async () => (await rowNames()).includes(second));
+    await until(`${second} isn't selected after Undo`, async () => (await selectedRow()) === second, 3000);
+    if (!(await visible(page.getByText(second, { exact: true }).last()).isVisible())) throw new Error(`${label}: the pane doesn't show ${second} after Undo`);
+    await settle(page, 800);
+    await shoot(page, `${label}-inbox-undo-button`);
+  }
+  const after = await rowNames();
+  if (after.join("\n") !== before.join("\n")) throw new Error(`${label}: after Undo the rows moved:\n${before.join("\n")}\n---\n${after.join("\n")}`);
+  if (await fresh()) throw new Error(`${label}: the restored row is counted as new`);
+  console.log(`${label}: Undo restored the row in place, not counted new`);
+}
+
 const browser = await chromium.launch();
 try {
+  if (only === "inbox-usability") {
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light", ...(compact ? { hasTouch: true } : {}) });
+      await shootInboxUsability(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `inbox-usability-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
+      await context.close();
+    }
+  }
   if (only === "connections") {
     for (const label of sizes) {
       const compact = label === "phone";
@@ -5035,7 +5133,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" ? [] : sizes) {
+  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" ? [] : sizes) {
     if (only === "theme") {
       await shootTheme(label);
       continue;

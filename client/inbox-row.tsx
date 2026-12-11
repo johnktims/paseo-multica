@@ -101,6 +101,8 @@ function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen,
           accessibilityRole="button"
           accessibilityLabel={`${row.title}, ${row.unread ? "unread" : "read"}`}
           accessibilityState={{ selected }}
+          // react-native-web drops aria-selected on a button; the browser checks find the open row by this.
+          testID={selected ? "inbox-row-selected" : undefined}
           {...rowPressHandlers({ swiped: () => swiped.current, swipeOpen, onOpen, onMenu, onSwipeOpen })}
           style={(state) => ({ flex: 1, flexDirection: "row", alignItems: "center", gap: space[2.5], paddingVertical: space[2], marginLeft: -space[3], paddingLeft: space[3], backgroundColor: !selected && isHovered(state) ? colors.hover : "transparent", ...hover })}
         >

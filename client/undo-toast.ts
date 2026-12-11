@@ -7,10 +7,21 @@ import { useEffect, useSyncExternalStore } from "react";
 
 export const UNDO_TOAST_MS = 10_000;
 
+// The ticket Undo brings back, to show it again (issue #151): plain data, so a ticket screen on another
+// host (whose copy of the plugin has its own modules) can open it too.
+export interface UndoTarget {
+  hostId: string;
+  connection: string | null;
+  issueId: string;
+  identifier?: string;
+  title?: string;
+}
+
 export interface UndoToast {
   text: string;
   undo(): void;
   until: number;
+  reopen?: UndoTarget;
 }
 
 interface Store {
@@ -29,8 +40,8 @@ function set(next: UndoToast | null) {
   for (const listener of [...shared.listeners]) listener();
 }
 
-export function showUndoToast(text: string, undo: () => void, now = Date.now()) {
-  set({ text, undo, until: now + UNDO_TOAST_MS });
+export function showUndoToast(text: string, undo: () => void, now = Date.now(), reopen?: UndoTarget) {
+  set({ text, undo, until: now + UNDO_TOAST_MS, ...(reopen ? { reopen } : {}) });
 }
 
 export function dismissUndoToast() {

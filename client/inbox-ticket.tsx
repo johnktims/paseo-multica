@@ -50,7 +50,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
   const opener = useOpener(openScreen);
   // The next row after archive or snooze, and ‹ ›, walk the rows the filters show (issue #138).
   const { rows } = useFilteredInboxRows("inbox", hosts.shown);
-  const { act, undo } = useInboxActions();
+  const { act, undo, restore } = useInboxActions();
   const key = rowKey(source.hostId, issueId, source.connection);
   const row = rows.find((candidate) => candidate.key === key);
   const rapid = useRapid({
@@ -68,7 +68,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
       const gone = row;
       act(gone, change, until);
       setPanel(null);
-      rapid.handedBack(change === "archive" ? `Archived ${gone.identifier}.` : `Snoozed ${gone.identifier}.`, () => act(gone, change === "archive" ? "unarchive" : "unsnooze"));
+      rapid.handedBack(change === "archive" ? `Archived ${gone.identifier}.` : `Snoozed ${gone.identifier}.`, () => restore(gone, change));
       return;
     }
     const next = nextAfter(rows, key, (candidate) => candidate.key);
@@ -76,8 +76,9 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
     act(row, change, until);
     if (next?.unread) act(next, "read");
     setPanel(null);
-    // Ten seconds of Undo, above the composer of whatever shows next.
-    showUndoToast(change === "archive" ? `Archived ${gone.identifier}.` : `Snoozed ${gone.identifier}.`, () => act(gone, change === "archive" ? "unarchive" : "unsnooze"));
+    // Ten seconds of Undo, above the composer of whatever shows next. Undo brings the ticket back in
+    // its place in the list and shows it again, here or on the screen showing the toast (issue #151).
+    showUndoToast(change === "archive" ? `Archived ${gone.identifier}.` : `Snoozed ${gone.identifier}.`, () => restore(gone, change), Date.now(), { ...sourceOf(gone), issueId: gone.issueId, identifier: gone.identifier, title: gone.title });
     onSelect(next ? { ...sourceOf(next), issueId: next.issueId, identifier: next.identifier, title: next.title } : null);
   }
 
@@ -170,7 +171,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
         onOpenIssue={(id, identifier) => opener.open(source.hostId, { screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source), ...(identifier ? { identifier } : {}), ...(compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } })}
         navigation={navigation}
         menu={menu}
-        footer={<UndoToastRow theme={theme} compact={compact} />}
+        footer={<UndoToastRow theme={theme} compact={compact} onReopen={onSelect} />}
         rapid={
           <>
             {compact ? null : <RapidBar theme={theme} rapid={rapid} compact={compact} navigation={false} />}
@@ -188,7 +189,8 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
 
 // "Archived LUM-6." with Undo, above the composer, for ten seconds after leaving a ticket.
 // It slides up into place and back down as it goes, as Multica's toasts do (400 ms).
-function UndoToastRow({ theme, compact }: { theme: PluginTheme; compact: boolean }) {
+// Undo shows the ticket it brought back in place of this one (`onReopen`).
+function UndoToastRow({ theme, compact, onReopen }: { theme: PluginTheme; compact: boolean; onReopen(ticket: TicketRef): void }) {
   const current = useUndoToast();
   const last = useRef(current);
   if (current) last.current = current;
@@ -213,6 +215,7 @@ function UndoToastRow({ theme, compact }: { theme: PluginTheme; compact: boolean
         onPress={() => {
           toast.undo();
           dismissUndoToast();
+          if (toast.reopen) onReopen(toast.reopen);
         }}
         style={({ pressed }) => ({ paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.md, backgroundColor: pressed ? colors.surface : "transparent", ...hover })}
       >
