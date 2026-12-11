@@ -31,3 +31,10 @@ export function timeAgo(value: string, { ago = false, now = Date.now() }: { ago?
   const short = minutes < 60 ? `${minutes}m` : hours < 24 ? `${hours}h` : `${days}d`;
   return ago ? `${short} ago` : short;
 }
+
+// The device's way of writing a snooze's end (issue #151): "9:00 AM", "Sat", "Dec 18".
+export const SNOOZE_FORMAT = {
+  time: (date: Date) => formatter("clock", { hour: "numeric", minute: "2-digit" }).format(date),
+  weekday: (date: Date) => formatter("weekday", { weekday: "short" }).format(date),
+  date: (date: Date) => formatter("monthDay", { month: "short", day: "numeric" }).format(date),
+};

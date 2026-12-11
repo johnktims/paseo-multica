@@ -9,11 +9,13 @@ import { forgetPlaceBack, keepOrder, placeBack } from "./inbox-order";
 import { filterSignature, isFiltered, keepMatching, meBySource, shownFilters, type InboxFilters } from "./inbox-filter";
 import { useInboxFilters, type InboxFilterState } from "./inbox-filter-prefs";
 import { liveStateOf, useLiveSources } from "./live";
+import type { SnoozeUntil } from "./snooze-menu";
 import { callOn, keyFor, type Source, sourceKey, sourceOf } from "./source";
 
 // The inbox's tabs (Inbox, Snoozed, Archived); the filters (issue #138) narrow any of them.
 export type InboxTab = (typeof INBOX_TABS)[number];
-export type Until = "1h" | "3h" | "1d" | "3d" | "1w";
+// A snooze's end (issue #151): the time, and the nearest preset for a host on an older plugin.
+export type Until = SnoozeUntil;
 
 // A ticket on a host (and one of its connections).
 export interface TicketRef extends Source {
@@ -207,8 +209,9 @@ export function useInboxActions() {
     if (leaves) queryClient.setQueryData<InboxListEntry[]>(listKey(source, leaves), (current) => current && afterAction(current, row.issueId, "remove"));
     else queryClient.setQueryData<InboxListEntry[]>(listKey(source, "inbox"), (current) => current && afterAction(current, row.issueId, change as "read" | "unread"));
     if (!ENTERS.has(change)) syncCount(source);
-    callOn(source, inboxActionRpc, { issueId: row.issueId, notificationId: row.notificationId, action: CLI_ACTION[change], until })
-      .catch((error: Error) => toast.error(`Couldn't update ${row.identifier || "the ticket"}: ${error.message}`))
+    return callOn(source, inboxActionRpc, { issueId: row.issueId, notificationId: row.notificationId, action: CLI_ACTION[change], until: until?.preset ?? null, ...(until ? { at: until.at } : {}) })
+      .then(() => true)
+      .catch((error: Error) => (toast.error(`Couldn't update ${row.identifier || "the ticket"}: ${error.message}`), false))
       .finally(() => settle(source));
   }
 
@@ -251,14 +254,23 @@ export function useInboxActions() {
     const reverse = last && UNDO[last.change];
     if (!last || !reverse) return null;
     lastChange = null;
-    act(last.row, reverse, null, false);
+    if (last.change === "archive" || last.change === "snooze") takeBack(last.row, last.change);
+    else act(last.row, reverse, null, false);
     return last.row;
   }
 
   // The Undo button of an archive or snooze: reverses it, and Z then has nothing left to undo for it.
+  // Multica's unsnooze leaves the ticket unread (unarchive keeps its read state); a ticket read when
+  // it was snoozed is read again after, so Undo puts it back as it was.
   function restore(row: ActedRow, change: "archive" | "snooze") {
     if (lastChange && lastChange.change === change && rowKey(lastChange.row.hostId, lastChange.row.issueId, lastChange.row.connection) === rowKey(row.hostId, row.issueId, row.connection)) lastChange = null;
-    act(row, change === "archive" ? "unarchive" : "unsnooze", null, false);
+    takeBack(row, change);
+  }
+
+  function takeBack(row: ActedRow, change: Change) {
+    const wasRead = change === "snooze" && (takenOut.get(rowKey(row.hostId, row.issueId, row.connection))?.every((entry) => entry.read) ?? false);
+    const back = act(row, UNDO[change]!, null, false);
+    if (wasRead) void back.then((ok) => ok && act(row, "read", null, false));
   }
 
   return { act, bulk, bulkRows, undo, restore };

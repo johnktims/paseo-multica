@@ -221,7 +221,7 @@ function activeNotifications(state) {
   return state.notifications.filter((item) => !item.archived && !(item.snoozed_until && item.snoozed_until > now));
 }
 
-// Accepts what the plugin sends ("3h", "tomorrow", "1w") plus other durations and RFC 3339 times.
+// Accepts what the plugin sends ("3h", "tomorrow", "1w", an RFC 3339 time) plus other durations.
 function snoozeUntil(text) {
   const duration = /^(\d+)([mhdw])$/.exec(text);
   if (duration) {
@@ -236,6 +236,9 @@ function snoozeUntil(text) {
   }
   const time = new Date(text);
   if (Number.isNaN(time.getTime())) throw new Error(`can't parse --until "${text}"`);
+  // As the real CLI: a time in the past is refused, and so is one more than a year away.
+  if (time.getTime() <= Date.now()) throw new Error("--until must be in the future");
+  if (time.getTime() - Date.now() > 365 * 86_400_000) throw new Error("1 of 1 notifications could not be snoozed: until must be within a year");
   return time.toISOString();
 }
 

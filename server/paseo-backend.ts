@@ -1120,11 +1120,11 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
     },
 
     // Marks the event the row showed (`notificationId`): a newer event on the ticket stays as it is.
-    async inboxAction({ issueId, notificationId, action, until }) {
+    async inboxAction({ issueId, notificationId, action, until, at }) {
       // A chat's row is marked under its own id; a ticket's under its workspace's.
       const ticket = issueId.startsWith(CHAT_INBOX_PREFIX) ? issueId : encodeId(find(await load(), issueId).id);
       await updateStore((data) => {
-        const mark = applyAction(data.inbox[ticket], notificationId, action, until, Date.now());
+        const mark = applyAction(data.inbox[ticket], notificationId, action, at ?? until, Date.now());
         if (Object.keys(mark).length) data.inbox[ticket] = mark;
         else delete data.inbox[ticket];
       });

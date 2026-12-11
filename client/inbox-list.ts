@@ -1,6 +1,7 @@
 import { INBOX_BULK_ACTIONS, type InboxListEntry } from "../shared/contracts.ts";
 import { initials } from "./activity.ts";
-import { formatTime, timeAgo } from "./format.ts";
+import { SNOOZE_FORMAT, timeAgo } from "./format.ts";
+import { whenText } from "./snooze-times.ts";
 
 export const TAB_LABELS = { inbox: "Inbox", snoozed: "Snoozed", archived: "Archived" } as const;
 
@@ -98,7 +99,8 @@ export function toRows(entries: InboxListEntry[], now = Date.now()): InboxRow[] 
         title: entry.title,
         unread: !entry.read,
         activity: entry.activity,
-        preview: entry.snoozedUntil ? `Snoozed until ${formatTime(entry.snoozedUntil)}` : entry.preview,
+        // "Snoozed until 4:12 PM", "… until tomorrow, 9:00 AM", "… until Sat, 9:00 AM": as the choice said.
+        preview: entry.snoozedUntil ? `Snoozed until ${whenText(new Date(entry.snoozedUntil), new Date(now), SNOOZE_FORMAT).replace(/^Tomorrow/, "tomorrow")}` : entry.preview,
         kind: entry.kind,
         actorName: entry.actor.name,
         actorKind: entry.actor.kind,

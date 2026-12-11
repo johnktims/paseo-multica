@@ -4978,6 +4978,101 @@ async function shootInboxUsability(context, label, compact) {
   if (after.join("\n") !== before.join("\n")) throw new Error(`${label}: after Undo the rows moved:\n${before.join("\n")}\n---\n${after.join("\n")}`);
   if (await fresh()) throw new Error(`${label}: the restored row is counted as new`);
   console.log(`${label}: Undo restored the row in place, not counted new`);
+
+  // 2 and 3. The snooze choices: when each ends, the keyboard (desktop), Pick a time.
+  const calls = join(home, "fake-multica", "calls.log");
+  const snoozeCalls = () => readFileSync(calls, "utf8").split("\n").filter((line) => / inbox snooze /.test(line));
+  const lastUntil = () => /--until (\S+)/.exec(snoozeCalls().at(-1) ?? "")?.[1] ?? null;
+  const choiceNames = async () => page.getByRole("menuitem", { name: /^Snooze for / }).filter({ visible: true }).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
+  const target = (await rowNames())[2];
+  await visible(page.getByRole("button", { name: rowName(target) })).click();
+  await visible(page.getByText(target, { exact: true }).last()).waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  if (compact) await button("Snooze this ticket").click();
+  else {
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("h");
+  }
+  await visible(page.getByRole("menuitem", { name: /^Snooze for 1 hour, until / })).waitFor({ timeout: 5000 });
+  await settle(page, 400);
+  const names = await choiceNames();
+  console.log(`${label}: snooze choices: ${names.join(" | ")}`);
+  // The context runs in UTC: 1 day is tomorrow, at this time (or 9:00 at night).
+  if (names.length !== 5 || !names.every((name) => /, until .*\d:\d\d [AP]M$/.test(name)) || !/^Snooze for 1 day, until Tomorrow, /.test(names[2])) throw new Error(`${label}: the snooze choices don't say when the ticket comes back`);
+  await shoot(page, `${label}-inbox-snooze-times`);
+  if (!compact) {
+    // H focuses the first choice; arrows move; Esc closes and gives focus back to Snooze.
+    await until("H didn't focus the first snooze choice", async () => /^Snooze for 1 hour/.test((await focused()) ?? ""), 2000);
+    await page.keyboard.press("ArrowDown");
+    await until("↓ didn't move to 3 hours", async () => /^Snooze for 3 hours/.test((await focused()) ?? ""), 2000);
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await until("↑ from the first didn't wrap to Pick a time", async () => (await focused()) === "Pick a time to snooze until", 2000);
+    await page.keyboard.press("Escape");
+    await until("Esc didn't close the snooze choices", async () => (await page.getByRole("menuitem", { name: /^Snooze for / }).filter({ visible: true }).count()) === 0, 2000);
+    await until("focus didn't go back to Snooze", async () => (await focused()) === "Snooze this ticket", 2000);
+    if (!(await visible(page.getByText(target, { exact: true }).last()).isVisible())) throw new Error(`${label}: Esc left the ticket`);
+    // Enter on a choice snoozes: 3 hours, as a time.
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("h");
+    await until("H didn't open the choices again", async () => /^Snooze for 1 hour/.test((await focused()) ?? ""), 2000);
+    await page.keyboard.press("ArrowRight");
+    const before = snoozeCalls().length;
+    const started = Date.now();
+    await page.keyboard.press("Enter");
+    await until("Enter didn't snooze", async () => snoozeCalls().length > before, 5000);
+    const sent = Date.parse(lastUntil());
+    if (!(Math.abs(sent - (started + 3 * 3_600_000)) < 90_000)) throw new Error(`${label}: 3 hours sent --until ${lastUntil()}`);
+    await until(`${target} still listed after snoozing`, async () => !(await rowNames()).includes(target));
+    console.log(`${label}: keyboard snooze sent --until ${lastUntil()}`);
+    await page.keyboard.press("z");
+    await until(`Z didn't bring ${target} back`, async () => (await rowNames()).includes(target));
+    await settle(page, 800);
+    // The row menu's choices: the same, with keys; Esc goes back to the actions.
+    await button(`Actions for ${target}`).click();
+    await visible(page.getByRole("button", { name: "Snooze", exact: true })).click();
+    await until("the row menu's snooze choices didn't take focus", async () => /^Snooze for 1 hour/.test((await focused()) ?? ""), 3000);
+    await settle(page, 300);
+    await shoot(page, `${label}-inbox-snooze-row-menu`);
+    // Esc closes the dialog (Paseo's dialogs take it) and focus goes back to the row's ... button.
+    await page.keyboard.press("Escape");
+    await until("Esc didn't close the row menu", async () => (await page.getByRole("button", { name: "Back to actions" }).filter({ visible: true }).count()) === 0, 3000);
+    await until(`focus didn't go back to the row's actions (on ${await focused()})`, async () => (await focused()) === `Actions for ${target}`, 3000);
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("h");
+    await until("H didn't open the choices for Pick a time", async () => /^Snooze for 1 hour/.test((await focused()) ?? ""), 2000);
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+  } else {
+    await visible(page.getByRole("menuitem", { name: "Pick a time to snooze until", exact: true })).click();
+  }
+  // Pick a time: tomorrow (the default) at 10:30.
+  const time = visible(page.getByRole("textbox", { name: "Time of day" }));
+  await time.waitFor({ timeout: 3000 });
+  if (!compact) await until("Pick a time didn't focus the time", async () => (await focused()) === "Time of day", 2000);
+  await time.fill("10:30");
+  await button("Later day").click();
+  await button("Earlier day").click();
+  await settle(page, 300);
+  const says = await visible(page.getByText(/^Comes back /)).innerText();
+  if (says !== "Comes back Tomorrow, 10:30 AM") throw new Error(`${label}: the picker says "${says}"`);
+  await shoot(page, `${label}-inbox-snooze-pick`);
+  await time.fill("25:00");
+  await visible(page.getByText(/^Enter a time/)).waitFor({ timeout: 2000 });
+  await time.fill("10:30");
+  const pickedBefore = snoozeCalls().length;
+  if (compact) await button("Snooze until the picked time").click();
+  else await time.press("Enter");
+  await until("Pick a time didn't snooze", async () => snoozeCalls().length > pickedBefore, 5000);
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  if (lastUntil() !== `${tomorrow}T10:30:00Z`) throw new Error(`${label}: Pick a time sent --until ${lastUntil()}`);
+  console.log(`${label}: Pick a time sent --until ${lastUntil()}`);
+  if (compact) await page.goBack();
+  await settle(page, 800);
+  await visible(page.getByRole("tab", { name: "Show Snoozed", exact: true })).click();
+  await visible(page.getByText(/^Snoozed until tomorrow, 10:30 AM$/)).waitFor({ timeout: 10_000 });
+  await settle(page, 600);
+  await shoot(page, `${label}-inbox-snoozed-tab`);
 }
 
 const browser = await chromium.launch();

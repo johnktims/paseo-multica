@@ -8,8 +8,9 @@ import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native"
 import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
 import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
-import { INBOX_BULK_ACTIONS, INBOX_TABS, INBOX_SNOOZES } from "../shared/contracts";
-import { inboxListId, resetKept, useFilteredInboxRows, useInboxActions, useUnreadCounts, type InboxTab } from "./inbox-data";
+import { INBOX_BULK_ACTIONS, INBOX_TABS } from "../shared/contracts";
+import { SnoozeMenu } from "./snooze-menu";
+import { inboxListId, resetKept, useFilteredInboxRows, useInboxActions, useUnreadCounts, type InboxTab, type Until } from "./inbox-data";
 import { isPlacedBack, resetOrder } from "./inbox-order";
 import { bulkConfirmText, bulkLabel, bulkRows, bulkScope, countText, quietNotes, type OptionContext } from "./inbox-filter";
 import { InboxFilterBar, type FilterPage } from "./inbox-filter-view";
@@ -111,7 +112,7 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
     </Pressable>
   );
 
-  function runRowAction(row: HostRow, action: string, until?: (typeof INBOX_SNOOZES)[number]["until"]) {
+  function runRowAction(row: HostRow, action: string, until?: Until) {
     setMenu(null);
     setSwiped(null);
     if (action === "snooze" && until) act(row, "snooze", until);
@@ -156,11 +157,16 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
     if (menu.kind === "row") {
       const { row } = menu;
       if (menu.stage === "snooze") {
+        // Each with when it ends, then Pick a time (issue #151); keys on wide layouts, Esc back to the actions.
         return (
-          <View>
-            {choice("‹ Back", () => setMenu({ ...menu, stage: "main" }), "Back to actions")}
-            {INBOX_SNOOZES.map((option) => choice(option.label, () => runRowAction(row, "snooze", option.until), `Snooze for ${option.label}`))}
-          </View>
+          <SnoozeMenu
+            theme={theme}
+            compact={compact}
+            variant="list"
+            header={choice("‹ Back", () => setMenu({ ...menu, stage: "main" }), "Back to actions")}
+            onPick={(until) => runRowAction(row, "snooze", until)}
+            onClose={() => setMenu({ ...menu, stage: "main" })}
+          />
         );
       }
       return (
