@@ -62,6 +62,21 @@ function time(value: string | null | undefined): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
+// An answer for an earlier query that the typed text extends ("ret" then "retry"), cut down to the
+// hits that still match, so the list follows each key at once and the host's own answer replaces it
+// when it comes (performance round 3). A hit that matched in its description or a comment, without
+// the text to check, stays. Null when the answer is for a query the text doesn't extend, or the text
+// names a ticket by key (the host finds that one).
+export function narrowAnswer(answer: HostAnswer, typed: string | null): HostAnswer | null {
+  if (typed === null) return null;
+  if (answer.term === typed) return answer;
+  const want = typed.toLowerCase();
+  if (keyPattern(typed) || !want.startsWith(answer.term.toLowerCase())) return null;
+  const has = (text: string | null | undefined) => Boolean(text && text.toLowerCase().includes(want));
+  const hits = answer.hits.filter((hit) => has(hit.title) || has(hit.identifier) || has(hit.snippet) || ((hit.matchSource === "description" || hit.matchSource === "comment") && !hit.snippet));
+  return { source: answer.source, term: typed, hits };
+}
+
 // One list from every host's answer: tickets the query names by key first (newest first), then the
 // rest in each host's own order (the CLI ranks them), taking each host's first hit, then each
 // host's second and so on, newest first within a round. A host that answers later slots in without
