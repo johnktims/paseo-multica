@@ -700,6 +700,8 @@ async function measureChrome(page, compact) {
   await openTicket(page, TICKET, "Understood, timeouts only");
   const board = await top(title("Retry failed card payments once before showing an error"));
   await page.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 101" }).click();
+  // A PR opens on Conversation (issue #152); the diff is under Files.
+  await page.getByRole("tab", { name: /^Show Files/ }).click();
   await page.getByText("Outdated, or outside the lines shown").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page, 1000);
   // The diff starts under the Files tab's toolbar.
@@ -2224,9 +2226,8 @@ async function shootEnter(page, label, compact) {
   await enterBoard(page, compact);
   await openTicket(page, TICKET, "Understood, timeouts only");
   await page.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 101" }).click();
-  await page.getByText("Outdated, or outside the lines shown").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
-  await page.getByRole("tab", { name: "Show Conversation" }).click();
   const prBox = page.getByRole("textbox", { name: "Comment on the pull request" }).first();
+  await prBox.waitFor({ timeout: 30_000 });
   await prBox.scrollIntoViewIfNeeded();
   const prText = `Enter check: PR comment (${label})`;
   await prBox.pressSequentially(prText);
