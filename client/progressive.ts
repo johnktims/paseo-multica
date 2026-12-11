@@ -59,7 +59,17 @@ export function nextStep(step: number, tookMs: number): number {
   return Math.max(1, Math.min(MAX_STEP, Math.round((step * STEP_TARGET_MS) / tookMs)));
 }
 
-const idleGlobal = globalThis as { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number; cancelIdleCallback?: (handle: number) => void };
+interface IdleDeadline {
+  didTimeout: boolean;
+  timeRemaining(): number;
+}
+
+// How many items a step of `budgetMs` draws, at the rate of a full step of `step` items.
+export function stepFor(step: number, budgetMs: number): number {
+  return Math.max(1, Math.min(step, Math.floor((step * budgetMs) / STEP_TARGET_MS)));
+}
+
+const idleGlobal = globalThis as { requestIdleCallback?: (callback: (deadline?: IdleDeadline) => void, options?: { timeout: number }) => number; cancelIdleCallback?: (handle: number) => void };
 const clock = () => (globalThis as { performance?: { now(): number } }).performance?.now() ?? Date.now();
 
 // The window to draw of `ids`, growing while idle. `listKey` starts it again (another ticket or chat);
@@ -76,23 +86,27 @@ export function useProgressiveWindow(ids: readonly string[], from: WindowFrom, l
   const latestIds = useRef(ids);
   latestIds.current = ids;
   const askedAt = useRef(0);
+  const asked = useRef(0);
   const shown = windowOf(ids, current.from, current.edge);
   useEffect(() => {
     // How long the step just drawn took, from the request to this effect after its commit.
     if (askedAt.current) {
-      step.current = nextStep(step.current, clock() - askedAt.current);
+      step.current = nextStep(asked.current, clock() - askedAt.current);
       askedAt.current = 0;
     }
     if (shown.complete || !active) return;
-    const run = () => {
+    const run = (budgetMs: number) => {
+      asked.current = stepFor(step.current, budgetMs);
       askedAt.current = clock();
-      setState((prev) => (prev.key === current.key ? { ...prev, edge: nextEdge(latestIds.current, prev.from, prev.edge, step.current) } : prev));
+      setState((prev) => (prev.key === current.key ? { ...prev, edge: nextEdge(latestIds.current, prev.from, prev.edge, asked.current) } : prev));
     };
     if (idleGlobal.requestIdleCallback && idleGlobal.cancelIdleCallback) {
-      const handle = idleGlobal.requestIdleCallback(run, { timeout: 500 });
+      // A step fits the idle period it lands in: while the page scrolls the periods are what is left
+      // of a frame, and a full step there would drop one.
+      const handle = idleGlobal.requestIdleCallback((deadline) => run(deadline && !deadline.didTimeout ? deadline.timeRemaining() : STEP_TARGET_MS), { timeout: 500 });
       return () => idleGlobal.cancelIdleCallback!(handle);
     }
-    const timer = setTimeout(run, 16);
+    const timer = setTimeout(() => run(STEP_TARGET_MS), 16);
     return () => clearTimeout(timer);
   }, [current.key, current.edge, shown.complete, active, ids.length]);
   return shown;

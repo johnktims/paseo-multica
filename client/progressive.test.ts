@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { firstEdge, nextEdge, nextStep, PROGRESSIVE_FIRST, PROGRESSIVE_MIN, STEP_TARGET_MS, windowOf } from "./progressive.ts";
+import { firstEdge, nextEdge, nextStep, PROGRESSIVE_FIRST, PROGRESSIVE_MIN, STEP_TARGET_MS, stepFor, windowOf } from "./progressive.ts";
 
 const ids = (n: number) => Array.from({ length: n }, (_, index) => `c${index}`);
 
@@ -46,4 +46,11 @@ test("steps grow when cheap and shrink when slow, within bounds", () => {
   assert.equal(nextStep(10, 1000), 1);
   assert.ok(nextStep(10, 1) <= 40);
   assert.equal(nextStep(10, 0), 20);
+});
+
+test("a step fits the idle time it lands in", () => {
+  assert.equal(stepFor(20, STEP_TARGET_MS), 20);
+  assert.equal(stepFor(20, 50), 20);
+  assert.equal(stepFor(20, STEP_TARGET_MS / 2), 10);
+  assert.equal(stepFor(20, 0), 1);
 });
