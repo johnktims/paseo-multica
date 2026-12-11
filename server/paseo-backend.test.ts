@@ -574,6 +574,22 @@ test("inbox: a bulk action over some rows leaves the others as they were (issue 
   assert.deepEqual(keys(await inbox(paseo)), keys(rows).filter((key) => key !== second.identifier));
 });
 
+test("inbox filter options on a local connection: its labels, projects, statuses and assignees, no Me (issue #138)", async () => {
+  const paseo = inboxPaseo();
+  const catalog = await call("multica.inbox.filter-options", {}, paseo);
+  assert.ok(catalog.statuses.length > 0);
+  assert.ok(catalog.projects.length > 0);
+  assert.equal(catalog.me, null);
+  const rows = await inbox(paseo);
+  // Every row's label and project is one the catalog offers.
+  const labels = new Set(catalog.labels.map((label: { name: string }) => label.name));
+  const projects = new Set(catalog.projects.map((project: { name: string }) => project.name));
+  for (const row of rows) {
+    for (const label of row.labels ?? []) assert.ok(labels.has(label.name), label.name);
+    if (row.project) assert.ok(projects.has(row.project.name), row.project.name);
+  }
+});
+
 test("permissions: shown on the ticket, answered through Paseo, and the row counts as read", async () => {
   const paseo = inboxPaseo();
   const activity = await call("multica.ticket.activity", { issueId: "SA-1" }, paseo);

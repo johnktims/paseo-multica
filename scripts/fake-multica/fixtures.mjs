@@ -72,6 +72,8 @@ const LABELS = [
   { n: 2, name: "feature", color: "#22c55e" },
   { n: 3, name: "tech debt", color: "#a855f7" },
   { n: 4, name: "design", color: "#0ea5e9" },
+  // On no ticket: the inbox filter still offers it, with 0 (issue #138).
+  { n: 5, name: "security", color: "#f97316" },
 ];
 
 // Pull requests linked in Multica, by ticket number. They live in the fake gh (scripts/fake-gh).
@@ -97,7 +99,7 @@ const ISSUES = [
   [12, 4, "todo", "high", "builder", "Fix crash when rotating the camera screen", "Crash log attached in the thread. Reproduces on the simulator too.", 240, { labels: [1, 4] }],
   [13, 4, "in_review", "medium", "me", "Dark mode for the settings screen", "Use the theme tokens, not hard-coded colours.\n\nPR: https://github.com/lumen-demo/mobile-app/pull/31", 180, { labels: [4] }],
   [14, 5, "backlog", "medium", "samsHelper", "Adopt the new splash screen API", "", 7000, { labels: [3] }],
-  [15, 5, "in_progress", "high", "reviewer", "Push notifications arrive twice after reinstall", "Probably two registrations for the same device id.", 45, { labels: [1] }],
+  [15, 5, "in_progress", "high", "reviewer", "Push notifications arrive twice after reinstall", "Probably two registrations for the same device id.", 45, { labels: [1], due: -2 }],
   [16, 6, "todo", "low", "docsBot", "Write a getting started guide for new contributors", "Cover the local setup, the test commands and how to open a PR.", 600, {}],
   [17, null, "todo", "none", null, "Tidy up the shared drive", "No project yet.", 3000, {}],
   // Links in text (issue #126): a pull request, a ticket URL of the fake's app, bare keys, keys that
@@ -315,6 +317,10 @@ export function seed(now = Date.now(), variant = process.env.FAKE_MULTICA_FIXTUR
     issue.title = alt.titles[issue.number] ?? issue.title;
   }
   state.projects.forEach((project, index) => (project.title = alt.projects[index] ?? project.title));
+  // A label only this workspace has (the merged inbox filter tags it with its host), on OPS-1.
+  const onCall = { id: uuid("f1", 90), name: "on-call", color: "#e11d48" };
+  state.labels.push(onCall);
+  state.issues.find((issue) => issue.number === 1)?.labels.push(onCall);
   const shift = (value) => new Date(Date.parse(value) - alt.shiftMinutes * 60_000).toISOString();
   for (const item of state.notifications) item.created_at = shift(item.created_at);
   return state;

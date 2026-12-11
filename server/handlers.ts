@@ -418,10 +418,12 @@ export async function runInboxBulk({ action }: RpcInput<typeof inboxBulkRpc>): P
 // What the inbox filters can offer (issue #138), from the names kept once a minute and the label and
 // status lists.
 export async function getInboxFilterOptions(_: RpcInput<typeof inboxFilterOptionsRpc>): Promise<RpcOutput<typeof inboxFilterOptionsRpc>> {
+  // No fallback for the lists: a catalog missing a label would let the client drop a picked label as
+  // "nobody has it" and show rows that label doesn't fit. A failure leaves the catalog out instead.
   const [known, labels, statuses, me] = await Promise.all([
-    names().catch((): Names => ({ agents: [], people: new Map(), emojis: new Map(), projects: new Map() })),
-    listLabels({}).catch(() => []),
-    (runMultica(["issue-status", "list"]) as Promise<{ name: string; category: string; archived_at?: string | null }[] | null>).catch(() => null),
+    names(),
+    listLabels({}),
+    runMultica(["issue-status", "list"]) as Promise<{ name: string; category: string; archived_at?: string | null }[] | null>,
     currentUserId().catch(() => null),
   ]);
   const people = [

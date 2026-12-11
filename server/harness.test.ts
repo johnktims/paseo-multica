@@ -382,6 +382,30 @@ test("a bulk action over some rows reads or archives those tickets only, in one 
   assert.ok((await handlers.getInboxList({ filter: "archived" })).some((entry) => entry.issueId === gone!.issueId));
 });
 
+test("inbox filter options: the workspace's labels (one on no ticket), projects, statuses, people, agents and me (issue #138)", async () => {
+  const catalog = await handlers.getInboxFilterOptions({});
+  assert.ok(catalog.labels.some((label) => label.name === "security" && label.color.startsWith("#")));
+  assert.ok(catalog.projects.some((project) => project.name === "Checkout revamp"));
+  assert.ok(catalog.statuses.some((status) => status.category === "in_progress"));
+  assert.ok(catalog.actors.some((actor) => actor.kind === "agent" && actor.name === "Builder"));
+  assert.ok(catalog.actors.some((actor) => actor.kind === "member"));
+  assert.equal(catalog.me?.kind, "member");
+  // "Me" is a member id the rows' assignees use.
+  const rows = await handlers.getInboxList({ filter: "inbox" });
+  assert.ok(rows.some((entry) => entry.assignee?.kind === "member" && entry.assignee.id === catalog.me?.id));
+  assert.ok(rows.some((entry) => entry.labels?.length && entry.priority && entry.dueDate));
+});
+
+test("a scoped bulk action reads the picked notifications by id, never the whole inbox (issue #138)", async () => {
+  const rows = (await handlers.getInboxList({ filter: "inbox" })).filter((entry) => !entry.read).slice(0, 1);
+  assert.equal(rows.length, 1);
+  const mark = readFileSync(join(dir, "calls.log"), "utf8").length;
+  await handlers.runInboxBulkRows({ action: "read", rows: rows.map((entry) => ({ issueId: entry.issueId, notificationId: entry.notificationId })) });
+  const calls = readFileSync(join(dir, "calls.log"), "utf8").slice(mark);
+  assert.match(calls, new RegExp(`inbox read ${rows[0]!.notificationId}`));
+  assert.doesNotMatch(calls, /--all|mark-all/);
+});
+
 test("bulk actions: mark all read, archive read, archive completed, archive all", async () => {
   const inbox = async () => handlers.getInboxList({ filter: "inbox" });
   const before = await inbox();
