@@ -11,6 +11,7 @@ import { SNOOZE_FORMAT } from "./format";
 import { MAX_PICK_DAYS, MORNING_HOUR, dayText, parseClock, pickedTime, pickProblem, rfc3339, snoozeChoices, whenText, type SnoozeKey } from "./snooze-times";
 import { nearestPreset } from "./snooze-times";
 import { paletteOf } from "./palette";
+import { choiceKey } from "./choice-keys";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
 
 // What the host is told: the time (`at`), and the nearest preset for a host whose plugin predates it.
@@ -73,16 +74,16 @@ export function SnoozeMenu({ theme, compact, onPick, onClose, variant = "panel",
     setActive(next);
     focus(items.current[next]);
   };
+  // The keys of every set of choices (choice-keys.ts); 1–6 pick the lengths.
   const onKeyDown = (event: KeyEvent) => {
-    if (picking || event.metaKey || event.ctrlKey || event.altKey) return;
-    const key = event.key ?? event.nativeEvent?.key;
-    const handled = () => (event.preventDefault(), event.stopPropagation());
-    if (key === "ArrowDown" || key === "ArrowRight") (handled(), move(active + 1));
-    else if (key === "ArrowUp" || key === "ArrowLeft") (handled(), move(active - 1));
-    else if (key === "Home") (handled(), move(0));
-    else if (key === "End") (handled(), move(count - 1));
-    else if (key === "Escape") (handled(), onClose());
-    else if (/^[1-6]$/.test(key)) (handled(), pick(Number(key) - 1));
+    if (picking) return;
+    const action = choiceKey({ ...event, key: event.key ?? event.nativeEvent?.key ?? "" }, active, count, choices.length);
+    if (!action) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (action.kind === "move") move(action.to);
+    else if (action.kind === "pick") pick(action.index);
+    else onClose();
   };
 
   if (picking) {

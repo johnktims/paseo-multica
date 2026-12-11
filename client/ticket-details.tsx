@@ -1,6 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useEffect, useState, type ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Platform, Pressable, Text, View } from "react-native";
+import { focusNode } from "./choice-focus";
 import type { issueRpc } from "../shared/contracts";
 import { COLUMN_LABELS } from "./board";
 import { formatTime } from "./format";
@@ -105,6 +106,25 @@ export function TicketDetails({ theme, issue, wide, panel = false, request }: { 
     rows.push(["Updated", text(formatTime(details.updatedAt))]);
   }
 
+  // Each field's button, to give focus back to when Esc closes its editor (issue #153).
+  const buttons = useRef(new Map<EditableField, unknown>());
+  const close = () => {
+    const field = editing;
+    setEditing(null);
+    if (field) setTimeout(() => focusNode(buttons.current.get(field)), 0);
+  };
+  // Esc anywhere in an open editor closes it (react-native-web passes keydown through on a View).
+  const escape =
+    Platform.OS === "web"
+      ? ({
+          onKeyDown: (event: { key?: string; defaultPrevented?: boolean; preventDefault(): void; stopPropagation(): void }) => {
+            if (event.key !== "Escape" || event.defaultPrevented) return;
+            event.preventDefault();
+            event.stopPropagation();
+            close();
+          },
+        } as object)
+      : {};
   const editorProps = { theme, issue, onDone: () => setEditing(null) };
   const editorLabel = rows.find(([, , field]) => field === editing)?.[0];
 
@@ -120,6 +140,7 @@ export function TicketDetails({ theme, issue, wide, panel = false, request }: { 
             <Text style={{ width: panels.propertyLabel, color: colors.textMuted, ...font.label }}>{label}</Text>
             {field ? (
               <Pressable
+                ref={(node) => void buttons.current.set(field, node)}
                 accessibilityRole="button"
                 accessibilityLabel={`Change ${label.toLowerCase()}`}
                 accessibilityState={{ expanded: editing === field }}
@@ -136,14 +157,14 @@ export function TicketDetails({ theme, issue, wide, panel = false, request }: { 
         ))}
       </View>
       {editing && (
-        <View style={{ gap: space[2], padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.selectedBorder }}>
+        <View {...escape} style={{ gap: space[2], padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.selectedBorder }}>
           <View style={{ flexDirection: "row", alignItems: "center" }}>
             <Text style={{ ...font.body, flex: 1, color: colors.text, fontWeight: weight.semibold }}>{editorLabel}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel={`Close ${editorLabel?.toLowerCase()} editor`} onPress={() => setEditing(null)} hitSlop={8}>
               <Text style={{ ...font.body, color: colors.link }}>Done</Text>
             </Pressable>
           </View>
-          {editing === "priority" && <PriorityEditor {...editorProps} />}
+          {editing === "priority" && <PriorityEditor key={request?.at ?? 0} {...editorProps} onClose={close} />}
           {editing === "labels" && <LabelsEditor {...editorProps} />}
           {editing === "project" && <ProjectEditor {...editorProps} />}
           {editing === "parent" && <ParentEditor {...editorProps} />}

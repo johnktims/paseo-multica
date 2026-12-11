@@ -2601,6 +2601,7 @@ async function shootKeys(page, label, compact) {
   await shoot(page, `${label}-keys-sheet`);
   await page.keyboard.press("Escape");
   await settle(page, 400);
+  await shootPickerKeys(page, label);
   await page.goto(`${url}settings`);
   await page.getByText("Plugins", { exact: true }).first().click();
   await page.getByText("multica", { exact: true }).first().click();
@@ -2615,6 +2616,61 @@ async function shootKeys(page, label, compact) {
   await page.getByText("New issue", { exact: true }).last().evaluate((el) => el.scrollIntoView({ block: "center" }));
   await settle(page, 800);
   await shoot(page, `${label}-keys-paseo-shortcuts`);
+}
+
+// S, A and P (issue #153): each opens its choices with focus on the current value; arrows move,
+// Enter picks (checked in the fake's calls.log), Esc closes and gives focus back to the row's button.
+async function shootPickerKeys(page, label) {
+  const focusedLabel = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName ?? "");
+  const expectFocus = async (expected, what) => {
+    const deadline = Date.now() + 3000;
+    let seen = "";
+    while (Date.now() < deadline) {
+      seen = await focusedLabel();
+      if (expected instanceof RegExp ? expected.test(seen) : seen === expected) return;
+      await page.waitForTimeout(100);
+    }
+    throw new Error(`${what}: focus is on "${seen}", wanted ${expected}`);
+  };
+  await navTo(page, false, /^Issues/);
+  await boardReady(page);
+  await openTicket(page, /^LUM-2: /, "Move the summary card up");
+  const body = async () => {
+    await page.getByText("Move the summary card up", { exact: false }).filter({ visible: true }).first().click();
+    await page.waitForTimeout(200);
+  };
+  // S: the status chips, focus on Todo (LUM-2's status).
+  await body();
+  await page.keyboard.press("s");
+  await expectFocus("Set status Todo", "S");
+  await page.keyboard.press("ArrowRight");
+  await expectFocus("Set status In Progress", "S then →");
+  await settle(page, 300);
+  await shoot(page, `${label}-keys-status`);
+  await page.keyboard.press("Escape");
+  await expectFocus("Change status", "Esc after S");
+  if (await page.getByRole("button", { name: "Set status Done" }).isVisible().catch(() => false)) throw new Error("Esc left the status choices open");
+  // A: the agent chips (LUM-2 is assigned to a member, so the first agent), Esc back to the row.
+  await body();
+  await page.keyboard.press("a");
+  await expectFocus(/^(Builder|Docs Bot|Reviewer|Sam's Helper)$/, "A");
+  await page.keyboard.press("Escape");
+  await expectFocus("Change assignee", "Esc after A");
+  // P: the priority chips on Medium; → and Enter set High, which reaches the fake.
+  await body();
+  await page.keyboard.press("p");
+  await expectFocus("Medium", "P");
+  await page.keyboard.press("ArrowLeft");
+  await expectFocus("High", "P then ←");
+  await page.keyboard.press("Enter");
+  await waitUntil(() => /issue update LUM-2 --no-start --priority=high|issue update [0-9a-f-]+ --no-start --priority=high/.test(readFileSync(join(home, "fake-multica", "calls.log"), "utf8")), "Enter on High sets the priority");
+  await page.getByText("High", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+  await body();
+  await page.keyboard.press("p");
+  await expectFocus("High", "P again");
+  await page.keyboard.press("Escape");
+  await expectFocus("Change priority", "Esc after P");
+  console.log("S, A and P: focus on the current value, arrows, Enter and Esc work");
 }
 
 async function shootPushSettings(page, label) {

@@ -10,6 +10,7 @@ import { labelsRpc, PRIORITIES, searchRpc, treeRpc, updateIssueRpc, type IssueCh
 import { fuzzyScore } from "./fuzzy";
 import { buttonBox, buttonLabel, font, iconSize, radii, space } from "./tokens";
 import { useCompactKeys } from "./shortcut-runtime";
+import { useChoiceFocus } from "./choice-focus";
 import { paletteOf } from "./palette";
 
 type Issue = (typeof issueRpc)["output"]["_output"];
@@ -60,6 +61,8 @@ export function Option({
   disabled,
   onPress,
   accessibilityLabel,
+  focus,
+  focused = false,
 }: {
   theme: PluginTheme;
   label: string;
@@ -69,10 +72,14 @@ export function Option({
   onPress(): void;
   // When the label alone is ambiguous (a model under its provider's heading).
   accessibilityLabel?: string;
+  // Keyboard focus from useChoiceFocus (issue #153): its ref and focus handlers, and whether it has it.
+  focus?: { ref(node: unknown): void; onFocus(): void; onBlur(): void };
+  focused?: boolean;
 }) {
   const colors = paletteOf(theme);
   return (
     <Pressable
+      {...focus}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected, disabled }}
@@ -86,8 +93,8 @@ export function Option({
         paddingVertical: space[1.5],
         borderRadius: radii.full,
         borderWidth: 1,
-        borderColor: selected ? colors.selectedBorder : colors.border,
-        backgroundColor: selected ? colors.selected : colors.surface,
+        borderColor: selected || focused ? colors.selectedBorder : colors.border,
+        backgroundColor: selected ? colors.selected : focused ? colors.hover : colors.surface,
         opacity: disabled ? 0.5 : 1,
       }}
     >
@@ -127,21 +134,29 @@ export function Options({ children }: { children: ReactNode }) {
   return <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: space[1.5] }}>{children}</View>;
 }
 
-export function PriorityEditor({ theme, issue, onDone }: EditorProps) {
+// With a keyboard the chips take focus on the current priority: arrows move, Enter picks, Esc
+// closes (`onClose`, choice-focus.tsx).
+export function PriorityEditor({ theme, issue, onDone, onClose }: EditorProps & { onClose?(): void }) {
   const change = useIssueChange(issue.id, onDone);
+  const focus = useChoiceFocus({ count: PRIORITIES.length, current: PRIORITIES.indexOf(issue.priority as (typeof PRIORITIES)[number]), enabled: !useCompactKeys(), onClose: onClose ?? onDone });
   return (
-    <Options>
-      {PRIORITIES.map((priority) => (
-        <Option
-          key={priority}
-          theme={theme}
-          label={PRIORITY_LABELS[priority]}
-          selected={issue.priority === priority}
-          disabled={change.isPending}
-          onPress={() => change.mutate({ kind: "priority", value: priority })}
-        />
-      ))}
-    </Options>
+    <View accessibilityRole="menu" accessibilityLabel="Priorities" {...focus.container}>
+      <Options>
+        {PRIORITIES.map((priority, index) => (
+          <Option
+            key={priority}
+            theme={theme}
+            label={PRIORITY_LABELS[priority]}
+            selected={issue.priority === priority}
+            disabled={change.isPending}
+            focus={focus.item(index)}
+            focused={focus.focused === index}
+            // The current priority is a choice too, so focus can start on it; picking it just closes.
+            onPress={() => (issue.priority === priority ? onDone() : change.mutate({ kind: "priority", value: priority }))}
+          />
+        ))}
+      </Options>
+    </View>
   );
 }
 

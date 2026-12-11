@@ -1,7 +1,8 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useState, type ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { Pressable, Text, View, type View as ViewType } from "react-native";
+import { focusNode } from "./choice-focus";
 import { Spinner } from "./motion-views";
 import type { issueRpc, RunEntry } from "../shared/contracts";
 import { AssigneeOptions } from "./assignee-picker";
@@ -20,12 +21,13 @@ type Issue = (typeof issueRpc)["output"]["_output"];
 
 const RUN_STATE_ICONS: Record<string, string> = { queued: "Clock", completed: "CircleCheck", failed: "CircleX", cancelled: "CircleSlash" };
 
-function Row({ theme, label, open, onPress, children }: { theme: PluginTheme; label: string; open: boolean; onPress(): void; children: ReactNode }) {
+function Row({ theme, label, open, onPress, children, buttonRef }: { theme: PluginTheme; label: string; open: boolean; onPress(): void; children: ReactNode; buttonRef?: Ref<ViewType> }) {
   const colors = paletteOf(theme);
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: heights.row }}>
       <Text style={{ width: panels.propertyLabel, color: colors.textMuted, ...font.label }}>{label}</Text>
       <Pressable
+        ref={buttonRef}
         accessibilityRole="button"
         accessibilityLabel={`Change ${label.toLowerCase()}`}
         accessibilityState={{ expanded: open }}
@@ -59,6 +61,13 @@ export function TicketProperties({ theme, compact = false, issue, runs, now, req
     if (request?.field === "status" || request?.field === "assignee") setOpen(request.field);
   }, [request?.at]);
   const toggle = (picker: "status" | "assignee") => setOpen(open === picker ? null : picker);
+  // Esc in the choices: close them and give focus back to the row that opens them (issue #153).
+  const statusButton = useRef<ViewType>(null);
+  const assigneeButton = useRef<ViewType>(null);
+  const closeTo = (button: { current: ViewType | null }) => () => {
+    setOpen(null);
+    setTimeout(() => focusNode(button.current), 0);
+  };
   const newestFirst = [...runs].reverse();
   const local = useIsLocal();
   const workspace = issue.details.properties.find((property) => property.name === "Workspace")?.value;
@@ -66,14 +75,14 @@ export function TicketProperties({ theme, compact = false, issue, runs, now, req
   const draft = workspace?.startsWith("None yet") ?? false;
   return (
     <View style={{ gap: space[1] }}>
-      <Row theme={theme} label="Status" open={open === "status"} onPress={() => toggle("status")}>
+      <Row theme={theme} label="Status" open={open === "status"} onPress={() => toggle("status")} buttonRef={statusButton}>
         <StatusIcon theme={theme} category={issue.statusCategory} size={iconSize.sm} />
         <Text numberOfLines={1} style={{ color: colors.text, ...font.label }}>
           {issue.statusName}
         </Text>
       </Row>
-      {open === "status" && <StatusOptions theme={theme} issueId={issue.id} currentKey={issue.statusKey} projectId={issue.projectId} onDone={() => setOpen(null)} />}
-      <Row theme={theme} label="Assignee" open={open === "assignee"} onPress={() => toggle("assignee")}>
+      {open === "status" && <StatusOptions key={request?.at ?? 0} theme={theme} issueId={issue.id} currentKey={issue.statusKey} projectId={issue.projectId} onDone={() => setOpen(null)} onClose={closeTo(statusButton)} />}
+      <Row theme={theme} label="Assignee" open={open === "assignee"} onPress={() => toggle("assignee")} buttonRef={assigneeButton}>
         {issue.assigneeName ? (
           <>
             <Avatar theme={theme} name={issue.assigneeName} agent={issue.assigneeType === "agent"} size={iconSize.md} />
@@ -87,12 +96,14 @@ export function TicketProperties({ theme, compact = false, issue, runs, now, req
       </Row>
       {open === "assignee" && (
         <AssigneeOptions
+          key={request?.at ?? 0}
           theme={theme}
           issueId={issue.id}
           statusCategory={issue.statusCategory}
           assigneeId={issue.assigneeId}
           agents={issue.agents}
           onDone={() => setOpen(null)}
+          onClose={closeTo(assigneeButton)}
         />
       )}
       <TicketDetails theme={theme} issue={issue} wide={false} panel request={request} />
