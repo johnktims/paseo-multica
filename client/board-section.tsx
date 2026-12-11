@@ -31,6 +31,7 @@ import { font, heights, iconSize, radii, space } from "./tokens";
 import { paletteOf } from "./palette";
 import { HeaderChatButton, useFabInset } from "./chat-panel";
 import { SCREEN_BAR_HEIGHT } from "./screen-bar";
+import { perfMark } from "./perf";
 
 // Below this the wide header drops the pinned projects and the word "Done".
 const TIGHT_HEADER = 640;
@@ -158,6 +159,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
     refetchInterval: poll,
   });
 
+  if (issues.data) perfMark("boardData");
   const me = useMe();
   const visibleIssues = useAssigneeFilter(issues.data, me);
   const view = prefs.prefs.boardView;

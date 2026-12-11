@@ -1,3 +1,4 @@
+import "./client/perf-start";
 import type { PluginClientContext, PluginSidebarItemProps, PluginSurfaceProps } from "@getpaseo/plugin/client";
 import type { ComponentType } from "react";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
@@ -26,6 +27,7 @@ import { PASEO_THEMES, usePaletteTheme } from "./client/palette";
 import { usePaletteSource } from "./client/appearance";
 import { AppearanceSettings } from "./client/appearance-settings";
 import type { PluginTheme } from "@getpaseo/plugin";
+import { perfMark } from "./client/perf";
 
 // Every contribution's tree gets a theme that carries the plugin's palette (client/palette.ts): Multica's
 // colours or the Paseo theme's, as Settings -> Appearance says, so a change reaches every component
@@ -62,6 +64,7 @@ function MulticaItem({ currentScreen, openScreen, host }: PluginSidebarItemProps
 const movedHere = (params: Record<string, string>) => movedByPicker(params, ownHostId());
 
 export default function contribute(client: PluginClientContext) {
+  perfMark("pluginEvaluated");
   const stopLink = registerInstallation(client);
   client.addScreen({
     id: "board",

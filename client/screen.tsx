@@ -38,6 +38,7 @@ import { useChatHost, useFabInset } from "./chat-panel";
 import { ScreenBar } from "./screen-bar";
 import { font, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { perfMark } from "./perf";
 
 const RAIL_WIDTH = 240;
 
@@ -54,6 +55,7 @@ let rememberedSection: Section = "board";
 const wideSection = (section: Section): Section => (section === "chat" ? "board" : section);
 
 export function MulticaScreen(props: PluginScreenProps & { openScreen: OpenScreen }) {
+  perfMark("screen");
   return (
     <ScreenRoot screenHost={props.host.id} keys={{ theme: props.theme, compact: props.layout.compact }} paseo={{ kind: "screen", hostId: props.host.id, navigation: props.navigation }} chat={{ theme: props.theme, compact: props.layout.compact, params: props.params, openScreen: props.openScreen }}>
       <MulticaHome {...props} />

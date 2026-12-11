@@ -1,16 +1,32 @@
-// Performance check (issue #128): opens the plugin in the dev daemon's web UI and measures what a
-// user waits for and what the browser and the plugin server spend, then (with --budgets) fails when a
-// budget is exceeded by more than its margin.
+// Performance check (issues #128, #135): opens the plugin in the dev daemon's web UI and measures what
+// a user waits for and what the browser and the plugin server spend, then (with --budgets) fails when
+// the median of a timed metric is over its budget by more than its margin.
 //
 //   PASEO_DEV_PERF=1 FAKE_MULTICA_SCALE=500 scripts/dev-daemon.sh start
-//   node scripts/perf.mjs [--size desktop|phone] [--budgets] [--json out.json] [--steps a,b,...]
+//   node scripts/perf.mjs [--size desktop|phone] [--budgets] [--runs n] [--wait-load minutes]
+//                         [--json out.json] [--steps a,b,...] [--profile dir]
 //
-// The phone size runs with 4x CPU throttling. Steps (all by default, in this order):
-//   open    the board from a fresh page load: first card (first content), then quiet (no long task
-//           for 500 ms: interactive); the same board again from the Inbox (cached paint)
+// The phone size runs with 4x CPU throttling. The timed metrics are taken --runs times (default 5)
+// and reported as the median with the 25th and 75th percentiles; budgets apply to the median. The
+// machine's load average is recorded with each step and a warning printed when the 1-minute load is
+// over PERF_MAX_LOAD (default 8): numbers from a busy machine are not the plugin's. --wait-load n
+// waits up to n minutes for the load to drop under it before each step.
+//
+// Times are measured in the page: from the tap (pointerdown, or the history change of a back) to the
+// first frame that draws the thing waited for (a rAF loop checks after each DOM change), so they hold
+// no test-driver overhead. Each step also reports the driver's own wall time for the same wait.
+//
+// Steps (all by default, in this order):
+//   start   the board's address loaded afresh (app start): when Paseo started evaluating the plugin's
+//           bundle (Paseo's own start-up, the floor no plugin can beat), how long that evaluation
+//           took, the screen's first render, the board's data, the first card drawn; and the longest
+//           task after it until the page is quiet
+//   open    from Paseo's home: the Multica sidebar item to the first card (first content; a phone
+//           goes through the navigation's Issues), the longest task after it, interactive (no long
+//           task for 500 ms); then the board again from the Inbox (cachedMs)
 //   views   My work and Working from the view menu, and back to All issues
 //   ticket  board -> ticket (first paint: the title; loaded: the comment box), back to the board
-//           (first card) and whether the board kept its scroll position
+//           (first card) and whether the board kept its scroll position; a different card each run
 //   scroll  60 wheel steps down the fullest column (desktop: the board; phone: the fullest tab)
 //   idle    30 s with the board open: scripting ms per second, frames drawn, React commits
 //   tick    a ticket's title changed outside the plugin (the `multica` the plugin runs): how long
@@ -33,25 +49,44 @@
 // PASEO_DEV_PERF=1 sets to <home>/perf.jsonl): RPC spans, `multica`/`gh` processes, HTTP requests
 // and bytes; and the bytes of plugin RPC replies and live events on the WebSocket.
 //
+// --profile dir writes a CPU profile of one more app start and one more ticket open there
+// (start.cpuprofile, ticket.cpuprofile; open them in Chrome's DevTools) and prints where their time
+// went: Paseo's code, the plugin's (by function), compiling, GC, idle.
+//
 // Against a real Multica (PASEO_DEV_REAL_MULTICA=1) the tick step only retitles (and puts back) a
 // ticket titled "[testbed] perf ..." on screen, or PERF_TICK_TICKET=<key>; search types PERF_SEARCH.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpus, loadavg, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const { values } = parseArgs({ options: { url: { type: "string" }, size: { type: "string" }, json: { type: "string" }, steps: { type: "string" }, budgets: { type: "boolean" }, label: { type: "string" } } });
+const { values } = parseArgs({
+  options: {
+    url: { type: "string" },
+    size: { type: "string" },
+    json: { type: "string" },
+    steps: { type: "string" },
+    budgets: { type: "boolean" },
+    label: { type: "string" },
+    runs: { type: "string" },
+    "wait-load": { type: "string" },
+    profile: { type: "string" },
+  },
+});
 const home = process.env.PASEO_DEV_HOME || join(process.env.TMPDIR || tmpdir(), "paseo-multica-dev");
 const url = values.url ?? `http://127.0.0.1:${readFileSync(join(home, "port"), "utf8").trim()}/`;
 const size = values.size === "phone" ? "phone" : "desktop";
 const compact = size === "phone";
 const VIEWPORT = compact ? { width: 390, height: 844 } : { width: 1440, height: 900 };
-const ALL_STEPS = ["open", "views", "ticket", "scroll", "idle", "tick", "inbox", "search", "quiet"];
+const ALL_STEPS = ["start", "open", "views", "ticket", "scroll", "idle", "tick", "inbox", "search", "quiet"];
 const LIVE_BUDGET_MS = 1000;
+const RUNS = Math.max(1, Number(values.runs ?? 5));
+const MAX_LOAD = Number(process.env.PERF_MAX_LOAD || 8);
+const WAIT_LOAD_MS = Number(values["wait-load"] ?? 0) * 60_000;
 const steps = values.steps ? values.steps.split(",") : ALL_STEPS;
 const perfLog = join(home, "perf.jsonl");
 const CARD = /^[A-Z]+-\d+: /;
@@ -60,26 +95,80 @@ const real = process.env.PASEO_DEV_REAL_MULTICA === "1";
 // What the search step types: a word many invented titles share (PERF_SEARCH to change it).
 const SEARCH = process.env.PERF_SEARCH || (real ? "testbed" : "cache");
 
-// Budgets at 500 tickets (issue #128) and the margin a run may exceed them by before it fails: the
-// measurement is noisy, a regression is not.
+// Budgets at 500 tickets (issue #135), per size, on the median of --runs runs, and the margin a median
+// may exceed them by before the check fails: a quiet machine still varies, a regression does not.
+// Times are ms from the tap to the frame that draws the result.
 const BUDGETS = {
-  "open.firstContentMs": { max: 1000, margin: 1.5 },
-  "open.cachedMs": { max: 150, margin: 2 },
-  "ticket.firstPaintMs": { max: 150, margin: 2 },
-  "ticket.backMs": { max: 150, margin: 2 },
-  "ticket.scrollKept": { equal: true },
-  "tick.longestTaskMs": { max: 50, margin: 2 },
-  "scroll.fps": { min: compact ? 50 : 60, margin: compact ? 0.8 : 0.85 },
-  "quiet.scriptMsPerS": { max: 5, margin: 2 },
-  "watcher.callsPerTick": { max: 3, margin: 1 },
-  // Issue #134: an outside change on screen within a second (the fake's stream).
-  "live.worstMs": { max: LIVE_BUDGET_MS, margin: 1.5 },
-};
+  desktop: {
+    "open.firstContentMs": { max: 300, margin: 1.25 },
+    "open.longestAfterMs": { max: 50, margin: 1.5 },
+    "open.cachedMs": { max: 150, margin: 1.25 },
+    "ticket.firstPaintMs": { max: 150, margin: 1.25 },
+    "ticket.backMs": { max: 150, margin: 1.25 },
+    "ticket.scrollKept": { equal: true },
+    "tick.longestTaskMs": { max: 50, margin: 2 },
+    "scroll.fps": { min: 55, margin: 0.95 },
+    "quiet.scriptMsPerS": { max: 5, margin: 2 },
+    "watcher.callsPerTick": { max: 3, margin: 1 },
+    // Issue #134: an outside change on screen within a second (the fake's stream).
+    "live.worstMs": { max: LIVE_BUDGET_MS, margin: 1.5 },
+  },
+  phone: {
+    "open.firstContentMs": { max: 1000, margin: 1.25 },
+    "open.longestAfterMs": { max: 50, margin: 1.5 },
+    "open.cachedMs": { max: 300, margin: 1.25 },
+    "ticket.firstPaintMs": { max: 300, margin: 1.25 },
+    "ticket.backMs": { max: 250, margin: 1.25 },
+    "ticket.scrollKept": { equal: true },
+    "tick.longestTaskMs": { max: 50, margin: 2 },
+    "scroll.fps": { min: 55, margin: 0.95 },
+    "quiet.scriptMsPerS": { max: 5, margin: 2 },
+    "watcher.callsPerTick": { max: 3, margin: 1 },
+    // Issue #134: an outside change on screen within a second (the fake's stream).
+    "live.worstMs": { max: LIVE_BUDGET_MS, margin: 1.5 },
+  },
+}[size];
+
+// ---- statistics and the machine ---------------------------------------------------------------
+
+function quantile(sorted, q) {
+  if (sorted.length === 0) return null;
+  const at = (sorted.length - 1) * q;
+  const low = Math.floor(at);
+  const high = Math.ceil(at);
+  return Math.round((sorted[low] + (sorted[high] - sorted[low]) * (at - low)) * 10) / 10;
+}
+
+// An array of runs' values: the median, p25 and p75 (booleans: whether every run was true).
+function summarize(samples) {
+  const present = samples.filter((value) => value !== null && value !== undefined);
+  if (present.length === 0) return { value: null, stats: { n: 0 } };
+  if (typeof present[0] === "boolean") return { value: present.every(Boolean), stats: { n: present.length, values: present } };
+  const sorted = [...present].sort((a, b) => a - b);
+  const median = quantile(sorted, 0.5);
+  return { value: median, stats: { n: sorted.length, p25: quantile(sorted, 0.25), median, p75: quantile(sorted, 0.75), values: present } };
+}
+
+const loadOf = () => loadavg().map((value) => Math.round(value * 100) / 100);
+
+// Waits (up to --wait-load minutes in all) for the 1-minute load to drop under MAX_LOAD.
+let loadWaited = 0;
+async function settle(step) {
+  let load = loadOf();
+  while (load[0] > MAX_LOAD && loadWaited < WAIT_LOAD_MS) {
+    console.log(`${step}: load ${load[0]} over ${MAX_LOAD}, waiting (${Math.round(loadWaited / 1000)} s so far)`);
+    await new Promise((resolve) => setTimeout(resolve, 15_000));
+    loadWaited += 15_000;
+    load = loadOf();
+  }
+  if (load[0] > MAX_LOAD) console.warn(`WARNING ${step}: load average ${load.join(" ")} on ${cpus().length} CPUs is over ${MAX_LOAD}; these numbers are not the plugin's alone`);
+  return load;
+}
 
 // ---- the page ---------------------------------------------------------------------------------
 
 function inPage() {
-  const sink = (globalThis.__MULTICA_PERF__ = { renders: {}, commits: 0 });
+  const sink = (globalThis.__MULTICA_PERF__ = { renders: {}, marks: {}, commits: 0 });
   // React calls a DevTools hook on every commit, production builds included: count them (the whole
   // page's, Paseo's own screens too).
   if (!globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__) {
@@ -149,6 +238,77 @@ function inPage() {
       for (const entry of list.getEntries()) globalThis.__perfLong.push({ start: entry.startTime, ms: entry.duration });
     }).observe({ type: "longtask", buffered: true });
   } catch {}
+  // What a user waits for, timed in the page: __perfArm(targets) starts a watch; the next pointerdown
+  // or history change (or navigation start, for one armed before a load) is its start, and each
+  // target's time is when the first frame that has it in the DOM, on screen and not covered (by
+  // elementFromPoint) has been drawn: the check runs in that frame's rAF (only after the DOM changed),
+  // and the time is taken by a message posted from there, which runs after the frame's layout and paint.
+  const onScreen = (el) => {
+    const r = el.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth)) return false;
+    const x = Math.min(Math.max(r.left + Math.min(r.width / 2, 40), 0), innerWidth - 1);
+    const y = Math.min(Math.max(r.top + Math.min(r.height / 2, 10), 0), innerHeight - 1);
+    const hit = document.elementFromPoint(x, y);
+    return Boolean(hit && (el === hit || el.contains(hit)));
+  };
+  const inside = (el, pattern) => {
+    const re = new RegExp(pattern);
+    for (let at = el.parentElement; at; at = at.parentElement) if (re.test(at.getAttribute("aria-label") ?? "")) return true;
+    return false;
+  };
+  const found = (target) => {
+    if (target.kind === "label") {
+      const re = new RegExp(target.pattern);
+      for (const el of document.querySelectorAll("[aria-label]")) if (re.test(el.getAttribute("aria-label")) && onScreen(el)) return true;
+    } else if (target.kind === "text") {
+      for (const el of document.querySelectorAll('[dir="auto"]')) if (el.textContent === target.text && !(target.notInside && inside(el, target.notInside)) && onScreen(el)) return true;
+    } else {
+      for (const el of document.querySelectorAll(target.selector)) if (onScreen(el)) return true;
+    }
+    return false;
+  };
+  let dirty = true;
+  const watchDom = () => new MutationObserver(() => (dirty = true)).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  watchDom();
+  const afterPaint = (callback) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => callback(performance.now());
+    channel.port2.postMessage(null);
+  };
+  globalThis.__perfArm = (targets, start = null) => {
+    const watch = { start, seen: {}, targets };
+    globalThis.__perfWatch = watch;
+    dirty = true;
+    const loop = () => {
+      if (globalThis.__perfWatch !== watch) return;
+      if (dirty && watch.start !== null) {
+        dirty = false;
+        for (const target of targets) {
+          if (watch.seen[target.name] !== undefined || watch.pending?.[target.name] || !found(target)) continue;
+          (watch.pending ??= {})[target.name] = true;
+          afterPaint((at) => (watch.seen[target.name] = at));
+        }
+      }
+      if (targets.some((target) => !watch.pending?.[target.name])) requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  };
+  const begin = (event) => {
+    const watch = globalThis.__perfWatch;
+    if (watch && watch.start === null) {
+      watch.start = event.timeStamp;
+      dirty = true;
+    }
+  };
+  addEventListener("pointerdown", begin, true);
+  addEventListener("popstate", begin, true);
+  try {
+    const armed = sessionStorage.getItem("__perfArmOnLoad");
+    if (armed) {
+      sessionStorage.removeItem("__perfArmOnLoad");
+      globalThis.__perfArm(JSON.parse(armed), 0);
+    }
+  } catch {}
   // rAF frame recorder: __perfFrames(true) starts, __perfFrames(false) returns the intervals.
   let frames = null;
   globalThis.__perfFrames = (on) => {
@@ -190,8 +350,9 @@ async function passOnboarding(page) {
     const allow = page.getByTestId("plugin-execution-approval-allow");
     if (await skip.isVisible().catch(() => false)) await skip.click({ timeout: 2000 }).catch(() => {});
     else if (await allow.isVisible().catch(() => false)) await allow.click({ timeout: 2000 }).catch(() => {});
-    else if (compact || (await sidebarItem.isVisible().catch(() => false))) {
-      await page.waitForTimeout(300);
+    else if (compact ? (await page.getByTestId("menu-button").filter({ visible: true }).first().isVisible().catch(() => false)) && !(await page.getByLabel("Bottom sheet backdrop").first().isVisible().catch(() => false)) : await sidebarItem.isVisible().catch(() => false)) {
+      // A phone shows the approval as a sheet a moment after the app: settled when none came.
+      await page.waitForTimeout(compact ? 1000 : 300);
       if (!(await skip.isVisible().catch(() => false)) && !(await allow.isVisible().catch(() => false))) return;
     }
     await page.waitForTimeout(200);
@@ -199,12 +360,14 @@ async function passOnboarding(page) {
   throw new Error("Paseo web UI did not get past onboarding and plugin approval");
 }
 
-async function openMultica(page) {
+async function openMultica(page, click = true) {
   if (compact) {
+    // Paseo's drawer (its menu button shows once the app has started).
     const menu = page.getByTestId("menu-button").filter({ visible: true }).first();
-    if (await menu.isVisible().catch(() => false)) await menu.click();
+    await menu.waitFor({ timeout: 90_000 });
+    await menu.click();
   }
-  await page.getByTestId("plugin-sidebar-multica-board").click();
+  if (click) await page.getByTestId("plugin-sidebar-multica-board").click();
 }
 
 const visibleCard = (page) => page.getByRole("button", { name: CARD }).filter({ visible: true }).first();
@@ -322,9 +485,12 @@ function wireRecorder(page) {
 
 // ---- steps -------------------------------------------------------------------------------------
 
-const results = { size, url: values.label ?? null, at: new Date().toISOString() };
+const results = { size, url: values.label ?? null, at: new Date().toISOString(), runs: RUNS, cpus: cpus().length, maxLoad: MAX_LOAD, load: { start: loadOf() } };
 
+// Runs `work` once; a field it returns as an array (one value per run) becomes the median, with its
+// p25/p75 under `stats`.
 async function measure(name, page, cdp, wire, work) {
+  const loadBefore = await settle(name);
   const offset = logSize();
   const before = await metrics(cdp);
   const countsBefore = await counters(page);
@@ -334,23 +500,75 @@ async function measure(name, page, cdp, wire, work) {
   const after = await metrics(cdp);
   const countsAfter = await counters(page);
   const long = await longSince(page, countsBefore.long);
+  const stats = {};
+  for (const [key, value] of Object.entries(out)) {
+    if (!Array.isArray(value)) continue;
+    const summary = summarize(value);
+    out[key] = summary.value;
+    stats[key] = summary.stats;
+  }
+  const loadAfter = loadOf();
   results[name] = {
     ...out,
+    stats,
+    load: { before: loadBefore, after: loadAfter, busy: Math.max(loadBefore[0], loadAfter[0]) > MAX_LOAD },
     wallMs: Date.now() - t0,
     scriptMs: Math.round((after.ScriptDuration - before.ScriptDuration) * 1000),
     taskMs: Math.round((after.TaskDuration - before.TaskDuration) * 1000),
     longTasks: long.length,
     longestTaskMs: Math.round(Math.max(0, ...long.map((task) => task.ms))),
-    commits: countsAfter.commits - countsBefore.commits,
+    // Not across a page load (the counters start again).
+    commits: countsAfter.commits >= countsBefore.commits ? countsAfter.commits - countsBefore.commits : null,
     renders: Object.fromEntries(Object.entries(countsAfter.renders).map(([key, value]) => [key, value - (countsBefore.renders[key] ?? 0)]).filter(([, value]) => value > 0)),
     domNodes: await page.evaluate(() => document.querySelectorAll("*").length),
     heapMB: Math.round((after.JSHeapUsedSize / 1048576) * 10) / 10,
     wire: wire.take(),
     server: serverSince(offset),
   };
-  console.log(`${name}: ${JSON.stringify({ ...results[name], server: undefined, wire: undefined })}`);
+  const shown = { ...results[name], server: undefined, wire: undefined, stats: undefined };
+  console.log(`${name}: ${JSON.stringify(shown)}`);
+  for (const [key, value] of Object.entries(stats)) if (value.p25 !== undefined) console.log(`  ${name}.${key}: median ${value.median} (p25 ${value.p25}, p75 ${value.p75}, n ${value.n})`);
   return results[name];
 }
+
+// ---- timing in the page ---------------------------------------------------------------------
+
+const target = {
+  card: { name: "card", kind: "label", pattern: CARD.source },
+  inboxRow: { name: "row", kind: "label", pattern: INBOX_ROW.source },
+  // The phone's navigation (its New issue button).
+  nav: { name: "nav", kind: "label", pattern: "^New issue$" },
+  // Text drawn outside any card or inbox row (the ticket's title, not the card it was opened from).
+  text: (text, name = "text") => ({ name, kind: "text", text, notInside: `${CARD.source}|${INBOX_ROW.source}` }),
+  comment: { name: "comment", kind: "selector", selector: '[aria-label="Comment"]' },
+};
+
+async function arm(page, targets) {
+  await page.evaluate((list) => globalThis.__perfArm(list), targets);
+}
+
+// Waits for an armed watch to see every target; returns { name: ms from its start }.
+async function watched(page, timeout = 60_000) {
+  const handle = await page.waitForFunction(
+    () => {
+      const watch = globalThis.__perfWatch;
+      return watch && watch.start !== null && watch.targets.every((item) => watch.seen[item.name] !== undefined) ? { start: watch.start, seen: watch.seen } : null;
+    },
+    null,
+    { timeout, polling: 50 },
+  );
+  const watch = await handle.jsonValue();
+  return Object.fromEntries(Object.entries(watch.seen).map(([name, at]) => [name, Math.round(at - watch.start)]));
+}
+
+// The longest task that started after `from` (page clock), waiting until the page is quiet.
+async function longestAfter(page, from) {
+  await untilQuiet(page);
+  const tasks = await page.evaluate((after) => globalThis.__perfLong.filter((task) => task.start >= after), from);
+  return Math.round(Math.max(0, ...tasks.map((task) => task.ms)));
+}
+
+const pageNow = (page) => page.evaluate(() => performance.now());
 
 async function waitCard(page, timeout = 60_000) {
   await visibleCard(page).waitFor({ timeout });
@@ -591,6 +809,44 @@ async function liveStep(page, cdp, wire) {
   }
 }
 
+// The board's own address (a phone straight to the board section).
+function boardUrl() {
+  const serverId = readFileSync(join(home, "server-id"), "utf8").trim();
+  return new URL(`h/${serverId}/plugin/multica/surface/board?param.section=board&param.onHost=${serverId}`, url).href;
+}
+
+// ---- CPU profiles ---------------------------------------------------------------------------------
+
+async function profiled(cdp, file, work) {
+  await cdp.send("Profiler.enable");
+  await cdp.send("Profiler.setSamplingInterval", { interval: 250 });
+  await cdp.send("Profiler.start");
+  await work();
+  const { profile } = await cdp.send("Profiler.stop");
+  mkdirSync(values.profile, { recursive: true });
+  writeFileSync(join(values.profile, file), JSON.stringify(profile));
+  // Self time by script (the plugin's bundle is evaluated as paseo-plugin://<host>/multica/...), and the
+  // plugin's functions by self time.
+  const self = new Map();
+  for (let i = 0; i < profile.samples.length; i++) self.set(profile.samples[i], (self.get(profile.samples[i]) ?? 0) + (profile.timeDeltas[i + 1] ?? 0));
+  const byScript = {};
+  const pluginFns = {};
+  for (const node of profile.nodes) {
+    const us = self.get(node.id) ?? 0;
+    if (!us) continue;
+    const { url: script, functionName } = node.callFrame;
+    const where = script.includes("/multica/") && script.startsWith("paseo-plugin:") ? "plugin" : script ? "paseo and the page" : `(${functionName || "native"})`;
+    byScript[where] = (byScript[where] ?? 0) + us;
+    if (where === "plugin") pluginFns[functionName || "(top level)"] = (pluginFns[functionName || "(top level)"] ?? 0) + us;
+  }
+  const ms = (us) => Math.round(us / 100) / 10;
+  const top = (record, n) => Object.entries(record).sort((a, b) => b[1] - a[1]).slice(0, n).map(([key, us]) => `${key} ${ms(us)}`).join(", ");
+  console.log(`profile ${file}: ${top(byScript, 8)}`);
+  console.log(`  plugin functions (self ms): ${top(pluginFns, 15)}`);
+}
+
+// ---- the run ----------------------------------------------------------------------------------
+
 async function main() {
   const browser = await chromium.launch();
   try {
@@ -606,39 +862,103 @@ async function main() {
     });
     await context.storageState({ path: statePath() });
 
-    // Warm the host (the daemon may have just started), then measure a fresh page load.
+    // Warm the host (the daemon may have just started), then measure fresh page loads.
     await openMultica(page);
     if (compact) await navTo(page, /^Issues/);
     await waitCard(page, 120_000);
     await page.waitForTimeout(1500);
-    await page.goto(url);
-    await passOnboarding(page);
+
+    // App start: the board's address loaded afresh, timed from navigation start.
+    if (steps.includes("start")) {
+      const startOnce = async () => {
+        await page.evaluate((targets) => sessionStorage.setItem("__perfArmOnLoad", JSON.stringify(targets)), [target.card]);
+        const driver0 = Date.now();
+        await page.goto(boardUrl());
+        const times = await watched(page);
+        const driverMs = Date.now() - driver0;
+        const marks = await page.evaluate(() => globalThis.__MULTICA_PERF__.marks ?? {});
+        const longest = await longestAfter(page, times.card);
+        return { times, driverMs, marks, longest };
+      };
+      await measure("start", page, cdp, wire, async () => {
+        const out = { firstCardMs: [], driverMs: [], pluginEvalStartMs: [], pluginEvalMs: [], screenMs: [], boardDataMs: [], renderMs: [], longestAfterMs: [] };
+        for (let run = 0; run < RUNS; run++) {
+          const { times, driverMs, marks, longest } = await startOnce();
+          out.firstCardMs.push(times.card);
+          out.driverMs.push(driverMs);
+          out.pluginEvalStartMs.push(marks.pluginEvalStart === undefined ? null : Math.round(marks.pluginEvalStart));
+          out.pluginEvalMs.push(marks.pluginEvaluated === undefined || marks.pluginEvalStart === undefined ? null : Math.round(marks.pluginEvaluated - marks.pluginEvalStart));
+          out.screenMs.push(marks.screen === undefined ? null : Math.round(marks.screen));
+          out.boardDataMs.push(marks.boardData === undefined ? null : Math.round(marks.boardData));
+          out.renderMs.push(marks.boardData === undefined ? null : Math.round(times.card - marks.boardData));
+          out.longestAfterMs.push(longest);
+        }
+        return out;
+      });
+      if (values.profile) await profiled(cdp, "start.cpuprofile", startOnce);
+    }
+
+    // From Paseo's home, with the plugin loaded: the sidebar item to the board.
+    const openOnce = async () => {
+      await page.goto(url);
+      await passOnboarding(page);
+      const driver0 = Date.now();
+      let firstContentMs;
+      if (compact) {
+        await openMultica(page, false);
+        await arm(page, [target.nav]);
+        await page.getByTestId("plugin-sidebar-multica-board").click();
+        const toNav = (await watched(page)).nav;
+        await arm(page, [target.card]);
+        await page.getByRole("button", { name: /^Issues/ }).filter({ visible: true }).first().click();
+        firstContentMs = toNav + (await watched(page)).card;
+      } else {
+        await arm(page, [target.card]);
+        await page.getByTestId("plugin-sidebar-multica-board").click();
+        firstContentMs = (await watched(page)).card;
+      }
+      const driverMs = Date.now() - driver0;
+      const cardAt = await page.evaluate(() => globalThis.__perfWatch.seen.card);
+      const pageT0 = await page.evaluate(() => globalThis.__perfWatch.start);
+      const longest = await longestAfter(page, cardAt);
+      const quietAt = await untilQuiet(page);
+      return { firstContentMs, driverMs, longest, interactiveMs: Math.max(firstContentMs, Math.round(quietAt - pageT0)) };
+    };
 
     if (steps.includes("open")) {
       await measure("open", page, cdp, wire, async () => {
-        const t0 = Date.now();
-        const pageT0 = await page.evaluate(() => performance.now());
-        await openMultica(page);
-        if (compact) await navTo(page, /^Issues/);
-        await waitCard(page);
-        const firstContentMs = Date.now() - t0;
-        const quietAt = await untilQuiet(page);
-        const interactiveMs = Math.max(firstContentMs, Math.round(quietAt - pageT0));
-        const cards = await page.getByRole("button", { name: CARD }).count();
-        await page.waitForTimeout(500);
-        // Cached: away to the Inbox and back to the board.
-        await navTo(page, /^Inbox/);
-        await page.waitForTimeout(1500);
-        const t1 = Date.now();
-        await navTo(page, /^Issues/);
-        await waitCard(page);
-        const cachedMs = Date.now() - t1;
-        await untilQuiet(page);
-        return { firstContentMs, interactiveMs, cachedMs, cardsInDom: cards };
+        const out = { firstContentMs: [], firstContentDriverMs: [], longestAfterMs: [], interactiveMs: [], cachedMs: [], cachedDriverMs: [], cardsInDom: [] };
+        for (let run = 0; run < RUNS; run++) {
+          const once = await openOnce();
+          out.firstContentMs.push(once.firstContentMs);
+          out.firstContentDriverMs.push(once.driverMs);
+          out.longestAfterMs.push(once.longest);
+          out.interactiveMs.push(once.interactiveMs);
+          out.cardsInDom.push(await page.getByRole("button", { name: CARD }).count());
+          await page.waitForTimeout(500);
+          // Cached: away to the Inbox and back to the board.
+          await navTo(page, /^Inbox/);
+          await page.waitForTimeout(1500);
+          const t1 = Date.now();
+          if (compact) {
+            // Back to the navigation first (not timed), then its Issues.
+            const homeButton = page.getByRole("button", { name: "New issue", exact: true });
+            for (let i = 0; i < 4 && !(await homeButton.isVisible().catch(() => false)); i++) {
+              await page.goBack();
+              await page.waitForTimeout(300);
+            }
+          }
+          await arm(page, [target.card]);
+          await page.getByRole("button", { name: /^Issues/ }).filter({ visible: true }).first().click();
+          out.cachedMs.push((await watched(page)).card);
+          out.cachedDriverMs.push(Date.now() - t1);
+          await untilQuiet(page);
+        }
+        return out;
       });
-    }
-
-    if (!steps.includes("open")) {
+    } else {
+      await page.goto(url);
+      await passOnboarding(page);
       // A phone may come back already on a Multica screen, with Paseo's sidebar closed.
       const already = compact && ((await page.getByRole("button", { name: "New issue", exact: true }).isVisible().catch(() => false)) || (await visibleCard(page).isVisible().catch(() => false)));
       if (!already) await openMultica(page);
@@ -660,47 +980,59 @@ async function main() {
       });
     }
 
-    if (steps.includes("ticket")) {
-      await measure("ticket", page, cdp, wire, async () => {
-        await waitCard(page);
-        // Scroll the fullest column a little, open a card further down it, come back.
-        await tagScroller(page, CARD);
-        const scrolledTo = await page.evaluate(() => {
-          const el = document.querySelector("[data-perf-scroller]");
-          if (!el) return null;
-          el.scrollTop = 600;
-          return el.scrollTop;
-        });
-        await page.waitForTimeout(500);
-        const target = await page.evaluate((pattern) => {
+    // Board -> the `run`th card in view of the fullest column scrolled a little -> back.
+    const ticketOnce = async (run) => {
+      await waitCard(page);
+      await tagScroller(page, CARD);
+      const scrolledTo = await page.evaluate(() => {
+        const el = document.querySelector("[data-perf-scroller]");
+        if (!el) return null;
+        el.scrollTop = 600;
+        return el.scrollTop;
+      });
+      await page.waitForTimeout(500);
+      const label = await page.evaluate(
+        ({ pattern, nth }) => {
           const re = new RegExp(pattern);
           const scroller = document.querySelector("[data-perf-scroller]");
           const box = scroller?.getBoundingClientRect();
-          const card = [...(scroller ?? document).querySelectorAll("[aria-label]")].find((el) => {
+          const cards = [...(scroller ?? document).querySelectorAll("[aria-label]")].filter((el) => {
             const r = el.getBoundingClientRect();
             return re.test(el.getAttribute("aria-label")) && r.height > 0 && (!box || (r.top >= box.top && r.bottom <= box.bottom));
           });
-          return card?.getAttribute("aria-label") ?? null;
-        }, CARD.source);
-        if (!target) throw new Error("no card in view to open");
-        const title = target.replace(CARD, "");
-        const t0 = Date.now();
-        await page.getByRole("button", { name: target, exact: true }).first().click();
-        await page.getByText(title, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
-        const firstPaintMs = Date.now() - t0;
-        await page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
-        const loadedMs = Date.now() - t0;
-        await untilQuiet(page, 300);
-        const t1 = Date.now();
-        if (compact) await page.goBack();
-        else await page.getByRole("button", { name: "Back to board" }).filter({ visible: true }).first().click();
-        await waitCard(page);
-        const backMs = Date.now() - t1;
-        await page.waitForTimeout(300);
-        const after = await page.evaluate(() => document.querySelector("[data-perf-scroller]")?.scrollTop ?? null);
-        const kept = await tagScroller(page, CARD);
-        return { firstPaintMs, loadedMs, backMs, scrolledTo, scrollAfterBack: after ?? kept?.top ?? null, scrollKept: scrolledTo !== null && (after ?? kept?.top) === scrolledTo };
+          return cards[nth % Math.max(1, cards.length)]?.getAttribute("aria-label") ?? null;
+        },
+        { pattern: CARD.source, nth: run },
+      );
+      if (!label) throw new Error("no card in view to open");
+      const title = label.replace(CARD, "");
+      await arm(page, [target.text(title, "paint"), target.comment]);
+      const t0 = Date.now();
+      await page.getByRole("button", { name: label, exact: true }).first().click();
+      const opened = await watched(page, 30_000);
+      const driverMs = Date.now() - t0;
+      await untilQuiet(page, 300);
+      await arm(page, [target.card]);
+      const t1 = Date.now();
+      if (compact) await page.goBack();
+      else await page.getByRole("button", { name: "Back to board" }).filter({ visible: true }).first().click();
+      const back = await watched(page, 30_000);
+      const backDriverMs = Date.now() - t1;
+      await page.waitForTimeout(300);
+      const after = await page.evaluate(() => document.querySelector("[data-perf-scroller]")?.scrollTop ?? null);
+      const kept = await tagScroller(page, CARD);
+      const top = after ?? kept?.top ?? null;
+      await untilQuiet(page, 300);
+      return { firstPaintMs: opened.paint, loadedMs: opened.comment, backMs: back.card, firstPaintDriverMs: driverMs, backDriverMs, scrollKept: scrolledTo !== null && top === scrolledTo };
+    };
+
+    if (steps.includes("ticket")) {
+      await measure("ticket", page, cdp, wire, async () => {
+        const out = { firstPaintMs: [], loadedMs: [], backMs: [], firstPaintDriverMs: [], backDriverMs: [], scrollKept: [] };
+        for (let run = 0; run < RUNS; run++) for (const [key, value] of Object.entries(await ticketOnce(run))) out[key].push(value);
+        return out;
       });
+      if (values.profile) await profiled(cdp, "ticket.cpuprofile", () => ticketOnce(RUNS));
     }
 
     if (steps.includes("scroll")) {
@@ -712,13 +1044,21 @@ async function main() {
           if (fullest) await page.getByRole("tab", { name: fullest.label, exact: true }).first().click();
           await untilQuiet(page, 300);
         }
-        const info = await tagScroller(page, CARD);
-        await page.evaluate(() => {
-          const el = document.querySelector("[data-perf-scroller]");
-          if (el) el.scrollTop = 0;
-        });
-        await page.waitForTimeout(300);
-        return { ...(await scrollFps(page)), scrollHeight: info?.scrollHeight ?? null };
+        const out = { fps: [], dropped: [], worstFrameMs: [] };
+        let info = null;
+        for (let run = 0; run < RUNS; run++) {
+          info = await tagScroller(page, CARD);
+          await page.evaluate(() => {
+            const el = document.querySelector("[data-perf-scroller]");
+            if (el) el.scrollTop = 0;
+          });
+          await page.waitForTimeout(500);
+          const once = await scrollFps(page);
+          out.fps.push(once.fps);
+          out.dropped.push(once.dropped ?? null);
+          out.worstFrameMs.push(once.worstFrameMs ?? null);
+        }
+        return { ...out, scrollHeight: info?.scrollHeight ?? null };
       });
     }
 
@@ -770,14 +1110,21 @@ async function main() {
     if (steps.includes("inbox")) {
       await measure("inbox", page, cdp, wire, async () => {
         const t0 = Date.now();
-        await navTo(page, /^Inbox/);
-        const row = page.getByRole("button", { name: INBOX_ROW }).filter({ visible: true }).first();
-        await row.waitFor({ timeout: 30_000 }).catch(() => {});
-        const firstRowMs = Date.now() - t0;
+        if (compact) {
+          const homeButton = page.getByRole("button", { name: "New issue", exact: true });
+          for (let i = 0; i < 4 && !(await homeButton.isVisible().catch(() => false)); i++) {
+            await page.goBack();
+            await page.waitForTimeout(300);
+          }
+        }
+        await arm(page, [target.inboxRow]);
+        await page.getByRole("button", { name: /^Inbox/ }).filter({ visible: true }).first().click();
+        const firstRowMs = (await watched(page, 30_000).catch(() => ({ row: null }))).row;
+        const driverMs = Date.now() - t0;
         await untilQuiet(page, 300);
         const info = await tagScroller(page, INBOX_ROW);
         const scroll = info ? await scrollFps(page, 40) : { fps: null };
-        return { firstRowMs, rows: await page.getByRole("button", { name: INBOX_ROW }).count(), scrollFps: scroll.fps, scrollDropped: scroll.dropped ?? null };
+        return { firstRowMs, driverMs, rows: await page.getByRole("button", { name: INBOX_ROW }).count(), scrollFps: scroll.fps, scrollDropped: scroll.dropped ?? null };
       });
     }
 
@@ -824,18 +1171,38 @@ async function main() {
     await browser.close();
   }
 
+  results.load.end = loadOf();
+  results.load.busySteps = Object.entries(results).filter(([, step]) => step?.load?.busy).map(([name]) => name);
+  if (results.load.busySteps.length) console.warn(`WARNING: load average over ${MAX_LOAD} during ${results.load.busySteps.join(", ")}`);
   if (values.json) writeFileSync(values.json, JSON.stringify(results, null, 2));
 
-  if (values.budgets) {
-    const failures = [];
-    for (const [path, budget] of Object.entries(BUDGETS)) {
-      const [step, field] = path.split(".");
-      const value = results[step]?.[field];
-      if (value === undefined || value === null) continue;
-      if (budget.equal !== undefined && value !== budget.equal) failures.push(`${path} = ${value}, wanted ${budget.equal}`);
-      if (budget.max !== undefined && value > budget.max * budget.margin) failures.push(`${path} = ${value}, budget ${budget.max} (fails above ${budget.max * budget.margin})`);
-      if (budget.min !== undefined && value < budget.min * budget.margin) failures.push(`${path} = ${value}, budget ${budget.min} (fails below ${Math.round(budget.min * budget.margin * 10) / 10})`);
+  // The timed metrics against their budgets: median (p25-p75).
+  const rows = [];
+  const failures = [];
+  for (const [path, budget] of Object.entries(BUDGETS)) {
+    const [step, field] = path.split(".");
+    const value = results[step]?.[field];
+    if (value === undefined || value === null) continue;
+    const spread = results[step]?.stats?.[field];
+    let ok = true;
+    if (budget.equal !== undefined && value !== budget.equal) {
+      ok = false;
+      failures.push(`${path} = ${value}, wanted ${budget.equal}`);
     }
+    if (budget.max !== undefined && value > budget.max * budget.margin) {
+      ok = false;
+      failures.push(`${path} = ${value}, budget ${budget.max} (fails above ${budget.max * budget.margin})`);
+    }
+    if (budget.min !== undefined && value < budget.min * budget.margin) {
+      ok = false;
+      failures.push(`${path} = ${value}, budget ${budget.min} (fails below ${Math.round(budget.min * budget.margin * 10) / 10})`);
+    }
+    const within = budget.max !== undefined ? value <= budget.max : budget.min !== undefined ? value >= budget.min : ok;
+    const range = spread?.p25 !== undefined ? ` (p25 ${spread.p25}, p75 ${spread.p75})` : "";
+    rows.push(`  ${path.padEnd(24)} ${String(value).padStart(7)}${range.padEnd(26)} budget ${budget.equal ?? budget.max ?? `>= ${budget.min}`}  ${ok ? (within ? "met" : "within margin") : "OVER"}`);
+  }
+  console.log(`Budgets (${size}, median of ${RUNS}, load ${results.load.start[0]} -> ${results.load.end[0]} on ${cpus().length} CPUs):\n${rows.join("\n")}`);
+  if (values.budgets) {
     if (failures.length) {
       console.error(`Over budget:\n  ${failures.join("\n  ")}`);
       process.exit(1);
