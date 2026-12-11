@@ -955,19 +955,31 @@ async function inboxFilterStep(page, cdp, wire) {
     }
     if (!item) return { renders: null, ms: null };
     const before = (await counters(page)).renders.InboxRow ?? 0;
-    const t0 = Date.now();
+    // Timed in the page (each frame, the same clock as here) from the CLI having written the change.
+    const label = `${title}, read`;
+    await page.evaluate((name) => {
+      globalThis.__perfSeen = null;
+      const look = () => {
+        if (document.querySelector(`[aria-label="${CSS.escape(name)}"]`)) globalThis.__perfSeen = Date.now();
+        else requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    }, label);
     cli(["inbox", "read", item.id]);
-    await page.getByRole("button", { name: `${title}, read`, exact: true }).first().waitFor({ state: "attached", timeout: 60_000 });
-    const ms = Date.now() - t0;
+    const written = Date.now();
+    await page.getByRole("button", { name: label, exact: true }).first().waitFor({ state: "attached", timeout: 60_000 });
+    const ms = Math.max(0, (await page.evaluate(() => globalThis.__perfSeen)) - written);
     await untilQuiet(page, 1500);
     return { renders: ((await counters(page)).renders.InboxRow ?? 0) - before, ms };
   };
-  const filteredLive = await liveRenders(true);
-  const plainLive = await liveRenders(false);
-  out.liveRowRenders = filteredLive.renders;
-  out.liveMs = filteredLive.ms;
-  out.liveRowRendersUnfiltered = plainLive.renders;
-  out.liveMsUnfiltered = plainLive.ms;
+  // Three of each, alternating; the most rows any of them re-rendered.
+  const live = { true: [], false: [] };
+  for (let i = 0; i < 3; i++) for (const filtered of [true, false]) live[filtered].push(await liveRenders(filtered));
+  const most = (list) => (list.some((one) => one.renders === null) ? null : Math.max(...list.map((one) => one.renders)));
+  out.liveRowRenders = most(live.true);
+  out.liveMs = live.true.map((one) => one.ms).filter((ms) => ms !== null);
+  out.liveRowRendersUnfiltered = most(live.false);
+  out.liveMsUnfiltered = live.false.map((one) => one.ms).filter((ms) => ms !== null);
   out.worstMs = Math.max(...["unreadMs", "labelMs", "searchKeyMs", "presetMs"].map((key) => Math.max(...out[key])));
   return out;
 }
