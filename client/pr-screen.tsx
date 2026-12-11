@@ -30,6 +30,7 @@ import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { DraftNotes, LineComposer, PendingBar } from "./pr-composer";
 import { PrConversation, PrOutbox, QuickSend } from "./pr-conversation";
 import { useDraft } from "./use-draft";
+import { PrOverview } from "./pr-overview-view";
 import { PrFiles } from "./pr-files";
 import { INITIAL_REVIEW, pendingCount, reviewReducer, savingReview, type ReviewState } from "./pr-review-state";
 import { SubmitReviewSheet } from "./pr-submit";
@@ -55,13 +56,15 @@ const DECISION: Record<string, string> = { APPROVED: "Approved", CHANGES_REQUEST
 // The PR's header stays put while the tabs scroll, so it is also the context row (issue #57): the
 // state, repository and number, the ticket it belongs to, and the host it lives on.
 // `nav`: a phone's ‹ › (opened from the inbox or with Jump to next on), at the end of the first row.
-export function PrTitle({ theme, page, compact, ticketKey, hostTag, nav }: { theme: PluginTheme; page: PrPage; compact: boolean; ticketKey?: string | null; hostTag?: ReactNode; nav?: ReactNode }) {
+// `back`: the wide screen's Back button, first in the row as on a ticket's header bar.
+export function PrTitle({ theme, page, compact, ticketKey, hostTag, nav, back }: { theme: PluginTheme; page: PrPage; compact: boolean; ticketKey?: string | null; hostTag?: ReactNode; nav?: ReactNode; back?: ReactNode }) {
   const colors = paletteOf(theme);
   const { pr } = page;
   const look = stateLook(pr, colors);
   return (
     <View style={{ gap: space[1] }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: compact ? undefined : heights.button }}>
+        {compact ? null : back}
         <Pill theme={theme} label={look.label} color={look.color} filled />
         {/* A phone's header bar already names the repository and number. */}
         <Text numberOfLines={1} style={{ flex: 1, color: colors.textMuted, ...font.caption }}>
@@ -83,6 +86,17 @@ export function PrTitle({ theme, page, compact, ticketKey, hostTag, nav }: { the
       </Text>
     </View>
   );
+}
+
+// Where Back goes on a PR of its own wide screen: the inbox's or a ticket's page it was opened
+// from (it names the ticket), else the pull request list.
+function backTarget(params: Record<string, string>, source: Source, opener: ReturnType<typeof useOpener>): { go(): void; label: string } {
+  const issueId = params.issueId;
+  if (issueId && params.from !== "prs" && params.from !== "search") {
+    const scope = params.from === "inbox" ? INBOX_TICKET_SCOPE : "all";
+    return { label: "Back to ticket", go: () => opener.open(source.hostId, { screenId: "issue", params: { issueId, scope, ...sourceParams(source) } }) };
+  }
+  return { label: "Back to pull requests", go: () => opener.open(opener.here, { screenId: "board", params: { section: "prs" } }) };
 }
 
 // ‹ › on a phone's PR title row, as on the ticket header: › in the accent colour with Jump to next on.
@@ -162,18 +176,19 @@ export function PrScreen(props: PrScreenProps) {
   }
   return (
     <ScreenRoot screenHost={props.host.id} source={source} keys={{ theme: props.theme, compact: props.layout.compact }} chat={{ theme: props.theme, compact: props.layout.compact, params: props.params, openScreen: props.openScreen }}>
-      <PrBody {...props} />
+      <PrBody theme={props.theme} compact={props.layout.compact} params={props.params} openScreen={props.openScreen} />
     </ScreenRoot>
   );
 }
 
-function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
+// `onBack` (wide layouts): the PR shown in place of a section or ticket by the Multica screen, so its
+// rail stays; without it a PR of its own screen works out where it was opened from (`backTarget`).
+export function PrBody({ theme, compact, params, openScreen, onBack, backLabel }: { theme: PluginTheme; compact: boolean; params: Record<string, string>; openScreen(input: PluginOpenScreenInput): void; onBack?(): void; backLabel?: string }) {
   const qk = useKey();
   const colors = paletteOf(theme);
   const repo = params.repo ?? "";
   const number = Number(params.number);
   const issueId = params.issueId ?? null;
-  const compact = layout.compact;
   const getPage = useRpc(prPageRpc);
   const runOp = useRpc(prOpRunRpc);
   const queryClient = useQueryClient();
@@ -186,13 +201,16 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   const source = useSource();
   const hosts = useOptionalShownHosts();
   const hostTagShown = Boolean(hosts && (hosts.buttons.length > 1 || hosts.multi || source.hostId !== hosts.screenHost));
-  // A link can name the tab (issue #126: /files, /checks, a comment's anchor); Files otherwise.
-  const [tab, setTab] = useState<Tab>(() => (params.tab === "conversation" || params.tab === "checks" ? params.tab : "files"));
+  // A link can name the tab (issue #126: /files, /checks, a comment's anchor). Otherwise the
+  // Conversation tab, which opens on what needs you (issue #152, PrOverview). The last tab isn't
+  // remembered: opening the next PR on Files would hide its failing checks and conflicts again.
+  const [tab, setTab] = useState<Tab>(() => (params.tab === "files" || params.tab === "checks" ? params.tab : "conversation"));
   // An unsent line comment or reply survives leaving the pull request (drafts.ts).
   const draftKey = prDraftKey(sourceKey(useSource()), repo, number);
   const [review, dispatch] = useReducer(reviewReducer, undefined, () => ({ ...INITIAL_REVIEW, ...readDraft<Pick<ReviewState, "selection" | "composer" | "body">>(draftKey) }));
   useEffect(() => writeDraft(draftKey, review.composer && review.body.trim() ? { selection: review.selection, composer: review.composer, body: review.body } : null), [draftKey, review.composer, review.selection, review.body]);
   const opener = useOpener(openScreen);
+  const back = compact ? null : onBack ? { go: onBack, label: backLabel ?? "Back" } : backTarget(params, source, opener);
   const threadOp = usePrOp(repo, number);
   const [manage, setManage] = useState<{ open: boolean; view: ManageView }>({ open: false, view: "menu" });
   const [quick, setQuick] = useState(false);
@@ -245,7 +263,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   if (!page.data) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.page }}>
-        {compact ? null : <ScreenBar theme={theme} border={false} />}
+        {compact ? null : <ScreenBar theme={theme} border={false}>{back ? <HeaderButton theme={theme} compact={false} icon="ArrowLeft" label={back.label} onPress={back.go} /> : <View style={{ flex: 1 }} />}</ScreenBar>}
         <View style={{ flex: 1, padding: pad, gap: space[3] }}>
           {page.error ? <Text style={{ ...font.body, color: colors.danger }}>{page.error.message}</Text> : <Loading />}
         </View>
@@ -299,7 +317,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
   // needs no second look, so only a changed diff shows the notice.
   const change = seen ? headChange(seen, data) : null;
   const unseen = change && change.files.length > 0 ? change : null;
-  const title = <PrTitle theme={theme} page={data} compact={compact} ticketKey={ticket.data?.identifier ?? null} hostTag={hostTagShown && hosts ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null} nav={navShown ? <NavButtons theme={theme} navigation={navShown} /> : null} />;
+  const title = <PrTitle theme={theme} page={data} compact={compact} back={back ? <HeaderButton theme={theme} compact={false} icon="ArrowLeft" label={back.label} onPress={back.go} /> : null} ticketKey={ticket.data?.identifier ?? null} hostTag={hostTagShown && hosts ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null} nav={navShown ? <NavButtons theme={theme} navigation={navShown} /> : null} />;
   // A phone pins only the tabs (and the Files toolbar): the title scrolls away with the content.
   // Quick comment and Jump to next move into "…".
   const menuItems: ManageMenuItem[] | undefined = compact
@@ -399,6 +417,7 @@ function PrBody({ theme, layout, params, openScreen }: PrScreenProps) {
           {tab === "conversation" ? (
             <>
               {compact && <PrDetails theme={theme} page={data} />}
+              <PrOverview theme={theme} page={data} onTab={setTab} />
               <PrConversation
                 theme={theme}
                 page={data}

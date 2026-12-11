@@ -3,12 +3,25 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useKey, useRpc, type QueryKey } from "./source";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { KeyHint } from "./shortcut-runtime";
 import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { prOpRunRpc, type PrOp } from "../shared/contracts";
 import { font, heights, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+
+// What a dialog focuses when it opens (issue #152): a control the keyboard can act on at once. The
+// host focuses the dialog's Close button, so it is moved a moment later.
+export type FocusRef<T = View> = RefObject<T | null>;
+export function useFocusWhen<T = View>(active: boolean): FocusRef<T> {
+  const ref = useRef<T | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    const timer = setTimeout(() => (ref.current as { focus?: () => void } | null)?.focus?.(), 120);
+    return () => clearTimeout(timer);
+  }, [active]);
+  return ref;
+}
 
 // Named fonts before the generic: on some Linux setups the generic "monospace" resolves to a font
 // with no Latin glyphs, and the text disappears.

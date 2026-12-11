@@ -86,7 +86,7 @@ function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, 
         initialIssueId={initialIssueId}
         compact={layout.compact}
         onRefresh={() => issues.refetch()}
-        onOpenPr={(repo, number, issueId) => opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId, ...sourceParams(source) } })}
+        onOpenPr={(repo, number, issueId) => opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId, from: "ticket", ...sourceParams(source) } })}
       />
     );
   }

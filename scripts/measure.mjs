@@ -504,7 +504,9 @@ try {
       await settle(page, 1000);
       checkPlacement(size, "pull request", await chatPlacement(page, compact), reference);
       await shot(page, size, "pr");
-      await page.goBack();
+      // Wide: the PR is shown in place (issue #152), so its Back returns to the list; a phone goes back.
+      if (compact) await page.goBack();
+      else await page.getByRole("button", { name: "Back to pull requests", exact: true }).click();
       await settle(page, 1000);
       await navTo(page, compact, /^Inbox, \d+ unread$/);
     }

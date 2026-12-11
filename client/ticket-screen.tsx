@@ -24,11 +24,13 @@ interface TicketScreenProps {
   onBack?(): void;
   backLabel?: string;
   openScreen(input: PluginOpenScreenInput): void;
+  // A pull request opened in place (wide layouts, issue #152); without it, as a screen of its own.
+  onOpenPr?(repo: string, number: number, issueId: string): void;
 }
 
 // A ticket opened from the board or search: the ticket page, with previous / next through the same
 // selection (the saved status chips and assignee filter, ordered by status then newest activity).
-export function TicketScreen({ theme, compact, scope, issueId, hostKey, highlightCommentId, issues, onBack, backLabel, openScreen }: TicketScreenProps) {
+export function TicketScreen({ theme, compact, scope, issueId, hostKey, highlightCommentId, issues, onBack, backLabel, openScreen, onOpenPr }: TicketScreenProps) {
   const source = useSource();
   const opener = useOpener(openScreen);
   const updateViewPrefs = useUpdateViewPrefs();
@@ -70,7 +72,7 @@ export function TicketScreen({ theme, compact, scope, issueId, hostKey, highligh
       {...(backLabel ? { backLabel } : {})}
       navigation={ticketNavigation(rapid, index >= 0 && queue.length > 1 ? { previous: () => move(-1), next: () => move(1) } : null)}
       menu={compact ? [{ label: "Jump to next", checked: rapid.on, onPress: () => rapid.setOn(!rapid.on) }] : undefined}
-      onOpenPr={(repo, number) => opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId: current, ...sourceParams(source) } })}
+      onOpenPr={(repo, number) => (onOpenPr ? onOpenPr(repo, number, current) : opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId: current, from: "ticket", ...sourceParams(source) } }))}
       onOpenIssue={open}
       rapid={
         <>
