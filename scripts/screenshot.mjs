@@ -686,9 +686,12 @@ async function checkHop(context, label, compact) {
   await shoot(page, `${label}-inbox-archived-hop`);
   if (!shown) throw new Error(`no Undo 500 ms after archiving ${gone} and landing on ${next}`);
   await undo.click();
+  // Undo shows the archived ticket again (issue #151), on its own host's screen.
+  const reopened = await page.getByText(gone, { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 10_000 }).then(() => true, () => false);
   await settle(page, 1500);
   const calls = readFileSync(join(home, "fake-multica", "calls.log"), "utf8");
-  console.log(JSON.stringify({ archived: gone, landedOn: next, undoShown: shown, undoReachedFirstHost: /multica inbox unarchive /.test(calls) }));
+  console.log(JSON.stringify({ archived: gone, landedOn: next, undoShown: shown, undoReachedFirstHost: /multica inbox unarchive /.test(calls), reopened, onFirstHost: !page.url().includes(secondId) }));
+  if (!reopened || page.url().includes(secondId)) throw new Error(`Undo didn't reopen ${gone} on its own host: ${page.url()}`);
   await measureTaps(page, compact);
 }
 
@@ -3788,7 +3791,7 @@ async function shootLocalInbox(context, label, compact) {
   await row("Cache headers for status").click();
   await visible("Cache-Control: public, max-age=10").waitFor({ timeout: 30_000 });
   await button("Snooze this ticket").click();
-  await button("Snooze for 1 hour").click();
+  await page.getByRole("menuitem", { name: /^Snooze for 1 hour, until / }).filter({ visible: true }).first().click();
   await settle(page, 800);
   await toList();
   await page.getByRole("tab", { name: "Show Snoozed" }).filter({ visible: true }).first().click();
@@ -4031,7 +4034,7 @@ async function shootLocalCheck(context, label, compact) {
     await row("Cache headers for status").click();
     await visible("Cache-Control: public, max-age=10").waitFor({ timeout: 30_000 });
     await button("Snooze this ticket").click();
-    await button("Snooze for 1 hour").click();
+    await page.getByRole("menuitem", { name: /^Snooze for 1 hour, until / }).filter({ visible: true }).first().click();
     const snoozed = Date.now();
     if (compact) {
       for (let i = 0; i < 4 && !(await page.getByRole("tab", { name: "Show Inbox" }).filter({ visible: true }).count()); i++) {
@@ -4938,7 +4941,7 @@ async function shootInboxUsability(context, label, compact) {
     await visible(page.getByText("Archived LUM-2.", { exact: true })).waitFor({ timeout: 5000 });
     await until("the next ticket didn't open after Archive", async () => !(await page.getByText(LUM2, { exact: true }).filter({ visible: true }).count()));
     await settle(page, 600);
-    await shoot(page, `${label}-inbox-undo-before`);
+    await shoot(page, `${label}-inbox-undo-archived`);
     await button("Undo").click();
     await until("Undo didn't reopen LUM-2 in place of the next ticket", async () => (await page.getByText(LUM2, { exact: true }).filter({ visible: true }).count()) > 0);
     await button("Archive this ticket").waitFor({ timeout: 5000 });
@@ -5099,6 +5102,22 @@ async function shootInboxUsability(context, label, compact) {
   await settle(page, 500);
   await unreadSwitch().click();
   console.log(`${label}: Unread is disabled on Snoozed and leaves the Inbox tab as it was`);
+
+  // Dark mode: the snooze choices and the picker.
+  await page.emulateMedia({ colorScheme: "dark" });
+  const first = (await rowNames())[0];
+  await visible(page.getByRole("button", { name: rowName(first) })).click();
+  await visible(page.getByText(first, { exact: true }).last()).waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  await button("Snooze this ticket").click();
+  await visible(page.getByRole("menuitem", { name: /^Snooze for 1 hour, until / })).waitFor({ timeout: 5000 });
+  await settle(page, 400);
+  await shoot(page, `${label}-inbox-snooze-times-dark`);
+  await visible(page.getByRole("menuitem", { name: "Pick a time to snooze until" })).click();
+  await visible(page.getByRole("textbox", { name: "Time of day" })).waitFor({ timeout: 3000 });
+  await settle(page, 400);
+  await shoot(page, `${label}-inbox-snooze-pick-dark`);
+  await page.emulateMedia({ colorScheme: "light" });
 }
 
 const browser = await chromium.launch();
@@ -5432,7 +5451,7 @@ try {
     await page.getByRole("button", { name: "Snooze this ticket" }).click();
     await settle(page, 400);
     if (compact) await shoot(page, `${label}-inbox-ticket-snooze`);
-    await page.getByRole("button", { name: "Snooze for 1 hour" }).click();
+    await page.getByRole("menuitem", { name: /^Snooze for 1 hour, until / }).filter({ visible: true }).first().click();
     await page.getByText(third, { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
     console.log(`${label}: Archive and Snooze on an open ticket each moved to the next row`);
     if (compact) {
