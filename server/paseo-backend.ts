@@ -1146,13 +1146,13 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
 
     // Some rows only (issue #138): the client picked them by the action's rule.
     async inboxBulkRows({ action, rows }) {
-      const { events, marks } = await inboxState();
+      const { items, marks } = await inboxItems();
       const wanted = new Set(rows.map((row) => row.issueId));
-      const picked = events
-        .filter(inTab("inbox", marks))
-        .filter((item) => wanted.has(item.card.id))
-        .map((item) => ({ ticketId: item.card.id, eventId: item.event.id, read: isRead(item.event.id, marks[item.card.id]), statusCategory: item.card.statusCategory }));
-      const current = new Map(events.map((item) => [item.card.id, item.event.id]));
+      const picked = items
+        .filter(itemIn("inbox", marks))
+        .filter((item) => wanted.has(item.key))
+        .map((item) => ({ ticketId: item.key, eventId: item.eventId, read: isRead(item.eventId, marks[item.key]), statusCategory: item.statusCategory }));
+      const current = new Map(items.map((item) => [item.key, item.eventId]));
       await updateStore((data) => {
         data.inbox = pruneMarks({ ...data.inbox, ...bulkMarks(picked, data.inbox, action === "read" ? "read_all" : "archive_all") }, current, Date.now());
       });

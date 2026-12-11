@@ -28,8 +28,10 @@ export const chatsKey = (source: Source, archived = false) => keyFor(source, "ch
 
 export interface ChatLists {
   rows: ChatRow[];
-  // Hosts whose connection has chats (a local connection has none), once they answered.
+  // Hosts whose connection has chats, once they answered.
   supported: Source[];
+  // Why the hosts that answered without chats have none (a Paseo too old for local chats).
+  reasons: string[];
   // True until every host answered once.
   loading: boolean;
   errors: { hostId: string; message: string }[];
@@ -53,6 +55,7 @@ export function useChatLists(sources: readonly Source[], archived = false, watch
   return {
     rows: mergeChats(lists),
     supported: answered.filter((entry) => entry.data?.supported).map((entry) => entry.source),
+    reasons: [...new Set(answered.flatMap((entry) => (entry.data && !entry.data.supported && entry.data.reason ? [entry.data.reason] : [])))],
     loading: queries.some((query) => query.data === undefined && !query.error),
     // A host whose plugin predates chats answers with an unknown-RPC error: it has none to show.
     errors: queries.flatMap((query, index) => (query.error && !olderHost(query.error.message) ? [{ hostId: sources[index]!.hostId, message: query.error.message }] : [])),

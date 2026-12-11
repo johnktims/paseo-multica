@@ -12,7 +12,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Arrive, Fade, isHovered, Shimmer, Spinner, Spokes, useArrivals, useWebHover } from "./motion-views";
 import { period } from "./motion";
-import { chatArchiveRpc, chatCreateRpc, usableAgentsRpc, type ChatMessage, type ChatSummary } from "../shared/contracts";
+import { chatArchiveRpc, chatCreateRpc, chatInboxId, chatStopRpc, usableAgentsRpc, type ChatMessage, type ChatSummary } from "../shared/contracts";
+import { TicketPermissions } from "./ticket-permissions";
 import { atChatEnd } from "./auto-scroll";
 import { Avatar } from "./avatar";
 import { choiceLabel, groupChoices } from "./assignee-picker";
@@ -21,7 +22,8 @@ import { chatToShow, rememberChat } from "./chat-dock-model";
 import { UnreadBadge, useFabInset } from "./chat-panel";
 import { chatGone, messageHint, pendingFor, queuePositions, rowPreview, ticketFromChat, turnLine, type ChatRow } from "./chat-model";
 import { CreateTicketDialog } from "./create-ticket";
-import { Option, Options } from "./field-editors";
+import { Option, Options, useProjects } from "./field-editors";
+import { useIsLocal } from "./local";
 import { timeAgo } from "./format";
 import { HostTag } from "./host-tag";
 import { useShownHosts } from "./hosts";
@@ -169,7 +171,7 @@ function ChatList({ theme, compact, onOpen, onNew }: { theme: PluginTheme; compa
       {lists.rows.length === 0 && lists.loading ? <ListSkeleton theme={theme} rows={3} /> : null}
       {lists.rows.length === 0 && !lists.loading && lists.errors.length === 0 ? (
         lists.supported.length === 0 ? (
-          <ListEmpty theme={theme} title="Chat needs a Multica connection" hint="A local (Paseo) connection has no chats yet." />
+          <ListEmpty theme={theme} title="Chat isn't available on the hosts on show" hint={lists.reasons[0] ?? "None of their connections has chats."} />
         ) : (
           <ListEmpty theme={theme} title="Ask an agent about anything that isn't a ticket yet." action={{ label: "New chat", onPress: onNew }} />
         )
@@ -282,10 +284,10 @@ function NewChatDialog({ theme, open, onClose, onCreated }: { theme: PluginTheme
             <AgentChoices theme={theme} onCreated={(chat) => onCreated(source, chat)} />
           </SourceProvider>
         ) : choices.length === 0 ? (
-          <Text style={{ ...font.body, color: colors.textMuted }}>{lists.loading ? "Loading…" : "None of the hosts on show has a Multica connection with chats."}</Text>
+          <Text style={{ ...font.body, color: colors.textMuted }}>{lists.loading ? "Loading…" : (lists.reasons[0] ?? "None of the hosts on show has chats.")}</Text>
         ) : (
           <View style={{ gap: space[1] }}>
-            <Text style={{ color: colors.textMuted, ...font.label }}>Which host's Multica?</Text>
+            <Text style={{ color: colors.textMuted, ...font.label }}>Which host?</Text>
             {choices.map((choice) => (
               <Pressable
                 key={sourceKey(choice)}
@@ -304,7 +306,10 @@ function NewChatDialog({ theme, open, onClose, onCreated }: { theme: PluginTheme
   );
 }
 
-// The agents you can invoke, as the new-ticket form's assignee picker lists them.
+// The agents you can invoke, as the new-ticket form's assignee picker lists them (on a local
+// connection each provider's models under its name). On a local connection (issue #106) the agent
+// works in a scratch folder of the plugin's unless you pick a project, where it works in the
+// project's own folder.
 function AgentChoices({ theme, onCreated }: { theme: PluginTheme; onCreated(chat: ChatSummary): void }) {
   const source = useSource();
   const colors = paletteOf(theme);
@@ -312,9 +317,12 @@ function AgentChoices({ theme, onCreated }: { theme: PluginTheme; onCreated(chat
   const queryClient = useQueryClient();
   const listAgents = useRpc(usableAgentsRpc);
   const agents = useQuery({ queryKey: keyFor(source, "usable-agents"), queryFn: () => listAgents({}), staleTime: 5 * 60_000 });
+  const local = useIsLocal();
+  const projects = useProjects();
+  const [projectId, setProjectId] = useState<string | null>(null);
   const create = useRpc(chatCreateRpc);
   const mutation = useMutation({
-    mutationFn: (agentId: string) => create({ agentId }),
+    mutationFn: (agentId: string) => create({ agentId, ...(local && projectId ? { projectId } : {}) }),
     onSuccess: (chat) => {
       void queryClient.invalidateQueries({ queryKey: keyFor(source, "chats") });
       onCreated(chat);
@@ -325,6 +333,20 @@ function AgentChoices({ theme, onCreated }: { theme: PluginTheme; onCreated(chat
   if (!agents.data) return <Spinner size={iconSize.md} color={colors.textMuted} />;
   return (
     <View style={{ gap: space[2.5] }}>
+      {local ? (
+        <View style={{ gap: space[1] }}>
+          <Text style={{ color: colors.textMuted, ...font.caption, fontWeight: weight.semibold }}>Works in</Text>
+          <Options>
+            <Option theme={theme} label="Scratch folder" accessibilityLabel="Work in a scratch folder" selected={projectId === null} disabled={mutation.isPending} onPress={() => setProjectId(null)} />
+            {projects.map((project) => (
+              <Option key={project.id} theme={theme} label={project.title} accessibilityLabel={`Work in ${project.title}`} selected={projectId === project.id} disabled={mutation.isPending} onPress={() => setProjectId(project.id)} />
+            ))}
+          </Options>
+          <Text style={{ color: colors.textMuted, ...font.caption }}>
+            {projectId ? "The agent works in the project's own folder (no worktree), so it can read and change it." : "A folder of the plugin's own, so the agent can't change a project by surprise."}
+          </Text>
+        </View>
+      ) : null}
       <Text style={{ color: colors.textMuted, ...font.label }}>Chat with which agent? It answers each message you send, one after another.</Text>
       {agents.data.length === 0 ? <Text style={{ ...font.body, color: colors.textMuted }}>No agents you can invoke here.</Text> : null}
       {groupChoices(agents.data).map(({ group, items }) => (
@@ -400,6 +422,16 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
   const lastY = useRef(0);
   const scrolled = useRef(false);
 
+  // Stop (local connections, issue #106): ends the agent's reply; messages waiting behind it go on.
+  const stop = useMutation({
+    mutationFn: () => callOn(source, chatStopRpc, { chatId }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: keyFor(source, "chat", chatId) });
+      void queryClient.invalidateQueries({ queryKey: keyFor(source, "chats") });
+    },
+    onError: (error: Error) => toast.error(`Couldn't stop the reply: ${error.message}`),
+  });
+
   const archive = useMutation({
     mutationFn: (archived: boolean) => callOn(source, chatArchiveRpc, { chatId, archived }),
     onSuccess: (_result, archived) => {
@@ -437,7 +469,7 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
           </Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
             <Text numberOfLines={1} style={{ color: colors.textMuted, ...font.caption }}>
-              {chat ? `with ${chat.agentName}${chat.archived ? " · archived" : ""}` : ""}
+              {chat ? `with ${chat.agentName}${chat.projectName ? ` · in ${chat.projectName}` : ""}${chat.archived ? " · archived" : ""}` : ""}
             </Text>
             {hosts.multi ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null}
           </View>
@@ -496,7 +528,12 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
         ))}
         {data.turn ? (
           <Fade show appear>
-            <TurnRow theme={theme} chat={data.chat} line={turnLine(agentName, data.turn, now)} />
+            <TurnRow
+              theme={theme}
+              chat={data.chat}
+              line={turnLine(agentName, data.turn, now)}
+              stop={data.stop && data.turn.state === "running" && !data.chat.archived ? { reason: data.stop.available ? null : data.stop.reason, pending: stop.isPending, onPress: () => stop.mutate() } : null}
+            />
           </Fade>
         ) : null}
         {pending.map((entry) => (
@@ -505,6 +542,13 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
       </View>
     );
   }
+
+  // A permission the agent waits on (local connections): answered here or from its inbox row.
+  const permissions = data?.permissions?.length ? (
+    <View style={{ paddingHorizontal: compact ? space[2] : space[3], paddingTop: space[2] }}>
+      <TicketPermissions theme={theme} compact={compact} issueId={chatInboxId(chatId)} permissions={data.permissions} />
+    </View>
+  ) : null;
 
   const composer = chat?.archived ? (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], padding: space[3] }}>
@@ -561,13 +605,16 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
       >
         {body}
       </ScrollView>
-      <View style={{ borderTopWidth: 1, borderTopColor: colors.divider }}>{composer}</View>
+      <View style={{ borderTopWidth: 1, borderTopColor: colors.divider }}>
+        {permissions}
+        {composer}
+      </View>
       {ticketing && chat && data ? (
         <CreateTicketDialog
           theme={theme}
           compact={compact}
           open
-          project={null}
+          project={chat.projectId ? { id: chat.projectId, label: chat.projectName ?? "Project" } : null}
           prefill={ticketFromChat(chat, data.messages)}
           onClose={() => setTicketing(false)}
           onCreated={(issueId) => onOpenTicket(source, issueId)}
@@ -596,10 +643,25 @@ function MessageView({ theme, message, chat, hint, justSent, now }: { theme: Plu
 // The agent's turn in flight, as Multica draws it under your message: eight spokes fading in turn,
 // "<agent> is replying" with a light passing over it, and how long it has been at it. A turn still
 // waiting for the agent is still, with a clock.
-function TurnRow({ theme, chat, line }: { theme: PluginTheme; chat: ChatSummary; line: string }) {
+// On a local connection the row ends with Stop (dimmed, saying why, where this host can't stop).
+function TurnRow({ theme, chat, line, stop = null }: { theme: PluginTheme; chat: ChatSummary; line: string; stop?: { reason: string | null; pending: boolean; onPress(): void } | null }) {
   const colors = paletteOf(theme);
   const queued = !line.includes(" is replying");
   const [label, ...rest] = line.split(" · ");
+  const stopButton = stop ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={stop.reason ?? (stop.pending ? "Stopping the reply" : "Stop the reply")}
+      accessibilityState={{ disabled: Boolean(stop.reason) || stop.pending }}
+      disabled={Boolean(stop.reason) || stop.pending}
+      onPress={stop.onPress}
+      hitSlop={8}
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1], marginLeft: "auto", paddingHorizontal: space[2], paddingVertical: space[1], borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.pressed : "transparent", opacity: stop.reason ? 0.5 : 1 })}
+    >
+      <Icon name="Square" size={iconSize.xs} color={stop.reason ? colors.textMuted : colors.danger} />
+      <Text style={{ color: colors.text, ...font.caption }}>{stop.pending ? "Stopping…" : "Stop"}</Text>
+    </Pressable>
+  ) : null;
   return (
     <View accessibilityLabel={line} accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingLeft: space[1] }}>
       {queued ? <Icon name="Clock" size={iconSize.sm} color={colors.textMuted} /> : <Spokes size={iconSize.sm} color={colors.text} />}
@@ -609,6 +671,7 @@ function TurnRow({ theme, chat, line }: { theme: PluginTheme; chat: ChatSummary;
         <Shimmer testID="replying-shimmer" text={label!} style={font.caption} color={colors.textMuted} highlight={colors.text} />
       )}
       {rest.length ? <Text style={{ color: colors.textMuted, ...font.caption, fontVariant: ["tabular-nums"] }}>{`· ${rest.join(" · ")}`}</Text> : null}
+      {stopButton}
     </View>
   );
 }
