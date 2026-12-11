@@ -1117,7 +1117,9 @@ export function heavySteps(ctx) {
           // A fresh page (the hosts' servers keep their copies, so a slow read only shows when theirs is stale).
           await reload();
           await untilQuiet(page, 500);
-          const seen = await timed([laptop, buildBox], () => nav(target), 20_000).catch(failed(screen));
+          // With Build box slowed only Laptop is watched: Build box's rows land below what is shown
+          // (client/host-waves.ts), off a phone's screen.
+          const seen = await timed(tag ? [laptop] : [laptop, buildBox], () => nav(target), 20_000).catch(failed(screen));
           add(`${tag}${tag ? screen[0].toUpperCase() + screen.slice(1) : screen}LaptopMs`, seen?.laptop);
           add(`${tag}${tag ? screen[0].toUpperCase() + screen.slice(1) : screen}BuildBoxMs`, seen?.buildBox);
           add(`${tag}${tag ? screen[0].toUpperCase() + screen.slice(1) : screen}LongestMs`, seen?.longest);

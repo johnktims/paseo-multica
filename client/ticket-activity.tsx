@@ -5,7 +5,7 @@ import { ConfirmButtons } from "./pr-ui";
 import { Icon, Loading, useToast } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, memo, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { cancelRunRpc, runTranscriptRpc, type Comment, type RunEntry, type Thread } from "../shared/contracts";
 import { Composer } from "./ticket-composer";
@@ -17,6 +17,8 @@ import type { Settled } from "./run-settle";
 import type { OutboxEntry } from "./outbox";
 import { PendingCard, PendingComment, useRecentlySent } from "./outbox-view";
 import { timeAgo } from "./format";
+import { useProgressiveWindow, type WindowFrom } from "./progressive";
+import { offscreenSkip } from "./offscreen";
 import { Avatar } from "./avatar";
 import { TapTarget } from "./tap-target";
 import { avatarSize, font, heights, iconSize, mono, radii, space, weight } from "./tokens";
@@ -25,6 +27,10 @@ import { LinkedMarkdown } from "./link-chips";
 import { useLinkScope } from "./link-chips";
 import { commentWebUrl } from "../shared/web-links";
 import { canCopy, copy, useFlash } from "./share";
+
+// Off screen the browser skips drawing a thread or a group of lines (client/offscreen.ts).
+const COMMENT_SKIP = offscreenSkip(160, 4);
+const LINES_SKIP = offscreenSkip(28, 4);
 
 // Named fonts first on web: a bare `monospace` can resolve to a font with no Latin glyphs on Linux.
 const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace' });
@@ -86,13 +92,16 @@ interface ActivityProps {
   onLiveLayout?(): void;
   // Runs that just finished, still drawn as live rows while they settle (client/run-settle.ts).
   settling?: ReadonlyMap<string, Settled>;
+  // Which end of a long timeline draws first (client/progressive.ts): where the page opens.
+  windowFrom?: WindowFrom;
 }
 
 // The Activity section: event lines (grouped, older groups collapsed), comment cards with their own
 // reply box, and a live row for each run in flight.
-export function TicketActivity({ theme, compact, issueId, identifier, items, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, latestId, latestRef, onLatestLayout, followId, followRef, onFollowLayout, onQueued, itemRef, onItemLayout, liveRowRef, onLiveLayout, settling }: ActivityProps) {
+export function TicketActivity({ theme, compact, issueId, identifier, items, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, latestId, latestRef, onLatestLayout, followId, followRef, onFollowLayout, onQueued, itemRef, onItemLayout, liveRowRef, onLiveLayout, settling, windowFrom = "all" }: ActivityProps) {
   countRender("TicketActivity");
   const colors = paletteOf(theme);
+  const local = useIsLocal();
   const sent = useRecentlySent(outbox);
   // Comments and activity that come in while the page is open fade and rise into place (issue #104);
   // what was there when it opened, and your own comment replacing its pending card, just show.
@@ -115,11 +124,19 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
   const loose = pending.filter((entry) => !entry.parentId || !threadIds.has(entry.parentId));
   // Your newest waiting comment is the newest thing on the page.
   const latest = loose.length ? loose[loose.length - 1]!.id : latestId;
+  // A long timeline draws the end the page opens on first and the rest while idle (performance
+  // round 3); a link to one comment draws it all.
+  const shown = useProgressiveWindow(
+    items.map((item) => item.id),
+    highlightCommentId ? "all" : windowFrom,
+    issueId,
+  );
+  const agentsKey = agents.map((agent) => `${agent.id}:${agent.name}`).join(",");
   return (
     <View style={{ gap: space[3] }}>
       <Text style={{ color: colors.text, ...font.heading, fontWeight: weight.semibold }}>Activity</Text>
       {items.length === 0 && loose.length === 0 && <Text style={{ ...font.body, color: colors.textMuted }}>No activity yet.</Text>}
-      {items.map((item) => {
+      {items.slice(shown.first, shown.last + 1).map((item) => {
         // Every item has the same wrapper, newest or not: one that becomes (or stops being) the
         // newest keeps its view, so an open reply box in it keeps its text, its focus and its place.
         const newest = item.id === latest;
@@ -132,6 +149,9 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
               if (latestRef && newest) latestRef.current = view;
             }}
             collapsable={false}
+            // Off screen the browser skips drawing a thread or a group of lines (client/offscreen.ts), with 4 px
+            // around for the card's shadow; a live run keeps drawing.
+            style={item.kind === "thread" ? COMMENT_SKIP : item.kind === "lines" ? LINES_SKIP : undefined}
             onLayout={() => {
               onItemLayout?.(item.id);
               if (newest) onLatestLayout?.();
@@ -156,6 +176,17 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
   function activityItem(item: TimelineItem) {
         if (item.kind === "lines") return <LinesGroup key={item.id} theme={theme} issueId={issueId} lines={item.lines} startCollapsed={item.collapsed} now={now} />;
         if (item.kind === "live") return liveRow(item.run, <LiveRunRow theme={theme} compact={compact} issueId={issueId} run={item.run} now={now} settled={settling?.get(item.run.id)} />, item.id);
+        const threadPending = pending.filter((entry) => entry.parentId === item.thread.root.id);
+        const comments = [item.thread.root, ...item.thread.replies];
+        // What the card shows beyond its thread, as one string: it draws again only when this, the
+        // thread or its runs and waiting replies change (performance round 3).
+        const signature = [
+          ...comments.map((comment) => `${comment.id}|${commentRunHint(comment.id, runs, local) ?? ""}|${sent.has(comment.id) ? 1 : 0}|${timeAgo(comment.createdAt, { now, ago: true })}`),
+          ...item.live.map((run) => `${run.id}|${settling?.get(run.id) ? "settling" : ""}`),
+          item.live.length ? String(now) : "",
+          threadPending.some((entry) => entry.id === followId) ? `follow:${followId}` : "",
+          agentsKey,
+        ].join("\n");
         return (
           <CommentCard
             key={item.id}
@@ -168,7 +199,7 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
             live={item.live}
             compact={compact}
             runs={runs}
-            pending={pending.filter((entry) => entry.parentId === item.thread.root.id)}
+            pending={threadPending}
             outbox={outbox}
             agents={agents}
             now={now}
@@ -178,6 +209,7 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
             follow={follow}
             liveRow={liveRow}
             onQueued={onQueued}
+            signature={signature}
           />
         );
   }
@@ -239,7 +271,28 @@ function Line({ theme, issueId, line, now }: { theme: PluginTheme; issueId: stri
   );
 }
 
-export function CommentView({ theme, comment, now, highlighted, small, hint, justSent, emoji, link }: { theme: PluginTheme; comment: Comment; now: number; highlighted: boolean; small: boolean; hint: string | null; justSent: boolean; emoji?: string | null; link?: string | null }) {
+type CommentViewProps = { theme: PluginTheme; comment: Comment; now: number; highlighted: boolean; small: boolean; hint: string | null; justSent: boolean; emoji?: string | null; link?: string | null };
+
+// A comment draws again only when what it shows changes: its fields, its flags, or the minute its
+// time reads (performance round 3: a thread of hundreds of comments used to draw every one of them
+// on each live update and every second a run was in flight).
+export const CommentView = memo(CommentViewBody, (a, b) =>
+  a.theme === b.theme &&
+  a.highlighted === b.highlighted &&
+  a.small === b.small &&
+  a.hint === b.hint &&
+  a.justSent === b.justSent &&
+  a.emoji === b.emoji &&
+  a.link === b.link &&
+  sameComment(a.comment, b.comment) &&
+  timeAgo(a.comment.createdAt, { now: a.now, ago: true }) === timeAgo(b.comment.createdAt, { now: b.now, ago: true }),
+);
+
+function sameComment(a: Comment, b: Comment): boolean {
+  return a === b || (a.id === b.id && a.authorName === b.authorName && a.authorIsAgent === b.authorIsAgent && a.content === b.content && a.createdAt === b.createdAt);
+}
+
+function CommentViewBody({ theme, comment, now, highlighted, small, hint, justSent, emoji, link }: CommentViewProps) {
   countRender("Comment");
   const colors = paletteOf(theme);
   // "Copy link to comment" (issue #127): Multica's address for the comment, its ticket's with
@@ -298,9 +351,28 @@ interface CommentCardProps {
   onQueued?(id: string): void;
   settling?: ReadonlyMap<string, Settled>;
   arrived?: ReadonlySet<string>;
+  // Everything else the card shows, as TicketActivity sums it up (see there).
+  signature: string;
 }
 
-function CommentCard({ theme, issueId, identifier, thread, live, compact, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, sent, follow, liveRow, onQueued, settling, arrived }: CommentCardProps) {
+const sameList = <T,>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((item, index) => item === b[index]);
+
+// A thread's card draws again only when its thread, its signature, its live runs or its waiting
+// replies change; its callbacks read the page's refs, so new ones change nothing.
+const CommentCard = memo(CommentCardBody, (a, b) =>
+  a.theme === b.theme &&
+  a.issueId === b.issueId &&
+  a.identifier === b.identifier &&
+  a.compact === b.compact &&
+  a.thread === b.thread &&
+  a.highlightCommentId === b.highlightCommentId &&
+  a.signature === b.signature &&
+  sameList(a.live, b.live) &&
+  sameList(a.pending, b.pending) &&
+  (a.pending.length === 0 || a.outbox === b.outbox),
+);
+
+function CommentCardBody({ theme, issueId, identifier, thread, live, compact, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, sent, follow, liveRow, onQueued, settling, arrived }: CommentCardProps) {
   const colors = paletteOf(theme);
   // Queued comments on a local connection reach the agent together (commentRunHint).
   const local = useIsLocal();

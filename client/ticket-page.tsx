@@ -821,6 +821,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           liveRowRef={liveRowRef}
           onLiveLayout={measureLive}
           settling={settledRuns.settling}
+          windowFrom={openAtLatest ? "end" : "start"}
         />
         </StopUnavailable.Provider>
       )}

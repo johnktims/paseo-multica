@@ -6,10 +6,12 @@
 // comment box with its Enter-to-send and keyboard handling, and the outbox, so a message goes out
 // exactly once, in order, with "Sending…", "Waiting to send", Retry, Edit and Discard.
 import { countRender } from "./perf";
+import { useProgressiveWindow } from "./progressive";
+import { offscreenSkip } from "./offscreen";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Arrive, Fade, isHovered, Shimmer, Spinner, Spokes, useArrivals, useWebHover } from "./motion-views";
 import { period } from "./motion";
@@ -45,6 +47,9 @@ import { paletteOf } from "./palette";
 import { useLinkScope } from "./link-chips";
 import { chatWebUrl } from "../shared/web-links";
 import { canCopy, canShare, COPIED_MS, copy, share, useFlash } from "./share";
+
+// Off screen the browser skips drawing a message (client/offscreen.ts).
+const MESSAGE_SKIP = offscreenSkip(96);
 
 export { CHAT_PANEL_WIDTH } from "./chat-panel";
 
@@ -163,6 +168,16 @@ function ChatList({ theme, compact, onOpen, onNew }: { theme: PluginTheme; compa
   const lists = useChatLists(hosts.shown, false, true);
   const supportedKeys = new Set(lists.supported.map(sourceKey));
   const fabInset = useFabInset();
+  // Rows are memoised (performance round 3): one stable open callback reads the latest onOpen.
+  const openRef = useRef(onOpen);
+  openRef.current = onOpen;
+  const open = useCallback((row: ChatRow) => openRef.current(row), []);
+  // Hundreds of chats draw the top of the list first and the rest while idle (client/progressive.ts).
+  const shown = useProgressiveWindow(
+    lists.rows.map((row) => `${sourceKey(sourceOf(row))}:${row.chat.id}`),
+    "start",
+    "chat-list",
+  );
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: space[1.5], paddingBottom: Math.max(space[1.5], fabInset) }}>
       <HostDownBanner theme={theme} onRetry={() => void lists.refetch()} />
@@ -177,9 +192,9 @@ function ChatList({ theme, compact, onOpen, onNew }: { theme: PluginTheme; compa
           <ListEmpty theme={theme} title="Ask an agent about anything that isn't a ticket yet." action={{ label: "New chat", onPress: onNew }} />
         )
       ) : null}
-      {lists.rows.map((row) => (
+      {lists.rows.slice(shown.first, shown.last + 1).map((row) => (
         <StaleRow key={`${sourceKey(sourceOf(row))}:${row.chat.id}`} stale={hosts.isStale(row.hostId) || !supportedKeys.has(sourceKey(sourceOf(row)))}>
-          <ChatRowView theme={theme} compact={compact} row={row} hostLabel={hosts.multi ? hosts.label(row.hostId) : null} onPress={() => onOpen(row)} />
+          <ChatRowView theme={theme} compact={compact} row={row} hostLabel={hosts.multi ? hosts.label(row.hostId) : null} onOpen={open} />
         </StaleRow>
       ))}
       {lists.supported.length > 0 ? <ArchivedChats theme={theme} compact={compact} onOpen={onOpen} /> : null}
@@ -217,13 +232,19 @@ function ArchivedRows({ theme, compact, onOpen }: { theme: PluginTheme; compact:
   return (
     <>
       {lists.rows.map((row) => (
-        <ChatRowView key={`${sourceKey(sourceOf(row))}:${row.chat.id}`} theme={theme} compact={compact} row={row} hostLabel={hosts.multi ? hosts.label(row.hostId) : null} onPress={() => onOpen(row)} />
+        <ChatRowView key={`${sourceKey(sourceOf(row))}:${row.chat.id}`} theme={theme} compact={compact} row={row} hostLabel={hosts.multi ? hosts.label(row.hostId) : null} onOpen={onOpen} />
       ))}
     </>
   );
 }
 
-function ChatRowView({ theme, compact, row, hostLabel, onPress }: { theme: PluginTheme; compact: boolean; row: ChatRow; hostLabel: string | null; onPress(): void }) {
+type ChatRowProps = { theme: PluginTheme; compact: boolean; row: ChatRow; hostLabel: string | null; onOpen(row: ChatRow): void };
+
+// A row draws again only when its chat (or where it comes from) changes, not when the list does.
+const ChatRowView = memo(ChatRowBody, (a, b) => a.theme === b.theme && a.compact === b.compact && a.hostLabel === b.hostLabel && a.onOpen === b.onOpen && a.row.chat === b.row.chat && a.row.hostId === b.row.hostId && a.row.connection === b.row.connection);
+
+function ChatRowBody({ theme, compact, row, hostLabel, onOpen }: ChatRowProps) {
+  const onPress = () => onOpen(row);
   countRender("ChatRow");
   const colors = paletteOf(theme);
   const hover = useWebHover();
@@ -413,6 +434,9 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
     onBack();
   }, [gone]);
   const now = useNow(Boolean(data?.turn));
+  // A long chat draws its newest messages first and the older ones above them while idle
+  // (client/progressive.ts).
+  const shown = useProgressiveWindow((data?.messages ?? []).map((message) => message.id), "end", chatId);
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmText, setConfirmText] = useState("");
   const linkScope = useLinkScope(source);
@@ -524,8 +548,8 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
         {data.messages.length === 0 && pending.length === 0 ? (
           <Text style={{ ...font.body, color: colors.textMuted, textAlign: "center", paddingVertical: space[6] }}>{`Ask ${agentName} anything. Each message gets its own reply.`}</Text>
         ) : null}
-        {data.messages.map((message) => (
-          <Arrive key={message.id} animate={arrivedMessages.has(message.id) && !sent.has(message.id)}>
+        {data.messages.slice(shown.first, shown.last + 1).map((message) => (
+          <Arrive key={message.id} style={MESSAGE_SKIP} animate={arrivedMessages.has(message.id) && !sent.has(message.id)}>
             <MessageView theme={theme} message={message} chat={data.chat} hint={messageHint(message, agentName, positions.get(message.id) ?? 1)} justSent={sent.has(message.id)} now={now} />
           </Arrive>
         ))}
@@ -627,7 +651,21 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
   );
 }
 
-function MessageView({ theme, message, chat, hint, justSent, now }: { theme: PluginTheme; message: ChatMessage; chat: ChatSummary; hint: string | null; justSent: boolean; now: number }) {
+type MessageViewProps = { theme: PluginTheme; message: ChatMessage; chat: ChatSummary; hint: string | null; justSent: boolean; now: number };
+
+// A message draws again only when it, its hint or the minute its time reads changes, not when the
+// chat's summary does (each reply changes it) or a second ticks while a reply is coming.
+const MessageView = memo(MessageViewBody, (a, b) =>
+  a.theme === b.theme &&
+  a.message === b.message &&
+  a.hint === b.hint &&
+  a.justSent === b.justSent &&
+  a.chat.agentName === b.chat.agentName &&
+  a.chat.agentEmoji === b.chat.agentEmoji &&
+  timeAgo(a.message.at, { now: a.now, ago: true }) === timeAgo(b.message.at, { now: b.now, ago: true }),
+);
+
+function MessageViewBody({ theme, message, chat, hint, justSent, now }: MessageViewProps) {
   countRender("ChatMessage");
   const colors = paletteOf(theme);
   const comment = { id: message.id, authorName: message.fromAgent ? chat.agentName : "You", authorIsAgent: message.fromAgent, content: message.content, createdAt: message.at };

@@ -1,5 +1,7 @@
+import { useProgressiveWindow } from "./progressive";
 import { countRender } from "./perf";
 import type { PluginTheme } from "@getpaseo/plugin";
+import { memo, useCallback, useRef } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { AgentSummary, Run } from "../shared/contracts";
 import { formatTime } from "./format";
@@ -31,7 +33,10 @@ function RunRow({ theme, run, onOpenIssue }: { theme: PluginTheme; run: Run; onO
   );
 }
 
-function AgentCard({ theme, agent, onOpenIssue }: { theme: PluginTheme; agent: AgentSummary; onOpenIssue(id: string): void }) {
+// A card draws again only when its agent changes (performance round 3: every event redrew them all).
+const AgentCard = memo(AgentCardBody);
+
+function AgentCardBody({ theme, agent, onOpenIssue }: { theme: PluginTheme; agent: AgentSummary; onOpenIssue(id: string): void }) {
   countRender("AgentCard");
   const colors = paletteOf(theme);
   const state = agent.waiting ? "waiting on you" : agent.working ? `working (${agent.activeRuns.length})` : "idle";
@@ -59,10 +64,20 @@ function AgentCard({ theme, agent, onOpenIssue }: { theme: PluginTheme; agent: A
 // Busy agents first (waiting on you, then working), then online ones, then by name. A local
 // connection's rows (one per provider and model) are grouped under their provider, in the order the
 // server gives (the assignee picker's).
-export function AgentsView({ theme, agents, onOpenIssue }: AgentsViewProps) {
+export function AgentsView({ theme, agents, onOpenIssue: givenOpen }: AgentsViewProps) {
   const colors = paletteOf(theme);
+  const openRef = useRef(givenOpen);
+  openRef.current = givenOpen;
+  const onOpenIssue = useCallback((id: string) => openRef.current(id), []);
   const busy = (agent: AgentSummary) => (agent.waiting ? 2 : agent.working ? 1 : 0);
   const grouped = agents.some((agent) => agent.group);
+  const sorted = grouped ? agents : [...agents].sort((a, b) => busy(b) - busy(a) || Number(b.runtimeOnline) - Number(a.runtimeOnline) || a.name.localeCompare(b.name));
+  // Dozens of agents draw the top of the list first and the rest while idle (client/progressive.ts).
+  const shown = useProgressiveWindow(
+    sorted.map((agent) => agent.id),
+    grouped ? "all" : "start",
+    "agents",
+  );
   if (grouped) {
     const groups = [...new Set(agents.map((agent) => agent.group ?? agent.name))];
     return (
@@ -82,10 +97,9 @@ export function AgentsView({ theme, agents, onOpenIssue }: AgentsViewProps) {
       </View>
     );
   }
-  const sorted = [...agents].sort((a, b) => busy(b) - busy(a) || Number(b.runtimeOnline) - Number(a.runtimeOnline) || a.name.localeCompare(b.name));
   return (
     <View style={{ gap: space[2] }}>
-      {sorted.map((agent) => (
+      {sorted.slice(shown.first, shown.last + 1).map((agent) => (
         <AgentCard key={agent.id} theme={theme} agent={agent} onOpenIssue={onOpenIssue} />
       ))}
     </View>
