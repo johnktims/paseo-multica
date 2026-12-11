@@ -5332,7 +5332,7 @@ async function shootInboxUsability(context, label, compact) {
   await visible(page.getByRole("textbox", { name: "Time of day" })).waitFor({ timeout: 3000 });
   await settle(page, 400);
   await shoot(page, `${label}-inbox-snooze-pick-dark`);
-  await page.emulateMedia({ colorScheme: "light" });
+  await page.emulateMedia({ colorScheme: SCHEME });
 }
 
 const browser = await chromium.launch();
@@ -5340,7 +5340,7 @@ try {
   if (only === "inbox-usability") {
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light", ...(compact ? { hasTouch: true } : {}) });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, ...(compact ? { hasTouch: true } : {}) });
       await shootInboxUsability(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `inbox-usability-failed-${label}.png`) }).catch(() => {});
         throw error;
