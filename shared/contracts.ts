@@ -178,6 +178,15 @@ export const issuesRpc = defineRpc({
   output: z.array(issueCard),
 });
 
+// The board's tickets as changes since the version the client has (shared/issues-delta.ts;
+// performance round 3). `since` null, or a version the server no longer keeps: every ticket. A host
+// without it answers "Unknown plugin RPC" and the client asks issuesRpc instead.
+export const issuesSinceRpc = defineRpc({
+  name: "multica.issues.since",
+  input: z.object({ projectIds: z.array(recordId).nullable(), since: z.string().nullable() }),
+  output: z.object({ version: z.string(), full: z.boolean(), rows: z.array(issueCard), removed: z.array(z.string()), order: z.number(), ids: z.array(z.string()).optional() }),
+});
+
 export const issueRpc = defineRpc({
   name: "multica.issue",
   input: z.object({ id: recordId }),
@@ -222,14 +231,28 @@ const thread = z.object({ root: comment, replies: z.array(comment) });
 export type Comment = z.infer<typeof comment>;
 export type Thread = z.infer<typeof thread>;
 
+const commentsOutput = z.object({
+  threads: z.array(thread),
+  workingAgents: z.array(z.string()),
+  agents: z.array(z.object({ id: z.string(), name: z.string() })),
+});
+
 export const commentsRpc = defineRpc({
   name: "multica.comments",
   input: z.object({ issueId: recordId }),
-  output: z.object({
-    threads: z.array(thread),
-    workingAgents: z.array(z.string()),
-    agents: z.array(z.object({ id: z.string(), name: z.string() })),
-  }),
+  output: commentsOutput,
+});
+
+// A long list as the changes since the client's version (shared/issues-delta.ts, performance round 3).
+const listDelta = <T extends z.ZodTypeAny>(item: T) =>
+  z.object({ version: z.string(), full: z.boolean(), rows: z.array(item), removed: z.array(z.string()), order: z.number(), ids: z.array(z.string()).optional() });
+
+// A ticket's comments with the threads as changes since `since` (a thread by its first comment's id).
+// A host without it answers "Unknown plugin RPC" and the client asks commentsRpc instead.
+export const commentsSinceRpc = defineRpc({
+  name: "multica.comments.since",
+  input: z.object({ issueId: recordId, since: z.string().nullable() }),
+  output: z.object({ version: z.string(), rest: commentsOutput.omit({ threads: true }), list: listDelta(thread) }),
 });
 
 // `clientId` is the send's id in the device's outbox (client/outbox.ts): Multica gets it as the
@@ -1347,20 +1370,30 @@ const chatMessage = z.object({
 });
 export type ChatMessage = z.infer<typeof chatMessage>;
 
+const chatOutput = z.object({
+  chat: chatSummary,
+  messages: z.array(chatMessage),
+  // The agent's turn in flight, if any: queued (not picked up yet) or running.
+  turn: z.object({ id: z.string(), state: z.enum(["queued", "running"]), since: z.string() }).nullable(),
+  // Local connections (issue #106): whether Stop can end the turn in flight (and why not), and
+  // the permissions the agent is waiting on, answered with permissionRespondRpc under the chat's
+  // inbox id (chatInboxId). Missing on Multica, which has neither for chats.
+  stop: z.object({ available: z.boolean(), reason: z.string().nullable() }).optional(),
+  permissions: z.array(permissionRequest).optional(),
+});
+
 export const chatRpc = defineRpc({
   name: "multica.chat",
   input: z.object({ chatId: recordId }),
-  output: z.object({
-    chat: chatSummary,
-    messages: z.array(chatMessage),
-    // The agent's turn in flight, if any: queued (not picked up yet) or running.
-    turn: z.object({ id: z.string(), state: z.enum(["queued", "running"]), since: z.string() }).nullable(),
-    // Local connections (issue #106): whether Stop can end the turn in flight (and why not), and
-    // the permissions the agent is waiting on, answered with permissionRespondRpc under the chat's
-    // inbox id (chatInboxId). Missing on Multica, which has neither for chats.
-    stop: z.object({ available: z.boolean(), reason: z.string().nullable() }).optional(),
-    permissions: z.array(permissionRequest).optional(),
-  }),
+  output: chatOutput,
+});
+
+// A chat with its messages as changes since `since` (performance round 3); a host without it answers
+// "Unknown plugin RPC" and the client asks chatRpc instead.
+export const chatSinceRpc = defineRpc({
+  name: "multica.chat.since",
+  input: z.object({ chatId: recordId, since: z.string().nullable() }),
+  output: z.object({ version: z.string(), rest: chatOutput.omit({ messages: true }), list: listDelta(chatMessage) }),
 });
 
 // The id a local chat's inbox row (a permission its agent asks for) and its permission answers go

@@ -1,12 +1,13 @@
 // The Working list: tickets an agent is queued or running on, across the shown hosts.
 import { useQueries } from "@tanstack/react-query";
-import { issuesRpc, type IssueCard } from "../shared/contracts";
+import { type IssueCard } from "../shared/contracts";
 import { isBusy, isWaiting } from "./activity";
 import { waitingFirst, workingCards } from "./views";
 import { mergeNewestFirst, type Tagged } from "./host-selection";
 import { liveStateOf, useLiveSources } from "./live";
 import { useHostWaves } from "./host-waves";
-import { callOn, keyFor, sourceKey, type Source } from "./source";
+import { keyFor, sourceKey, type Source } from "./source";
+import { loadIssues } from "./issues-query";
 
 // The board's "all projects" list; the Working list shares its cache and live updates.
 export const allIssuesKey = (source: Source) => keyFor(source, "issues", "all");
@@ -16,7 +17,7 @@ export function useWorking(sources: readonly Source[]) {
   const queries = useQueries({
     queries: sources.map((source) => ({
       queryKey: allIssuesKey(source),
-      queryFn: () => callOn(source, issuesRpc, { projectIds: null }),
+      queryFn: () => loadIssues(source, null),
       refetchInterval: liveStateOf(source).live ? (false as const) : 30_000,
     })),
   });

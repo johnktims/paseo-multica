@@ -11,13 +11,14 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
-import { issuesRpc, navSettings, runWorkDirsRpc } from "../shared/contracts";
+import { navSettings, runWorkDirsRpc } from "../shared/contracts";
 import { HostPip } from "./host-tag";
 import { useShownHosts } from "./hosts";
 import { AGENT_STATE_LABEL, agentState, capped, compareAgents, compareWorkspaces, ticketsInWorkspace, workspaceTitle, type AgentState, type RunDir, type WorkspaceDir } from "./paseo-model";
 import { hasPaseoHooks, TerminalsBoundary, usePaseoNav } from "./paseo-nav";
 import { KeyHint } from "./shortcut-runtime";
 import { callOn, keyFor, type Source } from "./source";
+import { loadIssues } from "./issues-query";
 import { updateViewSettings, useViewSettings } from "./view-prefs";
 import { allIssuesKey } from "./working";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
@@ -99,7 +100,7 @@ function HostBlock({ theme, compact, source }: Sizes & { source: Source }) {
   const located = useWorkspaces({ hosts: [hostId], where: visible, groupBy: (workspace) => ({ key: workspace.ref.key, title: JSON.stringify([workspace.directory, workspace.branch]) }) });
   const agents = useAgents({ hosts: [hostId], where: (agent) => !agent.background, orderBy: compareAgents, groupBy: (agent) => agent.workspace.key });
   const runDirs = useQuery({ queryKey: keyFor(source, "workdirs"), queryFn: () => callOn(source, runWorkDirsRpc, {}), staleTime: 60_000 });
-  const issues = useQuery({ queryKey: allIssuesKey(source), queryFn: () => callOn(source, issuesRpc, { projectIds: null }), staleTime: 60_000 });
+  const issues = useQuery({ queryKey: allIssuesKey(source), queryFn: () => loadIssues(source, null), staleTime: 60_000 });
   const dirs: WorkspaceDir[] = located.map((group) => {
     const [directory, branch] = JSON.parse(group.title ?? "[]") as [string, string | null];
     return { key: group.key, directory, branch };

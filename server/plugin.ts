@@ -5,8 +5,9 @@ import type { ZodType } from "zod";
 import type { output as ZodOutput } from "zod";
 import type { Backend } from "./backend.ts";
 import { backendFor } from "./backends.ts";
-import { withConnection } from "./connection.ts";
+import { connectionKey, withConnection } from "./connection.ts";
 import { defaultWorkspaceName } from "./default-name.ts";
+import { answerObject, DeltaCache } from "../shared/issues-delta.ts";
 import { connections } from "./connections.ts";
 import { getJobSteps, getStepLog } from "./jobs.ts";
 import { getFileLines, getPrOptions, getPrPage, previewPrOp, runPrOp } from "./pr-review.ts";
@@ -21,7 +22,13 @@ import { jsonBytes, perfEnabled, perfSpan } from "./perf.ts";
 import { registerAgentTools } from "./agent-tools.ts";
 import { DEFAULT_CONNECTION_ID } from "../shared/contracts.ts";
 import { chatArchiveRpc, chatCreateRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc, chatStopRpc } from "../shared/contracts.ts";
-import { permissionRespondRpc, archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, inboxPresetsRpc, inboxPresetsPutRpc, searchRpc, linkScopeRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import { permissionRespondRpc, archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, inboxPresetsRpc, inboxPresetsPutRpc, searchRpc, linkScopeRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, issuesSinceRpc, commentsSinceRpc, chatSinceRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+// What each list of tickets last answered with, for issuesSinceRpc (performance round 3).
+// Versions of the long lists, for the *.since RPCs (performance round 3): each kind its own, so
+// many open chats never push a board's list out.
+const issueDeltas = new DeltaCache();
+const commentDeltas = new DeltaCache();
+const chatDeltas = new DeltaCache();
 
 // Everything the plugin's server entry registers (index.server.ts), importable by the tests.
 export function contribute(host: PluginServerContext) {
@@ -66,9 +73,12 @@ export function contribute(host: PluginServerContext) {
   handle(workspacesRpc, listWorkspaces);
   route(treeRpc, (backend, input) => backend.tree(input));
   route(issuesRpc, (backend, input) => backend.issues(input));
+  // Performance round 3: the same list as changes since the client's version (shared/issues-delta.ts).
+  route(issuesSinceRpc, async (backend, input) => issueDeltas.answer(`${connectionKey()}#${input.projectIds === null ? "*" : [...input.projectIds].sort().join(",")}`, await backend.issues({ projectIds: input.projectIds }), input.since));
   route(issueRpc, (backend, input) => backend.issue(input));
   route(agentsRpc, (backend, input) => backend.agents(input));
   route(commentsRpc, (backend, input) => backend.comments(input));
+  route(commentsSinceRpc, async (backend, input) => answerObject(commentDeltas, `${connectionKey()}#${input.issueId}`, await backend.comments({ issueId: input.issueId }), "threads", input.since, (thread) => thread.root.id));
   route(addCommentRpc, (backend, input) => backend.addComment(input));
   route(pinsRpc, (backend, input) => backend.pins(input));
   route(setPinRpc, (backend, input) => backend.setPin(input));
@@ -108,6 +118,7 @@ export function contribute(host: PluginServerContext) {
   route(permissionRespondRpc, (backend, input) => backend.respondPermission(input));
   route(chatsRpc, (backend, input) => backend.chats(input));
   route(chatRpc, (backend, input) => backend.chat(input));
+  route(chatSinceRpc, async (backend, input) => answerObject(chatDeltas, `${connectionKey()}#${input.chatId}`, await backend.chat({ chatId: input.chatId }), "messages", input.since));
   route(chatCreateRpc, (backend, input) => backend.chatCreate(input));
   route(chatSendRpc, (backend, input) => backend.chatSend(input));
   route(chatReadRpc, (backend, input) => backend.chatRead(input));

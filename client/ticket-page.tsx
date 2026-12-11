@@ -1,6 +1,7 @@
 import { countRender } from "./perf";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { sourceKey, useRpc, useKey, useSource } from "./source";
+import { useCommentsLoader } from "./issues-query";
 import { entriesFor, laneOf } from "./outbox";
 import { forgetShown, useOutboxEntries, useShownTicket } from "./outbox-store";
 import { useRememberOpenedTicket } from "./search-prefs";
@@ -15,7 +16,7 @@ import { useLinkScope } from "./link-chips";
 import { ticketMarkdown, ticketWebUrl } from "../shared/web-links";
 import { canCopy, canShare, copy, COPIED_MS, share } from "./share";
 import { Pressable, RefreshControl, type ScrollView, Text, View } from "react-native";
-import { commentsRpc, issueRpc, navSettings, ticketActivityRpc } from "../shared/contracts";
+import { issueRpc, navSettings, ticketActivityRpc } from "../shared/contracts";
 import { contextBarShown, followOffset, initialScroll, latestItem, latestOffscreen, latestOffset, spanVisible, unseenAfter, type ScrollGeometry } from "./ticket-scroll";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { ChatFabClearance, HeaderChatButton, useFabInset } from "./chat-panel";
@@ -181,7 +182,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const hosts = useOptionalShownHosts();
   const colors = paletteOf(theme);
   const getIssue = useRpc(issueRpc);
-  const getComments = useRpc(commentsRpc);
+  const getComments = useCommentsLoader();
   const getActivity = useRpc(ticketActivityRpc);
   const queryClient = useQueryClient();
   const { live, stream } = useLiveUpdates();

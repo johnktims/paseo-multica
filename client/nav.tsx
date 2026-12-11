@@ -16,7 +16,6 @@ import {
   DEFAULT_CONNECTION_ID,
   inboxCountRpc,
   inboxListRpc,
-  issuesRpc,
   pinsRpc,
   treeRpc,
   type BoardViewName,
@@ -33,6 +32,7 @@ import { blurAfterPointerPress } from "./pointer-focus";
 import { useUnreadCounts, type TicketRef } from "./inbox-data";
 import { selectionKey } from "./picker";
 import { callOn, keyFor, type Source, sourceKey } from "./source";
+import { loadIssues } from "./issues-query";
 import { StarIcon } from "./star";
 import { applyChange } from "./view-prefs-model";
 import { updateViewSettings, useViewSettings } from "./view-prefs";
@@ -109,7 +109,7 @@ function usePrefetch(hosts: ShownHosts) {
       });
       void queryClient.prefetchQuery({
         queryKey: allIssuesKey(source),
-        queryFn: () => callOn(source, issuesRpc, { projectIds: null }),
+        queryFn: () => loadIssues(source, null),
         staleTime: PREFETCH_STALE_MS,
       });
     }

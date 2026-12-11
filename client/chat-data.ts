@@ -4,11 +4,12 @@
 // any other change the watcher would see sooner.
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { chatReadRpc, chatRpc, chatsRpc, CHAT_PANEL_DEFAULTS, type ChatPanelPrefs } from "../shared/contracts";
+import { chatReadRpc, chatsRpc, CHAT_PANEL_DEFAULTS, type ChatPanelPrefs } from "../shared/contracts";
 import { useHostWaves } from "./host-waves";
 import { mergeChats, unreadTotal, type ChatRow } from "./chat-model";
 import { liveStateOf, useLiveSources, useLiveUpdates } from "./live";
 import { callOn, keyFor, sourceKey, useKey, useRpc, useSource, type Source } from "./source";
+import { useChatLoader } from "./issues-query";
 import { updateViewSettings, useViewSettings } from "./view-prefs";
 
 // While the agent works on a reply (or a message of yours is on its way), the open chat looks every
@@ -81,7 +82,7 @@ export function useChatCount(sources: readonly Source[]): { unread: number; avai
 // One chat, within its source's provider. `busy`: one of your messages to it is still in the outbox.
 export function useChat(chatId: string, busy: boolean) {
   const qk = useKey();
-  const getChat = useRpc(chatRpc);
+  const getChat = useChatLoader();
   const { stream } = useLiveUpdates();
   const query = useQuery({
     queryKey: qk("chat", chatId),
