@@ -301,6 +301,62 @@ async function shootTicket(page, label, compact) {
   await closeTicket(page, compact);
 }
 
+// Mentions in the comment box (issue #153): picking Reviewer shows "@Reviewer" in the box, not its
+// Markdown link; deleting into it removes it whole; the draft keeps it across leaving the ticket; the
+// comment Multica gets has the link.
+async function shootMention(page, label, compact) {
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  const box = page.getByRole("textbox", { name: "Comment", exact: true });
+  const value = () => box.inputValue();
+  const expectValue = async (expected, what) => {
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && (await value()) !== expected) await page.waitForTimeout(100);
+    const seen = await value();
+    if (seen !== expected) throw new Error(`${what}: the box has ${JSON.stringify(seen)}, wanted ${JSON.stringify(expected)}`);
+  };
+  await box.click();
+  await page.getByRole("button", { name: "Mention an agent", exact: true }).click();
+  await page.getByRole("button", { name: "Mention Reviewer", exact: true }).click();
+  await page.keyboard.type("can you double-check the layout?");
+  await expectValue("@Reviewer can you double-check the layout?", "after picking Reviewer");
+  await settle(page, 400);
+  await shoot(page, `${label}-ticket-mention`);
+  // Delete on its first character takes the whole mention.
+  await box.press("Home");
+  await page.keyboard.press("Delete");
+  await expectValue(" can you double-check the layout?", "Delete on the mention");
+  // "@rev" and the first suggestion: Enter on desktop, a tap on a phone (Return types a new line).
+  await box.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("@rev");
+  if (compact) await page.getByRole("button", { name: "Mention Reviewer", exact: true }).click();
+  else await page.keyboard.press("Enter");
+  await page.keyboard.type("please check");
+  await expectValue("@Reviewer please check", "after @rev");
+  // Backspace into it from the end removes it whole too, and the text after it stays.
+  await box.press("End");
+  for (let i = 0; i < "please check".length + 1; i++) await page.keyboard.press("Backspace");
+  await expectValue("@Reviewer", "Backspace up to the mention");
+  await page.keyboard.press("Backspace");
+  await expectValue("", "Backspace into the mention");
+  await page.keyboard.type("@rev");
+  if (compact) await page.getByRole("button", { name: "Mention Reviewer", exact: true }).click();
+  else await page.keyboard.press("Enter");
+  await page.keyboard.type("please check");
+  // The draft survives leaving the ticket.
+  await closeTicket(page, compact);
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  await expectValue("@Reviewer please check", "the draft after leaving the ticket");
+  await page.getByRole("button", { name: "Send comment", exact: true }).click();
+  await expectValue("", "after sending");
+  await waitUntil(() => {
+    const state = JSON.parse(readFileSync(join(home, "fake-multica", "state.json"), "utf8"));
+    return state.comments.some((comment) => /^\[@Reviewer\]\(mention:\/\/agent\/[0-9a-f-]+\) please check$/.test(comment.content));
+  }, "the comment reaches the fake with the mention's link");
+  console.log(`${label}: mention shown as @Reviewer, removed whole, kept in the draft, sent as its link`);
+  await closeTicket(page, compact);
+}
+
 // The PR review screen against the fake gh: lumen-demo/checkout-web#101, linked to LUM-1.
 // Every step clicks the real control, so this doubles as a walk through the review flow.
 async function shootPr(page, label, compact) {
@@ -2172,7 +2228,8 @@ async function shootEnter(page, label, compact) {
   await shoot(page, `${label}-enter-mention`);
   await page.keyboard.press("Enter");
   await settle(page, 800);
-  check("Enter with the mention picker open picked the agent", (await box.inputValue()).includes("mention://agent/"));
+  // The box shows the mention as "@Builder"; its link goes out with the comment (issue #153).
+  check("Enter with the mention picker open picked the agent", (await box.inputValue()) === "hello @Builder ");
   check("...and sent nothing", !fakeComments("LUM-1").some((value) => value.includes("hello")));
   await box.fill("");
 
@@ -5831,6 +5888,7 @@ try {
     }
     if (only === "ticket") {
       await shootTicket(page, label, compact);
+      await shootMention(page, label, compact);
       await context.close();
       continue;
     }
