@@ -4045,6 +4045,7 @@ async function shootInboxFiltersHosts(context, label, compact) {
     await settle(page, 400);
   };
   const closeMenu = async () => {
+    if (!(await menuOpen())) return;
     if (compact) await button("Done filtering").click();
     else {
       await anyRole("Search filters").focus();
@@ -4174,6 +4175,7 @@ async function shootInboxFilters(context, label, compact) {
   const menuOpen = () => anyRole("Search filters").isVisible().catch(() => false);
   // Esc clears the search, then closes the menu (wide); the sheet has Done.
   const closeMenu = async () => {
+    if (!(await menuOpen())) return;
     if (compact) await button("Done filtering").click();
     else {
       await anyRole("Search filters").focus();
@@ -4392,6 +4394,28 @@ async function shootInboxFilters(context, label, compact) {
   await anyRole("Saved filter: My mentions").waitFor({ timeout: 5000 });
   await closeMenu();
   console.log(`${label}: deleted and restored a preset`);
+
+  // Dark, and with the Multica theme off: the bar and the menu in each.
+  await openMenu();
+  await anyRole("Saved filter: My mentions").click();
+  await settle(page, 300);
+  if (compact) await closeMenu();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await settle(page, 800);
+  if (!(await menuOpen())) await openMenu();
+  await shoot(page, `${label}-inbox-filters-dark`);
+  await closeMenu();
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.evaluate(() => localStorage.setItem("@paseo:plugin-device-settings:multica/appearance", JSON.stringify({ version: 1, values: { multicaTheme: false } })));
+  await page.reload();
+  await passOnboarding(page, compact);
+  await openMultica(page, compact).catch(() => {});
+  if (compact) await page.getByRole("button", { name: "New issue", exact: true }).waitFor({ timeout: 30_000 }).catch(() => {});
+  if (!(await switcher().isVisible().catch(() => false))) await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await expectSwitcher("My mentions", "with the Multica theme off");
+  await openMenu();
+  await shoot(page, `${label}-inbox-filters-paseo-theme`);
+  await closeMenu();
   return page;
 }
 
