@@ -1340,8 +1340,12 @@ async function main() {
     const tick = all?.["watcher tick"];
     // A tick's calls: the median tick (the budget), the mean (the chat list is read again once a
     // minute, or when a chat turn starts or ends) and the most any tick made.
+    // The budget is the steady poll: the connection's first tick has no snapshot to compare with, so it
+    // reads the chat list as a baseline (a fourth call, once). With the stream up there are only a few
+    // ticks in a run, so that tick would otherwise be the median of two. The lower median of the rest.
     const sorted = tick ? [...tick.perCall].sort((a, b) => a - b) : [];
-    if (tick) results.watcher = { ticks: tick.n, msPerTick: Math.round(tick.ms / tick.n), callsPerTick: sorted[Math.floor(sorted.length / 2)], meanCallsPerTick: Math.round(((tick.spawns + tick.http) / tick.n) * 10) / 10, maxCallsPerTick: sorted.at(-1), spawnsPerTick: Math.round((tick.spawns / tick.n) * 10) / 10, httpPerTick: Math.round((tick.http / tick.n) * 10) / 10, bytesPerTick: Math.round(tick.inBytes / tick.n) };
+    const steady = tick ? tick.perCall.slice(1).sort((a, b) => a - b) : [];
+    if (tick) results.watcher = { ticks: tick.n, msPerTick: Math.round(tick.ms / tick.n), firstTickCalls: tick.perCall[0], callsPerTick: steady.length ? steady[Math.floor((steady.length - 1) / 2)] : tick.perCall[0], meanCallsPerTick: Math.round(((tick.spawns + tick.http) / tick.n) * 10) / 10, maxCallsPerTick: sorted.at(-1), spawnsPerTick: Math.round((tick.spawns / tick.n) * 10) / 10, httpPerTick: Math.round((tick.http / tick.n) * 10) / 10, bytesPerTick: Math.round(tick.inBytes / tick.n) };
     console.log(`watcher: ${JSON.stringify(results.watcher ?? null)}`);
     await context.close();
   } finally {
