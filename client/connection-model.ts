@@ -10,21 +10,44 @@ function slug(text: string): string {
 
 const randomSuffix = () => Math.random().toString(36).slice(2, 6).padEnd(4, "0");
 
-// A connection from the form, or null when it can't be added: no name, nothing that sets it apart
-// from the default connection, or the same profile and workspace as one already there. Its id is
-// the name plus a random suffix: removing "Ops" and adding a new "Ops" must not reuse the old id,
-// or per-device prefs, the last ticket and cached data would point the old ones at the new instance.
-export function newConnection(label: string, profile: string, workspace: string, existing: readonly Connection[], suffix: () => string = randomSuffix): Connection | null {
+// Why the form can't be added yet, in words for the hint under Add; null when it can. The first
+// reason is the plain one ("Needs a name, ..."), which the hint also shows before anything is typed.
+export const NEEDS_HINT = "Needs a name, and a profile or a workspace.";
+
+export function connectionIssue(label: string, profile: string, workspace: string, existing: readonly Connection[], reserved: readonly string[] = []): string | null {
   const name = label.trim();
   const profileName = profile.trim() || null;
   const workspaceId = workspace.trim() || null;
-  if (!name || (!profileName && !workspaceId)) return null;
-  if (existing.some((item) => item.profile === profileName && item.workspaceId === workspaceId)) return null;
+  if (!name) return NEEDS_HINT;
+  const sameName = [...existing.map((item) => item.label), ...reserved].some((other) => other.trim().toLowerCase() === name.toLowerCase());
+  if (sameName) return `A connection named ${name} already exists. Pick another name.`;
+  if (!profileName && !workspaceId) return NEEDS_HINT;
+  const same = existing.find((item) => item.profile === profileName && item.workspaceId === workspaceId);
+  if (same) return `${profileName ? `Profile ${profileName}` : "That workspace"} is already added as ${same.label}.`;
+  return null;
+}
+
+// A connection from the form, or null when it can't be added (connectionIssue says why). Its id is
+// the name plus a random suffix: removing "Ops" and adding a new "Ops" must not reuse the old id,
+// or per-device prefs, the last ticket and cached data would point the old ones at the new instance.
+export function newConnection(label: string, profile: string, workspace: string, existing: readonly Connection[], suffix: () => string = randomSuffix, reserved: readonly string[] = []): Connection | null {
+  if (connectionIssue(label, profile, workspace, existing, reserved)) return null;
+  const name = label.trim();
+  const profileName = profile.trim() || null;
+  const workspaceId = workspace.trim() || null;
   const taken = new Set([DEFAULT_CONNECTION_ID, ...existing.map((item) => item.id)]);
   const base = slug(name);
   let id = `${base}-${suffix()}`;
   while (taken.has(id)) id = `${base}-${suffix()}`;
   return { id, label: name, profile: profileName, workspaceId };
+}
+
+// Renaming: the new label, or why not. Names stay unique, the connection's own included.
+export function renameIssue(id: string, label: string, existing: readonly Connection[], reserved: readonly string[] = []): string | null {
+  const name = label.trim();
+  if (!name) return "A connection needs a name.";
+  const others = [...existing.filter((item) => item.id !== id).map((item) => item.label), ...reserved];
+  return others.some((other) => other.trim().toLowerCase() === name.toLowerCase()) ? `A connection named ${name} already exists. Pick another name.` : null;
 }
 
 // The "Local (Paseo)" connection: this host's own Paseo workspaces and agents as tickets. Null when

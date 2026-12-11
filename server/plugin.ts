@@ -6,6 +6,7 @@ import type { output as ZodOutput } from "zod";
 import type { Backend } from "./backend.ts";
 import { backendFor } from "./backends.ts";
 import { withConnection } from "./connection.ts";
+import { defaultWorkspaceName } from "./default-name.ts";
 import { connections } from "./connections.ts";
 import { getJobSteps, getStepLog } from "./jobs.ts";
 import { getFileLines, getPrOptions, getPrPage, previewPrOp, runPrOp } from "./pr-review.ts";
@@ -18,6 +19,7 @@ import { localPushHooks } from "./watch/local-push.ts";
 import { runMultica } from "./cli.ts";
 import { jsonBytes, perfEnabled, perfSpan } from "./perf.ts";
 import { registerAgentTools } from "./agent-tools.ts";
+import { DEFAULT_CONNECTION_ID } from "../shared/contracts.ts";
 import { chatArchiveRpc, chatCreateRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc, chatStopRpc } from "../shared/contracts.ts";
 import { permissionRespondRpc, archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, inboxPresetsRpc, inboxPresetsPutRpc, searchRpc, linkScopeRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 
@@ -40,7 +42,17 @@ export function contribute(host: PluginServerContext) {
   // Inbox presets (issue #138) belong to the host, not to one of its connections.
   server.handle(inboxPresetsRpc, () => listPresets());
   server.handle(inboxPresetsPutRpc, ({ presets }) => putInboxPresets(presets));
-  server.handle(connectionsRpc, async (_input, context) => (await all.list(context.paseo)).map(({ id, label, type }) => ({ id, label, local: type === "paseo" })));
+  // The default connection is named by the user, else after its workspace ("Lumen"), else "Default".
+  server.handle(connectionsRpc, async (_input, context) => {
+    const [list, custom] = await Promise.all([all.list(context.paseo), (all.defaultLabel?.() ?? null)]);
+    return Promise.all(
+      list.map(async ({ id, label, type }) => ({
+        id,
+        label: id !== DEFAULT_CONNECTION_ID ? label : custom ?? (type === "paseo" ? label : (await defaultWorkspaceName()) ?? label),
+        local: type === "paseo",
+      })),
+    );
+  });
   server.handle(localSupportRpc, async (_input, context) => {
     const api = localPaseo(context.paseo);
     if (!api) return { available: false, reason: NO_LOCAL_API };

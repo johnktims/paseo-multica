@@ -11,7 +11,7 @@ import {
 } from "@getpaseo/plugin/client/ui";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, Text, View, type ViewStyle } from "react-native";
 import {
   DEFAULT_CONNECTION_ID,
   inboxCountRpc,
@@ -157,6 +157,37 @@ function HostChip({
     </Pressable>
   );
 }
+const CONNECTION_CHIP_HEIGHT_COMPACT = 30;
+
+// A chip with a 44 pt tap area on a phone: the pressable is padded out to the tap height and the
+// chip is drawn inside it (hitSlop does nothing on the web). Wide layouts keep the small chip.
+function ChipButton({
+  compact,
+  chipHeight,
+  chipStyle,
+  children,
+  ...props
+}: Omit<React.ComponentProps<typeof Pressable>, "children" | "style"> & {
+  children: ReactNode;
+  title?: string;
+  compact: boolean;
+  chipHeight: number;
+  chipStyle: ViewStyle;
+}) {
+  if (!compact)
+    return (
+      <HostChip {...props} style={chipStyle}>
+        {children}
+      </HostChip>
+    );
+  const extra = Math.max(0, Math.ceil((heights.tap - chipHeight) / 2));
+  return (
+    <HostChip {...props} style={{ paddingVertical: extra, justifyContent: "center" }}>
+      <View style={chipStyle}>{children}</View>
+    </HostChip>
+  );
+}
+
 export function HostButtons({
   theme,
   compact,
@@ -180,7 +211,9 @@ export function HostButtons({
     const state = on ? "on" : "off";
     return (
       <Shake key={button.id} token={shook.id === button.id ? shook.count : 0}>
-        <HostChip
+        <ChipButton
+          compact={compact}
+          chipHeight={heights.row}
           title={last ? LAST_ON_HINT : undefined}
           accessibilityRole="button"
           accessibilityLabel={`Host ${button.label}`}
@@ -201,7 +234,7 @@ export function HostButtons({
                 count: current.count + 1,
               }));
           }}
-          style={{
+          chipStyle={{
             flexDirection: "row",
             alignItems: "center",
             gap: space[1.5],
@@ -236,7 +269,7 @@ export function HostButtons({
           >
             {button.label}
           </Text>
-        </HostChip>
+        </ChipButton>
       </Shake>
     );
   };
@@ -248,7 +281,7 @@ export function HostButtons({
       contentContainerStyle={{
         gap: space[1.5],
         paddingHorizontal: space[3],
-        paddingVertical: space[2],
+        paddingVertical: compact ? space[0.5] : space[2],
         alignItems: "center",
       }}
     >
@@ -280,7 +313,7 @@ export function ConnectionSwitcher({
       contentContainerStyle={{
         gap: space[1.5],
         paddingHorizontal: space[3],
-        paddingBottom: space[2],
+        paddingBottom: compact ? space[0.5] : space[2],
         paddingTop: hosts.showButtons ? 0 : space[2],
         alignItems: "center",
       }}
@@ -311,8 +344,10 @@ export function ConnectionSwitcher({
             {choices.map((choice) => {
               const selected = choice.id === shown;
               return (
-                <Pressable
+                <ChipButton
                   key={choice.id}
+                  compact={compact}
+                  chipHeight={compact ? CONNECTION_CHIP_HEIGHT_COMPACT : 24}
                   accessibilityRole="button"
                   accessibilityLabel={
                     hosts.multi
@@ -321,8 +356,8 @@ export function ConnectionSwitcher({
                   }
                   accessibilityState={{ selected }}
                   onPress={() => hosts.setConnection(source.hostId, choice.id)}
-                  style={{
-                    height: compact ? 30 : 24,
+                  chipStyle={{
+                    height: compact ? CONNECTION_CHIP_HEIGHT_COMPACT : 24,
                     justifyContent: "center",
                     paddingHorizontal: space[2],
                     borderRadius: radii.md,
@@ -344,7 +379,7 @@ export function ConnectionSwitcher({
                   >
                     {choice.label}
                   </Text>
-                </Pressable>
+                </ChipButton>
               );
             })}
           </View>

@@ -1479,3 +1479,13 @@ test("live stream: outside changes reach the ticket copy and the subscribers at 
     stopListening();
   }
 });
+
+test("connections: the default connection is named after its workspace", async () => {
+  const { defaultWorkspaceName, resetDefaultWorkspaceName } = await import("./default-name.ts");
+  resetDefaultWorkspaceName();
+  assert.equal(await defaultWorkspaceName(), "Lumen");
+  // A second look inside the minute doesn't ask the CLI again.
+  const before = readFileSync(join(dir, "calls.log"), "utf8").split("\n").length;
+  assert.equal(await defaultWorkspaceName(), "Lumen");
+  assert.equal(readFileSync(join(dir, "calls.log"), "utf8").split("\n").length, before);
+});

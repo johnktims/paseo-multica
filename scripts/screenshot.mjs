@@ -2942,6 +2942,27 @@ async function checkLastHostShake(context, page, label, compact) {
   await filmstrip(context, `${label}-hosts-shake`, [{ caption: "Tapping the last host on: the chip shakes once (frames as they were drawn, offset beneath), then rests; with reduced motion it stays still. No message.", frames, times, width: Math.round(clip.width * 2) }]);
 }
 
+// Issue #155 item 2: a host or connection chip on a phone has a 44 pt tap area (its box plus hitSlop), and a merged
+// inbox row names its host in text beside the colour mark. `name` is the chip's accessibility label.
+async function checkChipTap(page, name, where) {
+  const chip = page.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
+  await chip.waitFor({ timeout: 15_000 });
+  const box = await chip.boundingBox();
+  const extra = Math.max(0, (44 - box.height) / 2);
+  const hits = await page.evaluate(({ x, ys, name }) => ys.map((y) => Boolean(document.elementFromPoint(x, y)?.closest(`[aria-label="${name}"]`))), { x: box.x + box.width / 2, ys: [box.y - extra + 1, box.y + box.height + extra - 1], name });
+  console.log(`${where}: "${name}" is ${box.height} px high, its tap area is ${box.height >= 43.5 ? "its own box" : `${extra.toFixed(0)} px past it (${hits.join("/")})`}`);
+  if (box.height < 43.5 && !hits.every(Boolean)) throw new Error(`${where}: "${name}" (${box.height} px high) has no 44 pt tap area`);
+  return box;
+}
+
+async function checkRowHostText(page, host, where) {
+  const tags = page.getByLabel(`On ${host}`, { exact: true }).filter({ visible: true });
+  await tags.first().waitFor({ timeout: 15_000 });
+  const text = (await tags.first().innerText()).trim();
+  console.log(`${where}: a merged row's host mark reads "${text}"`);
+  if (text !== host) throw new Error(`${where}: the merged row's host mark reads "${text}", expected the host's name "${host}"`);
+}
+
 async function shootHosts(context, label, compact) {
   const page = await context.newPage();
   await openApp(page, compact);
@@ -2961,6 +2982,15 @@ async function shootHosts(context, label, compact) {
   await page.getByLabel("On Build box", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page, 1500);
   await shoot(page, `${label}-hosts-all-inbox`);
+  await checkRowHostText(page, "Build box", `${label} merged inbox`);
+  if (compact) {
+    await page.goBack();
+    await settle(page, 500);
+    await checkChipTap(page, "Host Laptop", label);
+    await checkChipTap(page, "Host Build box", label);
+    await navTo(page, compact, /^Inbox, \d+ unread$/);
+    await settle(page, 600);
+  }
   await shootHeaderHost(page, label, compact);
   if (compact) {
     await navTo(page, compact, "New issue");
@@ -3129,6 +3159,16 @@ async function fillSetting(page, testId, text) {
   await input.fill(text);
 }
 
+// The saved connections' ids, from the settings screen's test ids.
+async function savedConnectionIds(page) {
+  return page.evaluate(() => [...new Set([...document.querySelectorAll("[data-testid^=\"multica-connection-\"]")].map((el) => el.getAttribute("data-testid").slice("multica-connection-".length)))].filter((id) => !/^(default|label|profile|workspace|add|local)$|^(name|save|remove|done)-/.test(id)));
+}
+
+async function pressIn(page, testId) {
+  const row = page.getByTestId(testId);
+  await row.getByRole("button").first().click().catch(() => row.click());
+}
+
 async function shootConnections(context, label, compact) {
   const page = await context.newPage();
   await openApp(page, compact);
@@ -3137,27 +3177,98 @@ async function shootConnections(context, label, compact) {
   await page.getByText("multica", { exact: true }).first().click();
   await page.getByTestId("plugin-settings-tab-connections").click();
   await page.getByTestId("multica-connections").waitFor({ timeout: 30_000 });
-  // Connections are saved on the host and outlive a daemon restart: start from none.
-  const remove = page.getByTestId("multica-connections").getByText("Remove", { exact: true });
-  for (let i = 0; i < 10 && (await remove.count()) > 0; i++) {
-    await remove.first().click();
+  // Connections are saved on the host and outlive a daemon restart: start from none (Edit, Remove, Confirm remove).
+  for (const id of await savedConnectionIds(page)) {
+    await pressIn(page, `multica-connection-${id}`);
+    await pressIn(page, `multica-connection-remove-${id}`);
+    await pressIn(page, `multica-connection-remove-${id}`);
     await settle(page, 600);
+  }
+  // Item 3: the default connection is named after its workspace, not "Default".
+  const defaultRow = page.getByTestId("multica-connection-default");
+  await defaultRow.getByText("Lumen", { exact: true }).waitFor({ timeout: 15_000 });
+  console.log(`${label}: the default connection's row is named "Lumen"`);
+  // Item 4: neutral placeholders, so they don't look like the values just entered.
+  for (const [id, expected] of [["multica-connection-label", "e.g. Staging"], ["multica-connection-profile", "e.g. staging"]]) {
+    const field = page.getByTestId(id);
+    const input = (await field.evaluate((el) => el.tagName === "INPUT" || el.tagName === "TEXTAREA")) ? field : field.locator("input, textarea").first();
+    const placeholder = await input.getAttribute("placeholder");
+    if (placeholder !== expected) throw new Error(`${label}: the ${id} placeholder is "${placeholder}", expected "${expected}"`);
   }
   await fillSetting(page, "multica-connection-label", "Operations");
   await fillSetting(page, "multica-connection-profile", "ops");
   await page.getByText("The profile's default").first().waitFor({ timeout: 10_000 }).catch(() => {});
   await settle(page, 1500);
   await shoot(page, `${label}-connections-form`);
-  await page.getByTestId("multica-connection-add").getByRole("button").first().click().catch(() => page.getByTestId("multica-connection-add").click());
+  await pressIn(page, "multica-connection-add");
   await page.locator("[data-testid^=\"multica-connection-operations-\"]").first().waitFor({ timeout: 15_000 });
   await settle(page, 800);
   await shoot(page, `${label}-connections-settings`);
+
+  // Item 4: the same name, then the same profile again: Add stays off and the hint says which.
+  const addRow = page.getByTestId("multica-connection-add");
+  const placeholderAfter = await page.getByTestId("multica-connection-label").locator("input, textarea").first().getAttribute("placeholder").catch(() => null);
+  if (placeholderAfter !== null && placeholderAfter !== "e.g. Staging") throw new Error(`${label}: after Add the Name placeholder is "${placeholderAfter}"`);
+  await fillSetting(page, "multica-connection-label", "Operations");
+  await fillSetting(page, "multica-connection-profile", "ops");
+  await addRow.getByText("A connection named Operations already exists. Pick another name.").waitFor({ timeout: 10_000 });
+  await fillSetting(page, "multica-connection-label", "Ops again");
+  await addRow.getByText("Profile ops is already added as Operations.").waitFor({ timeout: 10_000 });
+  await settle(page, 400);
+  await shoot(page, `${label}-connections-duplicate`);
+  const disabled = await addRow.getByRole("button").first().evaluate((el) => el.getAttribute("aria-disabled") === "true" || el.hasAttribute("disabled"));
+  if (!disabled) throw new Error(`${label}: Add is on for a duplicate profile`);
+  console.log(`${label}: Add is off for a duplicate name and a duplicate profile, and the hint says which`);
+  await fillSetting(page, "multica-connection-label", "");
+  await fillSetting(page, "multica-connection-profile", "");
+
+  // Item 3: Remove asks first; Edit renames; the default can be named.
+  const opsId = (await savedConnectionIds(page)).find((id) => id.startsWith("operations-"));
+  await pressIn(page, `multica-connection-${opsId}`);
+  await page.getByTestId(`multica-connection-remove-${opsId}`).waitFor({ timeout: 10_000 });
+  await settle(page, 400);
+  await shoot(page, `${label}-connections-edit`);
+  await pressIn(page, `multica-connection-remove-${opsId}`);
+  await page.getByText("Confirm remove").first().waitFor({ timeout: 10_000 });
+  await settle(page, 600);
+  await shoot(page, `${label}-connections-confirm`);
+  if ((await page.getByTestId(`multica-connection-remove-${opsId}`).count()) === 0) throw new Error(`${label}: Remove removed the connection on the first press`);
+  await pressIn(page, `multica-connection-done-${opsId}`);
+  await settle(page, 600);
+  if (!(await savedConnectionIds(page)).includes(opsId)) throw new Error(`${label}: Done after a first Remove press removed the connection`);
+  console.log(`${label}: Remove asks for a confirmation and Done keeps the connection`);
+  await pressIn(page, `multica-connection-${opsId}`);
+  await fillSetting(page, `multica-connection-name-${opsId}`, "Ops East");
+  await pressIn(page, `multica-connection-save-${opsId}`);
+  await page.getByTestId(`multica-connection-${opsId}`).getByText("Ops East", { exact: true }).waitFor({ timeout: 15_000 });
+  await pressIn(page, `multica-connection-${opsId}`);
+  await fillSetting(page, `multica-connection-name-${opsId}`, "Operations");
+  await pressIn(page, `multica-connection-save-${opsId}`);
+  await page.getByTestId(`multica-connection-${opsId}`).getByText("Operations", { exact: true }).waitFor({ timeout: 15_000 });
+  console.log(`${label}: a connection can be renamed`);
+  await pressIn(page, "multica-connection-default");
+  await fillSetting(page, "multica-connection-name-default", "Home base");
+  await pressIn(page, "multica-connection-save-default");
+  await page.getByTestId("multica-connection-default").getByText("Home base", { exact: true }).waitFor({ timeout: 15_000 });
+  await settle(page, 400);
+  await shoot(page, `${label}-connections-default-named`);
+  // Emptying the name goes back to the workspace's.
+  await pressIn(page, "multica-connection-default");
+  await fillSetting(page, "multica-connection-name-default", "");
+  await pressIn(page, "multica-connection-save-default");
+  await page.getByTestId("multica-connection-default").getByText("Lumen", { exact: true }).waitFor({ timeout: 15_000 });
+  console.log(`${label}: the default connection can be named, and goes back to "Lumen"`);
 
   await page.goto(url);
   await passOnboarding(page, compact);
   await openMultica(page, compact);
   const operations = page.getByRole("button", { name: "Connection Operations", exact: true }).first();
   await operations.waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Connection Lumen", exact: true }).first().waitFor({ timeout: 15_000 });
+  if (compact) {
+    await checkChipTap(page, "Connection Operations", label);
+    await checkChipTap(page, "Connection Lumen", label);
+  }
   await navTo(page, compact, /^Inbox, \d+ unread$/);
   await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
   await settle(page, 1000);
@@ -5239,7 +5350,10 @@ try {
     for (const label of sizes) {
       const compact = label === "phone";
       const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
-      await shootConnections(context, label, compact);
+      await shootConnections(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `connections-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
       await context.close();
     }
   }

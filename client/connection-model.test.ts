@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { connectionHint, localConnection, newConnection, PROFILE_DEFAULT } from "./connection-model.ts";
+import { connectionHint, connectionIssue, localConnection, NEEDS_HINT, newConnection, PROFILE_DEFAULT, renameIssue } from "./connection-model.ts";
 import { pickConnection } from "./host-selection.ts";
 import { parseSourceKey, sourceKey } from "./source-key.ts";
 
@@ -14,7 +14,8 @@ test("a new connection needs a name and a profile or workspace, and gets a uniqu
   // The same profile and workspace twice is refused; another workspace of it is fine.
   assert.equal(newConnection("Again", "ops", PROFILE_DEFAULT, [ops]), null);
   // A suffix already taken is drawn again.
-  assert.deepEqual(newConnection("Operations", "ops", "ws-2", [ops], fixed("a1b2", "c3d4")), { id: "operations-c3d4", label: "Operations", profile: "ops", workspaceId: "ws-2" });
+  assert.deepEqual(newConnection("Ops two", "ops", "ws-2", [ops], fixed("a1b2", "c3d4")), { id: "ops-two-a1b2", label: "Ops two", profile: "ops", workspaceId: "ws-2" });
+  assert.equal(newConnection("Ops two", "ops", "ws-2", [ops, { ...ops, id: "ops-two-a1b2", label: "Another", workspaceId: "ws-9" }], fixed("a1b2", "c3d4"))?.id, "ops-two-c3d4");
   assert.match(newConnection("Default", "", "ws-3", [])?.id ?? "", /^default-[a-z0-9]{4}$/);
 });
 
@@ -56,4 +57,27 @@ test("the local (Paseo) connection: one per host, described as such", () => {
   assert.match(connectionHint(local!, new Map()), /^Local \(Paseo\)/);
   // A Multica connection added beside it still needs a profile or a workspace.
   assert.equal(newConnection("Ops", "", "", [local!]), null);
+});
+
+test("Add says why it is off: a missing part, a name or profile already taken", () => {
+  assert.equal(connectionIssue("", "", PROFILE_DEFAULT, [], []), NEEDS_HINT);
+  assert.equal(connectionIssue("Staging", "", PROFILE_DEFAULT, [], []), NEEDS_HINT);
+  assert.equal(connectionIssue("Staging", "staging", PROFILE_DEFAULT, [ops], []), null);
+  // The same name (any case), or the default's name, with other details.
+  assert.equal(connectionIssue("operations", "other", PROFILE_DEFAULT, [ops], []), "A connection named operations already exists. Pick another name.");
+  assert.equal(connectionIssue("Lumen", "other", PROFILE_DEFAULT, [ops], ["Lumen"]), "A connection named Lumen already exists. Pick another name.");
+  // The same profile (and workspace) under another name names the one already there.
+  assert.equal(connectionIssue("Ops again", "ops", PROFILE_DEFAULT, [ops], []), "Profile ops is already added as Operations.");
+  assert.equal(connectionIssue("Ws", "", "ws-2", [{ ...ops, profile: null, workspaceId: "ws-2" }], []), "That workspace is already added as Operations.");
+  // Name taken is said before the profile is.
+  assert.match(connectionIssue("Operations", "ops", PROFILE_DEFAULT, [ops], []) ?? "", /named Operations already exists/);
+  assert.equal(newConnection("Operations", "ops", PROFILE_DEFAULT, [ops]), null);
+});
+
+test("renaming keeps names unique, a connection's own included", () => {
+  assert.equal(renameIssue(ops.id, "Operations", [ops], []), null);
+  assert.equal(renameIssue(ops.id, "Ops east", [ops], []), null);
+  assert.equal(renameIssue(ops.id, "  ", [ops], []), "A connection needs a name.");
+  assert.equal(renameIssue(ops.id, "lumen", [ops], ["Lumen"]), "A connection named lumen already exists. Pick another name.");
+  assert.equal(renameIssue("default", "Operations", [ops], []), "A connection named Operations already exists. Pick another name.");
 });

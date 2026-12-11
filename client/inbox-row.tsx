@@ -6,8 +6,7 @@ import { memo, useEffect, useRef } from "react";
 import { Animated, PanResponder, Pressable, Text, View } from "react-native";
 import { ActivityBadge } from "./activity-badge";
 import { isHorizontalDrag, rowPressHandlers, sameRow, settleSwipe, SWIPE_REVEAL, swipeOffset, type InboxRow } from "./inbox-list";
-import { HostPip, HostTag } from "./host-tag";
-import { useOptionalShownHosts } from "./hosts";
+import { HostTag } from "./host-tag";
 import { StatusIcon } from "./status-icon";
 import { Avatar } from "./avatar";
 import { duration } from "./motion";
@@ -122,11 +121,7 @@ function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen,
               </Text>
               {!compact && <PrChips theme={theme} issueId={row.issueId} max={1} />}
               {hostTag && !compact ? <HostTag theme={theme} label={hostTag} hostId={hostTagId} /> : null}
-              {hostTag && compact ? (
-                <View accessible accessibilityLabel={`On ${hostTag}`}>
-                  <TintedPip theme={theme} hostId={hostTagId} />
-                </View>
-              ) : null}
+              {hostTag && compact ? <HostTag theme={theme} label={hostTag} hostId={hostTagId} maxWidth={84} /> : null}
               {row.status && <StatusIcon theme={theme} category={row.status.category} label={row.status.name} size={iconSize.xs} />}
             </View>
             {compact && <CompactPrs theme={theme} issueId={row.issueId} />}
@@ -167,14 +162,8 @@ export const InboxRowView = memo(
     sameRow(a.row, b.row),
 );
 
-// The parts that read shared state (the hosts' colours, the PR list) are their own components, so a
-// change there redraws them and not every row.
-function TintedPip({ theme, hostId }: { theme: PluginTheme; hostId?: string }) {
-  const hosts = useOptionalShownHosts();
-  const tint = hostId && hosts ? hosts.tint(hostId, theme) : null;
-  return <HostPip color={tint ?? paletteOf(theme).textMuted} size={8} />;
-}
-
+// The part that reads shared state (the PR list) is its own component, so a change there redraws it
+// and not every row.
 function CompactPrs({ theme, issueId }: { theme: PluginTheme; issueId: string }) {
   if (usePrsFor(issueId).length === 0) return null;
   return (
