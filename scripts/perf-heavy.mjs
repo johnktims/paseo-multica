@@ -309,6 +309,15 @@ export function heavySteps(ctx) {
     await navTo(page, name);
   }
   async function toHome() {
+    if (!compact) {
+      // Wide layouts: a ticket (the app may reopen the last one) has a Back button to the rail.
+      for (let i = 0; i < 3; i++) {
+        const back = page.getByRole("button", { name: /^Back to / }).filter({ visible: true }).first();
+        if (!(await back.isVisible().catch(() => false))) break;
+        await back.click().catch(() => {});
+        await page.waitForTimeout(300);
+      }
+    }
     if (compact) {
       const home = page.getByRole("button", { name: "New issue", exact: true }).filter({ visible: true }).first();
       for (let i = 0; i < 3 && !(await home.isVisible().catch(() => false)); i++) {
