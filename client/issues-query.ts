@@ -23,11 +23,9 @@ function hold(key: string, value: unknown, version: string) {
   if (held.size > HELD) held.delete(held.keys().next().value!);
 }
 
-// A host whose plugin predates the *.since RPCs answers that it has no such RPC.
-const unknownRpc = (error: unknown) => {
-  const message = error instanceof Error ? error.message : String(error);
-  return /\.since\b/.test(message) && /unknown|not found|no handler|not registered/i.test(message);
-};
+// A host whose plugin predates the *.since RPCs answers that it has no such RPC. Any answer like it
+// (whatever words that Paseo uses) falls back: the whole answer is never wrong, only bigger.
+const unknownRpc = (error: unknown) => /unknown|not found|no handler|not registered|unsupported/i.test(error instanceof Error ? error.message : String(error));
 
 async function withDelta<T, D extends { version: string }>(
   kind: string,
