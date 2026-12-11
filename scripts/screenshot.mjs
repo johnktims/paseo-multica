@@ -4486,6 +4486,125 @@ async function shootInboxFiltersHosts(context, label, compact) {
   await page.close();
 }
 
+// Follow-up to #138 (`--only inbox-filters-old --second-home <home-b>`): Build box runs the plugin from
+// before #141 (start it from a checkout of that commit). Its rows lack the new fields and it has no
+// filter options, presets or scoped bulk. Filters it can answer apply to its rows; the others leave
+// its rows out with the update line; a scoped bulk never calls it; nothing fails on the page.
+async function shootInboxFiltersOld(context, label, compact) {
+  const page = await context.newPage();
+  const problems = [];
+  page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() === "error" || /multica\.inbox\.(filter-options|presets|bulk-rows)/.test(message.text())) problems.push(`console ${message.type()}: ${message.text().slice(0, 300)}`);
+  });
+  const button = (name) => page.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
+  const anyRole = (name) => page.getByLabel(name, { exact: true }).filter({ visible: true }).first();
+  const rowNames = async () => page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
+  // Inbox rows with Build box's tag (the navigation has host tags too).
+  const buildBoxRows = () => page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true, has: page.getByLabel("On Build box", { exact: true }) });
+  const switcher = () => page.getByRole("button", { name: /^Inbox filter: / }).filter({ visible: true }).first();
+  const menuOpen = () => anyRole("Search filters").isVisible().catch(() => false);
+  const openMenu = async () => {
+    if (!(await menuOpen())) await switcher().click();
+    await anyRole("Search filters").waitFor({ timeout: 10_000 });
+    await settle(page, 300);
+  };
+  const closeMenu = async () => {
+    if (!(await menuOpen())) return;
+    if (compact) await button("Done filtering").click();
+    else
+      for (let i = 0; i < 3 && (await menuOpen()); i++) {
+        await anyRole("Search filters").focus();
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(200);
+      }
+    await anyRole("Search filters").waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+    await settle(page, 400);
+  };
+  const pick = async (query, name) => {
+    await openMenu();
+    await anyRole("Search filters").fill(query);
+    await page.getByRole("checkbox", { name }).filter({ visible: true }).first().click();
+    await anyRole("Search filters").fill("");
+    await closeMenu();
+    await settle(page, 800);
+  };
+  const clear = async () => {
+    await openMenu();
+    await anyRole("Saved filter: All").click();
+    await closeMenu();
+  };
+  await openApp(page, compact);
+  await addSecondHost(page, compact);
+  await openMultica(page, compact);
+  await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await buildBoxRows().first().waitFor({ timeout: 30_000 });
+  // The screen is drawn by the copy of the plugin on the host Paseo's header picker names: Laptop's
+  // (the new one), showing both hosts' rows.
+  if ((await pickerLabel(page)) !== "Laptop") {
+    await pickHost(page, "Laptop");
+    await navTo(page, compact, /^Inbox, \d+ unread$/);
+  }
+  await switcher().waitFor({ timeout: 30_000 });
+  await buildBoxRows().first().waitFor({ timeout: 30_000 });
+  await settle(page, 2500);
+  const all = await rowNames();
+  const old = await buildBoxRows().count();
+  console.log(`${label}: ${all.length} rows, ${old} from Build box (old plugin)`);
+
+  // Unread: both hosts answer it.
+  await page.getByRole("switch", { name: "Unread only" }).filter({ visible: true }).first().click();
+  await settle(page, 800);
+  const unreadOld = await buildBoxRows().count();
+  if (unreadOld === 0) throw new Error(`${label}: Unread left out Build box's rows, which can answer it`);
+  if ((await rowNames()).some((name) => !name.endsWith(", unread"))) throw new Error(`${label}: Unread shows a read row`);
+  console.log(`${label}: Unread keeps ${unreadOld} Build box rows`);
+  // Scoped bulk with Build box rows shown: only Laptop is called; Build box is said to need an update.
+  const buildLog = join(secondHome, "fake-multica", "calls.log");
+  const mark = readFileSync(buildLog, "utf8").length;
+  await button("Inbox actions").click();
+  await settle(page, 400);
+  await shoot(page, `${label}-inbox-filters-old-bulk`);
+  const markRead = page.getByRole("button", { name: /^Mark \d+ matching as read$/ }).filter({ visible: true }).first();
+  const markLabel = await markRead.getAttribute("aria-label");
+  await page.getByText(/^Build box needs a plugin update for bulk actions/).filter({ visible: true }).first().waitFor({ timeout: 5000 });
+  await markRead.click();
+  await settle(page, 2500);
+  const buildCalls = readFileSync(buildLog, "utf8").slice(mark);
+  if (/inbox (read|archive)/.test(buildCalls)) throw new Error(`${label}: the scoped bulk called Build box: ${buildCalls}`);
+  if ((await buildBoxRows().count()) !== unreadOld) throw new Error(`${label}: Build box's rows changed after a scoped bulk that must not touch them`);
+  console.log(`${label}: "${markLabel}" read Laptop's rows only; Build box untouched`);
+  await clear();
+
+  // Status (by name) and From (by name, an old row has no actor id) answer on Build box too.
+  await pick("in progress", /^Status: In Progress/);
+  const statusOld = await buildBoxRows().count();
+  console.log(`${label}: Status: In Progress keeps ${statusOld} Build box rows`);
+  if (statusOld === 0) throw new Error(`${label}: Status left out Build box's rows`);
+  await clear();
+  // Label: Build box can't answer; its rows go, with the update line.
+  await pick("bug", /^Label: bug/);
+  // (Rows that leave fade out first.)
+  for (let i = 0; i < 25 && (await buildBoxRows().count()) !== 0; i++) await page.waitForTimeout(200);
+  if ((await buildBoxRows().count()) !== 0) {
+    const where = await buildBoxRows().evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); let at = el; while (at && !/, (un)?read$/.test(at.getAttribute?.("aria-label") ?? "")) at = at.parentElement; return `${at?.getAttribute("aria-label")} @${Math.round(r.x)},${Math.round(r.y)} op ${getComputedStyle(el.closest("[style]") ?? el).opacity}`; }));
+    throw new Error(`${label}: a label filter shows Build box's unfiltered rows: ${where.join("; ")}`);
+  }
+  await page.getByText("Build box needs a plugin update to filter by label", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 5000 });
+  await shoot(page, `${label}-inbox-filters-old-label`);
+  console.log(`${label}: Label: bug leaves Build box out with the update line`);
+  await clear();
+  // Presets still work with one host that has none.
+  await openMenu();
+  await anyRole("Saved filter: Mentions & assigned").click();
+  await closeMenu();
+  await clear();
+  if (problems.length) throw new Error(`${label}: errors on the page:\n${problems.join("\n")}`);
+  console.log(`${label}: no errors on the page`);
+  await page.close();
+}
+
 // Inbox filters (issue #138, `--only inbox-filters`, a fresh daemon per size; `--second-home` with an
 // Operations fake adds the two-host pass). Checks what the issue asks and shoots each switcher state.
 async function shootInboxFilters(context, label, compact) {
@@ -4775,6 +4894,18 @@ try {
       await context.close();
     }
   }
+  if (only === "inbox-filters-old") {
+    if (!secondHome) throw new Error("--only inbox-filters-old needs --second-home (a host on the plugin from before #141)");
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      await shootInboxFiltersOld(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `inbox-filters-old-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
+      await context.close();
+    }
+  }
   if (only === "inbox-filters") {
     for (const label of sizes) {
       const compact = label === "phone";
@@ -4895,7 +5026,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" ? [] : sizes) {
+  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" ? [] : sizes) {
     if (only === "theme") {
       await shootTheme(label);
       continue;

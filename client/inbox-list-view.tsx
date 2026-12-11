@@ -11,7 +11,7 @@ import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
 import { INBOX_BULK_ACTIONS, INBOX_TABS, INBOX_SNOOZES } from "../shared/contracts";
 import { inboxListId, resetKept, useFilteredInboxRows, useInboxActions, useUnreadCounts, type InboxTab } from "./inbox-data";
 import { resetOrder } from "./inbox-order";
-import { bulkConfirmText, bulkLabel, bulkRows, countText, quietNotes, type OptionContext } from "./inbox-filter";
+import { bulkConfirmText, bulkLabel, bulkRows, bulkScope, countText, quietNotes, type OptionContext } from "./inbox-filter";
 import { InboxFilterBar, type FilterPage } from "./inbox-filter-view";
 import { usePresets } from "./inbox-preset-data";
 import { EMPTY_FILTERS } from "../shared/inbox-presets";
@@ -114,11 +114,13 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
     else act(row, action === "archive" ? "archive" : (action as "read" | "unread" | "unsnooze" | "unarchive"));
   }
 
-  // While filtered, a bulk action changes the rows shown only (issue #138).
+  // While filtered, a bulk action changes the rows shown only (issue #138), never on a host whose
+  // plugin predates it.
+  const scope = bulkScope(rows, list.catalogs.legacy);
   function runBulk(action: BulkAction) {
     setMenu(null);
     if (!list.filtered) return bulk(action, hosts.shown);
-    const some = bulkRows(rows, action);
+    const some = bulkRows(scope.rows, action);
     if (some.length) bulkSome(action === "read_all" ? "read" : "archive", some);
   }
 
@@ -147,12 +149,12 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
     if (menu.stage === "confirm") {
       return (
         <View style={{ gap: space[3] }}>
-          <Text style={{ color: colors.text, ...font.body }}>{bulkConfirmText(rows.length, list.filtered)}</Text>
+          <Text style={{ color: colors.text, ...font.body }}>{bulkConfirmText(list.filtered ? scope.rows.length : rows.length, list.filtered)}</Text>
           <ConfirmButtons
             theme={theme}
             compact={compact}
             cancel={{ label: "Cancel", accessibilityLabel: "Cancel archive all", onPress: () => setMenu(null) }}
-            confirm={{ label: list.filtered ? bulkLabel("archive_all", rows.length) : "Archive all", accessibilityLabel: "Confirm archive all", destructive: true, onPress: () => runBulk("archive_all") }}
+            confirm={{ label: list.filtered ? bulkLabel("archive_all", scope.rows.length) : "Archive all", accessibilityLabel: "Confirm archive all", destructive: true, onPress: () => runBulk("archive_all") }}
           />
         </View>
       );
@@ -162,8 +164,13 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
       return (
         <View>
           <Text style={{ paddingBottom: space[2], color: colors.textMuted, ...font.label }}>Only the {rows.length} {rows.length === 1 ? "notification" : "notifications"} matching the filters.</Text>
+          {scope.skipped.map((source) => (
+            <Text key={source} style={{ paddingBottom: space[2], color: colors.textMuted, ...font.label }}>
+              {filterContext.hostLabel(source)} needs a plugin update for bulk actions on filtered rows; its rows stay as they are.
+            </Text>
+          ))}
           {INBOX_BULK_ACTIONS.map((item) => {
-            const count = bulkRows(rows, item.action).length;
+            const count = bulkRows(scope.rows, item.action).length;
             const label = bulkLabel(item.action, count);
             if (count === 0) return <Text key={item.action} accessibilityLabel={label} accessibilityState={{ disabled: true }} style={{ paddingVertical: space[3], paddingHorizontal: space[1], color: colors.textFaint, ...font.body, borderBottomWidth: 1, borderBottomColor: colors.divider }}>{label}</Text>;
             return choice(label, () => (bulkNeedsConfirm(item.action) ? setMenu({ kind: "header", stage: "confirm" }) : runBulk(item.action)), label, item.action === "archive_all");
