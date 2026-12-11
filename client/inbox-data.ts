@@ -6,7 +6,7 @@ import { inboxActionRpc, inboxBulkRowsRpc, inboxBulkRpc, inboxCountRpc, inboxLis
 import { mergeNewestFirst } from "./host-selection";
 import { afterAction, afterBulk, afterRows, rowKey, tagRows, toRows, unreadEntries, type BulkAction, type HostRow, type InboxRow } from "./inbox-list";
 import { forgetPlaceBack, keepOrder, placeBack } from "./inbox-order";
-import { filterSignature, isFiltered, keepMatching, meBySource, shownFilters, type InboxFilters } from "./inbox-filter";
+import { filterSignature, isFilteredOn, keepMatching, meBySource, shownFilters, type InboxFilters } from "./inbox-filter";
 import { useInboxFilters, type InboxFilterState } from "./inbox-filter-prefs";
 import { liveStateOf, useLiveSources } from "./live";
 import type { SnoozeUntil } from "./snooze-menu";
@@ -147,7 +147,7 @@ export function useFilteredInboxRows(tab: InboxTab, sources: readonly Source[]):
     if (!kept) keptRows.set(viewId, (kept = new Set()));
     return keepMatching(list.rows, filters, tab, kept, Date.now(), me);
   }, [list.rows, viewId, tab, catalogs]);
-  return { ...list, loading: list.loading || !prefs.ready, rows, all: list.rows, prefs, filters, filtered: isFiltered(filters), catalogs, viewId };
+  return { ...list, loading: list.loading || !prefs.ready, rows, all: list.rows, prefs, filters, filtered: isFilteredOn(filters, tab), catalogs, viewId };
 }
 
 type Change = "read" | "unread" | "archive" | "snooze" | "unsnooze" | "unarchive";

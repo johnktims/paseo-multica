@@ -84,7 +84,11 @@ export function InboxFilterBar({ theme, compact, tab, prefs, filters, presets, r
   const state = switcherState(prefs, filters, presets.merged);
   const scope = useShortcutScope("inbox", !compact);
   useShortcut("inbox.filter", () => setPage(page ? null : "root"), { scope, enabled: !compact });
-  useShortcut("inbox.unread-only", () => prefs.set((current) => ({ ...current, unread: !current.unread })), { scope, enabled: !compact });
+  // Snoozed tickets have no read state (issue #151): there the switch is off and can't be changed, so it
+  // never quietly filters the Inbox tab.
+  const unreadUsable = appliesOn(tab, "read");
+  const unreadOn = unreadUsable && prefs.filters.unread;
+  useShortcut("inbox.unread-only", () => (unreadUsable ? prefs.set((current) => ({ ...current, unread: !current.unread })) : false), { scope, enabled: !compact });
   const cycle = (by: -1 | 1) => {
     if (presets.list.length === 0) return false;
     const next = cyclePreset(presets.list, state.kind === "preset" ? state.preset.id : null, by);
@@ -128,13 +132,15 @@ export function InboxFilterBar({ theme, compact, tab, prefs, filters, presets, r
       <Pressable
         accessibilityRole="switch"
         accessibilityLabel="Unread only"
-        accessibilityState={{ checked: prefs.filters.unread }}
+        accessibilityHint={unreadUsable ? undefined : "Snoozed tickets have no read state"}
+        accessibilityState={{ checked: unreadOn, disabled: !unreadUsable }}
+        disabled={!unreadUsable}
         onPress={() => prefs.set((current) => ({ ...current, unread: !current.unread }))}
-        style={tap}
+        style={[tap ?? {}, { opacity: unreadUsable ? 1 : 0.5 }]}
       >
-        <View style={pill(prefs.filters.unread)}>
-          <View style={{ width: 6, height: 6, borderRadius: radii.xs, backgroundColor: prefs.filters.unread ? colors.unread : colors.textFaint }} />
-          <Text style={{ color: prefs.filters.unread ? colors.text : colors.textMuted, ...font.label, fontWeight: weight.medium }}>Unread</Text>
+        <View style={pill(unreadOn)}>
+          <View style={{ width: 6, height: 6, borderRadius: radii.xs, backgroundColor: unreadOn ? colors.unread : colors.textFaint }} />
+          <Text style={{ color: unreadOn ? colors.text : colors.textMuted, ...font.label, fontWeight: weight.medium }}>Unread</Text>
         </View>
       </Pressable>
       <Pressable

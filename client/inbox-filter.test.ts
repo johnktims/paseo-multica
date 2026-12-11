@@ -14,6 +14,7 @@ import {
   filterCount,
   filterSignature,
   isFiltered,
+  isFilteredOn,
   keepMatching,
   matches,
   matchScore,
@@ -360,4 +361,14 @@ test("bulk actions take the matching rows only, by the whole-inbox rules", () =>
 test("filters round-trip through the stored schema", () => {
   const filters = setNegated(pick(pick(NO_FILTERS, "label", "name:bug"), "type", "run"), "label", true);
   assert.deepEqual(inboxFiltersSchema.parse(JSON.parse(JSON.stringify(filters))), filters);
+});
+
+test("isFilteredOn: Unread and the other filters a snoozed row lacks don't narrow the Snoozed tab (issue #151)", () => {
+  const unread = { ...NO_FILTERS, unread: true };
+  assert.equal(isFilteredOn(unread, "inbox"), true);
+  assert.equal(isFilteredOn(unread, "archived"), true);
+  assert.equal(isFilteredOn(unread, "snoozed"), false);
+  assert.equal(isFilteredOn(pick(NO_FILTERS, "type", "mentions"), "snoozed"), false);
+  assert.equal(isFilteredOn(pick(unread, "label", "name:bug"), "snoozed"), true);
+  assert.equal(isFilteredOn(NO_FILTERS, "inbox"), false);
 });

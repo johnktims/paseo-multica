@@ -5073,6 +5073,32 @@ async function shootInboxUsability(context, label, compact) {
   await visible(page.getByText(/^Snoozed until tomorrow, 10:30 AM$/)).waitFor({ timeout: 10_000 });
   await settle(page, 600);
   await shoot(page, `${label}-inbox-snoozed-tab`);
+
+  // 4. Unread on the Snoozed tab: snoozed tickets have no read state, so the switch is off there and
+  // can't be turned on (Shift+U neither), the tab shows no "n of m", and the Inbox tab stays whole.
+  const unreadSwitch = () => visible(page.getByRole("switch", { name: "Unread only" }));
+  const ofShown = () => page.getByLabel(/^\d+ of \d+ shown$/).filter({ visible: true }).count();
+  if ((await unreadSwitch().getAttribute("aria-disabled")) !== "true") throw new Error(`${label}: the Unread switch is enabled on the Snoozed tab`);
+  await unreadSwitch().click({ force: true });
+  if (!compact) await page.keyboard.press("Shift+U");
+  await settle(page, 500);
+  if ((await unreadSwitch().getAttribute("aria-checked")) === "true") throw new Error(`${label}: Unread turned on on the Snoozed tab`);
+  if (await ofShown()) throw new Error(`${label}: the Snoozed tab says "n of m shown" for a filter it doesn't use`);
+  await shoot(page, `${label}-inbox-snoozed-unread`);
+  await visible(page.getByRole("tab", { name: "Show Inbox", exact: true })).click();
+  await settle(page, 800);
+  if (await ofShown()) throw new Error(`${label}: the Inbox tab is filtered after touching Unread on Snoozed`);
+  if ((await unreadSwitch().getAttribute("aria-disabled")) === "true") throw new Error(`${label}: the Unread switch is disabled on the Inbox tab`);
+  // Turned on in the Inbox tab, it stays on (kept for Inbox) but doesn't count on Snoozed.
+  await unreadSwitch().click();
+  await until("Unread didn't filter the Inbox tab", async () => (await ofShown()) > 0);
+  await visible(page.getByRole("tab", { name: "Show Snoozed", exact: true })).click();
+  await settle(page, 800);
+  if (await ofShown()) throw new Error(`${label}: Unread counts as a filter on the Snoozed tab`);
+  await visible(page.getByRole("tab", { name: "Show Inbox", exact: true })).click();
+  await settle(page, 500);
+  await unreadSwitch().click();
+  console.log(`${label}: Unread is disabled on Snoozed and leaves the Inbox tab as it was`);
 }
 
 const browser = await chromium.launch();
