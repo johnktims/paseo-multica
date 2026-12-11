@@ -1,3 +1,4 @@
+import { countRender } from "./perf";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc, useKey, useSource } from "./source";
 import { ConfirmButtons } from "./pr-ui";
@@ -90,6 +91,7 @@ interface ActivityProps {
 // The Activity section: event lines (grouped, older groups collapsed), comment cards with their own
 // reply box, and a live row for each run in flight.
 export function TicketActivity({ theme, compact, issueId, identifier, items, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, latestId, latestRef, onLatestLayout, followId, followRef, onFollowLayout, onQueued, itemRef, onItemLayout, liveRowRef, onLiveLayout, settling }: ActivityProps) {
+  countRender("TicketActivity");
   const colors = paletteOf(theme);
   const sent = useRecentlySent(outbox);
   // Comments and activity that come in while the page is open fade and rise into place (issue #104);
@@ -238,6 +240,7 @@ function Line({ theme, issueId, line, now }: { theme: PluginTheme; issueId: stri
 }
 
 export function CommentView({ theme, comment, now, highlighted, small, hint, justSent, emoji, link }: { theme: PluginTheme; comment: Comment; now: number; highlighted: boolean; small: boolean; hint: string | null; justSent: boolean; emoji?: string | null; link?: string | null }) {
+  countRender("Comment");
   const colors = paletteOf(theme);
   // "Copy link to comment" (issue #127): Multica's address for the comment, its ticket's with
   // #comment-<id>. The confirmation takes the place of the time's line end, like "Sent".

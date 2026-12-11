@@ -1,5 +1,6 @@
 // The Files tab: one virtualised list of file headers, hunks, lines and threads, so a 3,000-line
 // diff scrolls on a phone. Tap a line to comment (shift-click or long-press then tap for a range).
+import { countRender } from "./perf";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "./source";
 import { FlatList, Icon, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/client/ui";
@@ -257,6 +258,7 @@ function ViewedBox({ theme, path, viewed, onChange }: { theme: PluginTheme; path
 }
 
 const FileHeader = memo(function FileHeader({ theme, row, width, onToggle, onViewed }: { theme: PluginTheme; row: Extract<Row, { type: "file" }>; width?: number; onToggle(path: string): void; onViewed(path: string, viewed: boolean): void }) {
+  countRender("PrFile");
   const colors = paletteOf(theme);
   const status = STATUS_LABEL[row.file.status];
   return (
@@ -328,6 +330,7 @@ function Num({ theme, value, width = 38 }: { theme: PluginTheme; value: number |
 }
 
 const LineRow = memo(function LineRow({ theme, file, line, selected, wrap, dispatch }: { theme: PluginTheme; file: PatchFile; line: PatchLine; selected: boolean; wrap: boolean; dispatch: Dispatch<ReviewAction> }) {
+  countRender("PrLine");
   const colors = paletteOf(theme);
   const at = sideOf(line);
   const sign = line.kind === "add" ? "+" : line.kind === "del" ? "−" : " ";
@@ -370,6 +373,7 @@ function SplitHalf({ theme, file, line, side, selection, wrap, dispatch }: { the
 }
 
 const SplitRow = memo(function SplitRow({ theme, file, left, right, selection, wrap, dispatch }: { theme: PluginTheme; file: PatchFile; left: PatchLine | null; right: PatchLine | null; selection: LineSelection | null; wrap: boolean; dispatch: Dispatch<ReviewAction> }) {
+  countRender("PrLine");
   return (
     <View style={{ flexDirection: "row" }}>
       <SplitHalf theme={theme} file={file} line={left} side="LEFT" selection={selection} wrap={wrap} dispatch={dispatch} />

@@ -410,7 +410,44 @@ export function seedGh(now = Date.now()) {
       checks: [check("build", "failed", { runId: 9301, jobId: 7301 })],
     },
   ];
+  if (process.env.FAKE_MULTICA_HEAVY === "1") prs.push(widePr(at));
   return { viewer: VIEWER, users: USERS, labels: LABELS, repos: REPOS, prs, counter: 0 };
+}
+
+// FAKE_MULTICA_HEAVY=1 (performance round 3): lumen-demo/checkout-web#103, 50 changed files with
+// review threads on a third of them, linked to the long-thread ticket (fake-multica/heavy.mjs).
+function widePr(at) {
+  const files = Array.from({ length: 50 }, (_, f) => {
+    const name = `src/payments/module-${String(f + 1).padStart(2, "0")}.ts`;
+    const body = (tag) => lines(...Array.from({ length: 40 + (f % 5) * 10 }, (_, i) => (i % 4 === 0 ? `export const ${tag}Value${i} = computeRetry(${i}, "${tag}");` : `// line ${i}: retry handling for case ${i} in module ${f + 1}`)));
+    return { path: name, base: f % 10 === 9 ? null : body("old"), head: body("new") };
+  });
+  const threads = files
+    .filter((_, f) => f % 3 === 0)
+    .map((file, t) => ({ path: file.path, side: "RIGHT", match: "export const newValue4 ", resolved: t % 4 === 3, comments: [{ author: "riley-qa", body: `Does module ${t * 3 + 1} need the same cap as the others?`, minutesAgo: 90 - t }, { author: "lumen-builder", body: "Yes, it reads the shared default now.", minutesAgo: 80 - t }] }));
+  return {
+    repo: "lumen-demo/checkout-web",
+    number: 103,
+    title: "Move retry handling into one module per payment method",
+    body: "Part of the long-thread rollout. Fifty modules, one per payment method.",
+    author: "lumen-builder",
+    headRef: "retry-modules",
+    baseRef: "main",
+    state: "OPEN",
+    isDraft: false,
+    behind: false,
+    conflict: false,
+    createdAt: at(500),
+    updatedAt: at(10),
+    assignees: [],
+    labels: ["payments"],
+    reviewRequests: ["casey-dev"],
+    files,
+    reviews: [{ author: "riley-qa", state: "COMMENTED", body: "First pass over the modules.", minutesAgo: 95 }],
+    comments: [],
+    threads,
+    checks: [check("build", "passed", { runId: 9401, jobId: 7401 })],
+  };
 }
 
 // Steps and a log for each job, in the shape `gh api repos/R/actions/jobs/ID` returns.

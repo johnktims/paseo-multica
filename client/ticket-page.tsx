@@ -1,3 +1,4 @@
+import { countRender } from "./perf";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { sourceKey, useRpc, useKey, useSource } from "./source";
 import { entriesFor, laneOf } from "./outbox";
@@ -174,6 +175,7 @@ function JumpToLatest({ theme, compact, unseen, onPress }: { theme: PluginTheme;
 // with a live row for each run in flight, a composer docked at the bottom, and the properties in a side
 // panel (wide) or a collapsible section (phone). Hosts: the ticket screen and the inbox's detail pane.
 export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, onBack, backLabel = "Back to board", navigation, menu: givenMenu, footer, onOpenPr, onOpenIssue, rapid, onCommentSent, actions, actionsPanel }: TicketPageProps) {
+  countRender("TicketPage");
   const qk = useKey();
   const source = useSource();
   const hosts = useOptionalShownHosts();
