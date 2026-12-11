@@ -308,9 +308,9 @@ function ColumnPill({ theme, category, count, selected, onPress }: { theme: Plug
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: space[1.5],
+        gap: space[1],
         height: heights.button,
-        paddingHorizontal: space[2.5],
+        paddingHorizontal: space[2],
         borderRadius: radii.full,
         borderWidth: 1,
         borderColor: selected ? colors.border : "transparent",
@@ -362,7 +362,9 @@ export function BoardView({ theme, compact, issues, showDone, limit, onShowMore,
     if (!shownCategory) return;
     const scroll = () => {
       const x = tabX.current.get(shownCategory);
-      if (x !== undefined) tabsRef.current?.scrollTo({ x: Math.max(0, x - space[6]), animated: true });
+      // A peek of the tab before it, so the strip reads as one that scrolls; the rest of the row
+      // shows the tabs after it (issue #154).
+      if (x !== undefined) tabsRef.current?.scrollTo({ x: Math.max(0, x - space[3]), animated: true });
     };
     scroll();
     // The first time, the tabs have no layout yet.

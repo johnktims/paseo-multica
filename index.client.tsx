@@ -21,7 +21,7 @@ import { sourceParams, parseSourceKey } from "./client/source";
 import { openOn } from "./client/open-on";
 import { movedByPicker } from "./client/routing";
 import { ownHostId } from "./client/host-links";
-import { issueScreenTitle } from "./client/screen-title";
+import { boardScreenTitle, issueScreenTitle } from "./client/screen-title";
 import { SettingsChatRow } from "./client/chat-sidebar";
 import { PASEO_THEMES, usePaletteTheme } from "./client/palette";
 import { usePaletteSource } from "./client/appearance";
@@ -68,8 +68,8 @@ export default function contribute(client: PluginClientContext) {
   const stopLink = registerInstallation(client);
   client.addScreen({
     id: "board",
-    // A phone shows the title in its header bar: Search names itself.
-    title: (params) => (params.section === "search" && !movedHere(params) ? "Search" : "Multica"),
+    // A phone shows the title in its header bar: each section names itself (issue #154).
+    title: (params) => boardScreenTitle(params, { moved: movedHere(params) }),
     Component: themed((props) => <MulticaScreen {...props} openScreen={client.openScreen} />),
   });
   client.addScreen({

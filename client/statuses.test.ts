@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { orderStatuses, statusForColumn } from "./statuses.ts";
+import { agentStartNote, orderStatuses, statusForColumn } from "./statuses.ts";
 
 test("orders statuses by board category, custom ones after their built-in, cancelled last", () => {
   const statuses = [
@@ -24,4 +24,13 @@ test("a drop into a column picks that category's first status in the ticket's wo
   assert.equal(statusForColumn(workflow, "in_progress"), "theory");
   assert.equal(statusForColumn(workflow, "todo"), "todo");
   assert.equal(statusForColumn(workflow, "in_review"), null);
+});
+
+// Issue #154: a ticket created with an agent preassigned started a run with no notice.
+test("the create form says an assigned agent starts, except in Backlog", () => {
+  assert.equal(agentStartNote("Builder", null), "Builder starts working on it when you create it.");
+  assert.equal(agentStartNote("Builder", "todo"), "Builder starts working on it when you create it.");
+  assert.equal(agentStartNote("Builder", "in_review"), "Builder starts working on it when you create it.");
+  assert.equal(agentStartNote("Builder", "backlog"), null);
+  assert.equal(agentStartNote(null, "todo"), null);
 });

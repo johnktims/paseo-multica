@@ -8,7 +8,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useQueries } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Platform, Pressable, ScrollView, Switch, Text, View, type NativeSyntheticEvent, type TextInput as NativeTextInput, type TextInputKeyPressEventData } from "react-native";
+import { Platform, Pressable, ScrollView, Text, View, type NativeSyntheticEvent, type TextInput as NativeTextInput, type TextInputKeyPressEventData } from "react-native";
 import { agentsRpc, prListRpc, searchRpc, treeRpc, type AgentSummary, type PrListRow, type RecentTicket, type SearchHit } from "../shared/contracts";
 import { Avatar } from "./avatar";
 import { HostTag } from "./host-tag";
@@ -18,8 +18,8 @@ import { isOfflineError } from "./host-error";
 import { rememberTicketHint } from "./ticket-hint";
 import { HostDownBanner, ListError } from "./list-state";
 import { timeAgo } from "./format";
-import { DEBOUNCE_MS, FIRST_PAGE, isFresh, matchAgents, matchLabel, matchProjects, matchPrs, MAX_PAGE, mergeHits, MORE_PAGE, narrowAnswer, moveHighlight, searchTerm, type HostAnswer, type MergedHit } from "./search-model";
-import { clearSearchRecents, rememberQuery, searchMemory, setIncludeClosed, useSearchSettings } from "./search-prefs";
+import { DEBOUNCE_MS, FIRST_PAGE, isFresh, matchAgents, matchLabel, matchProjects, matchPrs, MAX_PAGE, mergeHits, MORE_PAGE, narrowAnswer, moveHighlight, searchTerm, splitHits, type HostAnswer, type MergedHit } from "./search-model";
+import { clearSearchRecents, rememberQuery, searchMemory, useSearchSettings } from "./search-prefs";
 import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { callOn, keyFor, parseSourceKey, sourceKey, type Source } from "./source";
 import { StatusIcon } from "./status-icon";
@@ -96,7 +96,6 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
   const hosts = useShownHosts();
   const memory = searchMemory();
   const { settings } = useSearchSettings();
-  const includeClosed = settings.includeClosed;
   const [text, setTextState] = useState(memory.text);
   const typed = searchTerm(text);
   // The term searched: what is typed, once typing pauses. Clearing the input clears it at once.
@@ -128,7 +127,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
       memory.scrollY = 0;
       scroll.current?.scrollTo({ y: 0, animated: false });
     }
-  }, [term, includeClosed]);
+  }, [term]);
 
   useEffect(() => {
     if (focusRequest) input.current?.focus();
@@ -141,9 +140,9 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
       const key = keys[index];
       const limit = limits[key] ?? FIRST_PAGE;
       return {
-        queryKey: keyFor(source, "search-hits", term, includeClosed, limit),
+        queryKey: keyFor(source, "search-hits", term, limit),
         queryFn: async (): Promise<HostAnswer & { limit: number }> => {
-          const hits = await withTimeout(callOn(source, searchRpc, { query: term!, includeClosed, limit }), hosts.label(source.hostId));
+          const hits = await withTimeout(callOn(source, searchRpc, { query: term!, includeClosed: true, limit }), hosts.label(source.hostId));
           return { source: key, term: term!, hits, limit };
         },
         enabled: term !== null,
@@ -176,8 +175,8 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
     };
   }, [term, keys.join(","), trees.map((q) => q.dataUpdatedAt).join(), prLists.map((q) => q.dataUpdatedAt).join(), agentLists.map((q) => q.dataUpdatedAt).join()]);
 
-  const exact = merged.filter((row) => row.exact);
-  const rest = merged.filter((row) => !row.exact);
+  // Closed tickets always come too (as in Multica's own search), under their own heading.
+  const { exact, open: rest, closed } = useMemo(() => splitHits(merged), [merged]);
 
   function openTicket(row: { source: string; issueId: string; identifier: string; title?: string }) {
     rememberQuery(text);
@@ -195,6 +194,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
           ...local.prs.map((match) => ({ key: `pr:${match.source}:${match.row.repo}#${match.row.number}`, open: () => (rememberQuery(text), open.pr(parseSourceKey(match.source), match.row)) })),
           ...local.agents.map((match) => ({ key: `a:${match.source}:${match.agent.id}`, open: () => (rememberQuery(text), open.agent(parseSourceKey(match.source), match.agent)) })),
           ...rest.map(ticketRow),
+          ...closed.map(ticketRow),
         ];
   const rowKeys = rows.map((row) => row.key);
   // The highlighted row: the one moved to, else the first (Enter opens the top hit).
@@ -480,14 +480,16 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
             },
           ),
         )}
-        {(rest.length > 0 || hostRows.length > 0 || unusable.length > 0) && heading(exact.length > 0 ? "Other tickets" : "Tickets")}
+        {(rest.length > 0 || ((hostRows.length > 0 || unusable.length > 0) && closed.length === 0)) && heading(exact.length > 0 ? "Other tickets" : "Tickets")}
         {rest.map(hitView)}
+        {closed.length > 0 && heading("Closed")}
+        {closed.map(hitView)}
         {hostRows}
         {unusable}
         {nothing && (
           <View style={{ alignItems: "center", gap: space[1.5], paddingVertical: space[8], paddingHorizontal: space[6] }}>
             <Text style={{ color: colors.text, ...font.body, fontWeight: weight.semibold, textAlign: "center" }}>Nothing matches “{term}”</Text>
-            <Text style={{ color: colors.textMuted, ...font.label, textAlign: "center" }}>{includeClosed ? "Closed tickets were searched too." : "Turn on Include closed to search done and cancelled tickets too."}</Text>
+            <Text style={{ color: colors.textMuted, ...font.label, textAlign: "center" }}>Done and cancelled tickets were searched too.</Text>
           </View>
         )}
       </>
@@ -541,18 +543,14 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
       )}
       <View style={{ paddingHorizontal: pad, paddingTop: compact ? space[2.5] : 0, paddingBottom: space[2], gap: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider, ...(compact ? {} : { maxWidth: WIDE_WIDTH, width: "100%", alignSelf: "center" as const }) }}>
         {compact ? <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>{searchBox}</View> : null}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-          <Switch accessibilityLabel="Include closed tickets" value={includeClosed} onValueChange={setIncludeClosed} />
-          <Text style={{ color: colors.textMuted, ...font.caption }}>Include closed</Text>
-          <View style={{ flex: 1 }} />
-          {!compact && (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
-              <Text style={{ color: colors.textMuted, ...font.caption }}>Open with Enter, move with ↑ ↓</Text>
-              <KeyHint action="search.next" />
-              <KeyHint action="search.previous" />
-            </View>
-          )}
-        </View>
+        {/* Closed tickets are always searched (issue #154), so the row only carries the keys. */}
+        {!compact && (
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space[1.5] }}>
+            <Text style={{ color: colors.textMuted, ...font.caption }}>Open with Enter, move with ↑ ↓</Text>
+            <KeyHint action="search.next" />
+            <KeyHint action="search.previous" />
+          </View>
+        )}
       </View>
       <ScrollView
         ref={scroll}

@@ -834,6 +834,8 @@ export const searchSettings = defineSettings({
   schema: z.object({
     queries: z.array(z.string()).catch([]).default([]),
     tickets: z.array(recentTicket).catch([]).default([]),
+    // The old "Include closed" switch. Search now always includes closed tickets, as Multica's own
+    // search does (issue #154); kept so a saved value still reads.
     includeClosed: z.boolean().catch(false).default(false),
   }),
 });

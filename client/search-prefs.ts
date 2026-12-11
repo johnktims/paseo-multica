@@ -1,4 +1,4 @@
-// Search's device settings (recent searches, recently opened tickets, closed tickets on or off), and
+// Search's device settings (recent searches, recently opened tickets), and
 // what the Search screen keeps while the app runs (the query and where the list was scrolled), so
 // coming back from a result finds it as it was left.
 import { useEffect } from "react";
@@ -39,10 +39,6 @@ function rememberOpenedTicket(source: Source, ticket: { issueId: string; identif
 
 export function clearSearchRecents() {
   store.update(clearRecents);
-}
-
-export function setIncludeClosed(on: boolean) {
-  store.update((current) => ({ ...current, includeClosed: on }));
 }
 
 // Shared by every host's copy of the plugin (a result on another host opens that host's screen,

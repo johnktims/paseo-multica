@@ -806,7 +806,8 @@ export function Nav({
               "chat",
               "Chat",
               "MessageCircle",
-              on("chat") || chatOpen,
+              // Only the screen shown is selected (issue #154); the open panel shows on the Chat button.
+              on("chat"),
               () => onNavigate({ section: "chat" }),
               count(chats.unread, true),
               0,

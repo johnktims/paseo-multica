@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentSummary, PrListRow, SearchHit, Tree } from "../shared/contracts.ts";
-import { addRecentQuery, addRecentTicket, clearRecents, isExactKey, isFresh, keyPattern, matchAgents, matchLabel, matchProjects, matchPrs, mergeHits, moveHighlight, narrowAnswer, searchTerm, textScore } from "./search-model.ts";
+import { addRecentQuery, addRecentTicket, clearRecents, isExactKey, isFresh, keyPattern, matchAgents, matchLabel, matchProjects, matchPrs, mergeHits, moveHighlight, narrowAnswer, searchTerm, splitHits, textScore } from "./search-model.ts";
 
 const hit = (identifier: string, minutesAgo: number, extra: Partial<SearchHit> = {}): SearchHit => ({
   id: `id-${identifier}`,
@@ -79,6 +79,27 @@ test("merge: exact key first, then each host's order, interleaved newest first",
   // The same ticket twice from one source shows once; the same id on two sources shows twice.
   const twice = mergeHits([{ source: "laptop", term: "x1", hits: [hit("LUM-1", 1), hit("LUM-1", 1)] }, { source: "box", term: "x1", hits: [hit("LUM-1", 1)] }], "x1");
   assert.equal(twice.length, 2);
+});
+
+// Issue #154: a word only an old ticket has used to say "Nothing matches" unless "Include closed" was on.
+// Closed tickets now always come, under "Closed" after the open ones; a key finds its ticket whatever
+// its status.
+test("closed tickets: after the open ones, the exact key first whatever its status", () => {
+  const done = { statusCategory: "done", statusName: "Done" };
+  const cancelled = { statusCategory: "cancelled", statusName: "Cancelled" };
+  const laptop = { source: "laptop", term: "glossary", hits: [hit("LUM-18", 5, done), hit("LUM-4", 50), hit("LUM-30", 1, cancelled)] };
+  const box = { source: "box", term: "glossary", hits: [hit("OPS-2", 20), hit("OPS-9", 3, done)] };
+  const parts = splitHits(mergeHits([laptop, box], "glossary"));
+  assert.deepEqual(parts.exact, []);
+  assert.deepEqual(parts.open.map((row) => row.hit.identifier), ["OPS-2", "LUM-4"]);
+  assert.deepEqual(parts.closed.map((row) => row.hit.identifier), ["LUM-18", "OPS-9", "LUM-30"]);
+  // Only closed tickets match: they are the list, not "Nothing matches".
+  const old = splitHits(mergeHits([{ source: "laptop", term: "glossary", hits: [hit("LUM-18", 5, done)] }], "glossary"));
+  assert.deepEqual([old.open.length, old.closed.map((row) => row.hit.identifier)], [0, ["LUM-18"]]);
+  // A closed ticket's key: that ticket, at the top.
+  const key = splitHits(mergeHits([{ source: "laptop", term: "LUM-18", hits: [hit("LUM-18", 5, done)] }], "LUM-18"));
+  assert.deepEqual(key.exact.map((row) => row.hit.identifier), ["LUM-18"]);
+  assert.deepEqual([key.open.length, key.closed.length], [0, 0]);
 });
 
 test("match labels", () => {

@@ -3269,6 +3269,23 @@ async function shootSearch(context, label, compact) {
   await settle(page, 600);
   if (!compact) await shoot(page, `${label}-search-comment`);
 
+  // Issue #154: closed tickets are always searched, under "Closed" after the open ones; no switch.
+  if (await page.getByLabel("Include closed tickets").count()) throw new Error(`${label}: Search still has an Include closed switch`);
+  await searchFor(page, "glossary");
+  const glossary = page.getByRole("button", { name: /^LUM-18: Publish the glossary page/ }).first();
+  await glossary.waitFor({ timeout: 30_000 });
+  const closedHeading = page.getByRole("heading", { name: "Closed", exact: true }).first();
+  await closedHeading.waitFor({ timeout: 10_000 });
+  if ((await closedHeading.boundingBox()).y > (await glossary.boundingBox()).y) throw new Error(`${label}: the done LUM-18 isn't under "Closed"`);
+  if (await page.getByText(/^Nothing matches/).count()) throw new Error(`${label}: "glossary" said Nothing matches`);
+  await settle(page, 600);
+  await shoot(page, `${label}-search-closed`);
+  // A closed ticket's key finds it first.
+  await searchFor(page, "LUM-18");
+  await page.getByRole("heading", { name: "Ticket", exact: true }).first().waitFor({ timeout: 30_000 });
+  await glossary.waitFor({ timeout: 30_000 });
+  console.log(`${label}: "glossary" found the done LUM-18 under Closed, and "LUM-18" found it first`);
+
   // A project name, from the navigation's project lists (no search call for it).
   await searchFor(page, "status page");
   await page.getByRole("button", { name: "Project Status page" }).first().waitFor({ timeout: 30_000 });
@@ -3366,8 +3383,107 @@ async function shootBoard(context, label, compact) {
   const page = await context.newPage();
   await openApp(page, compact);
   await openBoard(page, compact);
-  if (!compact) await checkBoardColumns(page, label);
+  if (compact) {
+    await checkSwitcher(page, label, "board");
+    await checkPhoneTitles(page, label);
+  } else {
+    await checkBoardColumns(page, label);
+    await checkCreateNote(page, label);
+    await checkRailHighlight(page, label);
+  }
   await page.close();
+}
+
+// A phone's status switcher row (issue #154): the tabs keep most of the row, the working chip is its
+// avatar and a count. At 390 wide and again at 360.
+async function switcherRow(page) {
+  return page.evaluate(() => {
+    const tabs = [...document.querySelectorAll("[role=tab]")].filter((el) => el.getBoundingClientRect().width > 0 && /, \d+$/.test(el.getAttribute("aria-label") ?? ""));
+    if (!tabs.length) return null;
+    let scroller = tabs[0].parentElement;
+    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowX)) scroller = scroller.parentElement;
+    const strip = scroller.getBoundingClientRect();
+    const whole = tabs.filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.left >= strip.left - 1 && r.right <= strip.right + 1;
+    });
+    const chip = [...document.querySelectorAll("[role=button][aria-label]")].find((el) => /(working|waiting).*, show (them|all issues)$/.test(el.getAttribute("aria-label")) && el.getBoundingClientRect().width > 0);
+    return { width: innerWidth, strip: Math.round(strip.width), whole: whole.map((el) => el.getAttribute("aria-label")), chip: chip ? Math.round(chip.getBoundingClientRect().width) : null, chipLabel: chip?.getAttribute("aria-label") ?? null };
+  });
+}
+
+async function checkSwitcher(page, label, name) {
+  const original = page.viewportSize();
+  for (const [width, height, minStrip] of [[390, 844, 250], [360, 740, 220]]) {
+    await page.setViewportSize({ width, height });
+    await settle(page, 800);
+    const row = await switcherRow(page);
+    if (!row) throw new Error(`${label}: no status tabs on the ${name}`);
+    if (row.chip !== null && row.chip > 64) throw new Error(`${label}: the working chip takes ${row.chip} px of the ${name}'s status row at ${width}: ${JSON.stringify(row)}`);
+    if (row.strip < minStrip || row.whole.length < 2) throw new Error(`${label}: the ${name}'s status tabs get ${row.strip} px at ${width}, ${row.whole.length} whole: ${JSON.stringify(row)}`);
+    console.log(`${label}: at ${width} wide the ${name}'s status tabs get ${row.strip} px (${row.whole.join(" | ")} whole), the chip ${row.chip ?? "none"} px (${row.chipLabel ?? "-"})`);
+    await shoot(page, `${label}-${name}-switcher-${width}`);
+  }
+  await page.setViewportSize(original);
+  await settle(page, 600);
+}
+
+// Each phone screen is titled by its section in Paseo's header bar (issue #154), not "Multica".
+async function checkPhoneTitles(page, label) {
+  const titled = async (title) =>
+    page.waitForFunction((text) => [...document.querySelectorAll("div, span, h1, h2")].some((el) => {
+      if (el.children.length || el.textContent.trim() !== text) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.top >= 0 && r.bottom <= 60;
+    }), title, { timeout: 15_000 }).then(() => true, () => false);
+  for (const [entry, title] of [[/^Inbox, \d+ unread$/, "Inbox"], [/^Working, /, "Working"], [/^Agents$/, "Agents"], [/^Pull requests/, "Pull requests"], [/^Issues/, "Issues"], [/^My issues/, "My issues"]]) {
+    await navTo(page, true, entry);
+    if (!(await titled(title))) {
+      await shoot(page, `${label}-title-failed`);
+      throw new Error(`${label}: the ${title} screen's header doesn't say "${title}"`);
+    }
+  }
+  console.log(`${label}: Inbox, Working, Agents, Pull requests, Issues and My issues each name themselves in the header`);
+  await shoot(page, `${label}-title-my-issues`);
+}
+
+// The create form says that an agent assigned there starts at once, except in Backlog (issue #154).
+async function checkCreateNote(page, label) {
+  const note = page.getByText("Builder starts working on it when you create it.", { exact: true });
+  for (const [column, shown] of [["Todo", true], ["Backlog", false]]) {
+    await page.getByRole("button", { name: `New ticket in ${column}`, exact: true }).first().click();
+    await page.getByLabel("Title", { exact: true }).waitFor({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Choose assignee" }).click();
+    await page.getByRole("button", { name: "Builder", exact: true }).click();
+    await settle(page, 400);
+    const visible = await note.isVisible().catch(() => false);
+    if (visible !== shown) throw new Error(`${label}: creating in ${column} with Builder ${shown ? "doesn't say" : "says"} that Builder starts`);
+    if (shown) await shoot(page, `${label}-create-agent-starts`);
+    await page.keyboard.press("Escape");
+    await page.getByLabel("Title", { exact: true }).waitFor({ state: "hidden", timeout: 5000 });
+  }
+  console.log(`${label}: the create form says Builder starts in Todo, and nothing in Backlog`);
+}
+
+// With the chat panel open on the Inbox, only Inbox is selected in the rail (issue #154).
+async function checkRailHighlight(page, label) {
+  await navTo(page, false, /^Inbox, \d+ unread$/);
+  await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
+  const headerChat = page.getByRole("button", { name: "Chat", exact: true }).filter({ visible: true }).last();
+  await headerChat.click();
+  await settle(page, 1000);
+  const rows = await page.evaluate(() => {
+    const bg = (re) => {
+      const el = [...document.querySelectorAll("[role=button][aria-label]")].find((item) => re.test(item.getAttribute("aria-label")) && item.getBoundingClientRect().width > 0);
+      return el ? getComputedStyle(el).backgroundColor : null;
+    };
+    return { inbox: bg(/^Inbox, \d+ unread$/), chat: bg(/^Chat, \d+ unread$/), working: bg(/^Working, /) };
+  });
+  await shoot(page, `${label}-rail-chat-open`);
+  if (!rows.chat || rows.inbox === rows.chat || rows.chat !== rows.working) throw new Error(`${label}: with the chat panel open the rail highlights ${JSON.stringify(rows)}`);
+  console.log(`${label}: with the chat panel open only Inbox is selected in the rail`);
+  await headerChat.click();
+  await settle(page, 600);
 }
 
 async function checkBoardColumns(page, label) {
@@ -3614,6 +3730,9 @@ async function shootLocal(context, label, compact) {
   await page.getByText("LW-", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page, 1500);
   await shoot(page, `${label}-local-board`);
+  // Issue #154: the waiting and working chip ("1 waiting · 2 working") left the status tabs about one
+  // name; on a phone it is the avatar, a warning dot and the count.
+  if (compact) await checkSwitcher(page, label, "local-board");
   // A phone shows one column at a time; LW-1 is In Review.
   if (compact) {
     await page.getByRole("tab", { name: /^In Review, \d+$/ }).first().click();
