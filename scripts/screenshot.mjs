@@ -4544,7 +4544,8 @@ async function shootInboxFiltersOld(context, label, compact) {
   // (the new one), showing both hosts' rows.
   if ((await pickerLabel(page)) !== "Laptop") {
     await pickHost(page, "Laptop");
-    await navTo(page, compact, /^Inbox, \d+ unread$/);
+    // A phone stays on the inbox, now Laptop's; wide layouts go back to it.
+    if (!compact) await navTo(page, compact, /^Inbox, \d+ unread$/);
   }
   await switcher().waitFor({ timeout: 30_000 });
   await buildBoxRows().first().waitFor({ timeout: 30_000 });
