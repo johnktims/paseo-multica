@@ -1097,11 +1097,11 @@ export function heavySteps(ctx) {
     const add = (name, value) => (out[name] ??= []).push(value ?? null);
     const pass = async (tag) => {
       for (let run = 0; run < RUNS; run++) {
-        for (const [screen, nav] of [["inbox", /^Inbox/], ["working", /^Working/]]) {
+        for (const [screen, target] of [["inbox", /^Inbox/], ["working", /^Working/]]) {
           // A fresh page: what each host answers now, not the cache.
           await reload();
           await untilQuiet(page, 500);
-          const seen = await timed([laptop, buildBox], () => nav(nav), 20_000).catch(() => null);
+          const seen = await timed([laptop, buildBox], () => nav(target), 20_000).catch(() => null);
           add(`${tag}${tag ? screen[0].toUpperCase() + screen.slice(1) : screen}LaptopMs`, seen?.laptop);
           add(`${tag}${tag ? screen[0].toUpperCase() + screen.slice(1) : screen}BuildBoxMs`, seen?.buildBox);
           add(`${tag}${tag ? screen[0].toUpperCase() + screen.slice(1) : screen}LongestMs`, seen?.longest);
