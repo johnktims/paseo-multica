@@ -100,7 +100,9 @@ export function chatTitle(text) {
 
 // The reply the scripted agent writes for a message.
 export function scriptedReply(text) {
-  const quoted = text.replace(/\s+/g, " ").trim();
+  // The page a client puts ahead of the message (a mention line) is context, not what was asked.
+  const asked = text.replace(/^(?:\s*\[(?:\\.|[^\]\\])*\]\(mention:\/\/[^)]*\)\s*\n)+/, "");
+  const quoted = asked.replace(/\s+/g, " ").trim();
   const subject = quoted.length > 60 ? `${quoted.slice(0, 57)}...` : quoted;
   return `On "${subject}": here's a first pass.\n\n- I looked at what you described and the obvious causes first.\n- Nothing here needs a ticket yet; say the word and I'll write one up.`;
 }

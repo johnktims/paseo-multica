@@ -1449,7 +1449,8 @@ async function waitForChat(marker, check, what, ms = 30_000) {
 // Exactly these user messages, once each and in this order, in the chat holding the first.
 function sentOnce(texts) {
   return (messages) => {
-    const mine = messages.filter((line) => line.startsWith("user: ")).map((line) => line.slice(6)).filter((text) => texts.includes(text));
+    // With a ticket in view a message carries its mention ahead of it (issue #156).
+    const mine = messages.filter((line) => line.startsWith("user: ")).map((line) => line.slice(6).replace(/^\[[^\]]*\]\(mention:\/\/issue\/[^)]*\)\n\n/, "")).filter((text) => texts.includes(text));
     return mine.length >= texts.length && JSON.stringify(mine) === JSON.stringify(texts);
   };
 }
@@ -2048,7 +2049,7 @@ async function shootChatEverywhere(page, label, compact) {
     const text = `Chat everywhere check: please look at the flaky retry test (${label})`;
     await message.fill(text);
     await page.getByRole("button", { name: "Send message", exact: true }).filter({ visible: true }).first().click();
-    await waitForChat(text, (messages) => messages.some((line) => line === `user: ${text}`), "the message from the sheet arrives");
+    await waitForChat(text, (messages) => messages.some((line) => line === `user: ${text}` || (/^user: \[LUM-\d+\]\(mention:\/\/issue\/[^)]+\)\n\n/.test(line) && line.endsWith(`\n\n${text}`))), "the message from the sheet arrives (with the ticket in view it carries its mention)");
     await message.fill(sheetDraft);
     await settle(page, 400);
     await shoot(page, `${label}-everywhere-sheet`);
