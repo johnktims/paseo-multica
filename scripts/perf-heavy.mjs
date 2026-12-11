@@ -59,7 +59,6 @@ export const HEAVY_BUDGETS = {
     "memory.timerGrowthPerCycle": { max: 1, margin: 2 },
     "hosts.slowInboxLaptopMs": { max: 1500, margin: 1 },
     "hosts.slowWorkingLaptopMs": { max: 1500, margin: 1 },
-    "hosts.slowSearchLaptopMs": { max: 1500, margin: 1 },
   },
   phone: {
     "thread.firstPaintMs": { max: 300, margin: 1.25 },
@@ -105,7 +104,6 @@ export const HEAVY_BUDGETS = {
     "memory.timerGrowthPerCycle": { max: 1, margin: 2 },
     "hosts.slowInboxLaptopMs": { max: 2500, margin: 1 },
     "hosts.slowWorkingLaptopMs": { max: 2500, margin: 1 },
-    "hosts.slowSearchLaptopMs": { max: 2500, margin: 1 },
   },
 };
 
@@ -1066,9 +1064,10 @@ export function heavySteps(ctx) {
 
   // ---- two hosts ---------------------------------------------------------------------------------
   // PERF_SECOND_HOME names a second dev daemon (FAKE_MULTICA_FIXTURES=ops): it joins this browser as
-  // "Build box" (the step changes the page's hosts, so it runs last). The inbox, Working and Search
+  // "Build box" (the step changes the page's hosts, so it runs last). The merged inbox and Working
   // are timed to each host's first row, then again with Build box's reads slowed to 2 s
-  // (readDelayMs in its fake's control files): Laptop's rows must not wait for it.
+  // (readDelayMs in its fake's control files): Laptop's rows must not wait for it. Search across
+  // hosts is `--only search --second-home`, and a host slow from a cold start `--only slow-host`.
   async function hosts() {
     const second = process.env.PERF_SECOND_HOME;
     if (!second || real) return { skipped: "PERF_SECOND_HOME not set" };
@@ -1091,28 +1090,23 @@ export function heavySteps(ctx) {
     }
     await reload();
     const controls = ["comment-control.json", "chat-control.json"].map((file) => join(second, "fake-multica", file));
-    const laptop = { name: "laptop", kind: "label", pattern: "^LUM-\\d+" };
-    const buildBox = { name: "buildBox", kind: "label", pattern: "^OPS-\\d+" };
+    // Working rows start with their key; a merged inbox row carries its host's tag.
+    const laptop = { name: "laptop", kind: "label", pattern: "^(LUM-\\d+|On (?!Build box$))" };
+    const buildBox = { name: "buildBox", kind: "label", pattern: "^(OPS-\\d+|On Build box$)" };
+    const failed = (what) => (error) => (console.error(`hosts: ${what}: ${String(error?.message ?? error).split("\n")[0]}`), null);
     const out = {};
     const add = (name, value) => (out[name] ??= []).push(value ?? null);
     const pass = async (tag) => {
       for (let run = 0; run < RUNS; run++) {
         for (const [screen, target] of [["inbox", /^Inbox/], ["working", /^Working/]]) {
-          // A fresh page: what each host answers now, not the cache.
+          // A fresh page (the hosts' servers keep their copies, so a slow read only shows when theirs is stale).
           await reload();
           await untilQuiet(page, 500);
-          const seen = await timed([laptop, buildBox], () => nav(target), 20_000).catch(() => null);
+          const seen = await timed([laptop, buildBox], () => nav(target), 20_000).catch(failed(screen));
           add(`${tag}${tag ? screen[0].toUpperCase() + screen.slice(1) : screen}LaptopMs`, seen?.laptop);
           add(`${tag}${tag ? screen[0].toUpperCase() + screen.slice(1) : screen}BuildBoxMs`, seen?.buildBox);
           add(`${tag}${tag ? screen[0].toUpperCase() + screen.slice(1) : screen}LongestMs`, seen?.longest);
         }
-        const input = await openSearch();
-        await input.fill("");
-        await untilQuiet(page, 300);
-        const words = ["re", "er", "in", "on", "an", "te", "st", "ar", "al", "or"];
-        const seen = await timed([laptop, buildBox], () => input.fill(`${words[(run + (tag ? 5 : 0)) % words.length]}`), 20_000).catch(() => null);
-        add(`${tag}${tag ? "Search" : "search"}LaptopMs`, seen?.laptop);
-        add(`${tag}${tag ? "Search" : "search"}BuildBoxMs`, seen?.buildBox);
       }
     };
     await pass("");
