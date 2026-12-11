@@ -103,6 +103,8 @@ export function useLoop(ms: number, enabled: boolean): Animated.Value {
 // keyframes live in a stylesheet rule (react-native-web only takes animationKeyframes there), made
 // once per shape; the delay is fixed at mount, so a re-render never restarts the animation.
 const cssLoops = new Map<string, ViewStyle>();
+// Keyframe transforms are CSS strings: react-native-web drops a transform array (`[{ rotate }]`) from
+// animationKeyframes and writes an empty rule, so the loop would stand still.
 type Frames = Record<string, Record<string, unknown>>;
 function cssCurve(name: EasingName | "linear"): string {
   if (name === "linear") return "linear";
@@ -122,7 +124,7 @@ function useCssLoop(frames: Frames, ms: number, curve: EasingName | "linear", la
   return [loopRule(frames, ms, curve), { animationDelay: `${delay}ms` } as ViewStyle];
 }
 const cssLoopsOn = Platform.OS === "web";
-const SPIN_FRAMES: Frames = { "0%": { transform: [{ rotate: "0deg" }] }, "100%": { transform: [{ rotate: "360deg" }] } };
+const SPIN_FRAMES: Frames = { "0%": { transform: "rotate(0deg)" }, "100%": { transform: "rotate(360deg)" } };
 function breathe(low: number): Frames {
   return { "0%": { opacity: 1 }, "50%": { opacity: low }, "100%": { opacity: 1 } };
 }
@@ -354,7 +356,7 @@ export function Shimmer({ text, color, highlight, style, testID }: { text: strin
 }
 
 function slide([from, to]: readonly [number, number]): Frames {
-  return { "0%": { transform: [{ translateX: `${from}px` }] }, "100%": { transform: [{ translateX: `${to}px` }] } };
+  return { "0%": { transform: `translateX(${from}px)` }, "100%": { transform: `translateX(${to}px)` } };
 }
 
 // One shimmer window on the web: the window slides over the text while its copy of the text slides
