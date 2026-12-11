@@ -196,6 +196,19 @@ export function heavySteps(ctx) {
   };
   const renders = async () => (await counters(page)).renders;
   const diff = (after, before, name) => (after[name] ?? 0) - (before[name] ?? 0);
+  // Idle starts once the screen has finished drawing: `name` hasn't rendered for `quietMs` (a long
+  // list fills in while idle after it opens; that is the open's work, not idle work).
+  const untilDrawn = async (name, quietMs = 1000, timeoutMs = 15_000) => {
+    const started = Date.now();
+    let last = (await renders())[name] ?? 0;
+    let since = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      await page.waitForTimeout(200);
+      const now = (await renders())[name] ?? 0;
+      if (now !== last) [last, since] = [now, Date.now()];
+      else if (Date.now() - since >= quietMs) return;
+    }
+  };
   // The biggest scroller on screen holding `pattern` text or labels, tagged for scrollFps.
   const tagBiggest = () =>
     page.evaluate(() => {
@@ -615,6 +628,7 @@ export function heavySteps(ctx) {
       out.rows.push(await page.getByRole("button", { name: CARD }).filter({ visible: true }).count());
     }
     await untilQuiet(page, 1000);
+    await untilDrawn("WorkingView");
     const idle = await idleFor(10);
     out.idleScriptMsPerS.push(idle.scriptMsPerS);
     out.idleLayoutMsPerS.push(idle.layoutMsPerS);
@@ -650,6 +664,7 @@ export function heavySteps(ctx) {
       out.agentsOpenLongestMs.push(seen.longest);
     }
     await untilQuiet(page, 1000);
+    await untilDrawn("AgentCard");
     out.agentsIdleScriptMsPerS.push((await idleFor(10)).scriptMsPerS);
     if (!real) {
       for (let run = 0; run < Math.min(RUNS, 3); run++) {
