@@ -442,8 +442,9 @@ export function heavySteps(ctx) {
     await reload();
     for (let run = 0; run < RUNS; run++) {
       const input = await openSearch();
-      await input.fill("Long thread");
-      const result = page.getByRole("button", { name: /^[A-Z]+-\d+: Long thread: roll out payment retries$/ }).filter({ visible: true }).first();
+      const title = info ? "Long thread: roll out payment retries" : process.env.PERF_THREAD_TITLE;
+      await input.fill(info ? "Long thread" : title);
+      const result = page.getByRole("button", { name: new RegExp(`^[A-Z]+-\\d+: ${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }).filter({ visible: true }).first();
       await result.waitFor({ timeout: 30_000 });
       await untilQuiet(page, 300);
       // The newest comment (one the live check added, if any, else the fixtures' last).
