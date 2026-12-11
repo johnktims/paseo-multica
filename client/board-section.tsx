@@ -151,7 +151,8 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
   });
 
   const tree = useQuery({ queryKey: qk("tree"), queryFn: () => getTree({}), refetchInterval: poll });
-  const projectIds = tree.data ? projectIdsFor(tree.data, selection) : undefined;
+  // All projects or one project need no tree, so the tickets load beside it, not after it (issue #135).
+  const projectIds = selection.kind === "all" ? null : selection.kind === "project" ? [selection.id] : tree.data ? projectIdsFor(tree.data, selection) : undefined;
   const issues = useQuery({
     queryKey: qk("issues", selectionKey(selection)),
     queryFn: () => getIssues({ projectIds: projectIds ?? null }),

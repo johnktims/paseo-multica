@@ -22,7 +22,8 @@ import { LinkOpenProvider } from "./link-chips";
 // A screen passes `chat` too: the chat button and panel every screen has (chat-host.tsx, issue #105),
 // opened on the host of the screen's record.
 export function ScreenRoot({ screenHost, source, pin, keys, paseo, chat, children }: { screenHost: string; source?: Source; pin?: Source; keys?: { theme: PluginTheme; compact: boolean }; paseo?: PaseoNavInput; chat?: Omit<ChatHostProps, "viewHost">; children: ReactNode }) {
-  useEffect(() => noteOwnHost(screenHost), [screenHost]);
+  // Before the children render, so their first calls reach this host (host-links.ts).
+  noteOwnHost(screenHost);
   // What another host's copy had loaded when it opened this screen (open-on.ts), before anything reads.
   const cache = useQueryClient();
   useState(() => adoptHandoff(screenHost, cache));

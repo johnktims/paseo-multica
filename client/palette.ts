@@ -14,7 +14,7 @@
 // usePalette(theme) and hand their tree a theme that carries the palette, so a change reaches every
 // component at once, memoised ones included.
 import type { PluginTheme, PluginThemeContribution } from "@getpaseo/plugin";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import type { ViewStyle } from "react-native";
 
 type ThemeColors = PluginTheme["colors"];
@@ -410,9 +410,33 @@ export function usePalette(theme: PluginTheme, source: PaletteSource): Palette {
 }
 
 // A root's theme with its palette attached, the same object until the theme or palette changes.
-export function usePaletteTheme(theme: PluginTheme, source: PaletteSource): PluginTheme {
+export function usePaletteTheme(given: PluginTheme, source: PaletteSource): PluginTheme {
+  // Paseo hands a screen a new theme object with the same colours when the screen is covered or
+  // shown again: kept as the one before, so memoised components (the board's cards) don't all
+  // redraw for nothing (issue #135).
+  const last = useRef(given);
+  if (last.current !== given && !sameTheme(last.current, given)) last.current = given;
+  const theme = last.current;
   const palette = usePalette(theme, source);
   return useMemo(() => withPalette(theme, palette), [theme, palette]);
+}
+
+// Same keys and values, one level of objects deep (a theme's colours).
+export function sameTheme(a: object, b: object): boolean {
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length) return false;
+  for (const key of keys) {
+    const x = left[key];
+    const y = right[key];
+    if (x === y) continue;
+    if (!x || !y || typeof x !== "object" || typeof y !== "object") return false;
+    const inner = Object.keys(x);
+    if (inner.length !== Object.keys(y).length) return false;
+    if (inner.some((name) => (x as Record<string, unknown>)[name] !== (y as Record<string, unknown>)[name])) return false;
+  }
+  return true;
 }
 
 // Paseo themes the plugin contributes (index.client.tsx): "Multica Light" and "Multica Dark", for

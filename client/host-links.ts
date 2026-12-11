@@ -19,7 +19,7 @@
 // that predate it leave it out; callers then open the screen here with `host` in its params.
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { useSyncExternalStore } from "react";
-import { MIN_LINK_PROTOCOL } from "./host-selection";
+import { MIN_LINK_PROTOCOL } from "./host-selection.ts";
 
 // 1: the first registry. 2: RPC inputs carry `connection` (a host's several Multica instances).
 export const LINK_PROTOCOL = 2;
@@ -70,11 +70,13 @@ export function subscribeLinks(listener: () => void): () => void {
 let own: (Transport & { openScreen?: OpenScreen }) | null = null;
 let ownLink: HostLink | null = null;
 
+// The link is usable at once (a screen registering while it renders can call its host in the same
+// render); listeners hear of it a moment later, never during someone else's render.
 function register(serverId: string) {
   if (!own || ownLink) return;
   ownLink = { protocol: LINK_PROTOCOL, serverId, rpc: own.rpc, subscribe: own.subscribe, ...(own.openScreen ? { openScreen: own.openScreen } : {}) };
   registry().links.set(serverId, ownLink);
-  changed();
+  queueMicrotask(changed);
 }
 
 export function ownHostId(): string | null {
@@ -102,7 +104,9 @@ export function registerInstallation(client: PluginClientContext): () => void {
   };
 }
 
-// A screen knows its own host's id from its props. Registering it from there covers a daemon whose
+// A screen knows its own host's id from its props. It registers while it first renders, before its
+// queries start (issue #135: a screen opened as the app starts would otherwise call before
+// `hosts.list()` answered, fail, and wait a second for the query's retry), and covers a daemon whose
 // `hosts.list()` failed.
 export function noteOwnHost(serverId: string) {
   register(serverId);
