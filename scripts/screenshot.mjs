@@ -3399,10 +3399,20 @@ async function noChatAsTicket(page, compact, label, titles) {
     }
   };
   await navTo(page, compact, /^Issues/);
-  await page.getByText("LW-", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  const card = page.getByRole("button", { name: /^[A-Z]+-\d+: / });
+  await card.filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page, 800);
-  const cards = await page.getByRole("button", { name: /^LW-\d+: / }).evaluateAll((items) => items.map((item) => item.getAttribute("aria-label")));
-  if (cards.some((name) => titles.some((title) => name.includes(title.slice(0, 20))))) throw new Error(`a chat is a card: ${JSON.stringify(cards)}`);
+  const cards = new Set(await card.evaluateAll((items) => items.map((item) => item.getAttribute("aria-label"))));
+  // A phone shows one column at a time.
+  if (compact) {
+    const tabs = page.getByRole("tab", { name: /, \d+$/ });
+    for (let i = 0; i < (await tabs.count()); i++) {
+      await tabs.nth(i).click();
+      await settle(page, 400);
+      for (const name of await card.evaluateAll((items) => items.map((item) => item.getAttribute("aria-label")))) cards.add(name);
+    }
+  }
+  if ([...cards].some((name) => titles.some((title) => name.includes(title.slice(0, 20))))) throw new Error(`a chat is a card: ${JSON.stringify([...cards])}`);
   if (!compact) await seen("the board");
   await navTo(page, compact, /^Working, /);
   await settle(page, 800);
@@ -3412,8 +3422,8 @@ async function noChatAsTicket(page, compact, label, titles) {
   await settle(page, 800);
   const rows = await page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).evaluateAll((items) => items.map((item) => item.getAttribute("aria-label")));
   if (rows.some((name) => titles.some((title) => name.startsWith(title.slice(0, 20))))) throw new Error(`a chat is an inbox row: ${JSON.stringify(rows)}`);
-  console.log(`${label}: no chat on the board (${cards.length} cards), in Working (${working.length}) or the inbox (${rows.length} rows)`);
-  return cards;
+  console.log(`${label}: no chat on the board (${cards.size} cards), in Working (${working.length}) or the inbox (${rows.length} rows)`);
+  return [...cards];
 }
 
 function restartLocalDaemon() {
@@ -3631,8 +3641,14 @@ async function shootLocalChat(context, label, compact) {
     // The chat shown last comes back (in the panel, or the phone's Chat screen); its list from there.
     if (await box.waitFor({ timeout: 15_000 }).then(() => true, () => false)) {
       await visible(`Done: ${during}`).waitFor({ timeout: 15_000 });
+      // Past the page's start-up (the device's settings reopen the chat shown last once they load).
+      await settle(page, 2500);
       await allChats();
-    } else await openChatSection(page, compact);
+    } else {
+      // A phone's Chat screen opens on the chat shown last.
+      await openChatSection(page, compact);
+      if (await box.isVisible().catch(() => false)) await allChats();
+    }
     await page.getByRole("button", { name: chatRowName(first) }).first().waitFor({ timeout: 30_000 });
     for (const text of SEEDED_CHATS) await page.getByRole("button", { name: chatRowName(text) }).first().waitFor({ timeout: 15_000 });
     await page.getByRole("button", { name: chatRowName(SEEDED_CHATS[1], "$") }).first().waitFor({ timeout: 15_000 });
