@@ -75,6 +75,8 @@ const url = values.url ?? `http://127.0.0.1:${readFileSync(join(home, "port"), "
 const out = resolve(values.out ?? join(repo, "docs/screenshots"));
 mkdirSync(out, { recursive: true });
 
+// SHOT_SCHEME=dark takes the sets in dark mode (use another --out so the light PNGs stay).
+const SCHEME = process.env.SHOT_SCHEME === "dark" ? "dark" : "light";
 const SIZES = {
   desktop: { width: 1440, height: 900 },
   phone: { width: 390, height: 844 },
@@ -1011,7 +1013,7 @@ async function shootMotion(context, page, label, compact) {
 
 // Reduced motion emulated: no shimmer band, a still beam and spinner, and the chat opens at once.
 async function checkReducedMotion(browser, label, compact) {
-  const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light", reducedMotion: "reduce" });
+  const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, reducedMotion: "reduce" });
   const page = await context.newPage();
   await openApp(page, compact);
   await openBoard(page, compact);
@@ -5095,7 +5097,7 @@ async function shootInboxFilters(context, label, compact) {
   if (!(await menuOpen())) await openMenu();
   await shoot(page, `${label}-inbox-filters-dark`);
   await closeMenu();
-  await page.emulateMedia({ colorScheme: "light" });
+  await page.emulateMedia({ colorScheme: SCHEME });
   await page.evaluate(() => localStorage.setItem("@paseo:plugin-device-settings:multica/appearance", JSON.stringify({ version: 1, values: { multicaTheme: false } })));
   await page.reload();
   await passOnboarding(page, compact);
@@ -5349,7 +5351,7 @@ try {
   if (only === "connections") {
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootConnections(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `connections-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5361,7 +5363,7 @@ try {
     if (!secondHome) throw new Error("--only inbox-filters-old needs --second-home (a host on the plugin from before #141)");
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootInboxFiltersOld(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `inbox-filters-old-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5372,7 +5374,7 @@ try {
   if (only === "inbox-filters") {
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await (secondHome ? shootInboxFiltersHosts : shootInboxFilters)(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `inbox-filters-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5383,7 +5385,7 @@ try {
   if (only === "local") {
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootLocal(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `local-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5394,7 +5396,7 @@ try {
   if (only === "local-write") {
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootLocalWrite(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `local-write-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5405,7 +5407,7 @@ try {
   if (only === "local-inbox") {
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootLocalInbox(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `local-inbox-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5417,7 +5419,7 @@ try {
     if (only !== set) continue;
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await run(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `${set}-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5429,7 +5431,7 @@ try {
     if (!secondHome) throw new Error("--only search needs --second-home");
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootSearch(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `search-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5441,7 +5443,7 @@ try {
     if (!secondHome) throw new Error("--only command needs --second-home");
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootCommand(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `command-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5454,7 +5456,7 @@ try {
     for (const label of sizes) {
       const compact = label === "phone";
       // Scale 1 on phones too: headless Chromium draws Paseo's terminal blank at scale 2.
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootPaseo(context, label, compact);
       await context.close();
     }
@@ -5463,7 +5465,7 @@ try {
     if (!secondHome) throw new Error("--only hop needs --second-home");
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await checkHop(context, label, compact);
       await context.close();
     }
@@ -5472,7 +5474,7 @@ try {
     if (!secondHome) throw new Error("--only down needs --second-home");
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootDown(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `down-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5484,7 +5486,7 @@ try {
     if (!secondHome) throw new Error("--only slow-host needs --second-home");
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await checkSlowHost(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `slow-host-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5496,7 +5498,7 @@ try {
     if (!secondHome) throw new Error("--only hosts needs --second-home");
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootHosts(context, label, compact);
       await context.close();
     }
@@ -5508,7 +5510,7 @@ try {
     }
     const viewport = SIZES[label];
     const compact = label === "phone";
-    const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light", ...(only === "scroll" && compact ? { hasTouch: true } : {}) });
+    const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, ...(only === "scroll" && compact ? { hasTouch: true } : {}) });
     const page = await context.newPage();
     await openApp(page, compact);
     await openBoard(page, compact);
