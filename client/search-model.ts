@@ -105,6 +105,25 @@ export function mergeHits(answers: readonly HostAnswer[], term: string | null): 
   return rows.map(({ source, hit, exact }) => ({ source, hit, exact }));
 }
 
+// Done and cancelled tickets. Search always includes them, as Multica's own search does (its command
+// palette and its mobile search ask the server with include_closed), and lists them under "Closed"
+// after the open ones (issue #154), each host's order kept.
+const CLOSED = new Set(["done", "cancelled"]);
+
+export function isClosedHit(hit: Pick<SearchHit, "statusCategory">): boolean {
+  return CLOSED.has(hit.statusCategory);
+}
+
+// The merged list in the screen's three parts: the tickets the query names by key (open or closed),
+// the other open tickets, then the other closed ones.
+export function splitHits(rows: readonly MergedHit[]): { exact: MergedHit[]; open: MergedHit[]; closed: MergedHit[] } {
+  const exact: MergedHit[] = [];
+  const open: MergedHit[] = [];
+  const closed: MergedHit[] = [];
+  for (const row of rows) (row.exact ? exact : isClosedHit(row.hit) ? closed : open).push(row);
+  return { exact, open, closed };
+}
+
 // Where the hit matched, in words, when it wasn't the title.
 export function matchLabel(source: string | null | undefined): string | null {
   if (source === "description") return "in the description";

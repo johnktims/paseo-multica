@@ -21,3 +21,29 @@ export function issueScreenTitle(params: Record<string, string | undefined>, opt
 export function titleKey(params: Record<string, string | undefined>): string | undefined {
   return params.scope === INBOX_TICKET_SCOPE || params[LIST_PARAM] ? undefined : params.identifier;
 }
+
+// The board screen's title (issue #154): a phone shows it in Paseo's header bar, so each section names
+// itself. `entry` is the navigation entry that opened the board ("mine" for My issues); no section is
+// the navigation itself (the phone's home), and a screen the host picker moved keeps "Multica".
+export const ENTRY_PARAM = "entry";
+
+const SECTION_TITLES: Record<string, string> = {
+  search: "Search",
+  inbox: "Inbox",
+  chat: "Chat",
+  working: "Working",
+  prs: "Pull requests",
+  agents: "Agents",
+};
+
+export function sectionTitle(section: string | undefined, view?: string): string {
+  if (section === "board") return view === "mine" ? "My issues" : ISSUES_LIST;
+  return (section && SECTION_TITLES[section]) ?? "Multica";
+}
+
+export function boardScreenTitle(params: Record<string, string | undefined>, opts: { moved: boolean }): string {
+  if (opts.moved) return "Multica";
+  // Older pushes open the inbox with `view: "inbox"`.
+  const section = params.section ?? (params.view === "inbox" ? "inbox" : undefined);
+  return sectionTitle(section, params[ENTRY_PARAM]);
+}

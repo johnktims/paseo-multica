@@ -90,8 +90,10 @@ export function ViewSwitcher({ theme, view, onChange }: { theme: PluginTheme; vi
 }
 
 // "N working" with the busiest agent's avatar; "1 waiting · 2 working" when an agent is waiting on
-// you (its count in the warning colour). Tapping it toggles the Working view.
-export function WorkingChip({ theme, count, waiting = 0, agentName, selected, onPress }: { theme: PluginTheme; count: number; waiting?: number; agentName?: string; selected: boolean; onPress(): void }) {
+// you (its count in the warning colour). Tapping it toggles the Working view. `compact` (a phone's
+// status-tab row, issue #154): the avatar and the count of agents at work, with a warning dot when one
+// waits on you, so the status tabs keep the row; its label still says it all.
+export function WorkingChip({ theme, count, waiting = 0, agentName, selected, compact = false, onPress }: { theme: PluginTheme; count: number; waiting?: number; agentName?: string; selected: boolean; compact?: boolean; onPress(): void }) {
   const colors = paletteOf(theme);
   if (count + waiting === 0) return null;
   const text = workingChipText(count, waiting);
@@ -116,18 +118,27 @@ export function WorkingChip({ theme, count, waiting = 0, agentName, selected, on
       })}
     >
       <Avatar theme={theme} name={agentName ?? "•"} size={18} />
-      {waiting > 0 ? (
+      {compact ? (
         <>
-          <Text style={{ color: colors.warningText, ...font.caption, fontWeight: weight.semibold }}>{waiting}</Text>
-          <Text style={{ color: colors.warningText, ...font.caption }}>{count > 0 ? "waiting ·" : "waiting"}</Text>
+          {waiting > 0 ? <View style={{ width: 6, height: 6, borderRadius: radii.full, backgroundColor: colors.warning }} /> : null}
+          <Text style={{ color: waiting > 0 ? colors.warningText : colors.text, ...font.caption, fontWeight: weight.semibold }}>{count + waiting}</Text>
         </>
-      ) : null}
-      {count > 0 ? (
+      ) : (
         <>
-          <Text style={{ color: colors.text, ...font.caption, fontWeight: weight.semibold }}>{count}</Text>
-          <Text style={{ color: colors.textMuted, ...font.caption }}>working</Text>
+          {waiting > 0 ? (
+            <>
+              <Text style={{ color: colors.warningText, ...font.caption, fontWeight: weight.semibold }}>{waiting}</Text>
+              <Text style={{ color: colors.warningText, ...font.caption }}>{count > 0 ? "waiting ·" : "waiting"}</Text>
+            </>
+          ) : null}
+          {count > 0 ? (
+            <>
+              <Text style={{ color: colors.text, ...font.caption, fontWeight: weight.semibold }}>{count}</Text>
+              <Text style={{ color: colors.textMuted, ...font.caption }}>working</Text>
+            </>
+          ) : null}
         </>
-      ) : null}
+      )}
     </Pressable>
   );
 }

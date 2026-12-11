@@ -177,14 +177,19 @@ function defaultWorkflow(state) {
   };
 }
 
+const STATUS_RANK = { in_progress: 0, in_review: 1, todo: 2, blocked: 3, backlog: 4, done: 5, cancelled: 6 };
+
 // Like `multica issue search`: titles, descriptions and comment bodies, case-insensitive. A bare
 // number or a key-shaped query ("12", "LUM-12", any prefix) matches that ticket number and ranks
 // first. match_source is the strongest field that matched (title, description, comment), and
-// "comment" for a number-only hit; description and comment hits carry the matching text as
+// "comment" for a bare number ("title" for a key); description and comment hits carry the matching text as
 // matched_description_snippet / matched_comment_snippet.
 function searchIssues(state, query, includeClosed, limit) {
   const needle = query.trim().toLowerCase();
-  const number = /^(?:[a-z][a-z0-9]*-)?(\d+)$/i.exec(query.trim())?.[1];
+  const keyed = /^([a-z][a-z0-9]*-)?(\d+)$/i.exec(query.trim());
+  const number = keyed?.[2];
+  // A key ("LUM-12") is reported as a title match, a bare number as a comment one, as the real CLI does.
+  const prefixed = Boolean(keyed?.[1]);
   const snippet = (text) => {
     const at = text.toLowerCase().indexOf(needle);
     // From the start of a word, about 40 characters before the hit.
@@ -207,11 +212,14 @@ function searchIssues(state, query, includeClosed, limit) {
     } else if (comment) {
       source = "comment";
       extra.matched_comment_snippet = snippet(comment.content);
-    } else if (byNumber) source = "comment";
-    if (source) results.push({ issue: { ...issueView(state, issue), match_source: source, ...extra }, rank: byNumber ? 0 : { title: 1, description: 2, comment: 3 }[source] });
+    } else if (byNumber) source = prefixed ? "title" : "comment";
+    if (source) results.push({ issue: { ...issueView(state, issue), match_source: source, ...extra }, rank: byNumber ? 0 : { title: 1, description: 2, comment: 3 }[source], cancelled: issue.status === "cancelled" && !byNumber ? 1 : 0, status: STATUS_RANK[issue.status_category] ?? 7 });
   }
+  // As the real server orders them (checked on a test instance, issue #154): cancelled tickets the
+  // query doesn't name last, then how well it matched, then by status (open work before done), then
+  // the newest first.
   return results
-    .sort((a, b) => a.rank - b.rank || String(b.issue.last_activity_at ?? "").localeCompare(String(a.issue.last_activity_at ?? "")))
+    .sort((a, b) => a.cancelled - b.cancelled || a.rank - b.rank || a.status - b.status || String(b.issue.last_activity_at ?? "").localeCompare(String(a.issue.last_activity_at ?? "")))
     .slice(0, limit)
     .map((entry) => entry.issue);
 }
@@ -404,6 +412,9 @@ function run(argv) {
           if (!agent && !member) throw new Error(`no agent or member "${flags["assignee-id"]}"`);
           issue.assignee_id = flags["assignee-id"];
           issue.assignee_type = agent ? "agent" : "member";
+          // With scripted runs on, an agent assigned at creation starts unless the ticket is in
+          // Backlog, as Multica does (checked on a test instance, issue #154).
+          if (agent && issue.status_category !== "backlog" && scriptedRuns()) startRun(draft, issue, issue.assignee_id, "assignment");
         }
         return issue;
       });

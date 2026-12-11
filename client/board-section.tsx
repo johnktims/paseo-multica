@@ -280,6 +280,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
       waiting={waiting}
       agentName={workingAgent && (agentEmojiFor(visibleIssues ?? [], workingAgent) ?? workingAgent)}
       selected={view === "working"}
+      compact={layout.compact}
       onPress={() => setView(view === "working" ? "all" : "working")}
     />
   );

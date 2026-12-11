@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useKey, useRpc, useSource } from "./source";
 import { useOptionalShownHosts } from "./hosts";
-import { useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
@@ -13,13 +13,13 @@ import { useMe } from "./assignee-chips";
 import { choiceLabel, groupChoices } from "./assignee-picker";
 import { COLUMN_LABELS } from "./board";
 import { StatusIcon } from "./status-icon";
-import { statusForColumn } from "./statuses";
+import { agentStartNote, statusForColumn } from "./statuses";
 import { Option, Options, PRIORITY_LABELS, ProjectOptions, useProjects } from "./field-editors";
 import { ValueDropdown } from "./value-dropdown";
 import { useIsLocal } from "./local";
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 import { failureText } from "./outbox";
-import { buttonBox, font, heights, radii, space, weight } from "./tokens";
+import { buttonBox, font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 
 type Mode = "agent" | "manual";
@@ -91,6 +91,8 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
   const assigneeId = pickedAssignee === undefined ? (agents.find((candidate) => candidate.id === savedAgentId)?.id ?? null) : pickedAssignee;
   const assigneeChoice = agents.find((candidate) => candidate.id === assigneeId);
   const assigneeName = assigneeChoice ? choiceLabel(assigneeChoice) : null;
+  // An agent assigned here starts at once unless the ticket starts in Backlog (issue #154).
+  const startNote = agentStartNote(assigneeChoice?.name, statusCategory);
   const [priority, setPriority] = useState<(typeof PRIORITIES)[number]>("none");
   const [choosing, setChoosing] = useState<"assignee" | "priority" | null>(null);
   const [another, setAnother] = useState(false);
@@ -275,6 +277,12 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
               />
             </View>
           </View>
+          {startNote && choosing !== "assignee" && (
+            <View accessibilityLabel={startNote} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+              <Icon name="Info" size={iconSize.sm} color={colors.textMuted} />
+              <Text style={{ flex: 1, color: colors.textMuted, ...font.caption }}>{startNote}</Text>
+            </View>
+          )}
           {choosing === "assignee" && (
             <Options>
               <Option theme={theme} label="Unassigned" selected={assigneeId === null} onPress={() => { setPickedAssignee(null); setChoosing(null); }} />

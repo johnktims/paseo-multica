@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { issueScreenTitle, titleKey } from "./screen-title.ts";
+import { boardScreenTitle, issueScreenTitle, sectionTitle, titleKey } from "./screen-title.ts";
 
 const plain = { moved: false, inboxList: false };
 
@@ -22,4 +22,24 @@ test("a phone ticket from a list names the list; older links keep KEY · title",
 test("moved screens and the inbox list keep their titles", () => {
   assert.equal(issueScreenTitle({ issueId: "i1", list: "Issues" }, { moved: true, inboxList: false }), "Multica");
   assert.equal(issueScreenTitle({ scope: "inbox-list" }, { moved: false, inboxList: true }), "Inbox");
+});
+
+// Issue #154: every phone section was titled "Multica" (only Search named itself).
+test("a phone's board screen names its section", () => {
+  const title = (params: Record<string, string>) => boardScreenTitle(params, { moved: false });
+  assert.equal(title({}), "Multica");
+  assert.equal(title({ section: "inbox" }), "Inbox");
+  assert.equal(title({ view: "inbox" }), "Inbox");
+  assert.equal(title({ section: "working" }), "Working");
+  assert.equal(title({ section: "agents" }), "Agents");
+  assert.equal(title({ section: "prs" }), "Pull requests");
+  assert.equal(title({ section: "search" }), "Search");
+  assert.equal(title({ section: "chat" }), "Chat");
+  assert.equal(title({ section: "board" }), "Issues");
+  assert.equal(title({ section: "board", entry: "mine" }), "My issues");
+  assert.equal(title({ section: "board", entry: "all" }), "Issues");
+  assert.equal(boardScreenTitle({ section: "inbox" }, { moved: true }), "Multica");
+  // A ticket opened from a section names it.
+  assert.equal(sectionTitle("board", "mine"), "My issues");
+  assert.equal(sectionTitle("working"), "Working");
 });

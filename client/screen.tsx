@@ -34,7 +34,7 @@ import { WorkingView } from "./working-view";
 import { useShortcut } from "./shortcut-runtime";
 import { SearchView, type SearchOpen } from "./search-view";
 import { selectionKey } from "./picker";
-import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
+import { ENTRY_PARAM, LIST_PARAM, sectionTitle } from "./screen-title";
 import { ChatHome } from "./chat-view";
 import { useChatHost, useFabInset } from "./chat-panel";
 import { ScreenBar } from "./screen-bar";
@@ -187,7 +187,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
     setMovedNote(false);
     setPr(null);
     rememberTicket(next);
-    const ref = { scope: next.scope, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}), ...(layout.compact && next.title ? { title: next.title } : {}), ...(layout.compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) };
+    const ref = { scope: next.scope, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}), ...(layout.compact && next.title ? { title: next.title } : {}), ...(layout.compact ? { [LIST_PARAM]: sectionTitle("board", section === "board" ? settings.boardView : undefined) } : {}) };
     if (layout.compact) open(next.hostId, { screenId: "issue", params: { issueId: next.issueId, ...ref } });
     else if (next.hostId === here) setTicket(next);
     else open(next.hostId, { screenId: "board", params: { section, ticket: next.issueId, ...ref, at: String(Date.now()) } });
@@ -211,7 +211,9 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
     const next = applyNavTarget(target, hosts);
     if (next === "ticket") return;
     const host = sectionHost(next, { here, board, shown: hosts.shown.map((source) => source.hostId) });
-    if (layout.compact || host !== here) open(host, { screenId: "board", params: { section: next } });
+    // A phone's title names the entry (issue #154): My issues and Issues are both the board.
+    const entry: Record<string, string> = next === "board" && target.section === "board" && target.view ? { [ENTRY_PARAM]: target.view } : {};
+    if (layout.compact || host !== here) open(host, { screenId: "board", params: { section: next, ...entry } });
     else setSection(next);
   }
 
