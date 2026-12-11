@@ -19,6 +19,9 @@ export const HEAVY_BUDGETS = {
     "thread.firstPaintMs": { max: 150, margin: 1.25 },
     "thread.loadedMs": { max: 500, margin: 1.25 },
     "thread.latestMs": { max: 500, margin: 1.25 },
+    "thread.fillShiftPx": { max: 2, margin: 1 },
+    "chat.fillShiftPx": { max: 2, margin: 1 },
+    "thread.latestFillShiftPx": { max: 2, margin: 1 },
     "thread.keyMs": { max: 50, margin: 1.25 },
     "thread.keyLongestMs": { max: 50, margin: 1.5 },
     "thread.scrollFps": { min: 55, margin: 0.95 },
@@ -62,6 +65,9 @@ export const HEAVY_BUDGETS = {
     "thread.firstPaintMs": { max: 300, margin: 1.25 },
     "thread.loadedMs": { max: 1000, margin: 1.25 },
     "thread.latestMs": { max: 1000, margin: 1.25 },
+    "thread.fillShiftPx": { max: 2, margin: 1 },
+    "chat.fillShiftPx": { max: 2, margin: 1 },
+    "thread.latestFillShiftPx": { max: 2, margin: 1 },
     "thread.keyMs": { max: 50, margin: 1.25 },
     "thread.keyLongestMs": { max: 150, margin: 1.5 },
     "thread.scrollFps": { min: 55, margin: 0.95 },
@@ -224,6 +230,34 @@ export function heavySteps(ctx) {
       out[`${key}WorstFrameMs`]?.push(once.worstFrameMs ?? null);
     }
   };
+  // Scrolls the biggest scroller by `dy` straight after a screen opened (while a long list may still
+  // be drawing), then reports how far what is in the middle of it moved by itself over 4 s: content
+  // drawn above or below must never move what you read (the rule of --only scroll, 2 px).
+  const shiftUnderReader = async (dy) => {
+    const info = await tagBiggest();
+    if (!info) return null;
+    const box = await page.locator("[data-perf-scroller]").boundingBox();
+    if (!box) return null;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, dy);
+    await page.waitForTimeout(250);
+    const mark = () =>
+      page.evaluate(() => {
+        const el = document.querySelector("[data-perf-scroller]");
+        const r = el.getBoundingClientRect();
+        let node = globalThis.__perfMarked;
+        if (!node || !node.isConnected) {
+          node = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          globalThis.__perfMarked = node;
+        }
+        return node ? node.getBoundingClientRect().top : null;
+      });
+    await page.evaluate(() => (globalThis.__perfMarked = null));
+    const before = await mark();
+    await page.waitForTimeout(4000);
+    const after = await mark();
+    return before === null || after === null ? null : Math.round(Math.abs(after - before));
+  };
   // Types `text` into the focused field, returning keystroke-to-paint times and the longest task.
   const typeTimed = async (text, delay = 120) => {
     const longFrom = (await counters(page)).long;
@@ -346,7 +380,7 @@ export function heavySteps(ctx) {
   async function thread() {
     const info = heavy();
     const lastText = "Update 242:";
-    const out = { firstPaintMs: [], loadedMs: [], openLongestMs: [], latestMs: [], keyMs: [], keyP95Ms: [], keyLongestMs: [], typingThreadRenders: [], scrollFps: [], scrollFpsDropped: [], scrollFpsWorstFrameMs: [], liveCommentMs: [], liveCommentRenders: [], liveTicketRenders: [] };
+    const out = { firstPaintMs: [], loadedMs: [], openLongestMs: [], fillShiftPx: [], latestMs: [], keyMs: [], keyP95Ms: [], keyLongestMs: [], typingThreadRenders: [], scrollFps: [], scrollFpsDropped: [], scrollFpsWorstFrameMs: [], liveCommentMs: [], liveCommentRenders: [], liveTicketRenders: [] };
     for (let run = 0; run < RUNS; run++) {
       const seen = await openThread();
       out.firstPaintMs.push(seen.paint);
@@ -354,6 +388,10 @@ export function heavySteps(ctx) {
       out.openLongestMs.push(seen.longest);
       await backFromTicket();
     }
+    // Scrolling down while the rest of the thread is still drawing.
+    await openThread(false);
+    out.fillShiftPx = [await shiftUnderReader(600)];
+    await backFromTicket();
     // Typing in the comment box with the thread mounted.
     await openThread(false);
     await untilQuiet(page, 500);
@@ -411,6 +449,8 @@ export function heavySteps(ctx) {
       // The newest comment (one the live check added, if any, else the fixtures' last).
       const seen = await timed([{ name: "latest", kind: "contains", text: info ? (out.liveCommentMs.length ? "Live note" : lastText) : process.env.PERF_THREAD_LATEST }], () => result.click()).catch(() => ({ latest: null }));
       out.latestMs.push(seen.latest);
+      // Once: scrolled up straight away while the older comments are still drawing above.
+      if (run === 0) out.latestFillShiftPx = [await shiftUnderReader(-600)];
       await backFromTicket();
     }
     await setOpenAtLatest(false);
@@ -435,7 +475,7 @@ export function heavySteps(ctx) {
   async function chat() {
     const info = heavy();
     const row = { name: "row", kind: "label", pattern: "^Chat .+ with " };
-    const out = { panelMs: [], panelLongestMs: [], listRows: [], listScrollFps: [], openLongMs: [], openLongLongestMs: [], keyMs: [], keyP95Ms: [], keyLongestMs: [], typingMessageRenders: [], scrollFps: [], scrollFpsDropped: [], replyMs: [], replyRenders: [], replyConversationRenders: [] };
+    const out = { panelMs: [], panelLongestMs: [], listRows: [], listScrollFps: [], openLongMs: [], openLongLongestMs: [], fillShiftPx: [], keyMs: [], keyP95Ms: [], keyLongestMs: [], typingMessageRenders: [], scrollFps: [], scrollFpsDropped: [], replyMs: [], replyRenders: [], replyConversationRenders: [] };
     for (let run = 0; run < RUNS; run++) {
       await nav(/^Issues/);
       await waitCard(page);
@@ -460,6 +500,17 @@ export function heavySteps(ctx) {
       const seen = await timed([{ name: "latest", kind: "contains", text: "Update 319:" }, { name: "box", kind: "selector", selector: '[aria-label="Message"]' }], () => longRow.click(), 90_000).catch(() => ({ latest: null, longest: null }));
       out.openLongMs.push(seen.latest);
       out.openLongLongestMs.push(seen.longest);
+    }
+    // Opened again, scrolled up straight away while the older messages are still drawing.
+    {
+      const back = page.getByRole("button", { name: /^(Back to chats|All chats|Chats)$/ }).filter({ visible: true }).first();
+      if (await back.isVisible().catch(() => false)) await back.click();
+      else if (compact) await page.goBack();
+      await untilQuiet(page, 300);
+      await longRow.scrollIntoViewIfNeeded().catch(() => {});
+      await longRow.click();
+      await page.waitForFunction(() => globalThis.__perfHasText("Update 319:"), null, { timeout: 90_000 }).catch(() => {});
+      out.fillShiftPx.push(await shiftUnderReader(-600));
     }
     await untilQuiet(page, 500);
     const box = by("Message");
