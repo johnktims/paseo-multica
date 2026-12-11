@@ -1,14 +1,18 @@
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { inboxActionRpc, inboxBulkRpc, inboxCountRpc, inboxListRpc, type INBOX_TABS, type InboxListEntry } from "../shared/contracts";
+import { useRef } from "react";
+import { inboxFilterOptionsRpc, type InboxFilterCatalog } from "../shared/contracts";
+import { inboxActionRpc, inboxBulkRowsRpc, inboxBulkRpc, inboxCountRpc, inboxListRpc, type INBOX_TABS, type InboxListEntry } from "../shared/contracts";
 import { mergeNewestFirst } from "./host-selection";
-import { afterAction, afterBulk, tagRows, toRows, unreadEntries, type BulkAction, type HostRow, type InboxRow } from "./inbox-list";
+import { afterAction, afterBulk, afterRows, tagRows, toRows, unreadEntries, type BulkAction, type HostRow, type InboxRow } from "./inbox-list";
 import { keepOrder } from "./inbox-order";
+import { filterSignature, isFiltered, keepMatching, meBySource, shownFilters, type InboxFilters } from "./inbox-filter";
+import { useInboxFilters, type InboxFilterState } from "./inbox-filter-prefs";
 import { liveStateOf, useLiveSources } from "./live";
 import { callOn, keyFor, type Source, sourceKey, sourceOf } from "./source";
 
-export type InboxFilter = (typeof INBOX_TABS)[number];
+// The inbox's tabs (Inbox, Snoozed, Archived); the filters (issue #138) narrow any of them.
+export type InboxTab = (typeof INBOX_TABS)[number];
 export type Until = "1h" | "3h" | "1d" | "3d" | "1w";
 
 // A ticket on a host (and one of its connections).
@@ -20,11 +24,11 @@ export interface TicketRef extends Source {
   title?: string;
 }
 
-const listKey = (source: Source, filter: InboxFilter) => keyFor(source, "inbox-list", filter);
+const listKey = (source: Source, tab: InboxTab) => keyFor(source, "inbox-list", tab);
 
 // Which list a kept order (inbox-order.ts) belongs to: a tab over a set of hosts.
-export function inboxListId(filter: InboxFilter, sources: readonly Source[]): string {
-  return `${filter}|${sources.map(sourceKey).join(",")}`;
+export function inboxListId(tab: InboxTab, sources: readonly Source[]): string {
+  return `${tab}|${sources.map(sourceKey).join(",")}`;
 }
 
 export interface InboxRows {
@@ -37,25 +41,111 @@ export interface InboxRows {
   refetch(): Promise<unknown>;
 }
 
-// One `inbox list` per shown host, merged.
-export function useInboxRows(filter: InboxFilter, sources: readonly Source[]): InboxRows {
+// Recomputed only when one of `deps` changes (compared one by one, whatever their number), so rows
+// keep their identity across renders that change nothing in them.
+function useMemoBy<T>(compute: () => T, deps: readonly unknown[]): T {
+  const memo = useRef<{ deps: readonly unknown[]; value: T } | null>(null);
+  const current = memo.current;
+  if (current && current.deps.length === deps.length && current.deps.every((dep, index) => Object.is(dep, deps[index]))) return current.value;
+  const value = compute();
+  memo.current = { deps, value };
+  return value;
+}
+
+// One `inbox list` per shown host, merged. The rows are worked out again when a list's data changes
+// (or the minute does, for "5m"), not on every render.
+export function useInboxRows(tab: InboxTab, sources: readonly Source[]): InboxRows {
   useLiveSources(sources);
   const queries = useQueries({
     queries: sources.map((source) => ({
-      queryKey: listKey(source, filter),
-      queryFn: () => callOn(source, inboxListRpc, { filter }),
+      queryKey: listKey(source, tab),
+      queryFn: () => callOn(source, inboxListRpc, { filter: tab }),
       refetchInterval: liveStateOf(source).live ? (false as const) : 30_000,
     })),
   });
-  const lists = sources.map((source, index) => ({ ...source, items: queries[index]?.data ? toRows(queries[index].data) : [] }));
-  const newest = mergeNewestFirst(lists, (row: InboxRow) => row.at).flatMap(({ hostId, connection, item }) => tagRows(hostId, [item], connection));
   const loading = queries.some((query) => query.data === undefined && !query.error);
+  const id = inboxListId(tab, sources);
+  const minute = Math.floor(Date.now() / 60_000);
+  const rows = useMemoBy(() => {
+    const now = Date.now();
+    const lists = sources.map((source, index) => ({ ...source, items: queries[index]?.data ? toRows(queries[index].data, now) : [] }));
+    const newest = mergeNewestFirst(lists, (row: InboxRow) => row.at).flatMap(({ hostId, connection, item }) => tagRows(hostId, [item], connection));
+    return keepOrder(id, newest, !loading);
+  }, [id, loading, minute, ...queries.map((query) => query.data)]);
   return {
-    rows: keepOrder(inboxListId(filter, sources), newest, !loading),
+    rows,
     loading,
     errors: queries.flatMap((query, index) => (query.error ? [{ hostId: sources[index].hostId, message: query.error.message }] : [])),
     refetch: () => Promise.all(queries.map((query) => query.refetch())),
   };
+}
+
+export interface FilteredInboxRows extends InboxRows {
+  // The tab's rows before the filters (for "n of m", the menu's counts and bulk actions' scope).
+  all: HostRow[];
+  // The device's filter as saved, and as it applies to the shown sources (what the rows went through).
+  prefs: InboxFilterState;
+  filters: InboxFilters;
+  filtered: boolean;
+  // Each shown source's workspace lists, for the filter menu's options.
+  catalogs: Catalogs;
+  // Which list a kept place belongs to: the tab, the hosts and the filters.
+  viewId: string;
+}
+
+// Rows that matched while the list was open, per list and filters (issue #138): kept on screen after
+// a live update makes them stop matching. Shared by the list and its open ticket (next row, J / K),
+// so both walk the same rows; forgotten when the list is opened again.
+const keptRows = new Map<string, Set<string>>();
+
+export function resetKept(listId: string): void {
+  for (const key of [...keptRows.keys()]) if (key === listId || key.startsWith(`${listId}#`)) keptRows.delete(key);
+}
+
+// What each shown source's workspace offers the filters (labels, projects, statuses, people, agents),
+// kept five minutes: opening the menu again costs nothing. A host without it (an older plugin) offers
+// what its rows hold.
+export interface Catalogs {
+  bySource: ReadonlyMap<string, InboxFilterCatalog>;
+  // Sources whose plugin has no filter options (an older copy): their rows lack the new fields.
+  legacy: ReadonlySet<string>;
+}
+
+export function useFilterCatalogs(sources: readonly Source[]): Catalogs {
+  const queries = useQueries({
+    queries: sources.map((source) => ({
+      queryKey: keyFor(source, "inbox-filter-options"),
+      queryFn: () => callOn(source, inboxFilterOptionsRpc, {}),
+      staleTime: 5 * 60_000,
+      retry: false,
+    })),
+  });
+  // A host that is down keeps its last known lists (the query keeps its data); one that never had any
+  // and fails as an unknown RPC is on an older plugin.
+  return useMemoBy(
+    () => ({
+      bySource: new Map(sources.flatMap((source, index) => (queries[index]?.data ? [[sourceKey(source), queries[index].data] as const] : []))),
+      legacy: new Set(sources.flatMap((source, index) => (!queries[index]?.data && queries[index]?.error && /unknown|not found|no handler|unsupported/i.test(queries[index].error.message) ? [sourceKey(source)] : []))),
+    }),
+    [sources.map(sourceKey).join(","), ...queries.map((query) => query.data ?? query.error)],
+  );
+}
+
+// The tab's rows through the device's inbox filter.
+export function useFilteredInboxRows(tab: InboxTab, sources: readonly Source[]): FilteredInboxRows {
+  const list = useInboxRows(tab, sources);
+  const prefs = useInboxFilters();
+  const catalogs = useFilterCatalogs(sources);
+  const filters = shownFilters(prefs.filters, { sources: sources.map(sourceKey), catalogs: catalogs.bySource }, list.rows);
+  const me = meBySource(catalogs.bySource);
+  const listId = inboxListId(tab, sources);
+  const viewId = `${listId}#${filterSignature(filters)}`;
+  const rows = useMemoBy(() => {
+    let kept = keptRows.get(viewId);
+    if (!kept) keptRows.set(viewId, (kept = new Set()));
+    return keepMatching(list.rows, filters, tab, kept, Date.now(), me);
+  }, [list.rows, viewId, tab, catalogs]);
+  return { ...list, loading: list.loading || !prefs.ready, rows, all: list.rows, prefs, filters, filtered: isFiltered(filters), catalogs, viewId };
 }
 
 type Change = "read" | "unread" | "archive" | "snooze" | "unsnooze" | "unarchive";
@@ -63,7 +153,7 @@ type Change = "read" | "unread" | "archive" | "snooze" | "unsnooze" | "unarchive
 const CLI_ACTION = { read: "read", unread: "unread", archive: "done", snooze: "snooze", unsnooze: "unsnooze", unarchive: "unarchive" } as const;
 
 // The tab each action takes a row out of.
-const LEAVES: Partial<Record<Change, InboxFilter>> = { archive: "inbox", snooze: "inbox", unsnooze: "snoozed", unarchive: "archived" };
+const LEAVES: Partial<Record<Change, InboxTab>> = { archive: "inbox", snooze: "inbox", unsnooze: "snoozed", unarchive: "archived" };
 
 // These bring a row into the Inbox list, which may not hold it yet; the server's count settles them.
 const ENTERS = new Set<Change>(["unsnooze", "unarchive"]);
@@ -115,6 +205,25 @@ export function useInboxActions() {
     }
   }
 
+  // A bulk action over some rows (issue #138: the ones the filters show), each to its own host.
+  function bulkRows(action: "read" | "archive", rows: readonly HostRow[]) {
+    const bySource = new Map<string, { source: Source; rows: HostRow[] }>();
+    for (const row of rows) {
+      const source = sourceOf(row);
+      const group = bySource.get(sourceKey(source)) ?? { source, rows: [] };
+      group.rows.push(row);
+      bySource.set(sourceKey(source), group);
+    }
+    for (const { source, rows: some } of bySource.values()) {
+      const ids = new Set(some.map((row) => row.issueId));
+      queryClient.setQueryData<InboxListEntry[]>(listKey(source, "inbox"), (current) => current && afterRows(current, ids, action));
+      syncCount(source);
+      callOn(source, inboxBulkRowsRpc, { action, rows: some.map((row) => ({ issueId: row.issueId, notificationId: row.notificationId })) })
+        .catch((error: Error) => toast.error(`Couldn't update the inbox: ${error.message}`))
+        .finally(() => settle(source));
+    }
+  }
+
   // Reverses the last undoable change; returns its row, or null when there is nothing to undo.
   function undo(): ActedRow | null {
     const last = lastChange;
@@ -125,7 +234,7 @@ export function useInboxActions() {
     return last.row;
   }
 
-  return { act, bulk, undo };
+  return { act, bulk, bulkRows, undo };
 }
 
 // Unread tickets per shown host, and in all.

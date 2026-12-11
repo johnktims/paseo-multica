@@ -440,6 +440,10 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       actor: { name: event.actorName, kind: event.actorKind, emoji: null, id: event.actorId },
       status: { name: card.statusName, category: card.statusCategory },
       project: card.projectId ? { id: card.projectId, name: card.projectName ?? "Project" } : null,
+      labels: (card.labels ?? []).map(({ name, color }) => ({ name, color })),
+      assignee: card.assigneeId ? { kind: card.assigneeType === "member" ? "member" : "agent", id: card.assigneeId, name: card.assigneeName ?? "Agent" } : null,
+      priority: card.priority || "none",
+      dueDate: null,
       activity: card.activity ?? null,
     };
   }
@@ -687,6 +691,21 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
         ),
       );
       return agentSummaries(state.providers, live, (agent) => runs.get(agent.id) ?? []);
+    },
+
+    // Issue #138: what exists on this host (its labels, projects, statuses and the agents a ticket can
+    // be assigned to). Who a row is from comes from the rows: local agents have no directory.
+    async inboxFilterOptions() {
+      const state = await load();
+      const labels = new Set(state.workspaces.flatMap((workspace) => workspace.labels ?? []));
+      return {
+        labels: [...labels].map(labelOf).map(({ name, color }) => ({ name, color })),
+        projects: [...state.projects.values()].map((project) => ({ name: project.projectDisplayName })),
+        statuses: STATUSES.map(({ name, category }) => ({ name, category })),
+        actors: [],
+        assignees: choices(state).map((agent) => ({ kind: "agent" as const, id: agent.id, name: agent.name, emoji: null })),
+        me: null,
+      };
     },
 
     async usableAgents() {

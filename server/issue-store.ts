@@ -354,6 +354,8 @@ export interface Names {
   people: Map<string, string>;
   emojis: Map<string, string>;
   projects: Map<string, ProjectInfo>;
+  // The workspace's members (issue #138's filters): by user id, the id notifications and tickets use.
+  members?: { userId: string; name: string }[];
 }
 
 interface Timed<T> {
@@ -380,7 +382,7 @@ async function loadNames(cli: Cli): Promise<Names> {
     people.set(member.id, member.name);
     people.set(member.user_id, member.name);
   }
-  return { agents: agents ?? [], people, emojis, projects };
+  return { agents: agents ?? [], people, emojis, projects, members: (members ?? []).map((member) => ({ userId: member.user_id, name: member.name })) };
 }
 
 // The names, at most NAMES_MS old before a refresh starts; the old ones are served meanwhile. A

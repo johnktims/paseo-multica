@@ -19,6 +19,7 @@ export interface RawIssue {
   last_activity_at: string | null;
   updated_at?: string | null;
   labels?: { id: string; name: string; color: string }[] | null;
+  due_date?: string | null;
 }
 
 export interface ProjectInfo {

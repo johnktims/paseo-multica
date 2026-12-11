@@ -1,5 +1,5 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import type { workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { issueActivity, summarizeRuns, toRun, usableAgents, type InvocableAgent, type IssueActivity, type RawRun } from "./agents.ts";
 import { fetchFolders, listPins, multicaApi, setProjectPin } from "./api.ts";
 import { CliTimeoutError, runMultica, runMulticaWithStdin } from "./cli.ts";
@@ -343,13 +343,14 @@ interface TicketFacts {
   title: string;
   status: { name: string; category: string };
   projectId: string | null;
+  issue: RawIssue;
 }
 
 // Titles and statuses for the tickets in view, from the server's ticket copy (issue-store.ts); only
 // tickets it doesn't have (gone from the list since) fall back to `issue get`.
 async function loadTicketFacts(issueIds: string[]): Promise<Map<string, TicketFacts>> {
   const facts = new Map<string, TicketFacts>();
-  const note = (issue: RawIssue) => facts.set(issue.id, { title: issue.title, status: { name: issue.status_name || issue.status, category: issue.status_category }, projectId: issue.project_id ?? null });
+  const note = (issue: RawIssue) => facts.set(issue.id, { title: issue.title, status: { name: issue.status_name || issue.status, category: issue.status_category }, projectId: issue.project_id ?? null, issue });
   const wanted = new Set(issueIds);
   for (const issue of await issueRows()) if (wanted.has(issue.id)) note(issue);
   const missing = issueIds.filter((id) => !facts.has(id));
@@ -362,7 +363,7 @@ export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): P
   // Agents' avatars and project names, looked up once a minute per connection (issue-store.ts).
   const known = names().catch((): Names => ({ agents: [], people: new Map(), emojis: new Map(), projects: new Map() }));
   // The Working mark only matters on the Inbox tab.
-  const [rawNotifications, { agents, projects }, activity] = await Promise.all([
+  const [rawNotifications, { agents, projects, people }, activity] = await Promise.all([
     runMultica(inboxListArgs(filter)) as Promise<(RawNotification & RawSnoozed)[] | null>,
     known,
     filter === "inbox" ? loadActivity() : Promise.resolve(new Map<string, IssueActivity>()),
@@ -391,6 +392,10 @@ export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): P
         actor: { name: entry.actorName, kind: entry.actorKind, emoji: entry.actorKind === "agent" && entry.actorId ? (avatars.get(entry.actorId) ?? null) : null, id: entry.actorId },
         status: ticket.status,
         project: projectId ? { id: projectId, name: projectName ?? "Project" } : null,
+        labels: (ticket.issue.labels ?? []).map(({ name, color }) => ({ name, color })),
+        assignee: ticket.issue.assignee_id ? { kind: ticket.issue.assignee_type === "agent" ? ("agent" as const) : ("member" as const), id: ticket.issue.assignee_id, name: people.get(ticket.issue.assignee_id) ?? "Someone" } : null,
+        priority: ticket.issue.priority || "none",
+        dueDate: ticket.issue.due_date ?? null,
         activity: activity.get(entry.issueId) ?? null,
         ...(snoozedUntil.has(entry.issueId) ? { snoozedUntil: snoozedUntil.get(entry.issueId)! } : {}),
       },
@@ -408,6 +413,29 @@ export async function runInboxBulk({ action }: RpcInput<typeof inboxBulkRpc>): P
   await runMultica(inboxBulkArgs(action));
   publish([TOPICS.inbox]);
   return { ok: true };
+}
+
+// What the inbox filters can offer (issue #138), from the names kept once a minute and the label and
+// status lists.
+export async function getInboxFilterOptions(_: RpcInput<typeof inboxFilterOptionsRpc>): Promise<RpcOutput<typeof inboxFilterOptionsRpc>> {
+  const [known, labels, statuses, me] = await Promise.all([
+    names().catch((): Names => ({ agents: [], people: new Map(), emojis: new Map(), projects: new Map() })),
+    listLabels({}).catch(() => []),
+    (runMultica(["issue-status", "list"]) as Promise<{ name: string; category: string; archived_at?: string | null }[] | null>).catch(() => null),
+    currentUserId().catch(() => null),
+  ]);
+  const people = [
+    ...(known.members ?? []).map((member) => ({ kind: "member" as const, id: member.userId, name: member.name, emoji: null })),
+    ...known.agents.filter((agent) => !agent.archived_at).map((agent) => ({ kind: "agent" as const, id: agent.id, name: agent.name, emoji: emojiAvatar(agent.avatar_url) })),
+  ];
+  return {
+    labels: labels.map(({ name, color }) => ({ name, color })),
+    projects: [...known.projects.values()].map((project) => ({ name: project.title })),
+    statuses: (statuses ?? []).filter((status) => !status.archived_at).map(({ name, category }) => ({ name, category })),
+    actors: people,
+    assignees: people,
+    me: me ? { kind: "member", id: me } : null,
+  };
 }
 
 export async function runInboxBulkRows({ action, rows }: RpcInput<typeof inboxBulkRowsRpc>): Promise<RpcOutput<typeof inboxBulkRowsRpc>> {

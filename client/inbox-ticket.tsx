@@ -3,7 +3,7 @@ import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { INBOX_SNOOZES } from "../shared/contracts";
-import { useInboxActions, useInboxRows, type TicketRef, type Until } from "./inbox-data";
+import { useFilteredInboxRows, useInboxActions, type TicketRef, type Until } from "./inbox-data";
 import { dismissUndoToast, showUndoToast, useUndoToast } from "./undo-toast";
 import { nextAfter, rowKey } from "./inbox-list";
 import { useShownHosts } from "./hosts";
@@ -48,7 +48,8 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
   const [panel, setPanel] = useState<"snooze" | null>(null);
   const hosts = useShownHosts();
   const opener = useOpener(openScreen);
-  const { rows } = useInboxRows("inbox", hosts.shown);
+  // The next row after archive or snooze, and ‹ ›, walk the rows the filters show (issue #138).
+  const { rows } = useFilteredInboxRows("inbox", hosts.shown);
   const { act, undo } = useInboxActions();
   const key = rowKey(source.hostId, issueId, source.connection);
   const row = rows.find((candidate) => candidate.key === key);
