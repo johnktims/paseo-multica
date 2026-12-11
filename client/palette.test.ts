@@ -136,3 +136,12 @@ test("Multica's colours are readable: body text 4.5:1, other UI text 3:1, in bot
     assert.ok(contrast(p.text, p.selected) >= 4.5, "text on a selected row");
   }
 });
+
+test("a theme with the same colours is the same theme (issue #135: Paseo hands a covered screen a new object)", async () => {
+  const { sameTheme } = await import("./palette.ts");
+  const theme = { colors: { surface0: "a", foreground: "b" } };
+  assert.equal(sameTheme(theme, { colors: { surface0: "a", foreground: "b" } }), true);
+  assert.equal(sameTheme(theme, { colors: { surface0: "a", foreground: "c" } }), false);
+  assert.equal(sameTheme(theme, { colors: { surface0: "a" } }), false);
+  assert.equal(sameTheme(theme, { colors: { surface0: "a", foreground: "b" }, extra: 1 }), false);
+});
