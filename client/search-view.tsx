@@ -18,7 +18,7 @@ import { isOfflineError } from "./host-error";
 import { rememberTicketHint } from "./ticket-hint";
 import { HostDownBanner, ListError } from "./list-state";
 import { timeAgo } from "./format";
-import { DEBOUNCE_MS, FIRST_PAGE, isFresh, matchAgents, matchLabel, matchProjects, matchPrs, MAX_PAGE, mergeHits, MORE_PAGE, narrowAnswer, moveHighlight, searchTerm, type HostAnswer, type MergedHit } from "./search-model";
+import { DEBOUNCE_MS, FIRST_PAGE, isFresh, matchAgents, matchLabel, matchProjects, matchPrs, MAX_PAGE, mergeHits, MORE_PAGE, moveHighlight, searchTerm, type HostAnswer, type MergedHit } from "./search-model";
 import { clearSearchRecents, rememberQuery, searchMemory, setIncludeClosed, useSearchSettings } from "./search-prefs";
 import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { callOn, keyFor, parseSourceKey, sourceKey, type Source } from "./source";
@@ -161,12 +161,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
   const prLists = useQueries({ queries: sources.map((source) => ({ queryKey: keyFor(source, "pr-list"), queryFn: () => callOn(source, prListRpc, {}), staleTime: 60_000, refetchInterval: 120_000 })) });
 
   const answerKey = answers.map((answer) => `${answer.dataUpdatedAt}:${answer.data?.term ?? ""}`).join(",");
-  // Each host's answer for what is typed, or its last one narrowed to it while the new one is on its
-  // way (search-model.ts narrowAnswer): the list follows every key.
-  const merged = useMemo(
-    () => mergeHits(answers.flatMap((answer) => (answer.data ? [narrowAnswer(answer.data, typed)].filter((one) => one !== null) : [])), typed),
-    [answerKey, typed],
-  );
+  const merged = useMemo(() => mergeHits(answers.flatMap((answer) => (answer.data ? [answer.data] : [])), term), [answerKey, term]);
   const local = useMemo(() => {
     if (term === null) return { projects: [], prs: [], agents: [] };
     return {
@@ -373,8 +368,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
 
   const anyFetching = answers.some((query) => query.isFetching);
   const anyAnswered = answers.some((query) => isFresh(query.data, term));
-  // Not while the typed text waits for its own answer (the narrowed list may be empty for now).
-  const nothing = term !== null && typed === term && rows.length === 0 && !anyFetching && anyAnswered;
+  const nothing = term !== null && rows.length === 0 && !anyFetching && anyAnswered;
 
   let body: ReactNode;
   if (term === null) {

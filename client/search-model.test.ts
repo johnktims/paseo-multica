@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentSummary, PrListRow, SearchHit, Tree } from "../shared/contracts.ts";
-import { addRecentQuery, addRecentTicket, clearRecents, isExactKey, isFresh, keyPattern, matchAgents, matchLabel, matchProjects, matchPrs, mergeHits, moveHighlight, narrowAnswer, searchTerm, textScore } from "./search-model.ts";
+import { addRecentQuery, addRecentTicket, clearRecents, isExactKey, isFresh, keyPattern, matchAgents, matchLabel, matchProjects, matchPrs, mergeHits, moveHighlight, searchTerm, textScore } from "./search-model.ts";
 
 const hit = (identifier: string, minutesAgo: number, extra: Partial<SearchHit> = {}): SearchHit => ({
   id: `id-${identifier}`,
@@ -148,24 +148,4 @@ test("highlight: first row, then clamped moves; a vanished row restarts at the t
   assert.equal(moveHighlight(keys, "a", -1), "a");
   assert.equal(moveHighlight(keys, "gone", 1), "a");
   assert.equal(moveHighlight([], "a", 1), null);
-});
-
-test("narrowAnswer: the last answer, cut to what the longer text still matches, until the host answers it", () => {
-  const answer = {
-    source: "h",
-    term: "retry",
-    hits: [
-      hit("LUM-1", 1, { title: "Retry cache misses" }),
-      hit("LUM-2", 2, { title: "Retry timeouts" }),
-      hit("LUM-3", 3, { title: "Other", matchSource: "comment", snippet: "the retry cache was cold" }),
-      hit("LUM-4", 4, { title: "Other", matchSource: "description" }),
-    ],
-  };
-  assert.deepEqual(narrowAnswer(answer, "retry cache")!.hits.map((one) => one.identifier), ["LUM-1", "LUM-3", "LUM-4"]);
-  assert.equal(narrowAnswer(answer, "retry cache")!.term, "retry cache");
-  assert.equal(narrowAnswer(answer, "retry"), answer);
-  assert.equal(narrowAnswer(answer, "ret"), null, "a shorter text waits for its own answer");
-  assert.equal(narrowAnswer(answer, "cache"), null);
-  assert.equal(narrowAnswer({ ...answer, term: "LUM" }, "LUM-1"), null, "a key goes to the host");
-  assert.equal(narrowAnswer(answer, null), null);
 });
