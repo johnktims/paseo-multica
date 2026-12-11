@@ -188,7 +188,8 @@ export function heavySteps(ctx) {
   const heavy = () => (real ? null : JSON.parse(readFileSync(stateFile, "utf8")).heavy);
   const by = (name) => page.getByLabel(name, { exact: true }).filter({ visible: true }).first();
   const button = (name) => page.getByRole("button", { name }).filter({ visible: true }).first();
-  // Rewrites the fake's state in one go (the stream announces each change).
+  // Rewrites the fake's state in one go (the stream announces each change). A changed ticket must
+  // count up its revision, as Multica does: the plugin drops a repeat of a revision it has seen.
   const writeState = (change) => {
     const data = JSON.parse(readFileSync(stateFile, "utf8"));
     change(data);
@@ -891,7 +892,7 @@ export function heavySteps(ctx) {
         writeState((state) => {
           const now = new Date().toISOString();
           const ids = new Set(picks.map((issue) => issue.id));
-          for (const issue of state.issues) if (ids.has(issue.id)) Object.assign(issue, { status: to, status_name: to === "todo" ? "Todo" : "In Review", status_category: to, updated_at: now, ...(issue.id === marker.id ? { title: changedTitle } : {}) });
+          for (const issue of state.issues) if (ids.has(issue.id)) Object.assign(issue, { status: to, status_name: to === "todo" ? "Todo" : "In Review", status_category: to, updated_at: now, revision: (Number(issue.revision) || 0) + 1, ...(issue.id === marker.id ? { title: changedTitle } : {}) });
         }),
         shown.includes(`${marker.identifier}: ${marker.title}`) ? `${marker.identifier}: ${marker.title}` : null,
       );
@@ -945,7 +946,7 @@ export function heavySteps(ctx) {
       // 20 tickets change while the board is hidden.
       writeState((state) => {
         const now = new Date().toISOString();
-        state.issues.filter((issue) => issue.status === "backlog").slice(0, 20).forEach((issue, i) => Object.assign(issue, { priority: ["low", "medium", "high"][(i + run) % 3], updated_at: now }));
+        state.issues.filter((issue) => issue.status === "backlog").slice(0, 20).forEach((issue, i) => Object.assign(issue, { priority: ["low", "medium", "high"][(i + run) % 3], updated_at: now, revision: (Number(issue.revision) || 0) + 1 }));
       });
       await page.waitForTimeout(3000);
       await untilQuiet(page, 800);
@@ -1011,7 +1012,7 @@ export function heavySteps(ctx) {
       for (let batch = 0; batch < 10; batch++) {
         writeState((state) => {
           const now = new Date().toISOString();
-          state.issues.slice(30 + batch * 20, 50 + batch * 20).forEach((issue) => Object.assign(issue, { priority: ["low", "medium", "high", "urgent"][(batch + issue.number) % 4], updated_at: now }));
+          state.issues.slice(30 + batch * 20, 50 + batch * 20).forEach((issue) => Object.assign(issue, { priority: ["low", "medium", "high", "urgent"][(batch + issue.number) % 4], updated_at: now, revision: (Number(issue.revision) || 0) + 1 }));
         });
         await page.waitForTimeout(1000);
       }
