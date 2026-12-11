@@ -1643,6 +1643,8 @@ async function shootChat(page, label, compact) {
     console.log(`${label}: Make this a ticket created ${made.identifier} with the chat quoted`);
     await settle(page, 800);
 
+    await chatContextChecks(page, label, compact);
+
     // The empty state: no chats at all (the fake's chats removed, then a reload).
     const statePath = join(home, "fake-multica", "state.json");
     const state = fakeState();
@@ -1660,6 +1662,126 @@ async function shootChat(page, label, compact) {
   } finally {
     chatControl(null);
   }
+}
+
+// The page behind the chat (issue #156): opened over LUM-1 the composer offers it as a chip (one tap to
+// take it off, not put back on its own), the message goes out with Multica's mention, a chat is made
+// only when its first message is sent (and focuses the box on both sizes), "Make this a ticket" uses
+// the chat's title and shows it from its start, and Archive offers Undo.
+async function chatContextChecks(page, label, compact) {
+  const lum1 = fakeState().issues.find((issue) => issue.identifier === "LUM-1");
+  const mention = `[LUM-1](mention://issue/${lum1.id})`;
+  const box = page.getByRole("textbox", { name: "Message", exact: true }).filter({ visible: true }).first();
+  const send = page.getByRole("button", { name: "Send message", exact: true }).filter({ visible: true }).first();
+  const chip = page.getByLabel(/^LUM-1 will go with your message/).filter({ visible: true }).first();
+  const removeChip = page.getByRole("button", { name: "Remove LUM-1 from this message", exact: true }).filter({ visible: true }).first();
+  const addChip = page.getByRole("button", { name: "Add LUM-1 to this message", exact: true }).filter({ visible: true }).first();
+  const sessions = () => fakeState().chatSessions.length;
+  if (compact) {
+    // The sheet may still be over the board: close it, then open the ticket from the Issues list.
+    const close = page.getByRole("button", { name: "Close chat", exact: true }).filter({ visible: true }).first();
+    if (await close.isVisible().catch(() => false)) await close.click();
+    // Make this a ticket opened a ticket: back to the navigation, then Issues.
+    await navTo(page, compact, /^Issues/);
+    await boardReady(page);
+  } else await enterBoard(page, compact);
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  chatControl({ replyMs: 1500 });
+  const chatButton = chatButtonOf(page, compact);
+  if (!(await box.isVisible().catch(() => false))) await chatButton.click();
+  // Not on a conversation (a phone's sheet opens on the list): open the first chat.
+  if (!(await box.isVisible().catch(() => false))) {
+    await page.getByRole("button", { name: /^Chat .* with / }).first().click();
+  }
+  await box.waitFor({ timeout: 15_000 });
+  await chip.waitFor({ timeout: 10_000 });
+  const chipText = await page.getByText(/^LUM-1 · /).filter({ visible: true }).first().textContent();
+  if (!chipText.includes(lum1.title.slice(0, 10))) throw new Error(`chip ${chipText}`);
+  await settle(page, 400);
+  await shoot(page, `${label}-chat-context`);
+  // Remove: it stays off, offered back as Add LUM-1.
+  await removeChip.click();
+  await addChip.waitFor({ timeout: 5_000 });
+  const plain = `Context check: no page (${label})`;
+  await box.fill(plain);
+  await send.click();
+  await waitForChat(plain, (messages) => messages.some((line) => line === `user: ${plain}`), "a message without the page");
+  await addChip.waitFor({ timeout: 5_000 });
+  await addChip.click();
+  await chip.waitFor({ timeout: 5_000 });
+  const withPage = `Context check: with the page (${label})`;
+  await box.fill(withPage);
+  await send.click();
+  await waitForChat(withPage, (messages) => messages.some((line) => line === `user: ${mention}\n\n${withPage}`), "a message with the mention");
+  // It went with that message only: off for the next.
+  await addChip.waitFor({ timeout: 5_000 });
+  const rendered = await page.getByRole("button", { name: /LUM-1/ }).filter({ visible: true }).count();
+  console.log(`${label}: the page chip rode with one message as ${mention.slice(0, 16)}… and stayed off after removal and use (${rendered} LUM-1 controls shown)`);
+  await shoot(page, `${label}-chat-context-sent`);
+
+  // New chat creates nothing until a message is sent; the box is focused on both sizes.
+  const before = sessions();
+  await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).last().click();
+  await page.getByRole("button", { name: /^Chat with Builder/ }).first().waitFor({ timeout: 15_000 });
+  await settle(page, 300);
+  await shoot(page, `${label}-chat-new-about`);
+  await page.getByRole("button", { name: /^Chat with Builder/ }).first().click();
+  await box.waitFor({ timeout: 15_000 });
+  await page.waitForTimeout(800);
+  const focused = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
+  if (focused !== "Message") throw new Error(`after New chat the focus is on "${focused}"`);
+  await chip.waitFor({ timeout: 5_000 });
+  await page.waitForTimeout(1500);
+  if (sessions() !== before) throw new Error("picking an agent created a chat");
+  await shoot(page, `${label}-chat-draft`);
+  await page.getByRole("button", { name: "All chats", exact: true }).filter({ visible: true }).first().click();
+  await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  await page.waitForTimeout(1000);
+  if (sessions() !== before) throw new Error("leaving an empty New chat left a chat behind");
+  console.log(`${label}: New chat made nothing until a message went out; the box was focused`);
+  // Send the first message from a new chat: it is made then, named from the text, with the mention.
+  await page.getByRole("button", { name: "New chat about LUM-1", exact: true }).filter({ visible: true }).first().click();
+  await page.getByRole("button", { name: /^Chat with Builder/ }).first().click();
+  await box.waitFor({ timeout: 15_000 });
+  const fresh = `Fresh chat about the retries (${label})`;
+  await box.fill(fresh);
+  await send.click();
+  await waitForChat(fresh, (messages) => messages.some((line) => line === `user: ${mention}\n\n${fresh}`), "the first message");
+  if (sessions() !== before + 1) throw new Error(`${sessions() - before} chats made`);
+  const made = fakeState().chatSessions.find((session) => session.id === fakeState().chatMessages.find((message) => message.content.includes(fresh)).chat_session_id);
+  if (made.title !== "Fresh chat about the retrie…" && !made.title.startsWith("Fresh chat about")) throw new Error(`the chat is called ${JSON.stringify(made.title)}`);
+  console.log(`${label}: the first message made the chat (${JSON.stringify(made.title)}), mention first`);
+  await page.getByText(/^On "/).filter({ visible: true }).first().waitFor({ timeout: 20_000 });
+
+  // Make this a ticket: the chat's title, shown from its start.
+  await page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true }).last().click();
+  await page.getByRole("button", { name: "Make this a ticket", exact: true }).filter({ visible: true }).first().click();
+  const title = page.getByRole("textbox", { name: "Title", exact: true }).filter({ visible: true }).first();
+  await title.waitFor({ timeout: 10_000 });
+  await page.waitForTimeout(400);
+  const value = await title.inputValue();
+  if (!value.startsWith("Fresh chat about")) throw new Error(`ticket title ${value}`);
+  const at = await title.evaluate((node) => node.selectionStart);
+  if (at !== 0) throw new Error(`the title field starts at ${at}, not 0`);
+  await page.getByRole("button", { name: /^Cancel|^Close/ }).filter({ visible: true }).first().click().catch(() => page.keyboard.press("Escape"));
+  await page.waitForTimeout(400);
+
+  // Archive: Undo on the list.
+  await page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true }).last().click();
+  await page.getByRole("button", { name: "Archive chat", exact: true }).filter({ visible: true }).first().click();
+  const undo = page.getByRole("button", { name: "Undo", exact: true }).filter({ visible: true }).first();
+  await undo.waitFor({ timeout: 10_000 });
+  await settle(page, 300);
+  await shoot(page, `${label}-chat-archived-undo`);
+  await undo.click();
+  const deadline = Date.now() + 10_000;
+  while (fakeState().chatSessions.find((session) => session.id === made.id).status === "archived") {
+    if (Date.now() > deadline) throw new Error("Undo didn't restore the chat");
+    await page.waitForTimeout(250);
+  }
+  await page.getByRole("button", { name: /^Chat Fresh chat about/ }).first().waitFor({ timeout: 15_000 });
+  console.log(`${label}: Make this a ticket used the chat's title from its start; Archive chat offered Undo, which brought the chat back`);
+  chatControl(null);
 }
 
 // Chat everywhere (issue #105, --only chat-everywhere, a fresh daemon per size): on every Multica

@@ -139,7 +139,7 @@ export function ChatHome({ theme, compact, mode, newRequest, focusRequest, viewH
         mode={mode}
         draft={draftChat}
         page={page}
-        onBack={() => setDraftChat(null)}
+        onBack={() => openChat(null)}
         onNew={() => setCreating(true)}
         windowButtons={windowButtons}
         onCreated={(chat) => {
