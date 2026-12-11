@@ -114,6 +114,29 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
     else act(row, action === "archive" ? "archive" : (action as "read" | "unread" | "unsnooze" | "unarchive"));
   }
 
+  // One set of handlers per row key, the same across renders (so a memoised row isn't drawn again for
+  // new closures), each reading the latest row and state when called.
+  const live = useRef({ rows: new Map<string, HostRow>(), open, setMenu, runRowAction, setSwiped });
+  live.current = { rows: new Map(rows.map((row) => [row.key, row])), open, setMenu, runRowAction, setSwiped };
+  const handlers = useRef(new Map<string, RowHandlers>());
+  function handlersFor(key: string): RowHandlers {
+    let found = handlers.current.get(key);
+    if (!found) {
+      const withRow = (run: (row: HostRow) => void) => () => {
+        const row = live.current.rows.get(key);
+        if (row) run(row);
+      };
+      found = {
+        onOpen: withRow((row) => live.current.open(row)),
+        onMenu: withRow((row) => live.current.setMenu({ kind: "row", row, stage: "main" })),
+        onArchive: withRow((row) => live.current.runRowAction(row, "archive")),
+        onSwipeOpen: (isOpen: boolean) => live.current.setSwiped((current) => (isOpen ? key : current === key ? null : current)),
+      };
+      handlers.current.set(key, found);
+    }
+    return found;
+  }
+
   // While filtered, a bulk action changes the rows shown only (issue #138), never on a host whose
   // plugin predates it.
   const scope = bulkScope(rows, list.catalogs.legacy);
@@ -283,10 +306,7 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
             selected={selectedKey === row.key}
             swipeable={compact && tab === "inbox"}
             swipeOpen={swiped === row.key}
-            onSwipeOpen={(isOpen) => setSwiped(isOpen ? row.key : swiped === row.key ? null : swiped)}
-            onOpen={() => open(row)}
-            onMenu={() => setMenu({ kind: "row", row, stage: "main" })}
-            onArchive={() => runRowAction(row, "archive")}
+            {...handlersFor(row.key)}
           />
           </StaleRow>
           </SourceProvider>
@@ -458,4 +478,11 @@ function QuietNotes({ theme, notes }: { theme: PluginTheme; notes: readonly stri
       ))}
     </View>
   );
+}
+
+interface RowHandlers {
+  onOpen(): void;
+  onMenu(): void;
+  onArchive(): void;
+  onSwipeOpen(open: boolean): void;
 }

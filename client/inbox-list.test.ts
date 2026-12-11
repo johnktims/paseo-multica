@@ -17,6 +17,7 @@ import {
   toRows,
   unreadCount,
   unreadEntries,
+  sameRow,
 } from "./inbox-list.ts";
 
 const entry = (id: string, at: string, over: Partial<InboxListEntry> = {}): InboxListEntry => ({
@@ -157,4 +158,35 @@ test("the rail's badge counts tickets with something unread, the same as the tab
   assert.equal(unreadEntries(afterAction(list, "1", "read")), 1);
   assert.equal(unreadEntries(afterAction(list, "3", "remove")), 1);
   assert.equal(unreadEntries(afterBulk(list, "read_all")), 0);
+});
+
+test("sameRow: a refetch's copy of an unchanged row is the same, a changed field isn't (follow-up to #138)", () => {
+  const entry = {
+    issueId: "i1",
+    notificationId: "n1",
+    commentId: null,
+    identifier: "LUM-1",
+    title: "Retry payments",
+    read: false,
+    kind: "new_comment",
+    actor: { kind: "agent", name: "Builder", emoji: null, id: "a1" },
+    preview: "Done",
+    status: { name: "Todo", category: "todo" },
+    activity: { state: "running", agentName: "Builder" },
+    at: "2026-03-12T14:00:00Z",
+    snoozedUntil: null,
+    project: null,
+    labels: [{ name: "bug", color: "#e5484d" }],
+    assignee: null,
+    priority: "high",
+    dueDate: null,
+  } as unknown as InboxListEntry;
+  const now = Date.parse("2026-03-12T15:00:00Z");
+  const [a] = toRows([entry], now);
+  const [b] = toRows([structuredClone(entry)], now);
+  assert.notEqual(a, b);
+  assert.equal(sameRow(a!, b!), true);
+  assert.equal(sameRow(a!, toRows([{ ...entry, read: true }], now)[0]!), false);
+  assert.equal(sameRow(a!, toRows([{ ...entry, labels: [] }], now)[0]!), false);
+  assert.equal(sameRow(a!, toRows([{ ...entry, activity: null }], now)[0]!), false);
 });

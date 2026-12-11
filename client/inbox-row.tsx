@@ -2,10 +2,10 @@ import { PrChips, usePrsFor } from "./pr-list";
 import { countRender } from "./perf";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import { Animated, PanResponder, Pressable, Text, View } from "react-native";
 import { ActivityBadge } from "./activity-badge";
-import { isHorizontalDrag, rowPressHandlers, settleSwipe, SWIPE_REVEAL, swipeOffset, type InboxRow } from "./inbox-list";
+import { isHorizontalDrag, rowPressHandlers, sameRow, settleSwipe, SWIPE_REVEAL, swipeOffset, type InboxRow } from "./inbox-list";
 import { HostPip, HostTag } from "./host-tag";
 import { useOptionalShownHosts } from "./hosts";
 import { StatusIcon } from "./status-icon";
@@ -33,12 +33,9 @@ interface InboxRowViewProps {
   compact?: boolean;
 }
 
-export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen, onOpen, onMenu, onArchive, hostTag, hostTagId, compact = false }: InboxRowViewProps) {
+function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen, onOpen, onMenu, onArchive, hostTag, hostTagId, compact = false }: InboxRowViewProps) {
   countRender("InboxRow");
   const colors = paletteOf(theme);
-  const hosts = useOptionalShownHosts();
-  const hasPrs = usePrsFor(row.issueId).length > 0;
-  const hostTint = hostTagId && hosts ? hosts.tint(hostTagId, theme) : null;
   const x = useRef(new Animated.Value(0)).current;
   const reduced = useReducedMotion();
   const hover = useWebHover();
@@ -125,16 +122,12 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
               {hostTag && !compact ? <HostTag theme={theme} label={hostTag} hostId={hostTagId} /> : null}
               {hostTag && compact ? (
                 <View accessible accessibilityLabel={`On ${hostTag}`}>
-                  <HostPip color={hostTint ?? colors.textMuted} size={8} />
+                  <TintedPip theme={theme} hostId={hostTagId} />
                 </View>
               ) : null}
               {row.status && <StatusIcon theme={theme} category={row.status.category} label={row.status.name} size={iconSize.xs} />}
             </View>
-            {compact && hasPrs && (
-              <View style={{ flexDirection: "row" }}>
-                <PrChips theme={theme} issueId={row.issueId} max={1} />
-              </View>
-            )}
+            {compact && <CompactPrs theme={theme} issueId={row.issueId} />}
           </View>
         </Pressable>
         {!compact && (
@@ -148,6 +141,43 @@ export function InboxRowView({ theme, row, selected, swipeable, swipeOpen, onSwi
         </Pressable>
         )}
       </Animated.View>
+    </View>
+  );
+}
+
+// Rendered again only when what it draws changed: the list re-renders on every live update and filter
+// change, and rebuilds every row object on a refetch (follow-up to #138). The handlers must be stable
+// per row (inbox-list-view.tsx keeps one set per row key that reads the latest state).
+export const InboxRowView = memo(
+  InboxRowBody,
+  (a, b) =>
+    a.theme === b.theme &&
+    a.selected === b.selected &&
+    a.swipeable === b.swipeable &&
+    a.swipeOpen === b.swipeOpen &&
+    a.hostTag === b.hostTag &&
+    a.hostTagId === b.hostTagId &&
+    a.compact === b.compact &&
+    a.onOpen === b.onOpen &&
+    a.onMenu === b.onMenu &&
+    a.onArchive === b.onArchive &&
+    a.onSwipeOpen === b.onSwipeOpen &&
+    sameRow(a.row, b.row),
+);
+
+// The parts that read shared state (the hosts' colours, the PR list) are their own components, so a
+// change there redraws them and not every row.
+function TintedPip({ theme, hostId }: { theme: PluginTheme; hostId?: string }) {
+  const hosts = useOptionalShownHosts();
+  const tint = hostId && hosts ? hosts.tint(hostId, theme) : null;
+  return <HostPip color={tint ?? paletteOf(theme).textMuted} size={8} />;
+}
+
+function CompactPrs({ theme, issueId }: { theme: PluginTheme; issueId: string }) {
+  if (usePrsFor(issueId).length === 0) return null;
+  return (
+    <View style={{ flexDirection: "row" }}>
+      <PrChips theme={theme} issueId={issueId} max={1} />
     </View>
   );
 }
