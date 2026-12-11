@@ -636,6 +636,19 @@ export function bulkRows<Row extends Pick<FilterRow, "unread" | "status">>(rows:
   }
 }
 
+// The rows a scoped bulk action may send, and the sources it leaves out: a host on an older plugin
+// (its rows lack the new fields, or it doesn't know the filter options) has no scoped bulk, and
+// whole-inbox actions there would touch rows the filters hide, so it is never called.
+export function bulkScope<Row extends Pick<FilterRow, "hostId" | "connection" | "legacy">>(rows: readonly Row[], legacy: ReadonlySet<string>): { rows: Row[]; skipped: string[] } {
+  const skipped = new Set<string>();
+  const kept = rows.filter((row) => {
+    const old = row.legacy || legacy.has(sourceKey(row));
+    if (old) skipped.add(sourceKey(row));
+    return !old;
+  });
+  return { rows: kept, skipped: [...skipped] };
+}
+
 // What the menu says while filtered: "Mark 3 matching as read", "Archive 12 matching".
 export function bulkLabel(action: Bulk, count: number): string {
   switch (action) {

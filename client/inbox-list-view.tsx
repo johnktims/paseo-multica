@@ -3,7 +3,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { ConfirmButtons } from "./pr-ui";
-import { useEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
@@ -11,7 +11,7 @@ import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
 import { INBOX_BULK_ACTIONS, INBOX_TABS, INBOX_SNOOZES } from "../shared/contracts";
 import { inboxListId, resetKept, useFilteredInboxRows, useInboxActions, useUnreadCounts, type InboxTab } from "./inbox-data";
 import { resetOrder } from "./inbox-order";
-import { bulkConfirmText, bulkLabel, bulkRows, countText, quietNotes, type OptionContext } from "./inbox-filter";
+import { bulkConfirmText, bulkLabel, bulkRows, bulkScope, countText, quietNotes, type OptionContext } from "./inbox-filter";
 import { InboxFilterBar, type FilterPage } from "./inbox-filter-view";
 import { usePresets } from "./inbox-preset-data";
 import { EMPTY_FILTERS } from "../shared/inbox-presets";
@@ -75,6 +75,10 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
   // the same keys back, so it animates nothing.
   const shownRows = useLeaving(viewId, rows, (row) => row.key);
   const arrived = useArrivals(rows.map((row) => row.key), !list.loading, viewId);
+  // Another filter draws its first screenful at once and the rest straight after, in a render React
+  // can interrupt (mounting a few dozen rows on a slow phone is a long task otherwise).
+  const drawnView = useDeferredValue(viewId);
+  const drawn = drawnView === viewId ? Infinity : FIRST_SCREEN;
   const sourceKeys = hosts.shown.map(sourceKey);
   const filterContext: OptionContext = {
     sources: sourceKeys,
@@ -114,11 +118,36 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
     else act(row, action === "archive" ? "archive" : (action as "read" | "unread" | "unsnooze" | "unarchive"));
   }
 
-  // While filtered, a bulk action changes the rows shown only (issue #138).
+  // One set of handlers per row key, the same across renders (so a memoised row isn't drawn again for
+  // new closures), each reading the latest row and state when called.
+  const live = useRef({ rows: new Map<string, HostRow>(), open, setMenu, runRowAction, setSwiped });
+  live.current = { rows: new Map(rows.map((row) => [row.key, row])), open, setMenu, runRowAction, setSwiped };
+  const handlers = useRef(new Map<string, RowHandlers>());
+  function handlersFor(key: string): RowHandlers {
+    let found = handlers.current.get(key);
+    if (!found) {
+      const withRow = (run: (row: HostRow) => void) => () => {
+        const row = live.current.rows.get(key);
+        if (row) run(row);
+      };
+      found = {
+        onOpen: withRow((row) => live.current.open(row)),
+        onMenu: withRow((row) => live.current.setMenu({ kind: "row", row, stage: "main" })),
+        onArchive: withRow((row) => live.current.runRowAction(row, "archive")),
+        onSwipeOpen: (isOpen: boolean) => live.current.setSwiped((current) => (isOpen ? key : current === key ? null : current)),
+      };
+      handlers.current.set(key, found);
+    }
+    return found;
+  }
+
+  // While filtered, a bulk action changes the rows shown only (issue #138), never on a host whose
+  // plugin predates it.
+  const scope = bulkScope(rows, list.catalogs.legacy);
   function runBulk(action: BulkAction) {
     setMenu(null);
     if (!list.filtered) return bulk(action, hosts.shown);
-    const some = bulkRows(rows, action);
+    const some = bulkRows(scope.rows, action);
     if (some.length) bulkSome(action === "read_all" ? "read" : "archive", some);
   }
 
@@ -147,12 +176,12 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
     if (menu.stage === "confirm") {
       return (
         <View style={{ gap: space[3] }}>
-          <Text style={{ color: colors.text, ...font.body }}>{bulkConfirmText(rows.length, list.filtered)}</Text>
+          <Text style={{ color: colors.text, ...font.body }}>{bulkConfirmText(list.filtered ? scope.rows.length : rows.length, list.filtered)}</Text>
           <ConfirmButtons
             theme={theme}
             compact={compact}
             cancel={{ label: "Cancel", accessibilityLabel: "Cancel archive all", onPress: () => setMenu(null) }}
-            confirm={{ label: list.filtered ? bulkLabel("archive_all", rows.length) : "Archive all", accessibilityLabel: "Confirm archive all", destructive: true, onPress: () => runBulk("archive_all") }}
+            confirm={{ label: list.filtered ? bulkLabel("archive_all", scope.rows.length) : "Archive all", accessibilityLabel: "Confirm archive all", destructive: true, onPress: () => runBulk("archive_all") }}
           />
         </View>
       );
@@ -162,8 +191,13 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
       return (
         <View>
           <Text style={{ paddingBottom: space[2], color: colors.textMuted, ...font.label }}>Only the {rows.length} {rows.length === 1 ? "notification" : "notifications"} matching the filters.</Text>
+          {scope.skipped.map((source) => (
+            <Text key={source} style={{ paddingBottom: space[2], color: colors.textMuted, ...font.label }}>
+              {filterContext.hostLabel(source)} needs a plugin update for bulk actions on filtered rows; its rows stay as they are.
+            </Text>
+          ))}
           {INBOX_BULK_ACTIONS.map((item) => {
-            const count = bulkRows(rows, item.action).length;
+            const count = bulkRows(scope.rows, item.action).length;
             const label = bulkLabel(item.action, count);
             if (count === 0) return <Text key={item.action} accessibilityLabel={label} accessibilityState={{ disabled: true }} style={{ paddingVertical: space[3], paddingHorizontal: space[1], color: colors.textFaint, ...font.body, borderBottomWidth: 1, borderBottomColor: colors.divider }}>{label}</Text>;
             return choice(label, () => (bulkNeedsConfirm(item.action) ? setMenu({ kind: "header", stage: "confirm" }) : runBulk(item.action)), label, item.action === "archive_all");
@@ -260,7 +294,7 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
             <ListEmpty theme={theme} title={empty.title} hint={empty.hint} />
           ))}
         {notes.length && rows.length === 0 ? <QuietNotes theme={theme} notes={notes} /> : null}
-        {shownRows.rows.map(({ item: row, leaving }) => (
+        {shownRows.rows.slice(0, drawn).map(({ item: row, leaving }) => (
           // Each row reads its own host's data (its PR chips).
           <Collapse key={row.key} testID={leaving ? "leaving-row" : undefined} open={!leaving} ms={duration.base} onClosed={() => shownRows.gone(row.key)}>
           <Arrive animate={arrived.has(row.key)}>
@@ -276,10 +310,7 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
             selected={selectedKey === row.key}
             swipeable={compact && tab === "inbox"}
             swipeOpen={swiped === row.key}
-            onSwipeOpen={(isOpen) => setSwiped(isOpen ? row.key : swiped === row.key ? null : swiped)}
-            onOpen={() => open(row)}
-            onMenu={() => setMenu({ kind: "row", row, stage: "main" })}
-            onArchive={() => runRowAction(row, "archive")}
+            {...handlersFor(row.key)}
           />
           </StaleRow>
           </SourceProvider>
@@ -315,6 +346,9 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
   );
 }
 
+// Rows enough to fill a tall screen, drawn first when the filter changes.
+const FIRST_SCREEN = 16;
+
 // Keeps what is on screen still while rows come in above it (a newer event's ticket at the top):
 // the first row in view stays at the same height on screen, the list scrolls by what was added,
 // and "N new" floats over the list until you scroll up to them or tap it. A row you archive or
@@ -334,17 +368,22 @@ function useKeptPlace(listId: string, keys: readonly string[], loading: boolean)
   order.current = keys;
   // Another tab (or set of hosts) is another list: start again at its top.
   const keptFor = useRef(listId);
+  // Where the last list was scrolled to: at its top already, no scrollTo (on the web it forces a layout
+  // in the middle of switching filters).
+  const leftAt = useRef(0);
   if (keptFor.current !== listId) {
     keptFor.current = listId;
     rows.current = new Map();
     anchor.current = null;
     shown.current = null;
+    leftAt.current = y.current;
     y.current = 0;
   }
   useEffect(() => {
     setFresh([]);
     setSpare(0);
-    scrollRef.current?.scrollTo({ y: 0, animated: false });
+    if (leftAt.current > 0) scrollRef.current?.scrollTo({ y: 0, animated: false });
+    leftAt.current = 0;
   }, [listId]);
 
   // Where each row is now. Worked out from the order and the rows' heights, because a row that only
@@ -451,4 +490,11 @@ function QuietNotes({ theme, notes }: { theme: PluginTheme; notes: readonly stri
       ))}
     </View>
   );
+}
+
+interface RowHandlers {
+  onOpen(): void;
+  onMenu(): void;
+  onArchive(): void;
+  onSwipeOpen(open: boolean): void;
 }

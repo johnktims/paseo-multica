@@ -35,6 +35,12 @@
 //   search  Search: a query typed, first result
 //   quiet   (the fake only) every agent run finished, then 30 s more with the board open: the idle
 //           cost when nothing is working (the budget's case)
+//   inbox-filter  (follow-up to #138; not in the default set) the inbox's filters: Unread toggled,
+//           a label picked from the menu (a status on a real Multica), each key typed in the menu's
+//           search, and presets switched (a starter, another, All), each from the tap or key to the
+//           frame that draws the changed list or options, with the longest task each caused; then a
+//           notification read outside the plugin with Unread on (the row keeps its place) and off,
+//           counting the inbox rows drawn again (budget: the changed row only)
 //   live    (issue #134; not in the default set) changes made outside the plugin, and how long each
 //           takes to show: a ticket created (its card), its status changed (the card moves), an
 //           agent assigned (the card's Working badge), the run finishing (the badge goes), a comment
@@ -112,6 +118,13 @@ const BUDGETS = {
     "watcher.callsPerTick": { max: 3, margin: 1 },
     // Issue #134: an outside change on screen within a second (the fake's stream).
     "live.worstMs": { max: LIVE_BUDGET_MS, margin: 1.5 },
+    // Follow-up to #138: a filter change from the tap or key to the list drawn, and a live update while
+    // filtered redrawing the changed row only (the row draws twice: the change, then its settle).
+    "inbox-filter.unreadMs": { max: 100, margin: 1.25 },
+    "inbox-filter.labelMs": { max: 100, margin: 1.25 },
+    "inbox-filter.searchKeyMs": { max: 100, margin: 1.25 },
+    "inbox-filter.presetMs": { max: 100, margin: 1.25 },
+    "inbox-filter.liveRowRenders": { max: 2, margin: 1 },
   },
   phone: {
     "open.firstContentMs": { max: 1000, margin: 1.25 },
@@ -126,6 +139,13 @@ const BUDGETS = {
     "watcher.callsPerTick": { max: 3, margin: 1 },
     // Issue #134: an outside change on screen within a second (the fake's stream).
     "live.worstMs": { max: LIVE_BUDGET_MS, margin: 1.5 },
+    // Follow-up to #138: a filter change from the tap or key to the list drawn, and a live update while
+    // filtered redrawing the changed row only (the row draws twice: the change, then its settle).
+    "inbox-filter.unreadMs": { max: 250, margin: 1.25 },
+    "inbox-filter.labelMs": { max: 250, margin: 1.25 },
+    "inbox-filter.searchKeyMs": { max: 250, margin: 1.25 },
+    "inbox-filter.presetMs": { max: 250, margin: 1.25 },
+    "inbox-filter.liveRowRenders": { max: 2, margin: 1 },
   },
 }[size];
 
@@ -256,10 +276,26 @@ function inPage() {
     for (let at = el.parentElement; at; at = at.parentElement) if (re.test(at.getAttribute("aria-label") ?? "")) return true;
     return false;
   };
+  // The labels matching `pattern` that are drawn (in the layout, any part in the viewport), in order:
+  // a "changed" target is seen once this differs from what it was when the watch was armed (the list
+  // under the inbox filter's menu or sheet counts, though the menu covers it).
+  const changedSignature = (pattern) => {
+    const re = new RegExp(pattern);
+    const out = [];
+    for (const el of document.querySelectorAll("[aria-label]")) {
+      const label = el.getAttribute("aria-label");
+      if (!re.test(label)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight) out.push(label);
+    }
+    return out.join("\n");
+  };
   const found = (target) => {
     if (target.kind === "label") {
       const re = new RegExp(target.pattern);
       for (const el of document.querySelectorAll("[aria-label]")) if (re.test(el.getAttribute("aria-label")) && onScreen(el)) return true;
+    } else if (target.kind === "changed") {
+      return changedSignature(target.pattern) !== target.before;
     } else if (target.kind === "text") {
       for (const el of document.querySelectorAll('[dir="auto"]')) if (el.textContent === target.text && !(target.notInside && inside(el, target.notInside)) && onScreen(el)) return true;
     } else {
@@ -276,6 +312,7 @@ function inPage() {
     channel.port2.postMessage(null);
   };
   globalThis.__perfArm = (targets, start = null) => {
+    for (const target of targets) if (target.kind === "changed") target.before = changedSignature(target.pattern);
     const watch = { start, seen: {}, targets };
     globalThis.__perfWatch = watch;
     dirty = true;
@@ -302,6 +339,8 @@ function inPage() {
   };
   addEventListener("pointerdown", begin, true);
   addEventListener("popstate", begin, true);
+  // A key typed into a field (the inbox filter menu's search) starts a watch too.
+  addEventListener("keydown", begin, true);
   try {
     const armed = sessionStorage.getItem("__perfArmOnLoad");
     if (armed) {
@@ -809,6 +848,142 @@ async function liveStep(page, cdp, wire) {
   }
 }
 
+// ---- inbox filters (follow-up to #138) ----------------------------------------------------------
+
+// The inbox list as drawn (rows and the "n of m shown" count): what a filter change has to change.
+const INBOX_LIST = { name: "list", kind: "changed", pattern: `${INBOX_ROW.source}|^\\d+ of \\d+ shown$` };
+// The menu's options (and its search results): what typing in its search has to change.
+const FILTER_OPTIONS = { name: "options", kind: "changed", pattern: "^(Read state|Type|From|Received|Status|Priority|Agent status|Project|Assignee|Label|Due date|Host): |^No results$" };
+
+// Toggling Unread, picking a label, typing in the menu's search and switching presets, each timed from
+// the tap or key to the frame that shows the result, with the longest task each one caused; then a
+// row changed outside the plugin while filtered, counting the inbox rows that render again.
+async function inboxFilterStep(page, cdp, wire) {
+  const by = (name) => page.getByLabel(name, { exact: true }).filter({ visible: true }).first();
+  const switcher = () => page.getByRole("button", { name: /^Inbox filter: / }).filter({ visible: true }).first();
+  const menuOpen = () => by("Search filters").isVisible().catch(() => false);
+  const openMenu = async () => {
+    if (!(await menuOpen())) await switcher().click();
+    await by("Search filters").waitFor({ timeout: 10_000 });
+    await untilQuiet(page, 300);
+  };
+  const closeMenu = async () => {
+    if (!(await menuOpen())) return;
+    if (compact) await page.getByRole("button", { name: "Done filtering", exact: true }).filter({ visible: true }).first().click();
+    else
+      for (let i = 0; i < 3 && (await menuOpen()); i++) {
+        await by("Search filters").focus();
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(150);
+      }
+    await by("Search filters").waitFor({ state: "hidden", timeout: 5_000 }).catch(() => {});
+    await untilQuiet(page, 300);
+  };
+  // One timed action: arm, act, wait for the frame, and the longest task it started.
+  const timed = async (targetSpec, act) => {
+    const longFrom = (await counters(page)).long;
+    await arm(page, [targetSpec]);
+    await act();
+    const ms = (await watched(page, 30_000))[targetSpec.name];
+    await untilQuiet(page, 300);
+    const long = await longSince(page, longFrom);
+    return { ms, longMs: Math.round(Math.max(0, ...long.map((task) => task.ms))) };
+  };
+  await page.evaluate(() => localStorage.removeItem("@paseo:plugin-device-settings:multica/inbox-filters"));
+  await navTo(page, /^Inbox/);
+  await page.getByRole("button", { name: INBOX_ROW }).first().waitFor({ timeout: 60_000 });
+  await untilQuiet(page, 800);
+  // Start from All.
+  if ((await switcher().getAttribute("aria-label")) !== "Inbox filter: none") {
+    await openMenu();
+    await by("Saved filter: All").click();
+    await closeMenu();
+  }
+  const rows = await page.getByRole("button", { name: INBOX_ROW }).count();
+  const unreadSwitch = () => page.getByRole("switch", { name: "Unread only" }).filter({ visible: true }).first();
+  const out = { rows, unreadMs: [], unreadLongMs: [], labelMs: [], labelLongMs: [], searchKeyMs: [], searchLongMs: [], presetMs: [], presetLongMs: [] };
+  const label = real ? null : "bug";
+  for (let run = 0; run < RUNS; run++) {
+    for (let i = 0; i < 2; i++) {
+      const { ms, longMs } = await timed(INBOX_LIST, () => unreadSwitch().click());
+      out.unreadMs.push(ms);
+      out.unreadLongMs.push(longMs);
+    }
+    await openMenu();
+    // Typing: each key of the query changes the options shown.
+    await by("Search filters").fill("");
+    await by("Search filters").focus();
+    for (const key of (label ?? "to").split("")) {
+      const { ms, longMs } = await timed(FILTER_OPTIONS, () => page.keyboard.press(key));
+      out.searchKeyMs.push(ms);
+      out.searchLongMs.push(longMs);
+    }
+    // Picking a label (on a real Multica a status), then removing it.
+    const option = page.getByRole("checkbox", { name: label ? new RegExp(`^Label: ${label}\\b`) : /^Status: To ?do\b/i }).filter({ visible: true }).first();
+    for (let i = 0; i < 2; i++) {
+      const { ms, longMs } = await timed(INBOX_LIST, () => option.click());
+      out.labelMs.push(ms);
+      out.labelLongMs.push(longMs);
+    }
+    await by("Search filters").fill("");
+    await untilQuiet(page, 300);
+    // Presets: a starter, another, then All.
+    for (const name of ["Mentions & assigned", "Unread", "All"]) {
+      const { ms, longMs } = await timed(INBOX_LIST, () => by(`Saved filter: ${name}`).click());
+      out.presetMs.push(ms);
+      out.presetLongMs.push(longMs);
+    }
+    await closeMenu();
+  }
+
+  // A row changed outside the plugin while filtered (Unread on): the read row keeps its place, and only
+  // it renders again. The same unfiltered for comparison.
+  const liveRenders = async (filtered) => {
+    if ((await unreadSwitch().getAttribute("aria-checked")) !== String(filtered)) await unreadSwitch().click();
+    await untilQuiet(page, 1000);
+    const unread = cliJson(["inbox", "list"]).filter((item) => !item.read && !item.archived);
+    const shown = await page.getByRole("button", { name: /, unread$/ }).filter({ visible: true }).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label").replace(/, unread$/, "")));
+    const titleOf = (candidate) => candidate.title || (candidate.issue_identifier ? cliJson(["issue", "get", candidate.issue_identifier]).title : "");
+    let item = null;
+    let title = "";
+    for (const candidate of unread.slice(0, 20)) {
+      title = titleOf(candidate);
+      if (shown.includes(title)) {
+        item = candidate;
+        break;
+      }
+    }
+    if (!item) return { renders: null, ms: null };
+    const before = (await counters(page)).renders.InboxRow ?? 0;
+    // Timed in the page (each frame, the same clock as here) from the CLI having written the change.
+    const label = `${title}, read`;
+    await page.evaluate((name) => {
+      globalThis.__perfSeen = null;
+      const look = () => {
+        if (document.querySelector(`[aria-label="${CSS.escape(name)}"]`)) globalThis.__perfSeen = Date.now();
+        else requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    }, label);
+    cli(["inbox", "read", item.id]);
+    const written = Date.now();
+    await page.getByRole("button", { name: label, exact: true }).first().waitFor({ state: "attached", timeout: 60_000 });
+    const ms = Math.max(0, (await page.evaluate(() => globalThis.__perfSeen)) - written);
+    await untilQuiet(page, 1500);
+    return { renders: ((await counters(page)).renders.InboxRow ?? 0) - before, ms };
+  };
+  // Three of each, alternating; the most rows any of them re-rendered.
+  const live = { true: [], false: [] };
+  for (let i = 0; i < 3; i++) for (const filtered of [true, false]) live[filtered].push(await liveRenders(filtered));
+  const most = (list) => (list.some((one) => one.renders === null) ? null : Math.max(...list.map((one) => one.renders)));
+  out.liveRowRenders = most(live.true);
+  out.liveMs = live.true.map((one) => one.ms).filter((ms) => ms !== null);
+  out.liveRowRendersUnfiltered = most(live.false);
+  out.liveMsUnfiltered = live.false.map((one) => one.ms).filter((ms) => ms !== null);
+  out.worstMs = Math.max(...["unreadMs", "labelMs", "searchKeyMs", "presetMs"].map((key) => Math.max(...out[key])));
+  return out;
+}
+
 // The board's own address (a phone straight to the board section).
 function boardUrl() {
   const serverId = readFileSync(join(home, "server-id"), "utf8").trim();
@@ -1141,6 +1316,8 @@ async function main() {
     }
 
     if (steps.includes("live")) await liveStep(page, cdp, wire);
+
+    if (steps.includes("inbox-filter")) await measure("inbox-filter", page, cdp, wire, () => inboxFilterStep(page, cdp, wire));
 
     if (steps.includes("quiet") && !real) {
       const state = join(home, "fake-multica", "state.json");

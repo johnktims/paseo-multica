@@ -55,6 +55,22 @@ export interface HostRow extends InboxRow {
   key: string;
 }
 
+// Whether two copies of a row draw the same (a refetch builds new objects for every row): fields
+// compared by value, so a live update re-renders only the row it changed.
+export function sameRow<Row extends object>(a: Row, b: Row): boolean {
+  if (a === b) return true;
+  const keys = Object.keys(a) as (keyof Row)[];
+  if (keys.length !== Object.keys(b).length) return false;
+  for (const key of keys) {
+    const x = a[key];
+    const y = b[key];
+    if (x === y) continue;
+    if (x === null || y === null || typeof x !== "object" || typeof y !== "object") return false;
+    if (JSON.stringify(x) !== JSON.stringify(y)) return false;
+  }
+  return true;
+}
+
 export function rowKey(hostId: string, issueId: string, connection: string | null = null): string {
   return connection ? `${hostId}/${connection}:${issueId}` : `${hostId}:${issueId}`;
 }
