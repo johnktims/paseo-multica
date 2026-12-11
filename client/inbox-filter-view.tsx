@@ -97,6 +97,15 @@ export function InboxFilterBar({ theme, compact, tab, prefs, filters, presets, r
   const chips = state.kind === "unsaved" ? active.map((dimension) => ({ dimension, text: chipText(dimension, chipLabels(filters, dimension, options(rows, filters, dimension, tab, context)), isNegated(filters, dimension)) })) : [];
   // Chips fade in as a filter is picked and out as it is removed (not on the first draw).
   const leaving = useLeaving("inbox-filter-chips", chips, (chip) => chip.dimension);
+  // Values kept but not applied now (a person of a hidden host, a label no shown host has): struck
+  // through, never deleted unless removed here (issue #138).
+  const ignored = activeDimensions(prefs.filters)
+    .filter((dimension) => dimension !== "read")
+    .flatMap((dimension) => {
+      const kept = valuesOf(filters, dimension);
+      const values = valuesOf(prefs.filters, dimension).filter((value) => !kept.includes(value));
+      return values.length ? [{ dimension, values, text: chipText(dimension, chipLabels({ ...prefs.filters, ...listOf(dimension, values) }, dimension, []), isNegated(prefs.filters, dimension)) }] : [];
+    });
   const arrived = useArrivals(chips.map((chip) => chip.dimension), true, "inbox-filter-chips");
 
   const pill = (selected: boolean) => ({
@@ -126,12 +135,11 @@ export function InboxFilterBar({ theme, compact, tab, prefs, filters, presets, r
         <View style={pill(prefs.filters.unread)}>
           <View style={{ width: 6, height: 6, borderRadius: radii.xs, backgroundColor: prefs.filters.unread ? colors.unread : colors.textFaint }} />
           <Text style={{ color: prefs.filters.unread ? colors.text : colors.textMuted, ...font.label, fontWeight: weight.medium }}>Unread</Text>
-          {!compact ? <KeyHint action="inbox.unread-only" /> : null}
         </View>
       </Pressable>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Filter: ${state.kind === "all" ? "none" : switcherLabel}`}
+        accessibilityLabel={`Inbox filter: ${state.kind === "all" ? "none" : switcherLabel}`}
         accessibilityState={{ expanded: page !== null }}
         onPress={() => setPage(page ? null : "root")}
         onLongPress={() => setPage("root")}
@@ -188,7 +196,25 @@ export function InboxFilterBar({ theme, compact, tab, prefs, filters, presets, r
           </Fade>
         );
       })}
-      {state.kind === "unsaved" ? (
+      {ignored.map((item) => (
+        <View key={`ignored-${item.dimension}`} style={tap ?? undefined}>
+          <View style={{ flexDirection: "row", alignItems: "center", height: compact ? heights.button : heights.chip, borderRadius: radii.md, borderWidth: 1, borderStyle: "dashed", borderColor: colors.border }}>
+            <Text accessibilityLabel={`Not applied here: ${item.text}`} numberOfLines={1} style={{ maxWidth: 180, paddingLeft: space[2], paddingRight: space[1], color: colors.textFaint, textDecorationLine: "line-through", ...font.label }}>
+              {item.text}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Remove ${item.text}`}
+              onPress={() => prefs.set((current) => item.values.reduce((next, value) => (valuesOf(next, item.dimension).includes(value) ? toggleValue(next, item.dimension, value) : next), current))}
+              hitSlop={compact ? { top: 8, bottom: 8, right: 6 } : 4}
+              style={{ paddingRight: space[1.5], paddingLeft: space[0.5], height: "100%", justifyContent: "center" }}
+            >
+              <Icon name="X" size={iconSize.xs} color={colors.textFaint} />
+            </Pressable>
+          </View>
+        </View>
+      ))}
+      {state.kind === "unsaved" || (state.kind === "all" && ignored.length) ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Clear filters" onPress={() => prefs.choose(null, EMPTY_FILTERS)} hitSlop={compact ? { top: 8, bottom: 8 } : 4} style={[tap ?? {}, { paddingHorizontal: space[1.5] }]}>
           <Text style={{ color: colors.link, ...font.label, fontWeight: weight.medium }}>Clear</Text>
         </Pressable>
@@ -651,4 +677,13 @@ function OptionRow({ theme, compact, dimension, option, hostLabel, group = false
       <Text style={{ color: idle ? colors.textFaint : colors.textMuted, ...font.caption, fontVariant: ["tabular-nums"] }}>{option.count}</Text>
     </Pressable>
   );
+}
+
+// One filter's list holding these values, for its chip's labels.
+function listOf(dimension: Dimension, values: string[]): Partial<InboxFilters> {
+  const field = ({ type: "types", from: "from", status: "statuses", priority: "priorities", project: "projects", assignee: "assignees", label: "labels", dueDate: "dueDates", host: "hosts" } as const)[dimension as "type"];
+  if (field) return { [field]: values };
+  if (dimension === "received") return { received: (values[0] ?? null) as InboxFilters["received"] };
+  if (dimension === "agent") return { agent: (values[0] ?? null) as InboxFilters["agent"] };
+  return {};
 }

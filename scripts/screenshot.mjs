@@ -8,7 +8,7 @@
 // The inbox shots archive and snooze tickets and finally archive everything, so restart the dev daemon before each
 // run (and between sizes, with --size) to reseed the fixtures.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -4030,6 +4030,115 @@ async function shootTheme(label) {
 }
 
 
+// The two-host pass of --only inbox-filters (`--second-home`, an Operations fake as "Build box"):
+// merged options with host tags, a host a filter empties with its quiet line, a preset saved while
+// Build box was hidden reaching it once shown again, and Build box stopped while filtered.
+async function shootInboxFiltersHosts(context, label, compact) {
+  const page = await context.newPage();
+  const button = (name) => page.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
+  const anyRole = (name) => page.getByLabel(name, { exact: true }).filter({ visible: true }).first();
+  const switcher = () => page.getByRole("button", { name: /^Inbox filter: / }).filter({ visible: true }).first();
+  const menuOpen = () => anyRole("Search filters").isVisible().catch(() => false);
+  const openMenu = async () => {
+    await switcher().click();
+    await anyRole("Search filters").waitFor({ timeout: 10_000 });
+    await settle(page, 400);
+  };
+  const closeMenu = async () => {
+    if (compact) await button("Done filtering").click();
+    else {
+      await anyRole("Search filters").focus();
+      for (let i = 0; i < 3 && (await menuOpen()); i++) {
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(200);
+      }
+    }
+    await anyRole("Search filters").waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+    await settle(page, 400);
+  };
+  const toInbox = async () => {
+    await navTo(page, compact, /^Inbox, \d+ unread$/);
+    await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
+    await settle(page, 1200);
+  };
+  const toggleHost = async (name) => {
+    if (compact) await navTo(page, compact, `Host ${name}`);
+    else await (await hostChip(page, `Host ${name}`)).click();
+    await settle(page, 800);
+  };
+  await openApp(page, compact);
+  await addSecondHost(page, compact);
+  await openMultica(page, compact);
+  await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
+  await toInbox();
+  await page.getByLabel("On Build box", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+
+  // Options from both hosts: "on-call" only Build box has, tagged with it; Host is offered.
+  await openMenu();
+  await anyRole("Search filters").fill("on-c");
+  const onCall = page.getByRole("checkbox", { name: "Label: on-call (Build box)" }).filter({ visible: true }).first();
+  await onCall.waitFor({ timeout: 10_000 });
+  await settle(page, 300);
+  await shoot(page, `${label}-inbox-filters-hosts-options`);
+  await onCall.click();
+  await anyRole("Search filters").fill("");
+  await closeMenu();
+  // Laptop has no such label: its rows go, with a quiet line saying why.
+  const note = page.getByText("Laptop has no label “on-call”", { exact: true }).filter({ visible: true }).first();
+  await note.waitFor({ timeout: 10_000 });
+  const shown = await page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).evaluateAll((els) => els.map((el) => el.closest("[aria-label]")?.getAttribute("aria-label")));
+  console.log(`${label}: on-call shows ${shown.length} row(s), with "Laptop has no label “on-call”"`);
+  await shoot(page, `${label}-inbox-filters-hosts-quiet`);
+
+  // Hide Build box: the on-call filter has nothing to apply to and is kept, not deleted.
+  await toggleHost("Build box");
+  await toInbox();
+  if ((await switcher().getAttribute("aria-label")) !== "Inbox filter: none") throw new Error(`${label}: a filter for Build box only still applies with Build box hidden: ${await switcher().getAttribute("aria-label")}`);
+  await anyRole("Not applied here: Label: on-call").waitFor({ timeout: 5000 });
+  await shoot(page, `${label}-inbox-filters-hosts-ignored`);
+  console.log(`${label}: with Build box hidden, on-call is kept, struck through`);
+  // Save a preset with only Laptop shown: Unread.
+  await page.getByRole("switch", { name: "Unread only" }).filter({ visible: true }).first().click();
+  await openMenu();
+  await anyRole("Save current filter").click();
+  await anyRole("Name for this filter").fill("Laptop unread");
+  await button("Save the name").click();
+  await settle(page, 800);
+  await closeMenu();
+  const presetsFile = join(secondHome, "plugin-data", "multica", "inbox-presets.json");
+  const onBuildBox = () => (existsSync(presetsFile) ? readFileSync(presetsFile, "utf8").includes("Laptop unread") : false);
+  if (onBuildBox()) throw new Error(`${label}: the preset reached Build box while it was hidden`);
+  // Show Build box again: the preset reaches it (one repair write), and on-call applies again.
+  await toggleHost("Build box");
+  await toInbox();
+  const deadline = Date.now() + 15_000;
+  while (!onBuildBox() && Date.now() < deadline) await page.waitForTimeout(300);
+  if (!onBuildBox()) throw new Error(`${label}: the preset saved while Build box was hidden never reached it`);
+  console.log(`${label}: a preset saved with Build box hidden reached it once shown`);
+  await openMenu();
+  await anyRole("Saved filter: Laptop unread").waitFor({ timeout: 5000 });
+  await shoot(page, `${label}-inbox-filters-hosts-preset`);
+  await anyRole("Saved filter: Laptop unread").click();
+  await closeMenu();
+
+  // Build box stops while filtered: the filter stays, its rows stay dimmed under the banner.
+  const before = await switcher().getAttribute("aria-label");
+  secondDaemon("stop");
+  try {
+    await page.getByText(/^Can't reach Build box/).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    await settle(page, 800);
+    if ((await switcher().getAttribute("aria-label")) !== before) throw new Error(`${label}: the filter changed when Build box stopped`);
+    await openMenu();
+    await settle(page, 300);
+    await shoot(page, `${label}-inbox-filters-hosts-down`);
+    await closeMenu();
+    console.log(`${label}: Build box stopped while filtered; the filter stayed (${before})`);
+  } finally {
+    secondDaemon("start");
+  }
+  await page.close();
+}
+
 // Inbox filters (issue #138, `--only inbox-filters`, a fresh daemon per size; `--second-home` with an
 // Operations fake adds the two-host pass). Checks what the issue asks and shoots each switcher state.
 async function shootInboxFilters(context, label, compact) {
@@ -4038,7 +4147,7 @@ async function shootInboxFilters(context, label, compact) {
   const anyRole = (name) => page.getByLabel(name, { exact: true }).filter({ visible: true }).first();
   const rowsShown = async () => page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).count();
   const rowNames = async () => (await page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label"))));
-  const switcher = () => page.getByRole("button", { name: /^Filter: / }).filter({ visible: true }).first();
+  const switcher = () => page.getByRole("button", { name: /^Inbox filter: / }).filter({ visible: true }).first();
   // The "All" row's count in the menu: every row of the tab.
   const countAll = async () => {
     await openMenu();
@@ -4046,7 +4155,7 @@ async function shootInboxFilters(context, label, compact) {
     await closeMenu();
     return Number(/(\d+)/.exec(text)[1]);
   };
-  const switcherSays = async () => (await switcher().getAttribute("aria-label")).replace(/^Filter: /, "");
+  const switcherSays = async () => (await switcher().getAttribute("aria-label")).replace(/^Inbox filter: /, "");
   const expectSwitcher = async (want, where) => {
     const deadline = Date.now() + 8000;
     let seen = "";
@@ -4073,6 +4182,7 @@ async function shootInboxFilters(context, label, compact) {
         await page.waitForTimeout(200);
       }
     }
+    await anyRole("Search filters").waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
     await settle(page, 400);
     if (await menuOpen()) throw new Error(`${label}: the filter menu didn't close`);
   };
@@ -4104,7 +4214,11 @@ async function shootInboxFilters(context, label, compact) {
   if (countLabel !== `${mentions} of ${total} shown`) throw new Error(`${label}: the count beside the tab says "${countLabel}"`);
   await button("Change filter Type: Mentions").waitFor({ timeout: 5000 });
   // The navigation's unread count stays the whole inbox's.
-  const navUnread = async () => Number(/(\d+) unread/.exec(await page.getByRole("button", { name: /^Inbox, \d+ unread$/ }).first().getAttribute("aria-label"))[1]);
+  // The phone's navigation is another screen: the Inbox tab's count (the same whole-inbox number) there.
+  const navUnread = async () =>
+    compact
+      ? Number(/Inbox\s*(\d+)/.exec(await page.getByRole("tab", { name: "Show Inbox" }).filter({ visible: true }).first().innerText())[1])
+      : Number(/(\d+) unread/.exec(await page.getByRole("button", { name: /^Inbox, \d+ unread$/ }).first().getAttribute("aria-label"))[1]);
   const filteredUnread = await page.getByRole("button", { name: /, unread$/ }).filter({ visible: true }).count();
   if ((await navUnread()) <= filteredUnread) throw new Error(`${label}: the navigation's unread count follows the filter`);
   await shoot(page, `${label}-inbox-filters-unsaved`);
@@ -4165,6 +4279,13 @@ async function shootInboxFilters(context, label, compact) {
   await page.getByRole("switch", { name: "Unread only" }).filter({ visible: true }).first().click();
   await expectSwitcher("My mentions • edited", "after turning Unread on");
   await shoot(page, `${label}-inbox-filters-edited`);
+  // One line: Unread and the switcher (with a preset's name and "edited") side by side.
+  {
+    const unreadBox = await page.getByRole("switch", { name: "Unread only" }).filter({ visible: true }).first().boundingBox();
+    const switcherBox = await switcher().boundingBox();
+    if (Math.abs(unreadBox.y - switcherBox.y) > 1 || switcherBox.x + switcherBox.width > SIZES[label].width) throw new Error(`${label}: the filter row isn't one line (${JSON.stringify({ unreadBox, switcherBox })})`);
+    console.log(`${label}: filter row one line, switcher ${Math.round(switcherBox.width)}x${Math.round(switcherBox.height)}`);
+  }
   await openMenu();
   await anyRole("Update My mentions").waitFor({ timeout: 5000 });
   await anyRole("Save as new filter").waitFor({ timeout: 5000 });
@@ -4173,6 +4294,21 @@ async function shootInboxFilters(context, label, compact) {
   await settle(page, 400);
   await closeMenu();
   await expectSwitcher("My mentions", "after Revert");
+
+  // Phone: a long press on the Inbox tab opens the presets.
+  if (compact) {
+    const tab = page.getByRole("tab", { name: "Show Inbox" }).filter({ visible: true }).first();
+    const box = await tab.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(900);
+    await page.mouse.up();
+    await anyRole("Saved filter: All").waitFor({ timeout: 5000 });
+    await settle(page, 400);
+    await shoot(page, `${label}-inbox-filters-long-press`);
+    await closeMenu();
+    console.log(`${label}: a long press on the Inbox tab opened the presets`);
+  }
 
   // Presets from the keyboard (wide): ] and [ cycle All and the presets.
   if (!compact) {
@@ -4273,7 +4409,7 @@ try {
     for (const label of sizes) {
       const compact = label === "phone";
       const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
-      await shootInboxFilters(context, label, compact).catch(async (error) => {
+      await (secondHome ? shootInboxFiltersHosts : shootInboxFilters)(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `inbox-filters-failed-${label}.png`) }).catch(() => {});
         throw error;
       });
