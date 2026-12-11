@@ -99,7 +99,8 @@ export function useMarkRead(chatId: string, unread: number | undefined) {
   const queryClient = useQueryClient();
   const sent = useRef<string | null>(null);
   useEffect(() => {
-    if (!unread) return;
+    // Read: the next reply, even one that makes the count 1 again, is marked too.
+    if (!unread) return void (sent.current = null);
     const marker = `${chatId}:${unread}`;
     if (sent.current === marker) return;
     sent.current = marker;

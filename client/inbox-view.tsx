@@ -49,6 +49,8 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
   const { act, undo } = useInboxActions();
   const scope = useShortcutScope("inbox", !compact);
   const selectedRowKey = selected ? rowKey(selected.hostId, selected.issueId, selected.connection) : null;
+  // A chat's row goes once its request is answered (issue #106); its pane goes with it.
+  const shown = selected?.issueId.startsWith(CHAT_INBOX_PREFIX) && !rows.some((row) => row.key === selectedRowKey) ? null : selected;
   // A local chat's row (its agent asks a permission, issue #106) opens that chat in the panel or the
   // sheet, where the permission is answered.
   const chatHost = useContext(ChatHostContext);
@@ -97,7 +99,7 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
       {/* At most half the width, so the ticket keeps room beside it when the chat panel is open. */}
       <View style={{ width: selected ? LIST_WIDTH : "45%", maxWidth: "50%", borderRightWidth: 1, borderRightColor: colors.divider }}>{list}</View>
       <View style={{ flex: 1 }}>
-        {selected?.issueId.startsWith(CHAT_INBOX_PREFIX) ? (
+        {shown?.issueId.startsWith(CHAT_INBOX_PREFIX) ? (
           <View style={{ flex: 1, backgroundColor: colors.page }}>
             <ScreenBar theme={theme} />
             <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: space[3] }}>
@@ -105,19 +107,19 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Open the chat"
-                onPress={() => openChat(selected, selected.issueId.slice(CHAT_INBOX_PREFIX.length))}
+                onPress={() => openChat(shown, shown.issueId.slice(CHAT_INBOX_PREFIX.length))}
                 style={({ pressed }) => ({ paddingHorizontal: space[3], paddingVertical: space[1.5], borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : colors.primary })}
               >
                 <Text style={{ ...font.body, color: colors.primaryText, fontWeight: weight.semibold }}>Open the chat</Text>
               </Pressable>
             </View>
           </View>
-        ) : selected ? (
+        ) : shown ? (
           <InboxTicket
-            key={rowKey(selected.hostId, selected.issueId, selected.connection)}
+            key={rowKey(shown.hostId, shown.issueId, shown.connection)}
             theme={theme}
             compact={false}
-            ticket={selected}
+            ticket={shown}
             onSelect={setSelected}
             openScreen={openScreen}
           />

@@ -3473,7 +3473,8 @@ async function shootLocalChat(context, label, compact) {
     if (await box.isVisible().catch(() => false)) return;
     await openMultica(page, compact).catch(() => {});
     await openChatSection(page, compact);
-    await page.getByRole("button", { name }).first().click();
+    // A phone's Chat screen opens on the chat shown last.
+    if (!(await box.isVisible().catch(() => false))) await page.getByRole("button", { name }).first().click();
     await box.waitFor({ timeout: 15_000 });
   };
   try {
@@ -3557,7 +3558,35 @@ async function shootLocalChat(context, label, compact) {
     await shoot(page, `${label}-local-chat-replied`);
     console.log(`${label}: two messages sent during a turn were answered in order, once each`);
     agentControl({});
+    // Replies that land while the chat is open are read (the rail's count stays at 0).
+    if (!compact) {
+      await page.getByRole("button", { name: "Chat, 0 unread", exact: true }).first().waitFor({ timeout: 5000 });
+      console.log(`${label}: replies read while the chat was open left nothing unread`);
+    }
 
+    // Make this a ticket (before the [fail] and [ask] messages, which its agent would act on): the
+    // ticket starts in the chat's project, the chat quoted.
+    await page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: "Make this a ticket", exact: true }).filter({ visible: true }).first().click();
+    const title = page.getByRole("textbox", { name: "Title", exact: true }).filter({ visible: true }).first();
+    await title.waitFor({ timeout: 10_000 });
+    if (!(await title.inputValue()).startsWith("Why does the image cache miss")) throw new Error(`ticket title ${await title.inputValue()}`);
+    await settle(page, 400);
+    await shoot(page, `${label}-local-chat-ticket`);
+    // The chat's agent comes preset, so it starts at once: a worktree workspace in the chat's project.
+    await page.getByRole("button", { name: /^(Create|Start now)(?! another)/ }).filter({ visible: true }).first().click();
+    await page.getByText(/^LW-\d+$/).filter({ visible: true }).first().waitFor({ timeout: 30_000 }).catch(() => {});
+    let made = null;
+    for (const deadline = Date.now() + 30_000; !made; await page.waitForTimeout(400)) {
+      made = (await client.workspaces.list()).entries.find((workspace) => (workspace.title ?? workspace.name ?? "").startsWith("Why does the image cache miss"));
+      if (!made && Date.now() > deadline) throw new Error("Make this a ticket made no workspace");
+    }
+    await settle(page, 1200);
+    await shoot(page, `${label}-local-chat-ticket-made`);
+    console.log(`${label}: Make this a ticket started "${made.title ?? made.name}" in its project`);
+
+    // Back to the chat (the panel stays on it on wide layouts).
+    await reopen(chatRowName(first));
     // A failed turn.
     const failing = `Check the payment logs [fail] (${label})`;
     await say(failing);
@@ -3613,26 +3642,6 @@ async function shootLocalChat(context, label, compact) {
     await settle(page, 800);
     await shoot(page, `${label}-local-chat-denied`);
     console.log(`${label}: Allow ran the tool and finished the turn; Deny answered without running it`);
-
-    // Make this a ticket: a draft in the chat's project, quoting the chat.
-    await page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true }).first().click();
-    await page.getByRole("button", { name: "Make this a ticket", exact: true }).filter({ visible: true }).first().click();
-    const title = page.getByRole("textbox", { name: "Title", exact: true }).filter({ visible: true }).first();
-    await title.waitFor({ timeout: 10_000 });
-    if (!(await title.inputValue()).startsWith("Why does the image cache miss")) throw new Error(`ticket title ${await title.inputValue()}`);
-    await settle(page, 400);
-    await shoot(page, `${label}-local-chat-ticket`);
-    // The chat's agent comes preset, so it starts at once: a worktree workspace in the chat's project.
-    await page.getByRole("button", { name: /^(Create|Start now)(?! another)/ }).filter({ visible: true }).first().click();
-    await page.getByText(/^LW-\d+$/).filter({ visible: true }).first().waitFor({ timeout: 30_000 }).catch(() => {});
-    let made = null;
-    for (const deadline = Date.now() + 30_000; !made; await page.waitForTimeout(400)) {
-      made = (await client.workspaces.list()).entries.find((workspace) => (workspace.title ?? workspace.name ?? "").startsWith("Why does the image cache miss"));
-      if (!made && Date.now() > deadline) throw new Error("Make this a ticket made no workspace");
-    }
-    await settle(page, 1200);
-    await shoot(page, `${label}-local-chat-ticket-made`);
-    console.log(`${label}: Make this a ticket started "${made.title ?? made.name}" in its project`);
 
     // A daemon restart keeps every chat, with its read state.
     restartLocalDaemon();
