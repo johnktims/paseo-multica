@@ -490,7 +490,9 @@ test("inbox: one row per ticket from its newest agent event, newest first, in th
       ["agent_finished", "Fake agent finished: A 429 waits for Retry-After.", false],
     ],
   );
-  assert.deepEqual(rows[3].actor, { name: "Fake agent", kind: "agent", emoji: null });
+  assert.deepEqual(rows[3].actor, { name: "Fake agent", kind: "agent", emoji: null, id: "11111111-1111-4111-8111-111111111111" });
+  // Issue #138: the row carries its ticket's project for the Project filter.
+  assert.ok(rows.every((row) => row.project === null || (typeof row.project.id === "string" && row.project.name.length > 0)));
   assert.equal(rows[3].commentId, "11111111-1111-4111-8111-111111111111-c6");
   assert.deepEqual(rows[3].status, { name: "In Review", category: "in_review" });
   // LW-2's other agent is still working: the row carries the Working badge.
@@ -557,6 +559,35 @@ test("inbox: bulk actions over the Inbox tab, as Multica's", async () => {
   await call("multica.inbox.bulk", { action: "archive_all" }, paseo);
   assert.deepEqual(await inbox(paseo), []);
   assert.deepEqual(keys(await inbox(paseo, "archived")), ["SA-1", "LW-2", "LW-3", "LW-1"]);
+});
+
+test("inbox: a bulk action over some rows leaves the others as they were (issue #138)", async () => {
+  const paseo = inboxPaseo();
+  const rows = await inbox(paseo);
+  const [first, second] = rows;
+  const pick = (list: typeof rows) => list.map((row) => ({ issueId: row.issueId, notificationId: row.notificationId }));
+  await call("multica.inbox.bulk-rows", { action: "read", rows: pick([first]) }, paseo);
+  const after = await inbox(paseo);
+  assert.deepEqual(after.map((row) => [row.identifier, row.read]), rows.map((row) => [row.identifier, row.identifier === first.identifier]));
+  await call("multica.inbox.bulk-rows", { action: "archive", rows: pick([second]) }, paseo);
+  assert.deepEqual(keys(await inbox(paseo, "archived")), [second.identifier]);
+  assert.deepEqual(keys(await inbox(paseo)), keys(rows).filter((key) => key !== second.identifier));
+});
+
+test("inbox filter options on a local connection: its labels, projects, statuses and assignees, no Me (issue #138)", async () => {
+  const paseo = inboxPaseo();
+  const catalog = await call("multica.inbox.filter-options", {}, paseo);
+  assert.ok(catalog.statuses.length > 0);
+  assert.ok(catalog.projects.length > 0);
+  assert.equal(catalog.me, null);
+  const rows = await inbox(paseo);
+  // Every row's label and project is one the catalog offers.
+  const labels = new Set(catalog.labels.map((label: { name: string }) => label.name));
+  const projects = new Set(catalog.projects.map((project: { name: string }) => project.name));
+  for (const row of rows) {
+    for (const label of row.labels ?? []) assert.ok(labels.has(label.name), label.name);
+    if (row.project) assert.ok(projects.has(row.project.name), row.project.name);
+  }
 });
 
 test("permissions: shown on the ticket, answered through Paseo, and the row counts as read", async () => {

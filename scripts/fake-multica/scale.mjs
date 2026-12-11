@@ -23,6 +23,12 @@ const LINES = [
   "Ask design for the final copy before merging.",
   "Covered by the integration suite once it lands.",
 ];
+// [type, from an agent]: weighted by repetition.
+const NOTIFICATION_KINDS = [
+  ["new_comment", true], ["new_comment", true], ["new_comment", true], ["new_comment", false],
+  ["mentioned", false], ["issue_assigned", false], ["status_changed", true], ["task_failed", true],
+  ["task_completed", true], ["review_requested", false], ["priority_changed", false],
+];
 const REPLIES = ["Looking into it now.", "Pushed a first pass, tests are green.", "Can we split this into two tickets?", "Done on my side, over to review.", "Blocked on the API change.", "Thanks, merging after CI."];
 const PR_URLS = [
   "https://github.com/lumen-demo/checkout-web/pull/101",
@@ -153,15 +159,19 @@ export function scaleUp(state, target, now = Date.now(), prefix = "LUM") {
       });
     }
     if (random() < 0.08) {
+      // Mostly agents' replies, with the other kinds and people mixed in for the inbox filters (issue #138).
+      const [type, fromAgent] = pick(NOTIFICATION_KINDS);
+      const member = state.members.length ? pick(state.members) : null;
       const agent = pick(state.agents);
+      const actor = fromAgent || !member ? { type: "agent", id: agent.id, name: agent.name } : { type: "member", id: member.user_id, name: member.name };
       state.notifications.push({
         id: uuid("92", ++notification),
         issue_id: id,
-        type: "new_comment",
-        actor_type: "agent",
-        actor_id: agent.id,
-        actor: `agent:${agent.name}`,
-        summary: pick(REPLIES),
+        type,
+        actor_type: actor.type,
+        actor_id: actor.id,
+        actor: `${actor.type}:${actor.name}`,
+        summary: type === "new_comment" || type === "mentioned" ? pick(REPLIES) : "",
         read: random() < 0.6,
         severity: "info",
         archived: false,

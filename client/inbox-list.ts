@@ -2,13 +2,16 @@ import { INBOX_BULK_ACTIONS, type InboxListEntry } from "../shared/contracts.ts"
 import { initials } from "./activity.ts";
 import { formatTime, timeAgo } from "./format.ts";
 
-export const FILTER_LABELS = { inbox: "Inbox", snoozed: "Snoozed", archived: "Archived" } as const;
+export const TAB_LABELS = { inbox: "Inbox", snoozed: "Snoozed", archived: "Archived" } as const;
 
 export const EMPTY_TEXT = {
   inbox: { title: "You're all caught up", hint: "Notifications and agent updates appear here." },
   snoozed: { title: "Nothing snoozed", hint: "" },
   archived: { title: "No archived notifications", hint: "" },
 } as const;
+
+// Rows there, none matching (issue #138): not "all caught up".
+export const FILTERED_EMPTY = { title: "No notifications match these filters", action: "Clear filters" } as const;
 
 export interface InboxRow {
   issueId: string;
@@ -19,8 +22,20 @@ export interface InboxRow {
   unread: boolean;
   activity: NonNullable<InboxListEntry["activity"]> | null;
   preview: string;
+  // The notification's kind (Multica's type, or a local connection's event), for the Type filter.
+  kind: string;
   actorName: string;
   actorKind: "agent" | "member";
+  // Null from an older host, or for an actor with no id (a local connection's GitHub rows).
+  actorId: string | null;
+  project: { id: string; name: string } | null;
+  // The ticket's fields the filters read (issue #138); empty from an older host.
+  labels: { name: string; color: string }[];
+  assignee: { kind: "agent" | "member"; id: string; name: string } | null;
+  priority: string;
+  dueDate: string | null;
+  // From a host on an older plugin, whose rows lack the fields above (client/inbox-filter.ts).
+  legacy: boolean;
   actorInitials: string;
   emoji: string | null;
   status: { name: string; category: string } | null;
@@ -66,8 +81,16 @@ export function toRows(entries: InboxListEntry[], now = Date.now()): InboxRow[] 
         unread: !entry.read,
         activity: entry.activity,
         preview: entry.snoozedUntil ? `Snoozed until ${formatTime(entry.snoozedUntil)}` : entry.preview,
+        kind: entry.kind,
         actorName: entry.actor.name,
         actorKind: entry.actor.kind,
+        actorId: entry.actor.id ?? null,
+        project: entry.project ?? null,
+        labels: entry.labels ?? [],
+        assignee: entry.assignee ?? null,
+        priority: entry.priority ?? "none",
+        dueDate: entry.dueDate ?? null,
+        legacy: entry.labels === undefined,
         actorInitials: initials(entry.actor.name),
         emoji: entry.actor.emoji,
         status: entry.status,
@@ -85,6 +108,12 @@ export function unreadCount(rows: { unread: boolean }[]): number {
 // Tickets with something unread in an Inbox list: what the rail's badge shows.
 export function unreadEntries(entries: readonly InboxListEntry[]): number {
   return entries.filter((entry) => !entry.read).length;
+}
+
+// The same list after a bulk action over some tickets (issue #138: the filtered rows only).
+export function afterRows(entries: InboxListEntry[], issueIds: ReadonlySet<string>, action: "read" | "archive"): InboxListEntry[] {
+  if (action === "archive") return entries.filter((entry) => !issueIds.has(entry.issueId));
+  return entries.map((entry) => (issueIds.has(entry.issueId) ? { ...entry, read: true } : entry));
 }
 
 // The same list after an action, so it can update before the server answers.
@@ -121,9 +150,9 @@ export function nextAfter<Row>(rows: Row[], id: string, idOf: (row: Row) => stri
 export type RowAction = "read" | "unread" | "snooze" | "archive" | "unsnooze" | "unarchive";
 
 // What a row's menu offers on each tab.
-export function menuActions(filter: keyof typeof FILTER_LABELS, unread: boolean): RowAction[] {
-  if (filter === "snoozed") return ["unsnooze"];
-  if (filter === "archived") return ["unarchive"];
+export function menuActions(tab: keyof typeof TAB_LABELS, unread: boolean): RowAction[] {
+  if (tab === "snoozed") return ["unsnooze"];
+  if (tab === "archived") return ["unarchive"];
   return [unread ? "read" : "unread", "snooze", "archive"];
 }
 

@@ -24,6 +24,8 @@ import type {
   createIssueRpc,
   inboxActionRpc,
   inboxBulkRpc,
+  inboxBulkRowsRpc,
+  inboxFilterOptionsRpc,
   inboxCountRpc,
   inboxListRpc,
   issueRpc,
@@ -76,6 +78,7 @@ export interface Backend {
   // The inbox.
   inboxList: Method<typeof inboxListRpc>;
   inboxCount: Method<typeof inboxCountRpc>;
+  inboxFilterOptions: Method<typeof inboxFilterOptionsRpc>;
   // Writes. A backend that can't do one yet throws NotSupportedError, which the UI shows like any
   // other failed action.
   addComment: Method<typeof addCommentRpc>;
@@ -88,6 +91,7 @@ export interface Backend {
   cancelRun: Method<typeof cancelRunRpc>;
   inboxAction: Method<typeof inboxActionRpc>;
   inboxBulk: Method<typeof inboxBulkRpc>;
+  inboxBulkRows: Method<typeof inboxBulkRowsRpc>;
   // Local connections only: archiving the ticket's workspace, answering an agent's permission.
   archiveIssue: Method<typeof archiveIssueRpc>;
   respondPermission: Method<typeof permissionRespondRpc>;

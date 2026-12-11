@@ -1,3 +1,4 @@
+import { listPresets, putInboxPresets } from "./inbox-presets.ts";
 import type { PluginRpcContract } from "@getpaseo/plugin";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { ZodType } from "zod";
@@ -18,7 +19,7 @@ import { runMultica } from "./cli.ts";
 import { jsonBytes, perfEnabled, perfSpan } from "./perf.ts";
 import { registerAgentTools } from "./agent-tools.ts";
 import { chatArchiveRpc, chatCreateRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc } from "../shared/contracts.ts";
-import { permissionRespondRpc, archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, linkScopeRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import { permissionRespondRpc, archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, inboxPresetsRpc, inboxPresetsPutRpc, searchRpc, linkScopeRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 
 // Everything the plugin's server entry registers (index.server.ts), importable by the tests.
 export function contribute(host: PluginServerContext) {
@@ -36,6 +37,9 @@ export function contribute(host: PluginServerContext) {
       const connection = await all.resolve((input as { connection?: string | null }).connection, context.paseo);
       return withConnection(connection, () => call(backendFor(connection, context.paseo), input));
     });
+  // Inbox presets (issue #138) belong to the host, not to one of its connections.
+  server.handle(inboxPresetsRpc, () => listPresets());
+  server.handle(inboxPresetsPutRpc, ({ presets }) => putInboxPresets(presets));
   server.handle(connectionsRpc, async (_input, context) => (await all.list(context.paseo)).map(({ id, label, type }) => ({ id, label, local: type === "paseo" })));
   server.handle(localSupportRpc, async (_input, context) => {
     const api = localPaseo(context.paseo);
@@ -76,6 +80,8 @@ export function contribute(host: PluginServerContext) {
   route(inboxListRpc, (backend, input) => backend.inboxList(input));
   route(inboxActionRpc, (backend, input) => backend.inboxAction(input));
   route(inboxBulkRpc, (backend, input) => backend.inboxBulk(input));
+  route(inboxBulkRowsRpc, (backend, input) => backend.inboxBulkRows(input));
+  route(inboxFilterOptionsRpc, (backend, input) => backend.inboxFilterOptions(input));
   route(inboxCountRpc, (backend, input) => backend.inboxCount(input));
   handle(stepLogRpc, getStepLog);
   route(usableAgentsRpc, (backend, input) => backend.usableAgents(input));

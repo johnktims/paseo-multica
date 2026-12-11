@@ -103,7 +103,7 @@ start() {
     exit 0
   fi
   mkdir -p "$home/fake-multica" "$home/fake-gh" "$home/fake-agent"
-  if [ "${KEEP_STATE:-}" != 1 ]; then rm -rf "$home/perf.jsonl" "$FAKE_AGENT_CONTROL" "$FAKE_MULTICA_STATE" "${FAKE_MULTICA_STATE%.json}"-*.json "$FAKE_MULTICA_LOG" "$FAKE_GH_STATE" "$FAKE_GH_LOG" "$FAKE_MULTICA_WORKDIRS" "$home/code"; fi
+  if [ "${KEEP_STATE:-}" != 1 ]; then rm -rf "$home/perf.jsonl" "$FAKE_AGENT_CONTROL" "$FAKE_MULTICA_STATE" "${FAKE_MULTICA_STATE%.json}"-*.json "$FAKE_MULTICA_LOG" "$FAKE_GH_STATE" "$FAKE_GH_LOG" "$FAKE_MULTICA_WORKDIRS" "$home/code" "$home/plugin-data/multica/inbox-presets.json"; fi
   [ "$real_gh" = 1 ] && echo "PASEO_DEV_REAL_GH=1: the plugin will run your real gh; its actions change GitHub" >&2
   [ "$real_multica" = 1 ] && echo "PASEO_DEV_REAL_MULTICA=1: the plugin will use your real multica CLI and its server" >&2
 

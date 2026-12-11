@@ -814,6 +814,78 @@ export const searchSettings = defineSettings({
 });
 export type SearchSettings = z.infer<typeof searchSettings.schema>;
 
+// Inbox filters (issue #138, client/inbox-filter.ts), a superset of Multica's own inbox filters with
+// its names. Values are never a bare id, since several hosts are several workspaces: a person or agent
+// carries its connection's source key ("<source>|agent:<id>", "<source>|member:<user id>"), or is
+// "me" (each connection's own user); labels, projects and statuses are by name ("name:<trimmed
+// lower-case name>"), so the same name on several connections is one value and a row matches by its
+// own host's value; "none" is no project / no assignee / no due date. `negated` lists the filters set
+// to "is not". Checked when read, so a value a newer build writes is dropped by an older one rather
+// than failing the whole setting.
+const stringList = z.array(z.string().max(300)).max(200).catch([]).default([]);
+export const inboxFiltersSchema = z.object({
+  unread: z.boolean().catch(false).default(false),
+  types: stringList,
+  from: stringList,
+  received: z.enum(["today", "last_7_days", "last_30_days"]).nullable().catch(null).default(null),
+  statuses: stringList,
+  priorities: stringList,
+  // Agent status: an agent running or queued on the ticket, or none ("idle": it needs you).
+  agent: z.enum(["running", "idle"]).nullable().catch(null).default(null),
+  projects: stringList,
+  assignees: stringList,
+  labels: stringList,
+  dueDates: stringList,
+  hosts: stringList,
+  negated: stringList,
+  // The names of the people and agents picked, so a chip names them while their host is away and a
+  // host on an older plugin (rows without actor ids) can still match From by name.
+  names: z.record(z.string(), z.string().max(200)).catch({}).default({}),
+});
+export type InboxFilters = z.infer<typeof inboxFiltersSchema>;
+
+// Saved inbox filters ("presets", shared/inbox-presets.ts), kept on each host in the plugin's data so
+// they follow the user to every device; merged by id across the shown hosts, the higher `revision`
+// winning, then the later `updatedAt` (clocks differ). A deleted preset stays as a marker
+// (`deleted`, pruned after 30 days) so a host that was off doesn't bring it back.
+export const inboxPresetSchema = z.object({
+  id: z.string().min(1).max(80),
+  name: z.string().max(80),
+  filters: inboxFiltersSchema,
+  position: z.number(),
+  revision: z.number().int().min(0).catch(0).default(0),
+  updatedAt: z.string(),
+  deleted: z.boolean().optional(),
+});
+export type InboxPreset = z.infer<typeof inboxPresetSchema>;
+
+// The filter in use on this device, and the preset it came from (null: none, or one since deleted).
+// It changes only when the user changes it: not with the tab, the hosts shown, a reload or another
+// screen. `presets` is the list as last merged, so presets show at once, and with every host down.
+export const inboxFilterSettings = defineSettings({
+  id: "inbox-filters",
+  scope: "device",
+  version: 1,
+  schema: z.object({
+    presetId: z.string().nullable().catch(null).default(null),
+    filters: inboxFiltersSchema.catch(inboxFiltersSchema.parse({})).default(inboxFiltersSchema.parse({})),
+    presets: z.array(inboxPresetSchema).catch([]).default([]),
+  }),
+});
+
+export const inboxPresetsRpc = defineRpc({
+  name: "multica.inbox.presets",
+  input: z.object({}),
+  output: z.array(inboxPresetSchema),
+});
+
+// Adds or replaces presets (each kept only if newer than the host's copy); answers the host's list.
+export const inboxPresetsPutRpc = defineRpc({
+  name: "multica.inbox.presets.put",
+  input: z.object({ presets: z.array(inboxPresetSchema).min(1).max(100) }),
+  output: z.array(inboxPresetSchema),
+});
+
 // Rapid review (issue #21), per device: after an action that hands a ticket back (a comment to the
 // agent, a submitted review, a merge, archiving or snoozing from the inbox), open the next ticket that
 // needs the owner. Off: stay on the ticket.
@@ -959,7 +1031,8 @@ export const linkScopeRpc = defineRpc({
   output: z.object({ appUrl: z.string().nullable(), workspaceSlug: z.string().nullable(), prefixes: z.array(z.string()) }),
 });
 
-export const INBOX_FILTERS = ["inbox", "snoozed", "archived"] as const;
+// The inbox's tabs. Not the filters (issue #138), which narrow whichever tab is shown.
+export const INBOX_TABS = ["inbox", "snoozed", "archived"] as const;
 
 export const INBOX_SNOOZES = [
   { until: "1h", label: "1 hour" },
@@ -989,8 +1062,16 @@ const inboxEntry = z.object({
   kind: z.string(),
   // The comment body for comments, otherwise a phrase for the notification type.
   preview: z.string(),
-  actor: z.object({ name: z.string(), kind: z.enum(["agent", "member"]), emoji: z.string().nullable() }),
+  // `id` (issue #138, for the From filter): the agent's or member's id, null when the notification
+  // names none (a local connection's GitHub rows). Optional, so a newer client reads an older host.
+  actor: z.object({ name: z.string(), kind: z.enum(["agent", "member"]), emoji: z.string().nullable(), id: z.string().nullable().optional() }),
   status: z.object({ name: z.string(), category: z.string() }).nullable(),
+  // The ticket's fields the filters read (issue #138), from the host's ticket copy: no call per row.
+  project: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
+  labels: z.array(z.object({ name: z.string(), color: z.string() })).optional(),
+  assignee: z.object({ kind: z.enum(["agent", "member"]), id: z.string(), name: z.string() }).nullable().optional(),
+  priority: z.string().optional(),
+  dueDate: z.string().nullable().optional(),
   // The agent run on the ticket, when one is queued or running.
   activity: z.object({ state: z.enum(ACTIVITY_STATES), agentId: z.string().optional(), agentName: z.string().optional() }).nullable(),
   // On the Snoozed tab: when the ticket comes back.
@@ -999,7 +1080,7 @@ const inboxEntry = z.object({
 
 export const inboxListRpc = defineRpc({
   name: "multica.inbox.list",
-  input: z.object({ filter: z.enum(INBOX_FILTERS) }),
+  input: z.object({ filter: z.enum(INBOX_TABS) }),
   output: z.array(inboxEntry),
 });
 
@@ -1019,6 +1100,40 @@ export const inboxBulkRpc = defineRpc({
   input: z.object({ action: z.enum(["read_all", "archive_read", "archive_completed", "archive_all"]) }),
   output: z.object({ ok: z.boolean() }),
 });
+
+// A bulk action over some rows only (issue #138: "Archive 12 matching" while the inbox is filtered).
+// The client picks the rows by the action's rule; the host reads or archives each row's ticket, the
+// way reading or archiving one notification does. A new name, so a host without it refuses instead
+// of running the whole-inbox action.
+export const inboxBulkRowsRpc = defineRpc({
+  name: "multica.inbox.bulk-rows",
+  input: z.object({
+    action: z.enum(["read", "archive"]),
+    rows: z.array(z.object({ issueId: recordId, notificationId: recordId })).min(1).max(200),
+  }),
+  output: z.object({ ok: z.boolean() }),
+});
+
+// Everything the inbox filters can offer on this connection (issue #138): the workspace's labels,
+// projects, statuses, and the people and agents a notification can come from or a ticket be assigned
+// to, so a filter (or a preset) can be built before a matching notification exists. From the lists
+// the host already keeps (names once a minute, the label and status lists).
+export const inboxFilterOptionsRpc = defineRpc({
+  name: "multica.inbox.filter-options",
+  input: z.object({}),
+  output: z.object({
+    labels: z.array(z.object({ name: z.string(), color: z.string() })),
+    projects: z.array(z.object({ name: z.string() })),
+    statuses: z.array(z.object({ name: z.string(), category: z.string() })),
+    // This connection's own user, for "Me" (null where there is none: a local connection).
+    me: z.object({ kind: z.enum(["agent", "member"]), id: z.string() }).nullable().optional(),
+    // Who notifications can be from (a member by user id).
+    actors: z.array(z.object({ kind: z.enum(["agent", "member"]), id: z.string(), name: z.string(), emoji: z.string().nullable() })),
+    // Who tickets can be assigned to.
+    assignees: z.array(z.object({ kind: z.enum(["agent", "member"]), id: z.string(), name: z.string(), emoji: z.string().nullable() })),
+  }),
+});
+export type InboxFilterCatalog = z.infer<typeof inboxFilterOptionsRpc.output>;
 
 export const inboxCountRpc = defineRpc({
   name: "multica.inbox.count",

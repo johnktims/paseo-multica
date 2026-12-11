@@ -497,7 +497,11 @@ function run(argv) {
       }
       // Like the real CLI, rows carry no severity; that is only on GET /api/inbox.
       if (flags.unread) items = items.filter((item) => !item.read);
-      return items.sort((x, y) => y.created_at.localeCompare(x.created_at)).map(({ severity: _severity, ...item }) => ({ ...item, issue_identifier: state.issues.find((issue) => issue.id === item.issue_id)?.identifier ?? "" }));
+      if (flags.type) items = items.filter((item) => item.type === flags.type);
+      return items.sort((x, y) => y.created_at.localeCompare(x.created_at)).map(({ severity: _severity, ...item }) => {
+        const issue = state.issues.find((candidate) => candidate.id === item.issue_id);
+        return { ...item, issue_identifier: issue?.identifier ?? "", issue_project_id: issue?.project_id ?? null };
+      });
     }
     case "inbox count":
       return { unread: activeNotifications(state).filter((item) => !item.read).length, workspace_id: state.workspace_id, workspaces: [] };
@@ -509,8 +513,14 @@ function run(argv) {
           for (const item of draft.notifications) if (live.has(item.id)) item.read = true;
           return { ok: true };
         }
-        const issue = findIssue(draft, flags.issue);
-        for (const item of draft.notifications) if (item.issue_id === issue.id) item.read = true;
+        // Ids (issue #138's scoped bulk): reading one notification reads its whole ticket, as the real CLI does.
+        const targets = flags.issue ? [findIssue(draft, flags.issue).id] : positional.slice(2).map((id) => {
+          const target = draft.notifications.find((item) => item.id === id);
+          if (!target) throw new Error(`notification "${id}" not found`);
+          return target.issue_id;
+        });
+        if (targets.length === 0) throw new Error("inbox read needs notification ids, --issue or --all");
+        for (const item of draft.notifications) if (targets.includes(item.issue_id)) item.read = true;
         return { ok: true };
       });
     case "inbox archive":
@@ -532,9 +542,14 @@ function run(argv) {
           }
           return { ok: true };
         }
-        const target = draft.notifications.find((item) => item.id === b);
-        if (!target) throw new Error(`notification "${b}" not found`);
-        for (const item of draft.notifications) if (item.issue_id === target.issue_id) item.archived = true;
+        // One or more ids, each archiving its whole ticket.
+        const ids = positional.slice(2);
+        if (ids.length === 0) throw new Error("inbox archive needs notification ids or a bulk flag");
+        for (const id of ids) {
+          const target = draft.notifications.find((item) => item.id === id);
+          if (!target) throw new Error(`notification "${id}" not found`);
+          for (const item of draft.notifications) if (item.issue_id === target.issue_id) item.archived = true;
+        }
         return { ok: true };
       });
     case "inbox unread":

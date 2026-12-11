@@ -101,6 +101,13 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: "inbox.snooze", title: "Snooze", group: "Inbox", combo: "H", scope: "inbox" },
   { id: "inbox.unread", title: "Mark read or unread", group: "Inbox", combo: "U", scope: "inbox" },
   { id: "inbox.undo", title: "Undo", group: "Inbox", combo: "Z", scope: "inbox" },
+  // Issue #138. Multica's app has no keys for its inbox filters; F is Linear's filter key, and Shift+U
+  // sits beside U (read or unread).
+  { id: "inbox.filter", title: "Filter notifications", group: "Inbox", combo: "F", scope: "inbox" },
+  { id: "inbox.unread-only", title: "Show only unread", group: "Inbox", combo: "Shift+U", scope: "inbox" },
+  // Presets: ] and [ step through them ("All" first). Mod+1..9 and Alt+1..9 are Paseo's.
+  { id: "inbox.preset-next", title: "Next saved filter", group: "Inbox", combo: "]", scope: "inbox" },
+  { id: "inbox.preset-previous", title: "Previous saved filter", group: "Inbox", combo: "[", scope: "inbox" },
 
   { id: "board.next", title: "Next card", group: "Board", combo: "J", scope: "board" },
   { id: "board.previous", title: "Previous card", group: "Board", combo: "K", scope: "board" },

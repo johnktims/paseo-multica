@@ -2,7 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { useInboxActions, useInboxRows, type InboxFilter, type TicketRef } from "./inbox-data";
+import { useFilteredInboxRows, useInboxActions, type InboxTab, type TicketRef } from "./inbox-data";
 import { useShownHosts } from "./hosts";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { rowKey } from "./inbox-list";
@@ -18,7 +18,7 @@ import { ScreenBar } from "./screen-bar";
 export const LIST_WIDTH = 360;
 
 // Kept while the app runs, so coming back from a ticket screen lands on the same tab.
-let rememberedFilter: InboxFilter = "inbox";
+let rememberedTab: InboxTab = "inbox";
 
 interface InboxViewProps {
   theme: PluginTheme;
@@ -30,17 +30,18 @@ interface InboxViewProps {
 // tap pushes the ticket screen.
 export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
   const colors = paletteOf(theme);
-  const [filter, setFilterState] = useState<InboxFilter>(rememberedFilter);
+  const [tab, setTabState] = useState<InboxTab>(rememberedTab);
   const [selected, setSelected] = useState<TicketRef | null>(null);
-  const setFilter = (next: InboxFilter) => {
-    rememberedFilter = next;
-    setFilterState(next);
+  const setTab = (next: InboxTab) => {
+    rememberedTab = next;
+    setTabState(next);
   };
   // Keyboard (wide): J / K move the selection and the ticket pane follows; Z undoes the last archive,
   // snooze or read toggle and shows that ticket again. The open ticket takes E, H and U.
   const hosts = useShownHosts();
   const opener = useOpener(openScreen);
-  const { rows } = useInboxRows(filter, hosts.shown);
+  // J / K walk the rows the filters show (issue #138).
+  const { rows } = useFilteredInboxRows(tab, hosts.shown);
   const { act, undo } = useInboxActions();
   const scope = useShortcutScope("inbox", !compact);
   const selectedRowKey = selected ? rowKey(selected.hostId, selected.issueId, selected.connection) : null;
@@ -67,8 +68,8 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
     <InboxList
       theme={theme}
       compact={compact}
-      filter={filter}
-      onFilter={setFilter}
+      tab={tab}
+      onTab={setTab}
       selectedKey={compact || !selected ? null : rowKey(selected.hostId, selected.issueId, selected.connection)}
       onOpen={(row) =>
         compact
