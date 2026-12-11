@@ -105,3 +105,14 @@ test("a run already finished when the page opens doesn't settle", () => {
   assert.equal(result.settling.size, 0);
   assert.equal(result.runs[0]!.status, "completed");
 });
+
+// Issue #142: react-native-web writes an empty @keyframes rule for a transform array in
+// animationKeyframes, so a CSS loop built from one never moves (the shimmer, beam and spinner stood
+// still on the web). Keyframe transforms are CSS strings; the browser check in screenshot.mjs
+// (--only motion) samples the computed transforms.
+test("CSS loop keyframes use transform strings, never transform arrays", () => {
+  const text = readFileSync(join(dir, "motion-views.tsx"), "utf8");
+  const frames = text.match(/(?:SPIN_FRAMES|SPOKE_FRAMES|function slide|function breathe)[^\n]*\n?[^\n]*/g) ?? [];
+  assert.ok(frames.length >= 3, "found the keyframe definitions");
+  assert.deepEqual(frames.filter((line) => /transform:\s*\[/.test(line)), []);
+});

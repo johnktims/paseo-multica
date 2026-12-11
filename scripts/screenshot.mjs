@@ -1289,8 +1289,17 @@ function sentOnce(texts) {
 async function openChatSection(page, compact) {
   if (compact) await navTo(page, compact, /^Chat, \d+ unread$/);
   else {
+    // The chat panel is a toggle whose open state comes back from storage a moment after a load, so a
+    // click made before that closes the panel it was meant to open. Let the page restore it, click only
+    // if it is still shut, and look again once it has settled.
     const list = page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true });
-    if (!(await list.count())) await page.getByRole("button", { name: /^Chat, \d+ unread$/ }).first().click();
+    await settle(page, 1000);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!(await list.count())) await page.getByRole("button", { name: /^Chat, \d+ unread$/ }).first().click();
+      await list.first().waitFor({ timeout: 30_000 });
+      await settle(page, 800);
+      if (await list.count()) break;
+    }
   }
   await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page, 600);
