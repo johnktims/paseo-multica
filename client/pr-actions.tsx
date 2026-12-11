@@ -15,14 +15,15 @@ import { statusForColumn } from "./statuses";
 import { KeyboardInHostSheet, TextInput } from "./keyboard";
 import { editOp, filterOptions, initialChoice, mergeButtonLabel, mergeModes, METHOD_LABEL, MODE_LABEL, pastReviewers, toggle, type EditChoice, type MergeMode } from "./pr-action-logic";
 import { ConfirmOp } from "./pr-confirm";
-import { Button, MONO, Pill } from "./pr-ui";
+import { Button, MONO, Pill, useFocusWhen, type FocusRef } from "./pr-ui";
 import { font, iconSize, mono, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 
-function Radio({ theme, label, hint, selected, disabled, onPress }: { theme: PluginTheme; label: string; hint?: string | null; selected: boolean; disabled?: boolean; onPress(): void }) {
+function Radio({ theme, label, hint, selected, disabled, onPress, focusRef }: { theme: PluginTheme; label: string; hint?: string | null; selected: boolean; disabled?: boolean; onPress(): void; focusRef?: FocusRef }) {
   const colors = paletteOf(theme);
   return (
     <Pressable
+      ref={focusRef}
       accessibilityRole="radio"
       accessibilityLabel={label}
       accessibilityState={{ checked: selected, disabled: Boolean(disabled) }}
@@ -97,8 +98,10 @@ export function MoveTicketToDone({ theme, issueId }: { theme: PluginTheme; issue
 
 // The merge area at the end of the conversation (and in the Manage sheet): state, blockers, update
 // branch, auto-merge, and the merge itself.
-export function MergeBox({ theme, page, issueId, onMerged }: { theme: PluginTheme; page: PrPage; issueId: string | null; onMerged?(): void }) {
+// `focusWhen`: in the merge dialog, focus the merge method (or the way to merge) while it is true.
+export function MergeBox({ theme, page, issueId, onMerged, focusWhen = false }: { theme: PluginTheme; page: PrPage; issueId: string | null; onMerged?(): void; focusWhen?: boolean }) {
   const colors = paletteOf(theme);
+  const focusRef = useFocusWhen(focusWhen);
   const { pr, repo } = page;
   const verdicts = availability(page);
   const modes = mergeModes(verdicts);
@@ -168,6 +171,7 @@ export function MergeBox({ theme, page, issueId, onMerged }: { theme: PluginThem
               {repo.mergeMethods.map((m) => (
                 <Pressable
                   key={m}
+                  ref={m === method ? focusRef : undefined}
                   accessibilityRole="radio"
                   accessibilityLabel={METHOD_LABEL[m]}
                   accessibilityState={{ checked: m === method }}
@@ -181,7 +185,7 @@ export function MergeBox({ theme, page, issueId, onMerged }: { theme: PluginThem
           ) : null}
           <View accessibilityRole="radiogroup">
             {modes.choices.map((choice) => (
-              <Radio key={choice.mode} theme={theme} label={MODE_LABEL[choice.mode]} hint={choice.verdict.reason} selected={choice.mode === activeMode} disabled={!choice.verdict.ok} onPress={() => setMode(choice.mode)} />
+              <Radio key={choice.mode} focusRef={repo.mergeMethods.length <= 1 && choice.mode === activeMode ? focusRef : undefined} theme={theme} label={MODE_LABEL[choice.mode]} hint={choice.verdict.reason} selected={choice.mode === activeMode} disabled={!choice.verdict.ok} onPress={() => setMode(choice.mode)} />
             ))}
           </View>
           {activeMode ? (
@@ -436,7 +440,7 @@ export function ManageSheet({ theme, page, issueId, onMerged, view, onView, open
                 </View>
               </View>
             ) : view === "merge" ? (
-              <MergeBox theme={theme} page={page} issueId={issueId} onMerged={onMerged} />
+              <MergeBox theme={theme} page={page} issueId={issueId} onMerged={onMerged} focusWhen={open} />
             ) : view === "people" ? (
               <PeopleEditor theme={theme} page={page} onDone={back} />
             ) : view === "edit" ? (

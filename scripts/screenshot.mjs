@@ -308,6 +308,59 @@ async function shootPr(page, label, compact) {
   await openTicket(page, TICKET, "Understood, timeouts only");
   await page.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 101" }).click();
   await page.getByText("Retry card payments once on a gateway timeout").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  // Issue #152: a PR opens on Conversation, whose first card says what needs the reader (checks, review
+  // state, open threads), in view without a tap.
+  const overview = page.getByLabel("Pull request overview").filter({ visible: true }).first();
+  await overview.waitFor({ timeout: 30_000 });
+  if (await page.getByText("Outdated, or outside the lines shown").filter({ visible: true }).first().isVisible()) throw new Error("a PR must open on Conversation, not Files");
+  for (const text of [/checks? failed/, /review/i, /unresolved thread/]) {
+    if (!(await overview.getByText(text).first().isVisible())) throw new Error(`overview lacks ${text}`);
+  }
+  const overviewBox = await overview.boundingBox();
+  if (!overviewBox || overviewBox.y + overviewBox.height > SIZES[compact ? "phone" : "desktop"].height) throw new Error(`overview not in view: ${JSON.stringify(overviewBox)}`);
+  await settle(page, 600);
+  await shoot(page, `${label}-pr-overview`);
+  console.log(`${label}: a PR opens on its overview`);
+  if (!compact) {
+    // Issue #152: opened from a ticket, the PR keeps the rail and has a Back to that ticket, where
+    // the ticket page's own Back sits (first in the header's row).
+    await page.getByRole("button", { name: /^Pull requests, \d+ need your review$/ }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+    const back = page.getByRole("button", { name: "Back to ticket", exact: true });
+    const box = await back.boundingBox();
+    if (!box || box.y > 80) throw new Error(`Back must sit in the top row: ${JSON.stringify(box)}`);
+    await back.click();
+    await page.getByText("Understood, timeouts only", { exact: false }).first().waitFor({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 101" }).click();
+    await overview.waitFor({ timeout: 30_000 });
+    console.log(`${label}: the PR has the rail and a Back to its ticket`);
+    // A and M focus what the keyboard acts on, never the dialog's Close button: typing a summary
+    // keeps the sheet open, Mod+Enter shows the command, Esc closes.
+    const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName ?? "");
+    await page.keyboard.press("a");
+    await page.getByRole("textbox", { name: "Review summary" }).waitFor({ timeout: 10_000 });
+    await settle(page, 600);
+    if ((await focused()) !== "Review summary") throw new Error(`A must focus the summary, not ${await focused()}`);
+    await page.keyboard.type("ok then");
+    await settle(page, 300);
+    if ((await page.getByRole("textbox", { name: "Review summary" }).inputValue()) !== "ok then") throw new Error("the summary didn't take what was typed (the sheet closed?)");
+    await page.keyboard.press("Control+Enter");
+    await page.getByRole("button", { name: /^Confirm / }).first().waitFor({ timeout: 10_000 });
+    await page.keyboard.press("Escape");
+    await page.getByRole("textbox", { name: "Review summary" }).waitFor({ state: "hidden", timeout: 10_000 });
+    await settle(page, 400);
+    await page.keyboard.press("m");
+    await page.getByText("Update the branch").filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+    await settle(page, 600);
+    const inMerge = await focused();
+    if (!/merge|squash|rebase/i.test(inMerge) || /close/i.test(inMerge)) throw new Error(`M must focus the merge controls, not ${inMerge}`);
+    await page.keyboard.press("Escape");
+    await settle(page, 600);
+    console.log(`${label}: A focused the summary, M the merge method (${inMerge}), Esc closed each`);
+  }
+  // A row opens the tab behind it (Checks), and the PR comes back to Files for the rest.
+  await overview.getByRole("button", { name: /checks? failed/ }).click();
+  await button("Review command for Re-run failed jobs").waitFor({ timeout: 10_000 });
+  await page.getByRole("tab", { name: /^Show Files/ }).click();
   await page.getByText("Outdated, or outside the lines shown").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page, 1000);
   await shoot(page, `${label}-pr-top`);
@@ -534,6 +587,29 @@ async function shootPrList(page, label, compact) {
   await page.getByRole("button", { name: /^Open pull request lumen-demo\/checkout-web number 101: / }).first().click();
   await page.getByText("Retry card payments once on a gateway timeout").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   console.log(`${label}: opened a PR from the list`);
+  await page.getByLabel("Pull request overview").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  if (!compact) {
+    // Issue #152: from the list, the PR keeps the rail (Pull requests still marked) and Back returns
+    // to the list.
+    await page.getByRole("button", { name: /^Pull requests, \d+ need your review$/ }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+    await shoot(page, `${label}-pr-from-list`);
+    await page.getByRole("button", { name: "Back to pull requests", exact: true }).click();
+    await page.getByText("Needs my review", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    console.log(`${label}: Back returned to the list`);
+  } else {
+    // A phone: mobile-app#31 (conflicts, a failing check) shows both in the first screen.
+    await page.goBack();
+    await page.getByRole("button", { name: /^Open pull request lumen-demo\/mobile-app number 31: / }).first().click();
+    const card = page.getByLabel("Pull request overview").filter({ visible: true }).first();
+    await card.waitFor({ timeout: 30_000 });
+    for (const text of [/Conflicts with/, /checks? failed/]) {
+      const box = await card.getByText(text).first().boundingBox();
+      if (!box || box.y + box.height > SIZES.phone.height) throw new Error(`${text} is below the first screen: ${JSON.stringify(box)}`);
+    }
+    await settle(page, 600);
+    await shoot(page, `${label}-pr-overview-conflicts`);
+    console.log(`${label}: conflicts and the failing check are in the first screen`);
+  }
 }
 
 async function shoot(page, name) {
@@ -624,6 +700,8 @@ async function measureChrome(page, compact) {
   await openTicket(page, TICKET, "Understood, timeouts only");
   const board = await top(title("Retry failed card payments once before showing an error"));
   await page.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 101" }).click();
+  // A PR opens on Conversation (issue #152); the diff is under Files.
+  await page.getByRole("tab", { name: /^Show Files/ }).click();
   await page.getByText("Outdated, or outside the lines shown").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page, 1000);
   // The diff starts under the Files tab's toolbar.
@@ -2148,9 +2226,8 @@ async function shootEnter(page, label, compact) {
   await enterBoard(page, compact);
   await openTicket(page, TICKET, "Understood, timeouts only");
   await page.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 101" }).click();
-  await page.getByText("Outdated, or outside the lines shown").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
-  await page.getByRole("tab", { name: "Show Conversation" }).click();
   const prBox = page.getByRole("textbox", { name: "Comment on the pull request" }).first();
+  await prBox.waitFor({ timeout: 30_000 });
   await prBox.scrollIntoViewIfNeeded();
   const prText = `Enter check: PR comment (${label})`;
   await prBox.pressSequentially(prText);

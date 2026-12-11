@@ -13,6 +13,7 @@ import { useShownHosts } from "./hosts";
 import type { TicketRef } from "./inbox-data";
 import { InboxView } from "./inbox-view";
 import { PrListView } from "./pr-list";
+import { PrBody } from "./pr-screen";
 import { useLiveUpdates } from "./live";
 import { applyNavTarget, Nav, parseSection, type NavTarget, type Section } from "./nav";
 import { useSharedCurrent, useSidebarViewShown } from "./sidebar-presence";
@@ -48,6 +49,8 @@ type OpenScreen = (input: PluginOpenScreenInput) => void;
 // A ticket shown on wide layouts in place of the section: its host and the board selection it was
 // opened from.
 type OpenTicket = TicketRef & { scope: string; identifier?: string };
+// A pull request shown in place: where it lives, and what it was opened from ("prs", "search", "ticket").
+type OpenPr = { source: Source; repo: string; number: number; issueId: string | null; from: string };
 
 // Kept while the app runs, so coming back to the Multica screen lands on the same section.
 let rememberedSection: Section = "board";
@@ -106,6 +109,9 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   const paramTicket: OpenTicket | null =
     params.ticket && !moved && !layout.compact ? { ...recordSource(params, here), issueId: params.ticket, scope: params.scope ?? "all", ...(params.identifier ? { identifier: params.identifier } : {}) } : null;
   const [ticket, setTicket] = useState<OpenTicket | null>(paramTicket);
+  // A pull request shown in place on wide layouts, over the section or ticket it was opened from
+  // (issue #152): the rail stays and Back returns there, as with a ticket.
+  const [pr, setPr] = useState<OpenPr | null>(null);
   const [creating, setCreating] = useState<Source | null>(null);
   const [choosingHost, setChoosingHost] = useState(false);
   // Bumped by the Search shortcut (focuses Search's input) and the Projects one (the board opens its
@@ -122,6 +128,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
     rememberedSection = next;
     setSectionState(next);
     setTicket(null);
+    setPr(null);
   }
 
   // A shortcut's action run from the Command Center (or from another Multica screen) opens this
@@ -178,6 +185,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   // layouts in place here, or, for another host's ticket, this screen on that host.
   function showTicket(next: OpenTicket) {
     setMovedNote(false);
+    setPr(null);
     rememberTicket(next);
     const ref = { scope: next.scope, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}), ...(layout.compact && next.title ? { title: next.title } : {}), ...(layout.compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) };
     if (layout.compact) open(next.hostId, { screenId: "issue", params: { issueId: next.issueId, ...ref } });
@@ -186,6 +194,13 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   }
 
   showTicketRef.current = showTicket;
+
+  // A pull request opens on its own host: in place here on wide layouts, else as its own screen.
+  function showPr(source: Source, row: { repo: string; number: number; issueId?: string | undefined }, from: string) {
+    setMovedNote(false);
+    if (!layout.compact && source.hostId === here) return setPr({ source, repo: row.repo, number: row.number, issueId: row.issueId ?? null, from });
+    open(source.hostId, { screenId: "pr", params: { repo: row.repo, number: String(row.number), ...(row.issueId ? { issueId: row.issueId } : {}), from, ...sourceParams(source) } });
+  }
 
   // A section opens on the host it shows (the board's host; a list's one host), else stays here.
   function navigate(target: NavTarget) {
@@ -204,7 +219,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   // board, an agent at the ticket it works on (else the Agents list).
   const searchOpen: SearchOpen = {
     ticket: (source, ticket) => showTicket({ ...source, ...ticket, scope: "all" }),
-    pr: (source, row) => open(source.hostId, { screenId: "pr", params: { repo: row.repo, number: String(row.number), issueId: row.issueId, ...sourceParams(source) } }),
+    pr: (source, row) => showPr(source, row, "search"),
     project: (source, projectId) => navigate({ section: "board", view: "all", hostId: source.hostId, selection: selectionKey({ kind: "project", id: projectId }) }),
     agent: (source, agent) => {
       const run = agent.activeRuns.find((item) => item.issueId) ?? agent.lastRun;
@@ -293,10 +308,17 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   );
 
   let content;
-  if (ticket && !layout.compact) {
+  if (pr && !layout.compact) {
+    const params = { repo: pr.repo, number: String(pr.number), ...(pr.issueId ? { issueId: pr.issueId } : {}), from: pr.from, ...sourceParams(pr.source) };
+    content = (
+      <SourceProvider source={pr.source}>
+        <PrBody theme={theme} compact={false} params={params} openScreen={openScreen} onBack={() => setPr(null)} backLabel={pr.from === "search" ? "Back to search" : pr.from === "prs" ? "Back to pull requests" : "Back to ticket"} />
+      </SourceProvider>
+    );
+  } else if (ticket && !layout.compact) {
     content = (
       <SourceProvider source={sourceOf(ticket)}>
-        <TicketPane theme={theme} ticket={ticket} onBack={() => setTicket(null)} backLabel={section === "search" ? "Back to search" : undefined} openScreen={openScreen} />
+        <TicketPane theme={theme} ticket={ticket} onBack={() => setTicket(null)} backLabel={section === "search" ? "Back to search" : undefined} openScreen={openScreen} onOpenPr={(repo, number, issueId) => showPr(sourceOf(ticket), { repo, number, issueId }, "ticket")} />
       </SourceProvider>
     );
   } else if (section === "search") {
@@ -314,7 +336,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
         theme={theme}
         compact={layout.compact}
         sources={hosts.shown}
-        onOpenPr={(source, row) => open(source.hostId, { screenId: "pr", params: { repo: row.repo, number: String(row.number), issueId: row.issueId, ...sourceParams(source) } })}
+        onOpenPr={(source, row) => showPr(source, row, "prs")}
         onOpenTicket={(source, row) => showTicket({ ...source, issueId: row.issueId, scope: "all", identifier: row.identifier })}
       />
     );
@@ -354,11 +376,11 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
 
 // A ticket opened from the board, Working, Agents or a pin, as a full page. Previous / next move
 // through the board selection it came from, as far as that list is already loaded.
-function TicketPane({ theme, ticket, onBack, backLabel, openScreen }: { theme: PluginTheme; ticket: OpenTicket; onBack(): void; backLabel?: string; openScreen: OpenScreen }) {
+function TicketPane({ theme, ticket, onBack, backLabel, openScreen, onOpenPr }: { theme: PluginTheme; ticket: OpenTicket; onBack(): void; backLabel?: string; openScreen: OpenScreen; onOpenPr(repo: string, number: number, issueId: string): void }) {
   const queryClient = useQueryClient();
   const issues = queryClient.getQueryData<IssueCard[]>(keyFor(sourceOf(ticket), "issues", ticket.scope));
   useLiveUpdates();
-  return <TicketScreen key={ticket.issueId} theme={theme} compact={false} scope={ticket.scope} issueId={ticket.issueId} issues={issues} onBack={onBack} backLabel={backLabel} openScreen={openScreen} />;
+  return <TicketScreen key={ticket.issueId} theme={theme} compact={false} scope={ticket.scope} issueId={ticket.issueId} issues={issues} onBack={onBack} backLabel={backLabel} openScreen={openScreen} onOpenPr={onOpenPr} />;
 }
 
 // Pull requests linked to tickets, one list per shown host (each host runs its own gh).

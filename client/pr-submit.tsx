@@ -5,11 +5,13 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { useCompactKeys } from "./shortcut-runtime";
+import { Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import type { PrPage } from "../shared/contracts";
 import { availability } from "../shared/pr-rules";
 import { KeyboardInHostSheet, TextInput } from "./keyboard";
 import { ConfirmOp } from "./pr-confirm";
+import { useFocusWhen } from "./pr-ui";
 import { font, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 
@@ -32,6 +34,8 @@ interface SubmitSheetProps {
 
 export function SubmitReviewSheet({ theme, page, pendingCount, open, onOpenChange, onSubmitted }: SubmitSheetProps) {
   const colors = paletteOf(theme);
+  // A phone's keyboard waits for a tap.
+  const summary = useFocusWhen<NativeTextInput>(open && !useCompactKeys());
   const verdicts = availability(page);
   const [event, setEvent] = useState<Event>(verdicts.approve.ok ? "APPROVE" : "COMMENT");
   const [body, setBody] = useState("");
@@ -51,6 +55,8 @@ export function SubmitReviewSheet({ theme, page, pendingCount, open, onOpenChang
             ) : null}
             <TextInput
               accessibilityLabel="Review summary"
+              // A (approve) types straight into it; the host would focus Close.
+              ref={summary}
               placeholder="Leave a summary (optional for approvals)"
               placeholderTextColor={colors.textMuted}
               value={body}
