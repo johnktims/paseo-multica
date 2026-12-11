@@ -5,7 +5,7 @@ import { sourceKey, useKey, useRpc, useSource } from "./source";
 import { useIssuesLoader } from "./issues-query";
 import { Icon, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pressable, RefreshControl, Switch, Text, View, type ScrollView } from "react-native";
 import { isOfflineError } from "./host-error";
 import { ListSkeleton } from "./skeleton";
@@ -70,7 +70,11 @@ interface BoardSectionProps {
 const idleGlobal = globalThis as { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number; cancelIdleCallback?: (handle: number) => void };
 const idleApi = idleGlobal.requestIdleCallback && idleGlobal.cancelIdleCallback ? { request: idleGlobal.requestIdleCallback.bind(globalThis), cancel: idleGlobal.cancelIdleCallback.bind(globalThis) } : null;
 
-const boardMemory = new Map<string, { y: number; x: number; limit: number }>();
+// On a wide board each column scrolls on its own (issue #154): `ys` holds where each was, by category.
+const boardMemory = new Map<string, { y: number; x: number; limit: number; ys: Record<string, number> }>();
+
+// The deepest any column was scrolled: how many cards coming back needs at once.
+const deepest = (memory: { y: number; ys: Record<string, number> }) => Math.max(memory.y, ...Object.values(memory.ys));
 
 // The board of one host: the project picker, view and filter controls, and the columns. Navigation
 // (inbox, agents, other hosts) is the rail's, so the header carries none of it.
@@ -103,10 +107,13 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
   const memoryKey = `${sourceKey(source)}|${prefs.prefs.selection}|${prefs.prefs.boardView}`;
   const remembered = useRef(boardMemory.get(memoryKey));
   const pagerRef = useRef<Pager | null>(null);
-  pagerRef.current ??= createPager(remembered.current ? restoreLimit(remembered.current.y, remembered.current.limit) : firstPage(layout.compact));
+  pagerRef.current ??= createPager(remembered.current ? restoreLimit(deepest(remembered.current), remembered.current.limit) : firstPage(layout.compact));
   const pager = pagerRef.current;
   const scrollY = useRef(remembered.current?.y ?? 0);
   const scrollX = useRef(remembered.current?.x ?? 0);
+  const columnYs = useRef<Record<string, number>>({ ...(remembered.current?.ys ?? {}) });
+  // Bumped when another selection or view sends a wide board's columns back to their own places.
+  const [restoreSeq, setRestoreSeq] = useState(0);
   const restoreY = useRef(remembered.current?.y ?? 0);
   const moreRef = useRef<(() => void) | null>(null);
   const askedAt = useRef(0);
@@ -116,15 +123,22 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
     const saved = boardMemory.get(memoryKey);
     if (saved === remembered.current) return;
     remembered.current = saved;
-    const start = saved ? restoreLimit(saved.y, saved.limit) : firstPage(layout.compact);
+    const start = saved ? restoreLimit(deepest(saved), saved.limit) : firstPage(layout.compact);
     pager.wanted = start;
     pager.set(start);
     restoreY.current = saved?.y ?? 0;
     scrollY.current = saved?.y ?? 0;
     scrollX.current = saved?.x ?? 0;
+    columnYs.current = { ...(saved?.ys ?? {}) };
     if (!saved) scrollRef.current?.scrollTo({ y: 0, animated: false });
+    setRestoreSeq((seq) => seq + 1);
   }, [memoryKey]);
-  useEffect(() => () => void boardMemory.set(memoryKey, { y: scrollY.current, x: scrollX.current, limit: pager.get() }), [memoryKey]);
+  useEffect(() => () => void boardMemory.set(memoryKey, { y: scrollY.current, x: scrollX.current, limit: pager.get(), ys: { ...columnYs.current } }), [memoryKey]);
+  // A wide board's column scrolled: kept for coming back, and the idle fill waits for it to sit still.
+  const onColumnScroll = useCallback((category: string, y: number) => {
+    columnYs.current[category] = y;
+    pager.lastScroll = Date.now();
+  }, []);
   // Hidden under another section, a browser may drop the scroll (no layout box): shown again, the
   // board goes back to where it was before it paints.
   const wasShown = useRef(shown);
@@ -244,6 +258,9 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
       projectIds === undefined ? active.refetch() : getIssues({ projectIds: projectIds ?? null, fresh: true }).then((fresh) => queryClient.setQueryData(qk("issues", selectionKey(selection)), fresh)),
     ]);
   const pull = usePullRefresh(refresh);
+  const refreshRef = useRef(pull.onRefresh);
+  refreshRef.current = pull.onRefresh;
+  const columnRefresh = useMemo(() => ({ refreshing: pull.refreshing, onRefresh: () => refreshRef.current() }), [pull.refreshing]);
 
   const newButton = (
     <Pressable
@@ -354,37 +371,9 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
     </View>
   );
 
-  return (
-    <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.page }}>
-    {layout.compact ? null : wideHeader}
-    <KeyboardAwareScrollView
-      ref={scrollRef}
-      style={{ flex: 1 }}
-      scrollEventThrottle={64}
-      onLayout={(event) => (viewportHeight.current = event.nativeEvent.layout.height)}
-      onScroll={(event) => {
-        // Hidden: whatever the browser does to a scroll without a layout box is not the user's.
-        if (!shown) return;
-        const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
-        scrollY.current = contentOffset.y;
-        pager.lastScroll = Date.now();
-        // Within a screen of the end: the next page of every column, once per length of the board.
-        if (contentOffset.y + layoutMeasurement.height * 2 >= contentSize.height && askedAt.current !== contentSize.height) {
-          askedAt.current = contentSize.height;
-          moreRef.current?.();
-        }
-      }}
-      onContentSizeChange={(_width, height) => {
-        // Back from a ticket: where it was, once the cards reach that far again.
-        if (restoreY.current > 0 && height >= restoreY.current + viewportHeight.current) {
-          scrollRef.current?.scrollTo({ y: restoreY.current, animated: false });
-          restoreY.current = 0;
-        }
-      }}
-      contentContainerStyle={{ paddingHorizontal: layout.compact ? space[3] : space[4], paddingTop: layout.compact ? space[3] : 0, paddingBottom: Math.max(layout.compact ? space[3] : space[4], fabInset), gap: space[2] }}
-      refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.textMuted} />}
-    >
-      <View style={{ gap: space[2] }}>
+  const content = (
+    <>
+      <View style={{ gap: space[2], ...(layout.compact ? null : { flex: 1, minHeight: 0 }) }}>
       {layout.compact ? (
         // A phone: the pickers row (project, view, filter, New); the status tabs with the working
         // chip follow in the board itself, so two rows sit above the cards.
@@ -458,6 +447,10 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
             moreRef={moreRef}
             scrollX={scrollX.current}
             onScrollX={(x) => (scrollX.current = x)}
+            columnYs={columnYs}
+            restoreSeq={restoreSeq}
+            onColumnScroll={onColumnScroll}
+            refresh={columnRefresh}
             onOpenIssue={onOpenIssue}
             onMoveToColumn={(issue, category) => void moveToColumn(issue, category)}
             onCreateInColumn={(category) => setCreating({ category })}
@@ -477,7 +470,46 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
         onClose={() => setCreating(null)}
         onCreated={(issueId) => showTicket({ issueId, scope: "all" })}
       />
+    </>
+  );
+
+  return (
+    <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.page }}>
+    {layout.compact ? null : wideHeader}
+    {layout.compact ? (
+    <KeyboardAwareScrollView
+      ref={scrollRef}
+      style={{ flex: 1 }}
+      scrollEventThrottle={64}
+      onLayout={(event) => (viewportHeight.current = event.nativeEvent.layout.height)}
+      onScroll={(event) => {
+        // Hidden: whatever the browser does to a scroll without a layout box is not the user's.
+        if (!shown) return;
+        const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
+        scrollY.current = contentOffset.y;
+        pager.lastScroll = Date.now();
+        // Within a screen of the end: the next page of every column, once per length of the board.
+        if (contentOffset.y + layoutMeasurement.height * 2 >= contentSize.height && askedAt.current !== contentSize.height) {
+          askedAt.current = contentSize.height;
+          moreRef.current?.();
+        }
+      }}
+      onContentSizeChange={(_width, height) => {
+        // Back from a ticket: where it was, once the cards reach that far again.
+        if (restoreY.current > 0 && height >= restoreY.current + viewportHeight.current) {
+          scrollRef.current?.scrollTo({ y: restoreY.current, animated: false });
+          restoreY.current = 0;
+        }
+      }}
+      contentContainerStyle={{ paddingHorizontal: layout.compact ? space[3] : space[4], paddingTop: layout.compact ? space[3] : 0, paddingBottom: Math.max(layout.compact ? space[3] : space[4], fabInset), gap: space[2] }}
+      refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.textMuted} />}
+    >
+      {content}
     </KeyboardAwareScrollView>
+    ) : (
+      // Wide (issue #154): nothing scrolls the board as a whole; each column scrolls under its header.
+      <View style={{ flex: 1, minHeight: 0, paddingHorizontal: space[4], paddingBottom: space[3], gap: space[2] }}>{content}</View>
+    )}
     </KeyboardAwareView>
   );
 }

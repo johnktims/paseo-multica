@@ -39,13 +39,14 @@ const { values } = parseArgs({
 // fixtures, `--second-home`), two+paseo (the same, both seeded with seed-paseo), paseo (one daemon,
 // seed-paseo), local (a host without Multica, seed-local), local-bare (the same, not seeded), local+snooze
 // (the same with a 20 s snooze), seeded (a Multica host and seed-local), old (a second host running the
-// plugin from before #141).
+// plugin from before #141), scaled (one fake daemon with FAKE_MULTICA_SCALE=500).
 const SETS = {
   ticket: "plain", latest: "plain", links: "plain", rapid: "plain", outbox: "plain", send: "plain",
   scroll: "plain", pr: "plain", "pr-actions": "plain", "pr-list": "plain", push: "plain", keys: "plain",
   connections: "plain", theme: "plain", motion: "plain", chat: "plain", loading: "plain", back: "plain",
   enter: "plain", measure: "plain", "inbox-filters": "plain", "inbox-usability": "plain",
   "chat-everywhere": "paseo",
+  board: "scaled",
   hosts: "two", down: "two", search: "two", hop: "two", "slow-host": "two",
   paseo: "two+paseo", command: "two+paseo",
   local: "seeded",
@@ -122,7 +123,7 @@ async function attempt(set, size) {
       startAt(old, homeB, ports[1], { FAKE_MULTICA_FIXTURES: "ops" });
       startAt(repo, homeA, ports[0]);
     } else {
-      startAt(repo, homeA, ports[0], { ...(noMultica ? { PASEO_DEV_NO_MULTICA: "1" } : {}), ...snooze });
+      startAt(repo, homeA, ports[0], { ...(noMultica ? { PASEO_DEV_NO_MULTICA: "1" } : {}), ...snooze, ...(kind === "scaled" ? { FAKE_MULTICA_SCALE: "500" } : {}) });
       if (kind === "two" || kind === "two+paseo") startAt(repo, homeB, ports[1], { FAKE_MULTICA_FIXTURES: "ops" });
     }
     if (kind === "paseo" || kind === "two+paseo") {
