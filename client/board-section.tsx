@@ -4,7 +4,7 @@ import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { sourceKey, useKey, useRpc, useSource } from "./source";
 import { Icon, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Pressable, RefreshControl, Switch, Text, View, type ScrollView } from "react-native";
 import { isOfflineError } from "./host-error";
 import { ListSkeleton } from "./skeleton";
@@ -15,14 +15,15 @@ import { type BoardViewName, type IssueCard, setStatusRpc as setIssueStatusRpc, 
 import { AssigneeFilterButton, useAssigneeFilter, useMe } from "./assignee-chips";
 import { ViewSwitcher, WorkingChip } from "./board-controls";
 import { agentEmojiFor, applyView, busiestAgent, waitingCount, workingCount } from "./views";
-import { BoardView } from "./board-view";
+import { BoardView, type BoardViewProps } from "./board-view";
+import { createPager, usePagerLimit, type Pager } from "./board-pager";
 import { CreateTicketDialog } from "./create-ticket";
 import { formatTime } from "./format";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { useLiveUpdates } from "./live";
 import { StarIcon } from "./star";
 import { statusForColumn } from "./statuses";
-import { BOARD_PAGE, BOARD_PREFILL, BOARD_STEP, BOARD_TRICKLE, COLUMN_LABELS, PREFILL_QUIET_MS, restoreLimit } from "./board";
+import { BOARD_PREFILL, BOARD_STEP, BOARD_TRICKLE, COLUMN_LABELS, firstPage, PREFILL_QUIET_MS, restoreLimit } from "./board";
 import { HostTag } from "./host-tag";
 import { useShownHosts } from "./hosts";
 import { parseSelection, Picker, projectIdsFor, selectionKey, selectionLabel, type Selection } from "./picker";
@@ -57,6 +58,9 @@ interface BoardSectionProps {
   pickerRequest?: number;
   // Called once the board has acted on them, so a later visit doesn't act again.
   onRequestsDone?(): void;
+  // False while a wide layout keeps the board, hidden, under another section or a ticket (issue
+  // #135), so coming back draws nothing new: it fetches nothing and draws no more cards meanwhile.
+  shown?: boolean;
 }
 
 // Where each board was scrolled and how many cards a column drew, by host, selection and view, so
@@ -69,7 +73,7 @@ const boardMemory = new Map<string, { y: number; x: number; limit: number }>();
 
 // The board of one host: the project picker, view and filter controls, and the columns. Navigation
 // (inbox, agents, other hosts) is the rail's, so the header carries none of it.
-export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onRequestsDone }: BoardSectionProps) {
+export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onRequestsDone, shown = true }: BoardSectionProps) {
   const qk = useKey();
   const colors = paletteOf(theme);
   const prefs = useViewPrefs();
@@ -97,52 +101,56 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
   // Paging and scroll memory (issue #128).
   const memoryKey = `${sourceKey(source)}|${prefs.prefs.selection}|${prefs.prefs.boardView}`;
   const remembered = useRef(boardMemory.get(memoryKey));
-  const [limit, setLimit] = useState(remembered.current ? restoreLimit(remembered.current.y, remembered.current.limit) : BOARD_PAGE);
-  const lastScroll = useRef(0);
+  const pagerRef = useRef<Pager | null>(null);
+  pagerRef.current ??= createPager(remembered.current ? restoreLimit(remembered.current.y, remembered.current.limit) : firstPage(layout.compact));
+  const pager = pagerRef.current;
   const scrollY = useRef(remembered.current?.y ?? 0);
   const scrollX = useRef(remembered.current?.x ?? 0);
   const restoreY = useRef(remembered.current?.y ?? 0);
   const moreRef = useRef<(() => void) | null>(null);
   const askedAt = useRef(0);
   const viewportHeight = useRef(0);
-  const limitRef = useRef(limit);
-  limitRef.current = limit;
   useEffect(() => {
     // Another selection or view starts at the top with one page per column.
     const saved = boardMemory.get(memoryKey);
     if (saved === remembered.current) return;
     remembered.current = saved;
-    const start = saved ? restoreLimit(saved.y, saved.limit) : BOARD_PAGE;
-    setLimit(start);
-    limitRef.current = wanted.current = start;
+    const start = saved ? restoreLimit(saved.y, saved.limit) : firstPage(layout.compact);
+    pager.wanted = start;
+    pager.set(start);
     restoreY.current = saved?.y ?? 0;
     scrollY.current = saved?.y ?? 0;
     scrollX.current = saved?.x ?? 0;
     if (!saved) scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [memoryKey]);
-  useEffect(() => () => void boardMemory.set(memoryKey, { y: scrollY.current, x: scrollX.current, limit: limitRef.current }), [memoryKey]);
+  useEffect(() => () => void boardMemory.set(memoryKey, { y: scrollY.current, x: scrollX.current, limit: pager.get() }), [memoryKey]);
+  // Hidden under another section, a browser may drop the scroll (no layout box): shown again, the
+  // board goes back to where it was before it paints.
+  const wasShown = useRef(shown);
+  useLayoutEffect(() => {
+    if (shown && !wasShown.current && scrollY.current > 0) scrollRef.current?.scrollTo({ y: scrollY.current, animated: false });
+    wasShown.current = shown;
+  }, [shown]);
   // BOARD_STEP more per column, drawn BOARD_TRICKLE a frame, so scrolling keeps its frame rate.
-  const wanted = useRef(limit);
-  const pump = useRef<number | null>(null);
   const showMore = useCallback(() => {
-    wanted.current = Math.max(wanted.current, limitRef.current) + BOARD_STEP;
-    if (pump.current !== null) return;
+    pager.wanted = Math.max(pager.wanted, pager.get()) + BOARD_STEP;
+    if (pager.pump !== null) return;
     const step = () => {
-      const next = Math.min(wanted.current, limitRef.current + BOARD_TRICKLE);
-      limitRef.current = next;
-      setLimit(next);
-      pump.current = next < wanted.current ? requestAnimationFrame(step) : null;
+      const next = Math.min(pager.wanted, pager.get() + BOARD_TRICKLE);
+      pager.set(next);
+      pager.pump = next < pager.wanted ? requestAnimationFrame(step) : null;
     };
-    pump.current = requestAnimationFrame(step);
+    pager.pump = requestAnimationFrame(step);
   }, []);
   useEffect(
     () => () => {
-      if (pump.current !== null) cancelAnimationFrame(pump.current);
+      if (pager.pump !== null) cancelAnimationFrame(pager.pump);
     },
     [],
   );
 
-  const pins = useQuery({ queryKey: qk("pins"), queryFn: () => getPins({}), refetchInterval: poll });
+  // Hidden, the board's queries are idle: a live update marks them stale, and they refetch when it shows again.
+  const pins = useQuery({ queryKey: qk("pins"), queryFn: () => getPins({}), refetchInterval: poll, enabled: shown });
   const pinnedIds = new Set(pins.data?.projectIds ?? []);
   const togglePin = useMutation({
     mutationFn: (projectId: string) => setPin({ projectId, pinned: !pinnedIds.has(projectId) }),
@@ -150,13 +158,13 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
     onError: (failure: Error) => toast.error(`Couldn't update favorites: ${failure.message}`),
   });
 
-  const tree = useQuery({ queryKey: qk("tree"), queryFn: () => getTree({}), refetchInterval: poll });
+  const tree = useQuery({ queryKey: qk("tree"), queryFn: () => getTree({}), refetchInterval: poll, enabled: shown });
   // All projects or one project need no tree, so the tickets load beside it, not after it (issue #135).
   const projectIds = selection.kind === "all" ? null : selection.kind === "project" ? [selection.id] : tree.data ? projectIdsFor(tree.data, selection) : undefined;
   const issues = useQuery({
     queryKey: qk("issues", selectionKey(selection)),
     queryFn: () => getIssues({ projectIds: projectIds ?? null }),
-    enabled: projectIds !== undefined && prefs.ready,
+    enabled: shown && projectIds !== undefined && prefs.ready,
     refetchInterval: poll,
   });
 
@@ -166,32 +174,6 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
   const view = prefs.prefs.boardView;
   const setView = (next: BoardViewName) => updateViewPrefs({ boardView: next });
   const boardIssues = visibleIssues && me ? applyView(visibleIssues, view, me) : undefined;
-  // The idle fill: BOARD_TRICKLE more per column while the board sits still, up to BOARD_PREFILL
-  // (or every card), one step per idle moment.
-  const cardCount = boardIssues?.length ?? 0;
-  useEffect(() => {
-    if (limit >= BOARD_PREFILL || limit >= cardCount) return;
-    const idle: (callback: () => void) => unknown = idleApi ? (callback) => idleApi.request(callback, { timeout: 1000 }) : (callback) => setTimeout(callback, 50);
-    const cancel = (handle: unknown) => (idleApi ? idleApi.cancel(handle as number) : clearTimeout(handle as ReturnType<typeof setTimeout>));
-    let handle: unknown;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const attempt = () => {
-      const since = Date.now() - lastScroll.current;
-      if (since < PREFILL_QUIET_MS) {
-        timer = setTimeout(() => (handle = idle(attempt)), PREFILL_QUIET_MS - since);
-        return;
-      }
-      if (pump.current !== null) return;
-      const next = Math.min(BOARD_PREFILL, Math.max(limitRef.current, wanted.current) + BOARD_TRICKLE);
-      limitRef.current = wanted.current = next;
-      setLimit(next);
-    };
-    handle = idle(attempt);
-    return () => {
-      cancel(handle);
-      if (timer) clearTimeout(timer);
-    };
-  }, [limit, cardCount]);
 
   const working = visibleIssues ? workingCount(visibleIssues) : 0;
   const waiting = visibleIssues ? waitingCount(visibleIssues) : 0;
@@ -374,9 +356,11 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
       scrollEventThrottle={64}
       onLayout={(event) => (viewportHeight.current = event.nativeEvent.layout.height)}
       onScroll={(event) => {
+        // Hidden: whatever the browser does to a scroll without a layout box is not the user's.
+        if (!shown) return;
         const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
         scrollY.current = contentOffset.y;
-        lastScroll.current = Date.now();
+        pager.lastScroll = Date.now();
         // Within a screen of the end: the next page of every column, once per length of the board.
         if (contentOffset.y + layoutMeasurement.height * 2 >= contentSize.height && askedAt.current !== contentSize.height) {
           askedAt.current = contentSize.height;
@@ -456,12 +440,13 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
         )
       ) : issues.data && me && boardIssues ? (
           <StaleRow fill stale={hosts.isStale(source.hostId)}>
-          <BoardView
+          <PagedBoard
+            pager={pager}
+            active={shown}
             theme={theme}
             compact={layout.compact}
             issues={boardIssues}
             showDone={showDone}
-            limit={limit}
             onShowMore={showMore}
             moreRef={moreRef}
             scrollX={scrollX.current}
@@ -488,4 +473,37 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
     </KeyboardAwareScrollView>
     </KeyboardAwareView>
   );
+}
+
+// The columns, drawing as many cards as the pager says, and the idle fill: BOARD_TRICKLE more per
+// column while the board sits still, up to BOARD_PREFILL (or every card), one step per idle moment.
+// Only this re-renders as the columns fill (issue #135).
+function PagedBoard({ pager, ...props }: Omit<BoardViewProps, "limit"> & { pager: Pager }) {
+  const limit = usePagerLimit(pager);
+  const cardCount = props.issues.length;
+  const active = props.active ?? true;
+  useEffect(() => {
+    if (!active || limit >= BOARD_PREFILL || limit >= cardCount) return;
+    const idle: (callback: () => void) => unknown = idleApi ? (callback) => idleApi.request(callback, { timeout: 1000 }) : (callback) => setTimeout(callback, 50);
+    const cancel = (handle: unknown) => (idleApi ? idleApi.cancel(handle as number) : clearTimeout(handle as ReturnType<typeof setTimeout>));
+    let handle: unknown;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const attempt = () => {
+      const since = Date.now() - pager.lastScroll;
+      if (since < PREFILL_QUIET_MS) {
+        timer = setTimeout(() => (handle = idle(attempt)), PREFILL_QUIET_MS - since);
+        return;
+      }
+      if (pager.pump !== null) return;
+      const next = Math.min(BOARD_PREFILL, Math.max(pager.get(), pager.wanted) + BOARD_TRICKLE);
+      pager.wanted = next;
+      pager.set(next);
+    };
+    handle = idle(attempt);
+    return () => {
+      cancel(handle);
+      if (timer) clearTimeout(timer);
+    };
+  }, [limit, cardCount, active]);
+  return <BoardView {...props} limit={limit} />;
 }

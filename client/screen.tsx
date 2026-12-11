@@ -3,7 +3,7 @@ import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/
 import { Loading } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { agentsRpc, type IssueCard, type PrListRow } from "../shared/contracts";
 import { AgentsView } from "./agents-view";
@@ -277,6 +277,20 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
     );
   }
 
+  // Wide layouts keep the board once drawn, hidden under a ticket or another section, so coming back
+  // to it shows it at once, scrolled where it was (issue #135). A phone's sections are screens of
+  // their own.
+  const boardShown = !(ticket && !layout.compact) && (section === "board" || (section === "chat" && !layout.compact));
+  const keepBoard = !layout.compact;
+  const [boardKept, setBoardKept] = useState(keepBoard && boardShown);
+  if (keepBoard && boardShown && !boardKept) setBoardKept(true);
+  const board = hosts.board;
+  const boardSection = (shown: boolean) => (
+    <SourceProvider key={sourceKey(board)} source={board}>
+      <BoardSection theme={theme} layout={layout} shown={shown} pickerRequest={pickerRequest} onRequestsDone={() => setPickerRequest(0)} onShowTicket={(target: DialogTarget) => showTicket({ ...board, ...target })} />
+    </SourceProvider>
+  );
+
   let content;
   if (ticket && !layout.compact) {
     content = (
@@ -306,23 +320,14 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   } else if (section === "agents") {
     content = <AgentsSection theme={theme} compact={layout.compact} sources={hosts.shown} onOpen={(target) => showTicket({ ...target, scope: "all" })} />;
   } else {
-    const board = hosts.board;
-    content = (
-      <SourceProvider key={sourceKey(board)} source={board}>
-        <BoardSection theme={theme} layout={layout} pickerRequest={pickerRequest} onRequestsDone={() => setPickerRequest(0)} onShowTicket={(target: DialogTarget) => showTicket({ ...board, ...target })} />
-      </SourceProvider>
-    );
+    content = keepBoard ? null : boardSection(true);
   }
 
   // This screen showed another host's ticket until the picker moved it here.
+  let note: ReactNode = null;
   if (movedNote && params.ticket && !layout.compact) {
     const label = params.identifier ?? null;
-    content = (
-      <View style={{ flex: 1 }}>
-        <MovedNote theme={theme} compact={false} label={label} recordHost={params.host || params.onHost} draft={hasDraft(ticketDraftPrefix(sourceKey(recordSource(params, here)), params.ticket))} openScreen={openScreen} back={{ screenId: "board", params }} />
-        <View style={{ flex: 1 }}>{content}</View>
-      </View>
-    );
+    note = <MovedNote theme={theme} compact={false} label={label} recordHost={params.host || params.onHost} draft={hasDraft(ticketDraftPrefix(sourceKey(recordSource(params, here)), params.ticket))} openScreen={openScreen} back={{ screenId: "board", params }} />;
   }
 
   if (layout.compact) {
@@ -336,7 +341,11 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   return (
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.page }}>
       {sidebarShown ? null : <View style={{ width: RAIL_WIDTH, borderRightWidth: 1, borderRightColor: colors.divider }}>{nav}</View>}
-      <View style={{ flex: 1, minWidth: 0 }}>{content}</View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        {note}
+        {boardKept ? <View style={{ flex: 1, display: boardShown ? "flex" : "none" }}>{boardSection(boardShown)}</View> : null}
+        {content ? <View style={{ flex: 1 }}>{content}</View> : null}
+      </View>
       {dialogs}
     </View>
   );
