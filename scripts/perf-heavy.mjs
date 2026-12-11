@@ -300,7 +300,9 @@ export function heavySteps(ctx) {
     }, on);
 
   async function reload() {
-    await page.reload();
+    // The app's start page, not the screen the page is on: a phone reloaded on a plugin screen shows
+    // no menu button to tell that it got past onboarding.
+    await page.goto(ctx.url);
     await ctx.passOnboarding(page);
     if (compact) await ctx.openMultica(page);
     else await page.getByTestId("plugin-sidebar-multica-board").click();
@@ -986,7 +988,7 @@ export function heavySteps(ctx) {
       registry.push({ serverId, label: "Build box", connections: [connection], preferredConnectionId: connection.id, createdAt: now, updatedAt: now });
       localStorage.setItem("@paseo:daemon-registry", JSON.stringify(registry));
     }, { serverId, port });
-    await page.reload();
+    await page.goto(ctx.url);
     await ctx.passOnboarding(page);
     const allow = page.getByTestId("plugin-execution-approval-allow");
     for (let deadline = Date.now() + 15_000; Date.now() < deadline; ) {

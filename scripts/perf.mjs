@@ -1328,7 +1328,7 @@ async function main() {
     if (steps.includes("inbox-filter")) await measure("inbox-filter", page, cdp, wire, () => inboxFilterStep(page, cdp, wire));
 
     // Performance round 3 (scripts/perf-heavy.mjs): with the heavy fixtures, FAKE_MULTICA_HEAVY=1.
-    const heavyRun = heavySteps({ page, cdp, wire, measure: null, compact, RUNS, home, real, cli, cliJson, navTo, untilQuiet, counters, arm, watched, longSince, scrollFps, metrics, waitCard, target, CARD, INBOX_ROW, passOnboarding, openMultica, logSize, serverSince });
+    const heavyRun = heavySteps({ url, page, cdp, wire, measure: null, compact, RUNS, home, real, cli, cliJson, navTo, untilQuiet, counters, arm, watched, longSince, scrollFps, metrics, waitCard, target, CARD, INBOX_ROW, passOnboarding, openMultica, logSize, serverSince });
     for (const name of HEAVY_STEPS) if (steps.includes(name)) await measure(name, page, cdp, wire, heavyRun[name]);
 
     if (steps.includes("quiet") && !real) {
