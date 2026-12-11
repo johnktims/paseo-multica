@@ -1144,8 +1144,16 @@ async function waitForComments(identifier, texts, ms = 30_000) {
 
 async function toLatest(page) {
   const jump = page.getByRole("button", { name: /^Jump to latest/ }).filter({ visible: true }).first();
-  if (await jump.isVisible().catch(() => false)) await jump.click();
-  await settle(page, 700);
+  // The pill comes and goes by itself while the page finishes scrolling to a new comment (and is covered
+  // by the sliding Undo/Sent rows meanwhile), so a click aimed at it can find it gone. Let the page
+  // settle, tap it only if it is still there, and fail if it stays after three taps.
+  await settle(page, 500);
+  for (let attempt = 0; attempt < 3 && (await jump.isVisible().catch(() => false)); attempt++) {
+    await jump.click({ timeout: 3_000 }).catch(() => {});
+    await settle(page, 500);
+  }
+  if (await jump.isVisible().catch(() => false)) throw new Error("Jump to latest stayed after three taps");
+  await settle(page, 200);
 }
 
 async function shootOutbox(page, label, compact) {
