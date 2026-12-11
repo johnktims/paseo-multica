@@ -1,7 +1,7 @@
 // Invented Paseo records in the shapes a 0.20 daemon sends them (workspaces.list, agents.list,
 // projects.list, providers.snapshot and agent timelines), for the local backend's tests, and a
 // stub of the SDK calls the backend makes. Nothing here comes from a real host.
-import type { AgentCreateOptions, LocalAgent, LocalPaseo, LocalProject, LocalWorkspace, QueueItem, TimelineEntry } from "./paseo-api.ts";
+import type { AgentCreateOptions, AgentStartOptions, LocalAgent, LocalPaseo, LocalProject, LocalWorkspace, QueueItem, TimelineEntry } from "./paseo-api.ts";
 
 export const PROJECTS: LocalProject[] = [
   { projectId: "prj_0a1b2c3d4e5f6071", projectDisplayName: "lumen-web", projectRootPath: "/srv/code/lumen-web" },
@@ -102,7 +102,7 @@ export interface StubPaseo extends LocalPaseo {
   timelineReads: string[];
   // Writes, in order: every send as Paseo got it, workspaces and agents created, archives, stops.
   sends: { agentId: string; text: string; messageId?: string; activeTurnBehavior?: string; delivered: "turn" | "queued" | "duplicate" | "interrupted" }[];
-  created: { workspaces: { id: string; options: unknown }[]; agents: { id: string; workspaceId: string; options: AgentCreateOptions }[] };
+  created: { workspaces: { id: string; options: unknown }[]; agents: { id: string; workspaceId: string; options: AgentCreateOptions | AgentStartOptions }[] };
   archived: string[];
   stops: string[];
   permissionAnswers: { agentId: string; requestId: string; behavior: string }[];
@@ -113,7 +113,11 @@ export interface StubPaseo extends LocalPaseo {
   changed(): void;
   agent(id: string): LocalAgent;
   // What a running agent does when its turn ends: the queued messages go together as one turn.
-  finishTurn(agentId: string): void;
+  finishTurn(agentId: string, reply?: string): void;
+  // A turn that fails as Paseo writes it: a "[System Error]" note, the agent in error.
+  failTurn(agentId: string, message: string): void;
+  // The agent asks for a permission and waits.
+  ask(agentId: string, request: { id: string; title: string; description?: string }): void;
   queueOf(agentId: string): { held: boolean; items: QueueItem[] };
 }
 
@@ -134,6 +138,8 @@ interface StubOptions {
   timelines?: Record<string, TimelineEntry[]>;
   // An SDK whose agents and workspaces stream their changes (agents.subscribe, workspaces.subscribe).
   streaming?: boolean;
+  // An SDK without agents.create (an agent can only start in a workspace): no chats (issue #106).
+  noChat?: boolean;
 }
 
 // The SDK calls the local backend makes, answered from copies of the records above.
@@ -176,9 +182,24 @@ export function stubPaseo(options: StubOptions = {}): StubPaseo {
       for (const listener of stub.listeners) listener();
     },
     agent: (id) => agents.find((item) => item.id === id)!,
-    finishTurn(agentId) {
+    failTurn(agentId, message) {
       const target = agents.find((item) => item.id === agentId)!;
-      (timelines[agentId] ??= []).push(entry(lastSeq(agentId) + 1, now(), target.activeTurn?.turnId, { type: "assistant_message", text: "Done." }));
+      (timelines[agentId] ??= []).push(entry(lastSeq(agentId) + 1, now(), target.activeTurn?.turnId, { type: "tool_call", name: "shell", status: "failed", detail: { type: "shell", command: "npm test" } }));
+      (timelines[agentId] ??= []).push(entry(lastSeq(agentId) + 1, now(), undefined, { type: "assistant_message", text: `[System Error] ${message}` }));
+      target.status = "error";
+      target.lastError = message;
+      target.activeTurn = null;
+      target.updatedAt = now();
+    },
+    ask(agentId, request) {
+      const target = agents.find((item) => item.id === agentId)!;
+      target.pendingPermissions = [...(target.pendingPermissions ?? []), { id: request.id, title: request.title, ...(request.description ? { description: request.description } : {}) }];
+      target.attentionTimestamp = now();
+    },
+    finishTurn(agentId, reply = "Done.") {
+      const target = agents.find((item) => item.id === agentId)!;
+      (timelines[agentId] ??= []).push(entry(lastSeq(agentId) + 1, now(), target.activeTurn?.turnId, { type: "assistant_message", text: reply }));
+      target.updatedAt = now();
       target.status = "idle";
       target.activeTurn = null;
       const queue = queueFor(agentId);
@@ -261,19 +282,38 @@ export function stubPaseo(options: StubOptions = {}): StubPaseo {
       },
     },
     agents: {
-      async list(listOptions?: { page?: { limit: number; cursor?: string }; subscribe?: object }) {
+      async list(listOptions?: { page?: { limit: number; cursor?: string }; subscribe?: object; includeBackground?: boolean }) {
         pageLimit(listOptions?.page);
         if (listOptions?.subscribe) stub.streams++;
-        return { entries: agents.map((item) => ({ agent: structuredClone(item) })), pageInfo: { nextCursor: null, hasMore: false }, ...(listOptions?.subscribe ? { subscription: { release: async () => void stub.streams-- } } : {}) };
+        // Paseo leaves background agents out unless asked.
+        return { entries: agents.filter((item) => listOptions?.includeBackground || !item.background).map((item) => ({ agent: structuredClone(item) })), pageInfo: { nextCursor: null, hasMore: false }, ...(listOptions?.subscribe ? { subscription: { release: async () => void stub.streams-- } } : {}) };
       },
       ...(options.streaming ? { subscribe: (handler: (update: unknown) => void) => {
             const listener = () => handler({ kind: "upsert" });
             stub.listeners.add(listener);
             return () => void stub.listeners.delete(listener);
           } } : {}),
+      ...(options.noChat || options.readOnly
+        ? {}
+        : {
+            // An agent in a directory (a chat, issue #106): Paseo puts it in that directory's
+            // workspace, a background one made for it when there is none.
+            async create(startOptions: AgentStartOptions) {
+              const agentId = `55555555-5555-4555-8555-${String(++made).padStart(12, "0")}`;
+              const workspaceId = `wks_bg${encodeHex(startOptions.cwd)}`;
+              const at = now();
+              agents.push(agent(agentId, workspaceId, { cwd: startOptions.cwd, createdAt: at, updatedAt: at, lastUserMessageAt: null, title: startOptions.title ?? null, metadata: structuredClone(startOptions.metadata ?? {}), background: Boolean(startOptions.background) }));
+              stub.created.agents.push({ id: agentId, workspaceId, options: structuredClone(startOptions) });
+              return { id: agentId };
+            },
+          }),
       ref(id) {
         const target = () => agents.find((item) => item.id === id)!;
         return {
+          async refresh() {
+            const current = agents.find((item) => item.id === id);
+            return current ? { agent: structuredClone(current) } : null;
+          },
           timeline: {
             async refetch() {
               stub.timelineReads.push(id);
@@ -355,6 +395,12 @@ export function stubPaseo(options: StubOptions = {}): StubPaseo {
     },
   };
   return stub;
+}
+
+function encodeHex(text: string): string {
+  let hash = 0;
+  for (const char of text) hash = (hash * 31 + char.codePointAt(0)!) >>> 0;
+  return hash.toString(16).padStart(14, "0");
 }
 
 // Paseo refuses a page over 200 entries ("Too big: expected number to be <=200").

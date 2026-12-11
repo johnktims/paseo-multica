@@ -374,7 +374,8 @@ export function splitTurns(entries: readonly TimelineEntry[]): Turn[] {
 
 const SYSTEM_ERROR = /^\[System Error\]\s*/;
 
-function failureOf(turn: Turn): string | null {
+// What a failed turn said went wrong (an error item, or Paseo's "[System Error]" note), else null.
+export function failureOf(turn: Turn): string | null {
   for (const entry of turn.entries) {
     if (entry.item.type === "error") return entry.item.message ?? "Failed";
     if (entry.item.type === "assistant_message" && SYSTEM_ERROR.test(entry.item.text ?? "")) return (entry.item.text ?? "").replace(SYSTEM_ERROR, "");

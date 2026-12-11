@@ -771,18 +771,20 @@ test("live: a page opened on a draft hears its ticket after it starts (topics un
   assert.deepEqual(backend.ticketTopics(made!.id.replace(/_/g, "-")), [`issue:${made!.id.replace(/_/g, "-")}`, `issue:${created.id}`]);
 });
 
-test("chat (issue #100): a local connection answers that it has none, so the client hides Chat", async () => {
-  const answer = await call("multica.chats", {}, stubPaseo());
+test("chat (issue #106): a Paseo that can't start an agent outside a workspace says so, so the client hides Chat", async () => {
+  const old = stubPaseo({ noChat: true });
+  const answer = await call("multica.chats", {}, old);
   assert.equal(answer.supported, false);
-  assert.match(answer.reason, /Multica connection/);
+  assert.match(answer.reason, /update Paseo to chat/);
   assert.deepEqual(answer.chats, []);
   for (const [name, input] of [
     ["multica.chat", { chatId: "c1" }],
-    ["multica.chat.create", { agentId: "a1" }],
+    ["multica.chat.create", { agentId: "fake-agent" }],
     ["multica.chat.send", { chatId: "c1", content: "hi", clientId: "chat-local-0001" }],
     ["multica.chat.read", { chatId: "c1" }],
     ["multica.chat.archive", { chatId: "c1", archived: true }],
+    ["multica.chat.stop", { chatId: "c1" }],
   ] as const) {
-    await assert.rejects(handlers.get(name)!.handler({ connection: "paseo", ...input }, { paseo: stubPaseo() }), (error: Error) => error instanceof NotSupportedError && /Multica connection/.test(error.message), name);
+    await assert.rejects(handlers.get(name)!.handler({ connection: "paseo", ...input }, { paseo: old }), (error: Error) => error instanceof NotSupportedError && /update Paseo/.test(error.message), name);
   }
 });

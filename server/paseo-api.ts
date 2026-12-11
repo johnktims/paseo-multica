@@ -22,6 +22,8 @@ export interface LocalWorkspace {
   pinnedAt?: string | null;
   archivingAt?: string | null;
   gitRuntime?: { currentBranch?: string | null } | null;
+  // A background workspace (a chat's scratch folder, issue #106) isn't a ticket.
+  background?: boolean;
   githubRuntime?: { pullRequest?: { url: string; state: string; isMerged: boolean } | null } | null;
 }
 
@@ -43,6 +45,10 @@ export interface LocalAgent {
   // What the agent is waiting on you for (Paseo's AgentPermissionRequest; the fields read).
   pendingPermissions?: PermissionRequest[] | null;
   attentionTimestamp?: string | null;
+  // Data plugins stored on the agent (a chat's "multica.chat", issue #106), and whether it is a
+  // background agent (hidden from Paseo's default lists, tabs and notifications).
+  metadata?: Record<string, unknown> | null;
+  background?: boolean;
 }
 
 export interface LocalProject {
@@ -138,11 +144,27 @@ export interface AgentHandle {
   // Paseo 0.20+ only.
   queue?: AgentQueue;
   respondToPermission?(options: { requestId: string; response: PermissionResponse }): Promise<void>;
+  // The agent as Paseo has it now (feature-detected).
+  refresh?(): Promise<{ agent: LocalAgent } | null>;
 }
+
+// An agent started outside a workspace the plugin made (a chat, issue #106): Paseo puts it in the
+// workspace of its directory, made for it if there is none (background like the agent).
+export interface AgentStartOptions {
+  config: { provider: string };
+  cwd: string;
+  background?: boolean;
+  title?: string;
+  prompt?: string;
+  metadata?: Record<string, unknown>;
+}
+
+// Lists that take Paseo's background records too (a chat's agent and its scratch workspace).
+type ListOptions = { page?: { limit: number; cursor?: string }; includeBackground?: boolean };
 
 export interface LocalPaseo {
   workspaces: {
-    list(options?: { page?: { limit: number; cursor?: string } }): Promise<{ entries: LocalWorkspace[]; pageInfo: PageInfo }>;
+    list(options?: ListOptions): Promise<{ entries: LocalWorkspace[]; pageInfo: PageInfo }>;
     ref(id: string): WorkspaceHandle;
     // Live updates (feature-detected, see liveFeed()): listing with `subscribe` asks the daemon to
     // stream changes, which `subscribe` then hears.
@@ -155,9 +177,11 @@ export interface LocalPaseo {
   };
   projects: { list(): Promise<{ projects: LocalProject[] }> };
   agents: {
-    list(options?: { page?: { limit: number; cursor?: string } }): Promise<{ entries: { agent: LocalAgent }[]; pageInfo: PageInfo }>;
+    list(options?: ListOptions): Promise<{ entries: { agent: LocalAgent }[]; pageInfo: PageInfo }>;
     ref(id: string): AgentHandle;
     subscribe?(handler: (update: unknown) => void): () => void;
+    // Feature-detected (chatSupport()): not on every SDK the plugin runs with.
+    create?(options: AgentStartOptions): Promise<{ id: string }>;
   };
   providers: {
     snapshot(): Promise<{ entries: { provider: string; label: string; enabled?: boolean; status?: string; models?: { id: string; label?: string; isDefault?: boolean }[] }[] }>;
@@ -189,6 +213,17 @@ export function queueOf(handle: AgentHandle): AgentQueue | null {
   const queue = handle.queue as Partial<AgentQueue> | undefined;
   return queue && fn(queue.list) && fn(queue.withdraw) && fn(queue.promote) ? (queue as AgentQueue) : null;
 }
+
+// Whether this host's Paseo can hold the plugin's chats (issue #106): it must start an agent in a
+// directory of the plugin's choosing (agents.create, with metadata and as a background agent) and
+// send to it. A Paseo without them answers the chat list with this reason.
+export function chatSupport(paseo: LocalPaseo): { ok: true } | { ok: false; reason: string } {
+  const api = paseo as unknown as { agents: Record<string, unknown> };
+  if (!fn(api.agents.create)) return { ok: false, reason: NO_LOCAL_CHATS };
+  return { ok: true };
+}
+
+export const NO_LOCAL_CHATS = "This host's Paseo doesn't let plugins start an agent outside a workspace; update Paseo to chat on a local connection";
 
 export const NO_LOCAL_WRITES = "This host's Paseo doesn't let plugins create workspaces; update Paseo to change tickets on a local connection";
 

@@ -11,12 +11,14 @@
 // Stop is local-stop.ts. Archiving archives the workspace and keeps the ticket's fields.
 import { keyPrefixes } from "./links.ts";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { InboxListEntry, IssueCard, PrListRow, PrSummary, RunEntry, Thread, issueRpc, IssueChange, createIssueRpc, prListRpc } from "../shared/contracts.ts";
+import { CHAT_INBOX_PREFIX, type InboxListEntry, type IssueCard, type PrListRow, type PrSummary, type RunEntry, type Thread, type issueRpc, type IssueChange, type createIssueRpc, type prListRpc } from "../shared/contracts.ts";
 import { agentEvent, applyAction, bulkMarks, isRead, newestEvent, permissionEventId, permissionText, placeOf, prEvent, pruneMarks, type InboxMark, type InboxPlace, type LocalEvent } from "./local-inbox.ts";
 import { NotSupportedError, type Backend } from "./backend.ts";
 import { COMMENT_LIMIT, idempotencyKey } from "./comment-add.ts";
 import { newDraftId, readStore, updateStore, type ArchivedTicket, type Draft, type StoreData } from "./local-store.ts";
 import { stopAgent, stopSupport } from "./local-stop.ts";
+import { isChatAgent } from "./local-chat.ts";
+import { chatFolder, localChats } from "./paseo-chat.ts";
 import { queueOf, writeSupport, type LocalAgent, type LocalPaseo, type LocalProject, type LocalWorkspace, type QueueItem, type TimelineEntry } from "./paseo-api.ts";
 import {
   agentChoices,
@@ -128,12 +130,6 @@ export async function listAll<T>(list: (options: { page: { limit: number; cursor
 
 function notSupported(): never {
   throw new NotSupportedError(NOT_ON_LOCAL);
-}
-
-export const CHAT_NOT_ON_LOCAL = "Chat with an agent needs a Multica connection; a local (Paseo) connection has none yet.";
-
-async function notSupportedChat(): Promise<never> {
-  throw new NotSupportedError(CHAT_NOT_ON_LOCAL);
 }
 
 // A draft or archived ticket as the workspace-shaped record the mapping reads.
@@ -301,14 +297,21 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
   }
 
   async function load(): Promise<State> {
-    const [workspaces, agentEntries, projects, providers, store] = await Promise.all([
+    const [listed, agentEntries, allProjects, providers, store] = await Promise.all([
       listAll((options) => paseo.workspaces.list(options)),
       listAll((options) => paseo.agents.list(options)),
       paseo.projects.list().then((result) => result.projects, () => [] as LocalProject[]),
       loadProviders(),
-      readStore().catch(() => ({ version: 1, drafts: [], archived: [], pinnedProjects: [], inbox: {} }) as StoreData),
+      readStore().catch(() => ({ version: 1, drafts: [], archived: [], pinnedProjects: [], inbox: {}, chats: [] }) as StoreData),
     ]);
-    const agents = agentEntries.map((entry) => entry.agent);
+    // A chat's agent (issue #106) is never a ticket's, nor its scratch folder a ticket or a project.
+    // Paseo's default lists leave background ones out already; a host that lists them anyway still
+    // keeps them off the board.
+    const chats = new Set(store.chats.map((chat) => chat.agentId));
+    const scratch = chatFolder();
+    const agents = agentEntries.map((entry) => entry.agent).filter((agent) => !agent.background && !isChatAgent(agent, chats));
+    const workspaces = listed.filter((workspace) => !workspace.background && workspace.workspaceDirectory !== scratch && workspace.projectRootPath !== scratch);
+    const projects = allProjects.filter((project) => project.projectRootPath !== scratch);
     for (const workspace of workspaces) {
       const draftId = ticketMeta(workspace).draftId;
       if (draftId) draftAliases.set(encodeId(workspace.id), encodeId(draftId));
@@ -453,7 +456,6 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
     return { events: await ticketEvents(state), marks: store?.inbox ?? {} };
   }
 
-  const inTab = (filter: InboxPlace, marks: Record<string, InboxMark>, now = Date.now()) => (item: TicketEvent) => placeOf(item.event.id, marks[item.card.id], now) === filter;
 
   const usable = (state: State) =>
     state.providers
@@ -657,6 +659,40 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
     const entries = await timeline(agent).catch(() => [] as TimelineEntry[]);
     return entries.some((entry) => entry.item.type === "user_message" && entry.item.messageId === messageId);
   }
+
+  const chat = localChats({
+    paseo,
+    timeline,
+    forget: (agentId) => void timelines.delete(agentId),
+    queuedOf,
+    async agentConfig(choice) {
+      return agentConfig({ providers: await loadProviders() } as State, choice);
+    },
+    async providerLabels() {
+      return new Map((await loadProviders()).map((provider) => [provider.provider, provider.label]));
+    },
+    async projects() {
+      return paseo.projects.list().then((result) => result.projects.filter((project) => project.projectRootPath !== chatFolder()));
+    },
+  });
+
+  // The inbox: one row per ticket, and one per chat whose agent waits for a permission (issue #106).
+  interface InboxItem {
+    key: string;
+    eventId: string;
+    at: string;
+    statusCategory: string;
+    entry(mark: InboxMark | undefined): InboxListEntry;
+  }
+
+  async function inboxItems(): Promise<{ items: InboxItem[]; marks: Record<string, InboxMark> }> {
+    const { events, marks } = await inboxState();
+    const tickets = events.map((item): InboxItem => ({ key: item.card.id, eventId: item.event.id, at: item.event.at, statusCategory: item.card.statusCategory, entry: (mark) => inboxRow(item, mark) }));
+    const chats = (await chat.inboxRows(marks).catch(() => [])).map((row): InboxItem => ({ key: row.key, eventId: row.eventId, at: row.entry.at, statusCategory: "in_progress", entry: (mark) => ({ ...row.entry, read: isRead(row.eventId, mark) }) }));
+    return { items: [...tickets, ...chats].sort((a, b) => b.at.localeCompare(a.at)), marks };
+  }
+
+  const itemIn = (filter: InboxPlace, marks: Record<string, InboxMark>, now = Date.now()) => (item: InboxItem) => placeOf(item.eventId, marks[item.key], now) === filter;
 
   const backend: LocalBackend = {
     async tree() {
@@ -892,17 +928,17 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
 
     async inboxList({ filter }) {
       learnPrs();
-      const { events, marks } = await inboxState();
-      return events
-        .filter(inTab(filter, marks))
+      const { items, marks } = await inboxItems();
+      return items
+        .filter(itemIn(filter, marks))
         .slice(0, INBOX_LIST_LIMIT)
-        .map((item) => inboxRow(item, marks[item.card.id]));
+        .map((item) => item.entry(marks[item.key]));
     },
 
     async inboxCount() {
       learnPrs();
-      const { events, marks } = await inboxState();
-      return { unread: events.filter(inTab("inbox", marks)).filter((item) => !isRead(item.event.id, marks[item.card.id])).length };
+      const { items, marks } = await inboxItems();
+      return { unread: items.filter(itemIn("inbox", marks)).filter((item) => !isRead(item.eventId, marks[item.key])).length };
     },
 
     async addComment({ issueId, content, parentId, clientId, retry }) {
@@ -1085,8 +1121,8 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
 
     // Marks the event the row showed (`notificationId`): a newer event on the ticket stays as it is.
     async inboxAction({ issueId, notificationId, action, until }) {
-      const state = await load();
-      const ticket = encodeId(find(state, issueId).id);
+      // A chat's row is marked under its own id; a ticket's under its workspace's.
+      const ticket = issueId.startsWith(CHAT_INBOX_PREFIX) ? issueId : encodeId(find(await load(), issueId).id);
       await updateStore((data) => {
         const mark = applyAction(data.inbox[ticket], notificationId, action, until, Date.now());
         if (Object.keys(mark).length) data.inbox[ticket] = mark;
@@ -1097,9 +1133,9 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
     },
 
     async inboxBulk({ action }) {
-      const { events, marks } = await inboxState();
-      const rows = events.filter(inTab("inbox", marks)).map((item) => ({ ticketId: item.card.id, eventId: item.event.id, read: isRead(item.event.id, marks[item.card.id]), statusCategory: item.card.statusCategory }));
-      const current = new Map(events.map((item) => [item.card.id, item.event.id]));
+      const { items, marks } = await inboxItems();
+      const rows = items.filter(itemIn("inbox", marks)).map((item) => ({ ticketId: item.key, eventId: item.eventId, read: isRead(item.eventId, marks[item.key]), statusCategory: item.statusCategory }));
+      const current = new Map(items.map((item) => [item.key, item.eventId]));
       await updateStore((data) => {
         // Read over the store's own copy: a row action that landed meanwhile is kept.
         data.inbox = pruneMarks({ ...data.inbox, ...bulkMarks(rows, data.inbox, action) }, current, Date.now());
@@ -1170,18 +1206,25 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       return { ok: true };
     },
 
-    // Chat outside a ticket is Multica's (issue #100); a local connection has none yet, and says so
-    // instead of failing, so the client hides Chat for it.
-    async chats() {
-      return { supported: false, reason: CHAT_NOT_ON_LOCAL, chats: [] };
-    },
-    chat: notSupportedChat,
-    chatCreate: notSupportedChat,
-    chatSend: notSupportedChat,
-    chatRead: notSupportedChat,
-    chatArchive: notSupportedChat,
+    // Chat outside a ticket (issue #106): background agents of the plugin's (paseo-chat.ts).
+    chats: (input) => chat.chats(input),
+    chat: (input) => chat.chat(input),
+    chatCreate: (input) => chat.chatCreate(input),
+    chatSend: (input) => chat.chatSend(input),
+    chatRead: (input) => chat.chatRead(input),
+    chatArchive: (input) => chat.chatArchive(input),
+    chatStop: (input) => chat.chatStop(input),
 
     async respondPermission({ issueId, agentId, requestId, allow }) {
+      // A chat's agent asking (from the chat, or its inbox row): answered there, its row read.
+      if (issueId.startsWith(CHAT_INBOX_PREFIX)) {
+        const asked = await chat.respond(issueId.slice(CHAT_INBOX_PREFIX.length), agentId, requestId, allow);
+        timelines.delete(asked);
+        await updateStore((data) => {
+          data.inbox[issueId] = applyAction(data.inbox[issueId], permissionEventId(asked, requestId), "read", null, Date.now());
+        });
+        return { ok: true };
+      }
       const state = await load();
       const workspace = find(state, issueId);
       const agent = agentsOf(state, workspace).find((item) => encodeId(item.id) === agentId);

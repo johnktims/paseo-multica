@@ -18,7 +18,7 @@ import { localPushHooks } from "./watch/local-push.ts";
 import { runMultica } from "./cli.ts";
 import { jsonBytes, perfEnabled, perfSpan } from "./perf.ts";
 import { registerAgentTools } from "./agent-tools.ts";
-import { chatArchiveRpc, chatCreateRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc } from "../shared/contracts.ts";
+import { chatArchiveRpc, chatCreateRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc, chatStopRpc } from "../shared/contracts.ts";
 import { permissionRespondRpc, archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, inboxPresetsRpc, inboxPresetsPutRpc, searchRpc, linkScopeRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 
 // Everything the plugin's server entry registers (index.server.ts), importable by the tests.
@@ -100,6 +100,7 @@ export function contribute(host: PluginServerContext) {
   route(chatSendRpc, (backend, input) => backend.chatSend(input));
   route(chatReadRpc, (backend, input) => backend.chatRead(input));
   route(chatArchiveRpc, (backend, input) => backend.chatArchive(input));
+  route(chatStopRpc, (backend, input) => backend.chatStop(input));
   const stopTools = registerAgentTools(server, all);
   const sender = pushSender(server);
   const stopLive = startLive(server, all, [pushHook(server, runMultica, sender)]);
