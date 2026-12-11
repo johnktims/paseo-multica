@@ -63,3 +63,12 @@ test("a mention at the end isn't an @ query, and the suggestions don't replace i
   assert.equal(mentionQuery(`${REVIEWER} @do`), "do");
   assert.equal(applyMention(`${REVIEWER} @do`, { id: "d1", name: "Docs Bot" }), `${REVIEWER} [@Docs Bot](mention://agent/d1) `);
 });
+
+test("a name with brackets is one mention", () => {
+  const picked = applyMention("@bet", { id: "c1", name: "[beta] Helper" });
+  assert.equal(picked, "[@[beta] Helper](mention://agent/c1) ");
+  assert.equal(mentionDisplay(`${picked}hi ${REVIEWER}`).text, "@[beta] Helper hi @Reviewer");
+  assert.deepEqual(mentionEdit(picked, "@[beta] Helpe"), { text: "", caret: 0 });
+  // Text that only looks like the start of one stays as it is.
+  assert.equal(mentionDisplay(`see [@note ${REVIEWER}`).text, "see [@note @Reviewer");
+});

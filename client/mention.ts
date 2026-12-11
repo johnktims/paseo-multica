@@ -34,7 +34,9 @@ export function applyMention(draft: string, agent: Agent): string {
 // an edit to the shown text is mapped back: text typed or deleted around a mention keeps it, a
 // deletion that touches it removes the whole mention, and typing inside one turns it into plain text.
 
-const MENTION_LINK = /\[@([^\]\n]*)\]\(mention:\/\/agent\/([^)\s]+)\)/g;
+// A name may hold brackets ("[beta] Helper"): it runs to the first "](mention://agent/", and never
+// across another "[@".
+const MENTION_LINK = /\[@((?:(?!\[@)[^\n])*?)\]\(mention:\/\/agent\/([^)\s]+)\)/g;
 
 interface Span {
   // Where "@Name" sits in the shown text.
