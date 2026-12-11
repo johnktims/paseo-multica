@@ -8,7 +8,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, View, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
+import { Platform, Pressable, ScrollView, Text, TextInput, View, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
 import type { InboxPreset } from "../shared/contracts";
 import { cyclePreset, deletePreset, EMPTY_FILTERS, movePreset, presetState, renamePreset, restorePreset, savePreset, updatePreset, type PresetState } from "../shared/inbox-presets";
 import { Avatar } from "./avatar";
@@ -53,6 +53,9 @@ import { avatarSize, font, heights, iconSize, radii, space, weight } from "./tok
 // The menu's page on wide layouts ("root": presets and the list of filters; a filter: its values).
 // A phone's sheet shows everything at once and only cares whether it is open.
 export type FilterPage = Dimension | "root" | null;
+
+// The search field's container draws the border; the browser's own focus outline would draw a second.
+const NO_OUTLINE = (Platform.OS === "web" ? { outlineStyle: "none", outlineWidth: 0 } : {}) as object;
 
 interface FilterBarProps {
   theme: PluginTheme;
@@ -109,7 +112,7 @@ export function InboxFilterBar({ theme, compact, tab, prefs, filters, presets, r
     ...hover,
   });
   const tap = compact ? { height: heights.tap, justifyContent: "center" as const } : null;
-  const switcherLabel = state.kind === "preset" ? `${state.preset.name}${state.edited ? " • edited" : ""}` : state.kind === "unsaved" ? `${filterCount(filters)} filters` : "Filter";
+  const switcherLabel = state.kind === "preset" ? `${state.preset.name}${state.edited ? " • edited" : ""}` : state.kind === "unsaved" ? `${filterCount(filters)} ${filterCount(filters) === 1 ? "filter" : "filters"}` : "Filter";
 
   const items = (
     <>
@@ -446,7 +449,11 @@ function FilterMenu({ theme, compact, tab, prefs, filters, presets, state, rows,
     if (key === "ArrowDown" || key === "ArrowUp") {
       (event as unknown as { preventDefault?(): void }).preventDefault?.();
       setHighlight((at) => Math.max(0, Math.min(hits.length - 1, at + (key === "ArrowDown" ? 1 : -1))));
-    } else if (key === "Escape" && query) setQuery("");
+    } else if (key === "Escape") {
+      // Esc clears what was typed, then closes the menu.
+      if (query) setQuery("");
+      else setPage(null);
+    }
   };
   // Type-ahead over every filter's values at once (labels by name, people and agents, statuses, ...).
   const search = (
@@ -468,7 +475,7 @@ function FilterMenu({ theme, compact, tab, prefs, filters, presets, state, rows,
           placeholder="Filter…"
           placeholderTextColor={colors.textFaint}
           returnKeyType="done"
-          style={{ flex: 1, color: colors.text, paddingVertical: 0, ...(compact ? font.inputCompact : font.label) }}
+          style={{ flex: 1, color: colors.text, paddingVertical: 0, ...(compact ? font.inputCompact : font.label), ...NO_OUTLINE }}
         />
         {query ? (
           <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQuery("")} hitSlop={8}>

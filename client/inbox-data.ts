@@ -218,7 +218,11 @@ export function useInboxActions() {
       const ids = new Set(some.map((row) => row.issueId));
       queryClient.setQueryData<InboxListEntry[]>(listKey(source, "inbox"), (current) => current && afterRows(current, ids, action));
       syncCount(source);
-      callOn(source, inboxBulkRowsRpc, { action, rows: some.map((row) => ({ issueId: row.issueId, notificationId: row.notificationId })) })
+      // The RPC takes up to 200 rows at a time.
+      const picked = some.map((row) => ({ issueId: row.issueId, notificationId: row.notificationId }));
+      const calls: Promise<unknown>[] = [];
+      for (let at = 0; at < picked.length; at += 200) calls.push(callOn(source, inboxBulkRowsRpc, { action, rows: picked.slice(at, at + 200) }));
+      Promise.all(calls)
         .catch((error: Error) => toast.error(`Couldn't update the inbox: ${error.message}`))
         .finally(() => settle(source));
     }
