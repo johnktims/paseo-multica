@@ -50,7 +50,7 @@ export const HEAVY_BUDGETS = {
     "create.labelsMs": { max: 100, margin: 1.25 },
     "create.ticketAssigneeMs": { max: 100, margin: 1.25 },
     "create.filterMenuMs": { max: 100, margin: 1.25 },
-    "burst.longestTaskMs": { max: 50, margin: 1.5 },
+    "burst.burstLongestMs": { max: 50, margin: 1.5 },
     "burst.droppedFrames": { max: 3, margin: 1 },
     "burst.lastMs": { max: 1000, margin: 1.5 },
     "hidden.cardRenders": { max: 0, margin: 1 },
@@ -96,7 +96,7 @@ export const HEAVY_BUDGETS = {
     "create.labelsMs": { max: 250, margin: 1.25 },
     "create.ticketAssigneeMs": { max: 250, margin: 1.25 },
     "create.filterMenuMs": { max: 250, margin: 1.25 },
-    "burst.longestTaskMs": { max: 150, margin: 1.5 },
+    "burst.burstLongestMs": { max: 150, margin: 1.5 },
     "burst.droppedFrames": { max: 10, margin: 1 },
     "burst.lastMs": { max: 1000, margin: 1.5 },
     "hidden.cardRenders": { max: 0, margin: 1 },
@@ -859,7 +859,7 @@ export function heavySteps(ctx) {
       lastMs: seenAt ? seenAt - t0 : null,
       droppedFrames: gaps.filter((gap) => gap > 50).length,
       worstFrameMs: Math.round(Math.max(0, ...gaps)),
-      longestTaskMs: Math.round(Math.max(0, ...long.map((task) => task.ms))),
+      burstLongestMs: Math.round(Math.max(0, ...long.map((task) => task.ms))),
       longTasks: long.length,
       cardRenders: diff(after, before, "Card"),
       workingRenders: diff(after, before, "WorkingView"),
@@ -869,7 +869,7 @@ export function heavySteps(ctx) {
     };
   }
   async function burst() {
-    const out = { lastMs: [], droppedFrames: [], worstFrameMs: [], longestTaskMs: [], longTasks: [], cardRenders: [], liveEvents: [], wireKB: [], finishLongestMs: [], finishDroppedFrames: [], finishWorkingRenders: [], finishWireKB: [], resyncLongestMs: [], resyncWireKB: [], resyncServerMs: [] };
+    const out = { lastMs: [], droppedFrames: [], worstFrameMs: [], burstLongestMs: [], longTasks: [], cardRenders: [], liveEvents: [], wireKB: [], finishLongestMs: [], finishDroppedFrames: [], finishWorkingRenders: [], finishWireKB: [], resyncLongestMs: [], resyncWireKB: [], resyncServerMs: [] };
     if (real) return out;
     await nav(/^Issues/);
     await waitCard(page);
@@ -892,7 +892,7 @@ export function heavySteps(ctx) {
         }),
         `${marker.identifier}: ${changedTitle}`,
       );
-      for (const key of ["lastMs", "droppedFrames", "worstFrameMs", "longestTaskMs", "longTasks", "cardRenders", "liveEvents", "wireKB"]) out[key].push(once[key]);
+      for (const key of ["lastMs", "droppedFrames", "worstFrameMs", "burstLongestMs", "longTasks", "cardRenders", "liveEvents", "wireKB"]) out[key].push(once[key]);
       out.rpcs = once.rpcs;
     }
     // 50 agents finishing at once, with Working open.
@@ -906,7 +906,7 @@ export function heavySteps(ctx) {
       }),
       null,
     );
-    out.finishLongestMs.push(once.longestTaskMs);
+    out.finishLongestMs.push(once.burstLongestMs);
     out.finishDroppedFrames.push(once.droppedFrames);
     out.finishWorkingRenders.push(once.workingRenders);
     out.finishWireKB.push(once.wireKB);
@@ -917,7 +917,7 @@ export function heavySteps(ctx) {
     const control = join(home, "fake-multica", "stream-control.json");
     const resync = await burstOnce(() => writeFileSync(control, JSON.stringify({ drop: true })), null);
     writeFileSync(control, "{}");
-    out.resyncLongestMs.push(resync.longestTaskMs);
+    out.resyncLongestMs.push(resync.burstLongestMs);
     out.resyncWireKB.push(resync.wireKB);
     const spans = ctx.serverSince(offset) ?? {};
     out.resyncServerMs.push(Math.round(Object.values(spans).reduce((sum, span) => sum + (span.ms ?? 0), 0)));
