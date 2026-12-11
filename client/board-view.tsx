@@ -3,7 +3,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, ScrollView as HostScrollView } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import type { ScrollView as NativeScrollView } from "react-native";
-import { Animated, PanResponder, Pressable, Text, View } from "react-native";
+import { Animated, PanResponder, Pressable, RefreshControl, Text, View } from "react-native";
 import type { IssueCard, PrListRow } from "../shared/contracts";
 import { activityOf } from "./activity";
 import { ActivityBadge } from "./activity-badge";
@@ -35,6 +35,14 @@ export interface BoardViewProps {
   // A wide board's sideways scroll, kept across a visit to a ticket.
   scrollX?: number;
   onScrollX?(x: number): void;
+  // A wide board's columns each scroll on their own (issue #154): where each is, by category (read
+  // when they are drawn again), a number bumped to send them back to those places (another
+  // selection or view), and each scroll as it happens (stable).
+  columnYs?: MutableRefObject<Record<string, number>>;
+  restoreSeq?: number;
+  onColumnScroll?(category: string, y: number): void;
+  // Pull to refresh on a wide board's columns (a tablet).
+  refresh?: { refreshing: boolean; onRefresh(): void };
   // Stable (the cards are memoised on their props).
   onOpenIssue(id: string): void;
   onMoveToColumn?(issue: IssueCard, category: string): void;
@@ -70,6 +78,8 @@ const DraggableCard = memo(function DraggableCard({
   measureColumns,
   onHover,
   onMove,
+  onDrag,
+  dragOffset,
   focused,
   columnWidth,
   prs,
@@ -83,14 +93,20 @@ const DraggableCard = memo(function DraggableCard({
   measureColumns(): Promise<Rect[]>;
   onHover(category: string | null): void;
   onMove(issue: IssueCard, category: string): void;
+  // The board draws the card being dragged over its columns, which clip their own cards.
+  onDrag(drag: Drag | null): void;
+  dragOffset: Animated.ValueXY;
 }) {
   const onDrop = (category: string | null) => {
     onHover(null);
+    onDrag(null);
     if (category && category !== issue.statusCategory) onMove(issue, category);
   };
   const dropRef = useRef(onDrop);
   dropRef.current = onDrop;
-  const offset = useRef(new Animated.ValueXY()).current;
+  const issueRef = useRef(issue);
+  issueRef.current = issue;
+  const cardRef = useRef<View>(null);
   const columns = useRef<Rect[]>([]);
   const [dragging, setDragging] = useState(false);
   const columnAt = (x: number) => columns.current.find((rect) => x >= rect.left && x <= rect.right)?.category ?? null;
@@ -99,31 +115,28 @@ const DraggableCard = memo(function DraggableCard({
       onMoveShouldSetPanResponderCapture: (_, gesture) => Math.abs(gesture.dx) > DRAG_START_PX || Math.abs(gesture.dy) > DRAG_START_PX,
       onPanResponderGrant: () => {
         setDragging(true);
+        dragOffset.setValue({ x: 0, y: 0 });
+        cardRef.current?.measureInWindow((x, y, width) => onDrag({ issue: issueRef.current, x, y, width }));
         void measureColumns().then((rects) => (columns.current = rects));
       },
       onPanResponderMove: (_, gesture) => {
-        offset.setValue({ x: gesture.dx, y: gesture.dy });
+        dragOffset.setValue({ x: gesture.dx, y: gesture.dy });
         onHover(columnAt(gesture.moveX));
       },
       onPanResponderRelease: (_, gesture) => {
         setDragging(false);
         dropRef.current(columnAt(gesture.moveX));
-        offset.setValue({ x: 0, y: 0 });
       },
       onPanResponderTerminate: () => {
         setDragging(false);
         dropRef.current(null);
-        offset.setValue({ x: 0, y: 0 });
       },
     }),
   ).current;
   return (
-    <Animated.View
-      {...responder.panHandlers}
-      style={{ transform: offset.getTranslateTransform(), zIndex: dragging ? 10 : 0, opacity: dragging ? 0.85 : 1 }}
-    >
+    <View ref={cardRef} {...responder.panHandlers} style={{ opacity: dragging ? 0.35 : 1 }}>
       <Card theme={theme} issue={issue} onOpen={onOpen} focused={focused} columnWidth={columnWidth} prs={prs} />
-    </Animated.View>
+    </View>
   );
 });
 
@@ -335,7 +348,7 @@ function ShowMore({ theme, label, hidden, onPress }: { theme: PluginTheme; label
   );
 }
 
-export function BoardView({ theme, compact, issues, showDone, limit, onShowMore, moreRef, scrollX, onScrollX, onOpenIssue, onMoveToColumn, onCreateInColumn, switcherAccessory, active = true }: BoardViewProps) {
+export function BoardView({ theme, compact, issues, showDone, limit, onShowMore, moreRef, scrollX, onScrollX, columnYs, restoreSeq, onColumnScroll, refresh, onOpenIssue, onMoveToColumn, onCreateInColumn, switcherAccessory, active = true }: BoardViewProps) {
   // A phone shows one column at a time, so Done is just another tab there.
   const columns = useMemo(() => groupByCategory(issues, showDone || compact), [issues, showDone || compact]);
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
@@ -397,10 +410,15 @@ export function BoardView({ theme, compact, issues, showDone, limit, onShowMore,
     );
   }
 
-  return <DesktopBoard theme={theme} active={active} columns={columns} limit={limit} onShowMore={onShowMore} moreRef={moreRef} scrollX={scrollX} onScrollX={onScrollX} prsFor={prsFor} onOpenIssue={onOpenIssue} onMoveToColumn={onMoveToColumn} onCreateInColumn={onCreateInColumn} />;
+  return <DesktopBoard theme={theme} active={active} columns={columns} limit={limit} onShowMore={onShowMore} moreRef={moreRef} scrollX={scrollX} onScrollX={onScrollX} columnYs={columnYs} restoreSeq={restoreSeq} onColumnScroll={onColumnScroll} refresh={refresh} prsFor={prsFor} onOpenIssue={onOpenIssue} onMoveToColumn={onMoveToColumn} onCreateInColumn={onCreateInColumn} />;
 }
 
 let lastWidth = 0;
+let lastHeight = 0;
+
+// A card being dragged on a wide board: drawn over the columns (each column clips its own scroll, so
+// the card itself can't leave it), from where it was in the board's frame.
+type Drag = { issue: IssueCard; x: number; y: number; width: number };
 
 function DesktopBoard({
   theme,
@@ -411,6 +429,10 @@ function DesktopBoard({
   moreRef,
   scrollX,
   onScrollX,
+  columnYs,
+  restoreSeq,
+  onColumnScroll,
+  refresh,
   prsFor,
   onOpenIssue,
   onMoveToColumn,
@@ -424,6 +446,10 @@ function DesktopBoard({
   moreRef?: MutableRefObject<(() => void) | null>;
   scrollX?: number;
   onScrollX?(x: number): void;
+  columnYs?: MutableRefObject<Record<string, number>>;
+  restoreSeq?: number;
+  onColumnScroll?(category: string, y: number): void;
+  refresh?: { refreshing: boolean; onRefresh(): void };
   prsFor(issueId: string): PrListRow[];
   onOpenIssue(id: string): void;
   onMoveToColumn?(issue: IssueCard, category: string): void;
@@ -432,11 +458,14 @@ function DesktopBoard({
   const colors = paletteOf(theme);
   const columnRefs = useRef(new Map<string, View>());
   const scroller = useRef<NativeScrollView>(null);
+  const root = useRef<View>(null);
   // The sideways scroll is kept in refs: only the edge fade's "more to the right" is state, so
   // scrolling redraws nothing unless that flips.
   const box = useRef({ width: lastWidth, content: 0, x: scrollX ?? 0 });
-  // The last board's width: a board drawn again (back from a ticket) lays its cards out once.
+  // The last board's size: a board drawn again (back from a ticket) lays its cards out once.
   const [width, setWidth] = useState(lastWidth);
+  // Each column is as tall as the board and scrolls on its own under its header (issue #154).
+  const [height, setHeight] = useState(lastHeight);
   const columnWidth = columnWidthFor(width);
   const [more, setMore] = useState(0);
   const updateMore = () => {
@@ -451,7 +480,14 @@ function DesktopBoard({
     wasActive.current = active;
   }, [active]);
   const [hover, setHover] = useState<string | null>(null);
-  const webHover = useWebHover();
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const dragOffset = useRef(new Animated.ValueXY()).current;
+  const onDrag = useCallback((next: Drag | null) => {
+    if (!next) return setDrag(null);
+    // Window coordinates to the board's own.
+    if (!root.current) return;
+    root.current.measureInWindow((x, y) => setDrag({ ...next, x: next.x - x, y: next.y - y }));
+  }, []);
   // Keyboard: J / K walk the cards column by column, O opens the one they rest on. (Arrow keys and
   // Enter are left out: Paseo would hand them to the board while you type in a field.)
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -487,18 +523,31 @@ function DesktopBoard({
   const moveRef = useRef(onMoveToColumn);
   moveRef.current = onMoveToColumn;
   const onMove = useCallback((issue: IssueCard, category: string) => moveRef.current?.(issue, category), []);
+  const setColumnRef = useCallback((category: string, view: View | null) => {
+    if (view) columnRefs.current.set(category, view);
+    else columnRefs.current.delete(category);
+  }, []);
+  const ys = useRef<Record<string, number>>({});
+  const yStore = columnYs ?? ys;
+  const scrolled = useCallback((category: string, y: number) => {
+    if (onColumnScroll) onColumnScroll(category, y);
+    else ys.current[category] = y;
+  }, [onColumnScroll]);
 
   return (
-    <View>
+    <View ref={root} style={{ flex: 1 }}>
     <HostScrollView
       ref={scroller}
       horizontal
+      style={{ flex: 1 }}
       scrollEventThrottle={32}
       onLayout={(event) => {
         // Hidden under another section (no size): keep the columns as they are.
         if (event.nativeEvent.layout.width === 0) return;
         box.current.width = lastWidth = event.nativeEvent.layout.width;
+        lastHeight = event.nativeEvent.layout.height;
         setWidth(event.nativeEvent.layout.width);
+        setHeight(event.nativeEvent.layout.height);
         updateMore();
       }}
       onContentSizeChange={(contentWidth) => {
@@ -518,59 +567,210 @@ function DesktopBoard({
       }}
       contentContainerStyle={{ gap: COLUMN_GAP, alignItems: "flex-start" }}
     >
-      {columns.map((column) => (
-        <View
-          key={column.category}
-          ref={(view) => {
-            if (view) columnRefs.current.set(column.category, view);
-            else columnRefs.current.delete(column.category);
-          }}
-          style={{
-            width: columnWidth,
-            minHeight: 120,
-            borderRadius: radii.xl,
-            padding: space[1],
-            backgroundColor: hover === column.category ? colors.hover : colors.column,
-            ...webHover,
-          }}
-        >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], height: heights.button, marginBottom: space[2], paddingHorizontal: space[1.5] }}>
-            <StatusIcon theme={theme} category={column.category} size={iconSize.xs} />
-            <Text style={{ color: colors.text, fontWeight: weight.semibold, ...font.caption }}>{COLUMN_LABELS[column.category]}</Text>
-            <Text style={{ color: colors.textMuted, ...font.caption, marginLeft: space[0.5] }}>{column.issues.length}</Text>
-            <View style={{ flex: 1 }} />
-            {onCreateInColumn && (
-              <TapTarget size={heights.chip} label={`New ticket in ${COLUMN_LABELS[column.category]}`} onPress={() => onCreateInColumn(column.category)} face={(pressed) => ({ borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : "transparent" })}>
-                <Icon name="Plus" size={iconSize.sm} color={colors.textMuted} />
-              </TapTarget>
-            )}
-          </View>
-          {column.issues.length === 0 && <EmptyColumn theme={theme} />}
-          {column.issues.slice(0, limit).map((issue) => (
-            <Arrive key={issue.id} animate={arrived.has(`${column.category}:${issue.id}`)}>
-            {onMoveToColumn ? (
-              <DraggableCard
-                key={issue.id}
-                theme={theme}
-                issue={issue}
-                focused={issue.id === focusedId}
-                columnWidth={columnWidth}
-                prs={prsFor(issue.id)}
-                onOpen={onOpenIssue}
-                measureColumns={measureColumns}
-                onHover={setHover}
-                onMove={onMove}
-              />
-            ) : (
-              <Card key={issue.id} theme={theme} issue={issue} focused={issue.id === focusedId} onOpen={onOpenIssue} columnWidth={columnWidth} prs={prsFor(issue.id)} />
-            )}
-            </Arrive>
-          ))}
-          {column.issues.length > limit && <ShowMore theme={theme} label={COLUMN_LABELS[column.category] ?? column.category} hidden={column.issues.length - limit} onPress={onShowMore} />}
-        </View>
-      ))}
+      {columns.map((column) => {
+        const own = focusedId !== null && column.issues.some((issue) => issue.id === focusedId) ? focusedId : null;
+        const arrivedHere = column.issues.filter((issue) => arrived.has(`${column.category}:${issue.id}`)).map((issue) => issue.id).join(",");
+        return (
+          <BoardColumn
+            key={column.category}
+            theme={theme}
+            column={column}
+            limit={limit}
+            width={columnWidth}
+            height={height}
+            active={active}
+            hovered={hover === column.category}
+            focusedId={own}
+            arrivedIds={arrivedHere}
+            ys={yStore}
+            restoreSeq={restoreSeq ?? 0}
+            onScrolled={scrolled}
+            refresh={refresh}
+            prsFor={prsFor}
+            onOpenIssue={onOpenIssue}
+            draggable={Boolean(onMoveToColumn)}
+            measureColumns={measureColumns}
+            onHover={setHover}
+            onMove={onMove}
+            onDrag={onDrag}
+            dragOffset={dragOffset}
+            setColumnRef={setColumnRef}
+            onShowMore={onShowMore}
+            onCreateInColumn={onCreateInColumn}
+          />
+        );
+      })}
     </HostScrollView>
     {more > 0 && <EdgeFade color={colors.page} />}
+    {drag && (
+      <Animated.View pointerEvents="none" style={{ position: "absolute", left: drag.x, top: drag.y, width: drag.width, zIndex: 50, transform: dragOffset.getTranslateTransform() }}>
+        <Card theme={theme} issue={drag.issue} onOpen={noop} columnWidth={columnWidth} prs={prsFor(drag.issue.id)} />
+      </Animated.View>
+    )}
     </View>
   );
 }
+
+function noop() {}
+
+// One wide board column (issue #154): its header (status, name, count, +) stays put while its cards
+// scroll under it, as on Multica's board. Memoised: J / K, a hover or a drag redraw only the columns
+// they touch. It remembers where it was scrolled (`ys`, by category), goes back there when the board
+// is shown again or comes back from a ticket, and asks for more cards near its end.
+const BoardColumn = memo(function BoardColumn({
+  theme,
+  column,
+  limit,
+  width,
+  height,
+  active,
+  hovered,
+  focusedId,
+  arrivedIds,
+  ys,
+  restoreSeq,
+  onScrolled,
+  refresh,
+  prsFor,
+  onOpenIssue,
+  draggable,
+  measureColumns,
+  onHover,
+  onMove,
+  onDrag,
+  dragOffset,
+  setColumnRef,
+  onShowMore,
+  onCreateInColumn,
+}: {
+  theme: PluginTheme;
+  column: Column;
+  limit: number;
+  width: number;
+  height: number;
+  active: boolean;
+  hovered: boolean;
+  focusedId: string | null;
+  arrivedIds: string;
+  ys: MutableRefObject<Record<string, number>>;
+  restoreSeq: number;
+  onScrolled(category: string, y: number): void;
+  refresh?: { refreshing: boolean; onRefresh(): void };
+  prsFor(issueId: string): PrListRow[];
+  onOpenIssue(id: string): void;
+  draggable: boolean;
+  measureColumns(): Promise<Rect[]>;
+  onHover(category: string | null): void;
+  onMove(issue: IssueCard, category: string): void;
+  onDrag(drag: Drag | null): void;
+  dragOffset: Animated.ValueXY;
+  setColumnRef(category: string, view: View | null): void;
+  onShowMore(): void;
+  onCreateInColumn?(category: string): void;
+}) {
+  const colors = paletteOf(theme);
+  const webHover = useWebHover();
+  const { category, issues } = column;
+  const label = COLUMN_LABELS[category] ?? category;
+  const list = useRef<NativeScrollView>(null);
+  const viewport = useRef(0);
+  const askedAt = useRef(0);
+  // Where to go back to once the cards reach that far (back from a ticket, another selection).
+  const pending = useRef(ys.current[category] ?? 0);
+  const seq = useRef(restoreSeq);
+  useLayoutEffect(() => {
+    if (seq.current === restoreSeq) return;
+    seq.current = restoreSeq;
+    pending.current = ys.current[category] ?? 0;
+    if (pending.current === 0) list.current?.scrollTo({ y: 0, animated: false });
+  }, [restoreSeq]);
+  // Shown again after being kept hidden: a browser may have dropped the scroll with the layout box.
+  const wasActive = useRef(active);
+  useLayoutEffect(() => {
+    const y = ys.current[category] ?? 0;
+    if (active && !wasActive.current && y > 0) list.current?.scrollTo({ y, animated: false });
+    wasActive.current = active;
+  }, [active]);
+  const hidden = Math.max(0, issues.length - limit);
+  const arrived = arrivedIds ? new Set(arrivedIds.split(",")) : null;
+  return (
+    <View
+      ref={(view) => setColumnRef(category, view)}
+      accessibilityLabel={`Column ${label}`}
+      style={{
+        width,
+        height: height > 0 ? height : undefined,
+        minHeight: 120,
+        borderRadius: radii.xl,
+        padding: space[1],
+        paddingBottom: 0,
+        backgroundColor: hovered ? colors.hover : colors.column,
+        ...webHover,
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], height: heights.button, marginBottom: space[2], paddingHorizontal: space[1.5] }}>
+        <StatusIcon theme={theme} category={category} size={iconSize.xs} />
+        <Text style={{ color: colors.text, fontWeight: weight.semibold, ...font.caption }}>{label}</Text>
+        <Text style={{ color: colors.textMuted, ...font.caption, marginLeft: space[0.5] }}>{issues.length}</Text>
+        <View style={{ flex: 1 }} />
+        {onCreateInColumn && (
+          <TapTarget size={heights.chip} label={`New ticket in ${label}`} onPress={() => onCreateInColumn(category)} face={(pressed) => ({ borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : "transparent" })}>
+            <Icon name="Plus" size={iconSize.sm} color={colors.textMuted} />
+          </TapTarget>
+        )}
+      </View>
+      <HostScrollView
+        ref={list}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingBottom: space[1] }}
+        showsVerticalScrollIndicator={false}
+        scrollEventThrottle={64}
+        refreshControl={refresh ? <RefreshControl refreshing={refresh.refreshing} onRefresh={refresh.onRefresh} tintColor={colors.textMuted} /> : undefined}
+        onLayout={(event) => {
+          if (event.nativeEvent.layout.height > 0) viewport.current = event.nativeEvent.layout.height;
+        }}
+        onScroll={(event) => {
+          // Hidden: whatever the browser does to a scroll without a layout box is not the user's.
+          if (!active) return;
+          const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
+          onScrolled(category, contentOffset.y);
+          // Within a screen of the end: the next page, once per length of the column.
+          if (hidden > 0 && contentOffset.y + layoutMeasurement.height * 2 >= contentSize.height && askedAt.current !== contentSize.height) {
+            askedAt.current = contentSize.height;
+            onShowMore();
+          }
+        }}
+        onContentSizeChange={(_width, contentHeight) => {
+          if (pending.current > 0 && contentHeight >= pending.current + viewport.current) {
+            list.current?.scrollTo({ y: pending.current, animated: false });
+            pending.current = 0;
+          }
+        }}
+      >
+        {issues.length === 0 && <EmptyColumn theme={theme} />}
+        {issues.slice(0, limit).map((issue) => (
+          <Arrive key={issue.id} animate={arrived?.has(issue.id) ?? false}>
+            {draggable ? (
+              <DraggableCard
+                theme={theme}
+                issue={issue}
+                focused={issue.id === focusedId}
+                columnWidth={width}
+                prs={prsFor(issue.id)}
+                onOpen={onOpenIssue}
+                measureColumns={measureColumns}
+                onHover={onHover}
+                onMove={onMove}
+                onDrag={onDrag}
+                dragOffset={dragOffset}
+              />
+            ) : (
+              <Card theme={theme} issue={issue} focused={issue.id === focusedId} onOpen={onOpenIssue} columnWidth={width} prs={prsFor(issue.id)} />
+            )}
+          </Arrive>
+        ))}
+        {hidden > 0 && <ShowMore theme={theme} label={label} hidden={hidden} onPress={onShowMore} />}
+      </HostScrollView>
+    </View>
+  );
+});

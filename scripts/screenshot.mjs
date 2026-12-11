@@ -3248,6 +3248,136 @@ async function pressIn(page, testId) {
   await row.getByRole("button").first().click().catch(() => row.click());
 }
 
+// --only board (issue #154), against FAKE_MULTICA_SCALE=500: on a wide board each column scrolls on
+// its own under a header (status, name, count, +) that stays put, as on Multica's board. The wheel over
+// Todo scrolls Todo only; scrolling to its end draws more cards; a ticket opened from it and closed
+// again, or a visit to the Inbox, finds every column where it was; the columns still scroll sideways.
+async function columnState(page) {
+  return page.evaluate(() => {
+    const out = {};
+    for (const column of document.querySelectorAll('[aria-label^="Column "]')) {
+      const box = column.getBoundingClientRect();
+      if (box.width === 0) continue;
+      const name = column.getAttribute("aria-label").slice("Column ".length);
+      const header = column.firstElementChild.getBoundingClientRect();
+      // The column's own scroller: the one that holds its cards.
+      let scroller = null;
+      for (const el of column.querySelectorAll("*")) {
+        if (/(auto|scroll)/.test(getComputedStyle(el).overflowY) && (!scroller || el.scrollHeight > scroller.scrollHeight)) scroller = el;
+      }
+      const plus = column.querySelector('[aria-label^="New ticket in "]')?.getBoundingClientRect();
+      const cards = [...column.querySelectorAll("[role=button][aria-label]")].filter((el) => /^[A-Z]+-\d+: /.test(el.getAttribute("aria-label")));
+      out[name] = {
+        headerY: Math.round(header.y),
+        top: scroller ? Math.round(scroller.scrollTop) : null,
+        scrollHeight: scroller ? scroller.scrollHeight : null,
+        clientHeight: scroller ? scroller.clientHeight : null,
+        plusShown: Boolean(plus && plus.width > 0 && plus.top >= 0 && plus.bottom <= innerHeight),
+        cards: cards.length,
+        bottom: Math.round(box.bottom),
+        left: Math.round(box.left),
+      };
+    }
+    let page = 0;
+    const first = document.querySelector('[aria-label^="Column "]');
+    for (let el = first?.parentElement; el; el = el.parentElement) if (/(auto|scroll)/.test(getComputedStyle(el).overflowY)) page += el.scrollTop;
+    return { columns: out, pageScroll: page, innerHeight };
+  });
+}
+
+async function shootBoard(context, label, compact) {
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await openBoard(page, compact);
+  if (!compact) await checkBoardColumns(page, label);
+  await page.close();
+}
+
+async function checkBoardColumns(page, label) {
+  const fail = (what, detail) => {
+    throw new Error(`${label}: ${what}: ${JSON.stringify(detail)}`);
+  };
+  await page.locator('[aria-label="Column Todo"]').waitFor({ timeout: 30_000 });
+  await settle(page, 1500);
+  const before = await columnState(page);
+  const todo = before.columns.Todo;
+  if (!todo || todo.scrollHeight <= todo.clientHeight) fail("Todo should have more cards than fit (FAKE_MULTICA_SCALE=500?)", todo);
+  for (const [name, column] of Object.entries(before.columns)) if (column.bottom > before.innerHeight + 1) fail(`column ${name} runs past the window`, column);
+  // The wheel over Todo scrolls Todo, and nothing else.
+  const box = await page.locator('[aria-label="Column Todo"]').boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 6; i++) {
+    await page.mouse.wheel(0, 400);
+    await page.waitForTimeout(60);
+  }
+  await settle(page, 600);
+  const after = await columnState(page);
+  if (!(after.columns.Todo.top > 0)) fail("the wheel over Todo did not scroll Todo", after.columns.Todo);
+  if (after.pageScroll !== before.pageScroll) fail("the wheel over Todo scrolled the board as a whole", { before: before.pageScroll, after: after.pageScroll });
+  for (const [name, column] of Object.entries(after.columns)) {
+    if (column.headerY !== before.columns[name].headerY) fail(`column ${name}'s header moved`, { before: before.columns[name].headerY, after: column.headerY });
+    if (name !== "Todo" && column.top !== before.columns[name].top) fail(`column ${name} scrolled with Todo`, column);
+    if (!column.plusShown) fail(`column ${name}'s + is off screen`, column);
+  }
+  console.log(`${label}: the wheel over Todo scrolled Todo alone (${after.columns.Todo.top} px); every header and + stayed put`);
+  await shoot(page, `${label}-board-columns`);
+  // Its end draws more cards (paging per column, idle fill).
+  const drawn = after.columns.Todo.cards;
+  for (let i = 0; i < 12; i++) {
+    await page.mouse.wheel(0, 3000);
+    await page.waitForTimeout(200);
+  }
+  await settle(page, 1000);
+  const deeper = await columnState(page);
+  if (!(deeper.columns.Todo.cards > drawn)) fail("scrolling to Todo's end drew no more cards", { drawn, now: deeper.columns.Todo.cards });
+  console.log(`${label}: Todo drew more cards at its end (${drawn} -> ${deeper.columns.Todo.cards})`);
+  // Back to a middle place, then a ticket and back: each column where it was.
+  await page.evaluate(() => {
+    const column = document.querySelector('[aria-label="Column Todo"]');
+    const scrollers = [...column.querySelectorAll("*")].filter((el) => /(auto|scroll)/.test(getComputedStyle(el).overflowY));
+    scrollers.sort((a, b) => b.scrollHeight - a.scrollHeight)[0].scrollTop = 900;
+  });
+  await settle(page, 600);
+  const placed = await columnState(page);
+  const card = await page.evaluate(() => {
+    const column = document.querySelector('[aria-label="Column Todo"]');
+    const cards = [...column.querySelectorAll("[role=button][aria-label]")].filter((el) => {
+      const r = el.getBoundingClientRect();
+      return /^[A-Z]+-\d+: /.test(el.getAttribute("aria-label")) && r.top > 150 && r.bottom < innerHeight - 20;
+    });
+    return cards[0]?.getAttribute("aria-label") ?? null;
+  });
+  if (!card) fail("no Todo card in view to open", placed.columns.Todo);
+  await page.getByRole("button", { name: card, exact: true }).first().click();
+  await page.getByRole("button", { name: "Back to board" }).waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  await page.getByRole("button", { name: "Back to board" }).click();
+  await page.locator('[aria-label="Column Todo"]').waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  const back = await columnState(page);
+  for (const [name, column] of Object.entries(back.columns)) {
+    if (Math.abs(column.top - placed.columns[name].top) > 2) fail(`column ${name} lost its scroll after a ticket`, { before: placed.columns[name].top, after: column.top });
+  }
+  console.log(`${label}: back from ${card.split(":")[0]}, Todo was still at ${back.columns.Todo.top} px and the others where they were`);
+  // The Inbox and back: the board was kept, scrolled as it was.
+  await navTo(page, false, /^Inbox, \d+ unread$/);
+  await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
+  await navTo(page, false, /^Issues/);
+  await page.locator('[aria-label="Column Todo"]').waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  const again = await columnState(page);
+  if (Math.abs(again.columns.Todo.top - placed.columns.Todo.top) > 2) fail("Todo lost its scroll after the Inbox", { before: placed.columns.Todo.top, after: again.columns.Todo.top });
+  console.log(`${label}: after the Inbox, Todo was still at ${again.columns.Todo.top} px`);
+  // The columns still scroll sideways together.
+  const leftBefore = again.columns.Backlog.left;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(500, 0);
+  await settle(page, 600);
+  const sideways = await columnState(page);
+  if (!(sideways.columns.Backlog.left < leftBefore)) fail("the columns did not scroll sideways", { before: leftBefore, after: sideways.columns.Backlog.left });
+  console.log(`${label}: the columns scroll sideways (Backlog ${leftBefore} -> ${sideways.columns.Backlog.left})`);
+}
+
 async function shootConnections(context, label, compact) {
   const page = await context.newPage();
   await openApp(page, compact);
@@ -5492,7 +5622,7 @@ try {
       await context.close();
     }
   }
-  for (const [set, run] of [["local-empty", shootLocalEmpty], ["local-check", shootLocalCheck], ["local-waiting", shootLocalWaiting], ["local-chat", shootLocalChat]]) {
+  for (const [set, run] of [["board", shootBoard], ["local-empty", shootLocalEmpty], ["local-check", shootLocalCheck], ["local-waiting", shootLocalWaiting], ["local-chat", shootLocalChat]]) {
     if (only !== set) continue;
     for (const label of sizes) {
       const compact = label === "phone";
@@ -5580,7 +5710,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" ? [] : sizes) {
+  for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" ? [] : sizes) {
     if (only === "theme") {
       await shootTheme(label);
       continue;
