@@ -99,6 +99,24 @@ test("board: every workspace is a ticket, with keys saved once in its metadata",
   assert.deepEqual(paseo.timelineReads, []);
 });
 
+test("the board as changes since the client's copy: everything, then nothing, then the one that changed (issue #150)", async () => {
+  const paseo = stubPaseo();
+  const { applyDelta } = await import("../shared/issues-delta.ts");
+  const first = await call("multica.issues.since", { projectIds: null, since: null }, paseo);
+  assert.equal(first.full, true);
+  assert.deepEqual(first.rows.map((issue: any) => issue.identifier), ["LW-1", "LW-2", "LW-3", "SA-1"]);
+  const same = await call("multica.issues.since", { projectIds: null, since: first.version }, paseo);
+  assert.equal(same.full, false);
+  assert.deepEqual([same.rows, same.removed, same.version], [[], [], first.version]);
+  await call("multica.issue.update", { issueId: "LW-3", change: { kind: "title", value: "Upgrade the router to v7" } }, paseo);
+  const changed = await call("multica.issues.since", { projectIds: null, since: first.version }, paseo);
+  assert.deepEqual(changed.rows.map((issue: any) => [issue.identifier, issue.title]), [["LW-3", "Upgrade the router to v7"]]);
+  const patched = applyDelta(first.rows, changed);
+  assert.deepEqual(patched, await call("multica.issues", { projectIds: null }, paseo));
+  // A version the server never gave (another process, a restart): the whole list.
+  assert.equal((await call("multica.issues.since", { projectIds: null, since: "gone.1" }, paseo)).full, true);
+});
+
 test("boards loading together while keys are being saved hand out each key once", async () => {
   // Paseo lists newest first, so keys are saved in a different order than they're numbered.
   const paseo = stubPaseo({ metadataDelayMs: 5, newestFirst: true });
