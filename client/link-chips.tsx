@@ -12,7 +12,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { openExternalUrl, useSettings, type PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { Icon, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { CHAT_PANEL_DEFAULTS, linkScopeRpc, navSettings, searchRpc, type PrSummary } from "../shared/contracts";
 import { ChatHostContext } from "./chat-panel";
@@ -64,15 +64,16 @@ export function useOpenLinksInPlugin(): boolean {
   return settings.status === "ready" ? settings.values.openLinksInPlugin : true;
 }
 
-// Paseo's Markdown, with the chips for what it names under it.
-export function LinkedMarkdown({ theme, children }: { theme: PluginTheme; children: string }) {
+// Paseo's Markdown, with the chips for what it names under it. Drawn again only when the text or
+// the theme changes: Paseo's Markdown parses the text each time it draws.
+export const LinkedMarkdown = memo(function LinkedMarkdown({ theme, children }: { theme: PluginTheme; children: string }) {
   return (
     <>
       <Markdown>{children}</Markdown>
       <LinkChips theme={theme} text={children} />
     </>
   );
-}
+});
 
 export function LinkChips({ theme, text }: { theme: PluginTheme; text: string }) {
   const open = useContext(LinkOpenContext);
@@ -113,32 +114,47 @@ interface Known {
   agentName: string | null;
 }
 
-function lookUp(cache: QueryClient, source: Source, ref: Reference): Known {
-  const known: Known = { title: null, identifier: ref.kind === "ticket" ? ref.key : null, issueId: ref.kind === "ticket" ? ref.issueId : null, statusCategory: null, pr: null, agentName: null };
-  const repo = ref.kind === "pr" ? `${ref.owner}/${ref.repo}`.toLowerCase() : "";
-  const matches = (value: Record<string, unknown>): boolean => {
-    if (ref.kind === "pr") return typeof value.repo === "string" && value.repo.toLowerCase() === repo && value.number === ref.number && typeof value.state === "string";
-    if (ref.kind === "chat") return value.id === ref.chatId && typeof value.agentName === "string";
-    if (typeof value.title !== "string") return false;
-    return ref.key ? value.identifier === ref.key : value.id === ref.issueId && typeof value.identifier === "string";
+// Every record a query's data holds that a chip could name, by what names it, built once per data
+// object (a query's data is replaced, never changed in place, so the index stays right for it). The
+// first record found walking the data (depth first, at most four levels, as before) wins.
+const indexes = new WeakMap<object, Map<string, Record<string, unknown>>>();
+const INDEX_BUDGET = 50_000;
+
+function indexOf(data: object): Map<string, Record<string, unknown>> {
+  const known = indexes.get(data);
+  if (known) return known;
+  const index = new Map<string, Record<string, unknown>>();
+  const add = (key: string, record: Record<string, unknown>) => {
+    if (!index.has(key)) index.set(key, record);
   };
-  let found: Record<string, unknown> | null = null;
-  let budget = 5_000;
+  let budget = INDEX_BUDGET;
   const walk = (value: unknown, depth: number) => {
-    if (found || budget-- <= 0 || depth > 4 || value === null || typeof value !== "object") return;
+    if (budget-- <= 0 || depth > 4 || value === null || typeof value !== "object") return;
     if (Array.isArray(value)) {
       for (const item of value) walk(item, depth + 1);
       return;
     }
     const record = value as Record<string, unknown>;
-    if (matches(record)) {
-      found = record;
-      return;
+    if (typeof record.repo === "string" && typeof record.number === "number" && typeof record.state === "string") add(`pr:${record.repo.toLowerCase()}#${record.number}`, record);
+    if (typeof record.id === "string" && typeof record.agentName === "string") add(`chat:${record.id}`, record);
+    if (typeof record.title === "string") {
+      if (typeof record.identifier === "string") add(`key:${record.identifier}`, record);
+      if (typeof record.id === "string" && typeof record.identifier === "string") add(`id:${record.id}`, record);
     }
     for (const child of Object.values(record)) if (child !== null && typeof child === "object") walk(child, depth + 1);
   };
+  walk(data, 0);
+  indexes.set(data, index);
+  return index;
+}
+
+function lookUp(cache: QueryClient, source: Source, ref: Reference): Known {
+  const known: Known = { title: null, identifier: ref.kind === "ticket" ? ref.key : null, issueId: ref.kind === "ticket" ? ref.issueId : null, statusCategory: null, pr: null, agentName: null };
+  const key = ref.kind === "pr" ? `pr:${`${ref.owner}/${ref.repo}`.toLowerCase()}#${ref.number}` : ref.kind === "chat" ? `chat:${ref.chatId}` : ref.key ? `key:${ref.key}` : `id:${ref.issueId}`;
+  let found: Record<string, unknown> | null = null;
   for (const [, data] of cache.getQueriesData({ queryKey: ["multica", sourceKey(source)] })) {
-    walk(data, 0);
+    if (data === null || typeof data !== "object") continue;
+    found = indexOf(data).get(key) ?? null;
     if (found) break;
   }
   const hit = found as Record<string, unknown> | null;

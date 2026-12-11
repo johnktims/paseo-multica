@@ -168,9 +168,15 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
     refetchInterval: poll,
   });
 
-  if (issues.data) perfMark("boardData");
+  // While hidden the board keeps drawing the tickets it had (performance round 3): the ticket on top
+  // shares this list's query and refetches it on each live update, which would otherwise redraw the
+  // changed cards under it. Shown again, it takes the latest at once.
+  const frozen = useRef(issues.data);
+  if (shown || frozen.current === undefined) frozen.current = issues.data;
+  const boardData = frozen.current;
+  if (boardData) perfMark("boardData");
   const me = useMe();
-  const visibleIssues = useAssigneeFilter(issues.data, me);
+  const visibleIssues = useAssigneeFilter(boardData, me);
   const view = prefs.prefs.boardView;
   const setView = (next: BoardViewName) => updateViewPrefs({ boardView: next });
   const boardIssues = visibleIssues && me ? applyView(visibleIssues, view, me) : undefined;
@@ -185,7 +191,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
   // flow). Only for the unfiltered board: a project or folder with no tickets keeps its columns.
   const local = useIsLocal();
   const noProjects = tree.data ? tree.data.unfiled.length === 0 && tree.data.folders.every((folder) => folder.projects.length === 0) : false;
-  const emptyBoard = issues.data?.length === 0 && selection.kind === "all" && !error;
+  const emptyBoard = boardData?.length === 0 && selection.kind === "all" && !error;
 
   useEffect(() => {
     if (pickerRequest) onRequestsDone?.();
@@ -216,7 +222,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
   }
 
   function openIssue(issueId: string) {
-    const card = issues.data?.find((issue) => issue.id === issueId);
+    const card = boardData?.find((issue) => issue.id === issueId);
     if (card) rememberTicketHint(issueId, { identifier: card.identifier, title: card.title });
     showTicket({ issueId, scope: selectionKey(selection), ...(card ? { identifier: card.identifier, title: card.title } : {}) });
   }
@@ -261,7 +267,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
   );
   // When the board last loaded: the filter's hint and the top of its dialog, not a line of its own.
   const updated = active.dataUpdatedAt > 0 && !error ? `Updated ${formatTime(active.dataUpdatedAt)}` : undefined;
-  const filterButton = issues.data && me ? <AssigneeFilterButton theme={theme} issues={issues.data} me={me} updated={updated} /> : null;
+  const filterButton = boardData && me ? <AssigneeFilterButton theme={theme} issues={boardData} me={me} updated={updated} /> : null;
   const favorites =
     pinnedIds.size > 0 && tree.data ? (
       <HostScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space[1.5], alignItems: "center", paddingHorizontal: layout.compact ? space[2] : 0, paddingVertical: layout.compact ? space[1] : 0 }}>
@@ -438,7 +444,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
             action={{ label: "New ticket", onPress: () => setCreating({ category: null }) }}
           />
         )
-      ) : issues.data && me && boardIssues ? (
+      ) : boardData && me && boardIssues ? (
           <StaleRow fill stale={hosts.isStale(source.hostId)}>
           <PagedBoard
             pager={pager}

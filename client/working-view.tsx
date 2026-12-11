@@ -6,6 +6,7 @@ import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
 import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
 import { ActivityBadge } from "./activity-badge";
+import { offscreenSkip } from "./offscreen";
 import { activityOf, isWaiting } from "./activity";
 import { HostTag } from "./host-tag";
 import { useShownHosts } from "./hosts";
@@ -17,6 +18,9 @@ import { font, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 import { useFabInset } from "./chat-panel";
 import { ScreenBar } from "./screen-bar";
+
+// Off screen the browser skips drawing a row and its shimmer (client/offscreen.ts).
+const ROW_SKIP = offscreenSkip(56);
 
 // Tickets an agent is queued or running on, across the shown hosts, newest activity first; tickets
 // an agent is waiting on you for come first, under a "Waiting on you" heading (issue #96).
@@ -49,7 +53,7 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
         // The waiting group's heading, and a plain "Working" one after it when both are present.
         const heading = index === 0 && waiting ? "Waiting on you" : !waiting && index > 0 && isWaiting(working.tickets[index - 1]!.item) ? "Working" : null;
         return (
-          <View key={`${hostId}/${connection ?? ""}:${item.id}`}>
+          <View key={`${hostId}/${connection ?? ""}:${item.id}`} style={ROW_SKIP}>
           {heading ? (
             <Text accessibilityRole="header" style={{ color: waiting ? colors.warningText : colors.textMuted, ...font.caption, fontWeight: weight.medium, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[3], paddingBottom: space[1] }}>
               {heading}
