@@ -62,7 +62,8 @@ export function scaleUp(state, target, now = Date.now(), prefix = "LUM") {
   const random = rng(target);
   const pick = (list) => list[Math.floor(random() * list.length)];
   const at = (minutesAgo) => new Date(now - minutesAgo * 60_000).toISOString();
-  const statusName = new Map(state.statuses.map((status) => [status.key, status.name]));
+  // Multica sends status_name empty for a built-in status (issue #153).
+  const statusName = new Map(state.statuses.map((status) => [status.key, status.is_system ? "" : status.name]));
   const people = [
     ...state.members.map((member) => ["member", member.user_id]),
     ...state.agents.map((agent) => ["agent", agent.id]),
@@ -100,7 +101,7 @@ export function scaleUp(state, target, now = Date.now(), prefix = "LUM") {
       title,
       description,
       status,
-      status_name: statusName.get(status) ?? status,
+      status_name: statusName.get(status) ?? "",
       status_category: status,
       priority: pick(PRIORITIES),
       assignee_id: assigneeId,
@@ -148,7 +149,6 @@ export function scaleUp(state, target, now = Date.now(), prefix = "LUM") {
         issue_id: id,
         status: runStatus,
         kind: "issue",
-        trigger_summary: "Assigned",
         attribution: { source: "direct_human", precise: true, evidence: { kind: "issue_assignment", ref_id: id }, initiator: { id: state.me, name: state.profile?.name ?? "Member" } },
         usage: [],
         created_at: at(started + 1),

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assignArgs, createArgs, duplicateRefusal, fromSnoozed, groupInbox, inboxActionArgs, inboxBulkArgs, inboxListArgs, listIssues, searchArgs, updateArgs, withSeverity } from "./issues.ts";
+import { assignArgs, createArgs, duplicateRefusal, fromSnoozed, groupInbox, inboxActionArgs, inboxBulkArgs, inboxListArgs, listIssues, searchArgs, statusLabel, toCard, updateArgs, withSeverity } from "./issues.ts";
 
 test("pages until has_more is false", async () => {
   const calls: string[][] = [];
@@ -131,4 +131,16 @@ test("Multica's refusal of a second open ticket with the same title, said plainl
   const message = "multica issue create failed: Active duplicate issue exists: LUM-12 Retry the flaky upload (status: in_review). Set allow_duplicate=true or use --allow-duplicate to create another.";
   assert.equal(duplicateRefusal(message), "LUM-12 already has this title and is still open (in review). Change the title to create another.");
   assert.equal(duplicateRefusal("multica issue create failed: project not found"), null);
+});
+
+test("a status's name: the ticket's own, else the workspace's for its key, else the key in words (issue #153)", () => {
+  const names = new Map([["in_review", "In Review"], ["todo", "Todo"]]);
+  // Multica sends status_name "" for its built-in statuses.
+  assert.equal(statusLabel({ status: "in_review", status_name: "" }, names), "In Review");
+  assert.equal(statusLabel({ status: "spec_review", status_name: "Spec review" }, names), "Spec review");
+  assert.equal(statusLabel({ status: "in_progress", status_name: "" }), "In progress");
+  assert.equal(statusLabel({ status: "todo", status_name: null }, names), "Todo");
+  const issue = { id: "i1", identifier: "ABC-1", title: "T", description: null, status: "in_review", status_name: "", status_category: "in_review", priority: "none", assignee_id: null, assignee_type: null, creator_id: null, blocked_count: 0, project_id: null, last_activity_at: null };
+  assert.equal(toCard(issue, new Map(), null, undefined, undefined, names).statusName, "In Review");
+  assert.equal(toCard(issue, new Map()).statusName, "In review");
 });

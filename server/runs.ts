@@ -1,7 +1,7 @@
 // Pure mapping for the ticket page's activity: `issue runs`, `issue run-messages` and
 // `issue timeline --activity-only` JSON into the shapes the client draws. No Node or Paseo imports.
 import type { ActivityEvent, RunEntry, TranscriptEntry } from "../shared/contracts.ts";
-import { isActiveRun, type RawRun } from "./agents.ts";
+import { isActiveRun, triggerText, type RawRun } from "./agents.ts";
 
 interface Person {
   id?: string;
@@ -20,6 +20,8 @@ export interface RawRunMessage {
   tool?: string;
   content?: string;
   output?: string;
+  // Multica cuts a long tool output itself and says so here.
+  output_truncated?: boolean;
   input?: Record<string, unknown> | null;
   created_at?: string;
 }
@@ -39,10 +41,6 @@ const RESULT_LIMIT = 2_000;
 const TRANSCRIPT_LIMIT = 200;
 const STEP_LIMIT = 200;
 
-function initiatorName(run: RawRunDetail): string | null {
-  return run.attribution?.initiator?.name ?? run.attribution?.originator?.name ?? null;
-}
-
 function words(text: string): string {
   const spaced = text.replace(/_/g, " ").trim();
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
@@ -50,14 +48,7 @@ function words(text: string): string {
 
 // What started a run, as the execution log shows it: "Initial run", "Comment by Sam".
 export function triggerLabel(run: RawRunDetail, first: boolean): string {
-  const kind = run.attribution?.evidence?.kind ?? "";
-  const who = initiatorName(run);
-  if (/mention/.test(kind)) return who ? `Mention by ${who}` : "Mention";
-  if (/comment|reply/.test(kind)) return who ? `Comment by ${who}` : "Comment";
-  if (first) return "Initial run";
-  if (/assign/.test(kind)) return who ? `Assigned by ${who}` : "Assigned";
-  if (run.trigger_summary) return run.trigger_summary;
-  return kind ? words(kind) : "Run";
+  return triggerText(run, first) ?? "Run";
 }
 
 export function runTokens(run: RawRunDetail): number | null {
@@ -103,7 +94,7 @@ export function toTranscript(messages: RawRunMessage[]): TranscriptEntry[] {
       }
       if (message.type === "tool_result") {
         const output = message.output ?? "";
-        const text = output.length > RESULT_LIMIT ? `${output.slice(0, RESULT_LIMIT)}\n…` : output;
+        const text = output.length > RESULT_LIMIT ? `${output.slice(0, RESULT_LIMIT)}\n…` : message.output_truncated ? `${output}\n…` : output;
         return [{ seq: message.seq, kind: "result", tool: message.tool ?? null, text }];
       }
       if (message.type === "text" || message.type === "thinking") {

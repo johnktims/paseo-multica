@@ -43,7 +43,8 @@ function commentBody(n, keyOf) {
 
 export function addHeavy(state, now = Date.now(), prefix = "LUM") {
   const at = (minutesAgo) => new Date(now - minutesAgo * 60_000).toISOString();
-  const statusName = new Map(state.statuses.map((status) => [status.key, status.name]));
+  // Multica sends status_name empty for a built-in status (issue #153).
+  const statusName = new Map(state.statuses.map((status) => [status.key, status.is_system ? "" : status.name]));
   const keyOf = (number) => `${prefix}-${number}`;
 
   // People, labels, projects.
@@ -128,7 +129,6 @@ export function addHeavy(state, now = Date.now(), prefix = "LUM") {
       issue_id: thread.id,
       status: i % 7 === 3 ? "failed" : "completed",
       kind: "issue",
-      trigger_summary: "Comment",
       attribution: { source: "direct_human", precise: true, evidence: { kind: "comment" }, initiator: { id: state.me, name: state.profile?.name ?? "Member" } },
       usage: [{ provider: "claude", model: "invented-model", input_tokens: 12_000 + i, output_tokens: 900 + i, cache_read_tokens: 0, cache_write_tokens: 0 }],
       created_at: at(started + 1),
@@ -160,7 +160,7 @@ export function addHeavy(state, now = Date.now(), prefix = "LUM") {
     const issue = newIssue(++number, { title: `Background job ${i + 1}: ${AREAS[i % AREAS.length]} sweep`, assignee_id: agentId, assignee_type: "agent", project_id: state.projects[i % 6]?.id ?? null, updated_at: at(5 + i), last_activity_at: at(5 + i) });
     state.issues.push(issue);
     const started = 1 + (i % 20);
-    state.runs.push({ id: uuid("84", i + 1), agent_id: agentId, issue_id: issue.id, status: "running", kind: "issue", trigger_summary: "Assigned", attribution: { source: "direct_human", precise: true, evidence: { kind: "issue_assignment", ref_id: issue.id }, initiator: { id: state.me, name: state.profile?.name ?? "Member" } }, usage: [], created_at: at(started + 1), started_at: at(started), completed_at: null, runtime_id: runtime, work_dir: null });
+    state.runs.push({ id: uuid("84", i + 1), agent_id: agentId, issue_id: issue.id, status: "running", kind: "issue", attribution: { source: "direct_human", precise: true, evidence: { kind: "issue_assignment", ref_id: issue.id }, initiator: { id: state.me, name: state.profile?.name ?? "Member" } }, usage: [], created_at: at(started + 1), started_at: at(started), completed_at: null, runtime_id: runtime, work_dir: null });
   }
   for (const project of state.projects) {
     const own = state.issues.filter((issue) => issue.project_id === project.id);

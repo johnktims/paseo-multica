@@ -173,8 +173,9 @@ export function advanceRuns(state, runMs, since = 0, now = Date.now()) {
       if (agent && issue) {
         const at = new Date(now).toISOString();
         const reply = `Done with ${issue.identifier} (run ${run.id.slice(-4)}).`;
-        state.comments.push({ id: nextId(state, "71"), issue_id: issue.id, parent_id: null, author_type: "agent", author_id: agent.id, content: reply, type: "comment", attachments: [], reactions: [], created_at: at, updated_at: at, source_task_id: run.id });
-        notify(state, issue.id, "agent", agent.name, reply);
+        const commentId = nextId(state, "71");
+        state.comments.push({ id: commentId, issue_id: issue.id, parent_id: null, author_type: "agent", author_id: agent.id, content: reply, type: "comment", attachments: [], reactions: [], created_at: at, updated_at: at, source_task_id: run.id });
+        notify(state, issue.id, "agent", agent.name, reply, "new_comment", commentId);
       }
       changed = true;
     }

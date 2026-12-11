@@ -87,7 +87,6 @@ function triggerAgents(state, issue, comment) {
       issue_id: issue.id,
       status: "queued",
       kind: "comment",
-      trigger_summary: null,
       attribution: { source: "direct_human", precise: true, evidence: { kind: "comment", ref_id: comment.id }, initiator: { id: state.me, name: state.profile?.name ?? "Member" } },
       usage: [],
       created_at: now,
@@ -110,7 +109,7 @@ function scriptedRuns() {
 
 function startRun(state, issue, agentId, kind) {
   const now = new Date().toISOString();
-  state.runs.push({ id: nextId(state, "81"), agent_id: agentId, issue_id: issue.id, status: "queued", kind, trigger_summary: null, attribution: { source: "direct_human", precise: true, evidence: { kind }, initiator: { id: state.me, name: state.profile?.name ?? "Member" } }, usage: [], created_at: now, started_at: null, completed_at: null, runtime_id: null, work_dir: null });
+  state.runs.push({ id: nextId(state, "81"), agent_id: agentId, issue_id: issue.id, status: "queued", kind, attribution: { source: "direct_human", precise: true, evidence: { kind }, initiator: { id: state.me, name: state.profile?.name ?? "Member" } }, usage: [], created_at: now, started_at: null, completed_at: null, runtime_id: null, work_dir: null });
 }
 
 function readStdin() {
@@ -125,7 +124,7 @@ function readStdin() {
 // An activity record like the ones `issue timeline` returns, written by the logged-in user.
 function recordActivity(state, issue, action, details) {
   state.activities ??= [];
-  state.activities.push({ id: nextId(state, "61"), issue_id: issue.id, type: "activity", action, actor_type: "member", actor_id: state.me, details, created_at: new Date().toISOString() });
+  state.activities.push({ id: nextId(state, "61"), issue_id: issue.id, type: "activity", action, actor_type: "member", actor_id: state.me, actor_name: state.profile?.name ?? "Member", details, created_at: new Date().toISOString() });
 }
 
 // `issue timeline`: a "created" record, the stored activities, task records for finished runs and
@@ -159,7 +158,8 @@ function setStatus(state, issue, key) {
   const status = state.statuses.find((item) => item.key === key);
   if (!status) throw new Error(`unknown status "${key}"`);
   issue.status = status.key;
-  issue.status_name = status.name;
+  // Multica leaves status_name empty for its built-in statuses (issue #153).
+  issue.status_name = status.is_system ? "" : status.name;
   issue.status_category = status.category;
   touch(issue);
 }
@@ -430,7 +430,8 @@ function run(argv) {
           issue.assignee_id = flags["to-id"];
           issue.assignee_type = agent ? "agent" : "member";
         }
-        if (from !== issue.assignee_id) recordActivity(draft, issue, "assignee_changed", { from, to: issue.assignee_id });
+        // Multica records an assignment as {to_id, to_type} and records no activity for an unassign.
+        if (from !== issue.assignee_id && issue.assignee_id) recordActivity(draft, issue, "assignee_changed", { to_id: issue.assignee_id, to_type: issue.assignee_type });
         // With scripted runs on (stream-control.json's runMs, issue #134), assigning an agent starts
         // it unless the ticket is in Backlog, as Multica does; otherwise the fixtures stay as they are.
         if (from !== issue.assignee_id && issue.assignee_type === "agent" && issue.status_category !== "backlog" && !flags["no-start"] && scriptedRuns()) startRun(draft, issue, issue.assignee_id, "assignment");

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { eventText, latestStep, toActivityEvents, toRunEntries, toTranscript, triggerLabel, type RawRunDetail } from "./runs.ts";
+import { toRun } from "./agents.ts";
 
 const people = new Map([
   ["u1", "Ada"],
@@ -86,4 +87,17 @@ test("events: readable text, task records dropped, actors resolved", () => {
   assert.equal(events[0]!.actorIsAgent, true);
   assert.equal(eventText({ id: "x", action: "priority_changed", created_at: "t", details: { to: "high" } }, people, statuses), "set priority to High");
   assert.equal(eventText({ id: "x", action: "squad_leader_evaluated", created_at: "t" }, people, statuses), "squad leader evaluated");
+});
+
+test("what the real server sends (issue #153): no trigger_summary, {to_id, to_type} for an assignment, output_truncated", () => {
+  const people = new Map([["agent-1", "Builder"]]);
+  // A run's summary comes from its attribution.
+  const run = { id: "r1", status: "completed", created_at: "2026-01-01T00:00:00Z", attribution: { evidence: { kind: "issue_assignment" }, originator: { name: "Alex" } } };
+  assert.equal(toRun(run, "Builder", new Map()).summary, "Assigned by Alex");
+  assert.equal(toRun({ id: "r2", status: "queued", created_at: "2026-01-01T00:00:00Z" }, "Builder", new Map()).summary, null);
+  assert.equal(eventText({ action: "assignee_changed", details: { to_id: "agent-1", to_type: "agent" } } as never, people, new Map()), "assigned to Builder");
+  assert.deepEqual(
+    toTranscript([{ id: "m1", type: "tool_result", tool: "exec_command", output: "line 1", output_truncated: true, created_at: "2026-01-01T00:00:00Z" } as never]).map((entry) => entry.text),
+    ["line 1\n…"],
+  );
 });

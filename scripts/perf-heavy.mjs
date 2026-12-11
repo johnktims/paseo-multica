@@ -905,7 +905,7 @@ export function heavySteps(ctx) {
         writeState((state) => {
           const now = new Date().toISOString();
           const ids = new Set(picks.map((issue) => issue.id));
-          for (const issue of state.issues) if (ids.has(issue.id)) Object.assign(issue, { status: to, status_name: to === "todo" ? "Todo" : "In Review", status_category: to, updated_at: now, revision: (Number(issue.revision) || 0) + 1, ...(issue.id === marker.id ? { title: changedTitle } : {}) });
+          for (const issue of state.issues) if (ids.has(issue.id)) Object.assign(issue, { status: to, status_name: "", status_category: to, updated_at: now, revision: (Number(issue.revision) || 0) + 1, ...(issue.id === marker.id ? { title: changedTitle } : {}) });
         }),
         shown.includes(`${marker.identifier}: ${marker.title}`) ? `${marker.identifier}: ${marker.title}` : null,
       );

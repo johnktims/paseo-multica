@@ -10,6 +10,30 @@ export interface RawRun {
   issue_id?: string | null;
   started_at?: string | null;
   trigger_summary?: string | null;
+  attribution?: {
+    source?: string;
+    evidence?: { kind?: string; ref_id?: string | null } | null;
+    initiator?: { id?: string | null; name?: string | null } | null;
+    originator?: { id?: string | null; name?: string | null } | null;
+  } | null;
+}
+
+function words(text: string): string {
+  const spaced = text.replace(/_/g, " ").trim();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+// What started a run, as the execution log shows it: "Initial run", "Comment by Sam", "Assigned by
+// Alex"; null when the run doesn't say. Multica sends no trigger_summary, so the attribution decides.
+export function triggerText(run: RawRun, first = false): string | null {
+  const kind = run.attribution?.evidence?.kind ?? "";
+  const who = run.attribution?.initiator?.name ?? run.attribution?.originator?.name ?? null;
+  if (/mention/.test(kind)) return who ? `Mention by ${who}` : "Mention";
+  if (/comment|reply/.test(kind)) return who ? `Comment by ${who}` : "Comment";
+  if (first) return "Initial run";
+  if (/assign/.test(kind)) return who ? `Assigned by ${who}` : "Assigned";
+  if (run.trigger_summary) return run.trigger_summary;
+  return kind ? words(kind) : null;
 }
 
 export function isActiveRun(status: string): boolean {
@@ -58,7 +82,7 @@ export function toRun(
     issueIdentifier: issue?.identifier ?? null,
     issueTitle: issue?.title ?? null,
     startedAt: run.started_at ?? null,
-    summary: run.trigger_summary ?? null,
+    summary: triggerText(run),
   };
 }
 

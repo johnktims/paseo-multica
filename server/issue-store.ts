@@ -354,6 +354,8 @@ export interface Names {
   people: Map<string, string>;
   emojis: Map<string, string>;
   projects: Map<string, ProjectInfo>;
+  // Status names by key, from `issue-status list` (issue #153: tickets carry an empty status_name).
+  statuses?: Map<string, string>;
   // The workspace's members (issue #138's filters): by user id, the id notifications and tickets use.
   members?: { userId: string; name: string }[];
 }
@@ -366,10 +368,14 @@ interface Timed<T> {
 const namesCache = perConnection<Timed<Names>>();
 
 async function loadNames(cli: Cli): Promise<Names> {
-  const [agents, members, projects] = await Promise.all([
+  const [agents, members, projects, statuses] = await Promise.all([
     cli(["agent", "list"]) as Promise<RawAgentRow[]>,
     (cli(["workspace", "member", "list"]) as Promise<{ id: string; user_id: string; name: string }[]>).catch(() => []),
     (cli(["project", "list"]) as Promise<RawProject[]>).then(projectInfo, () => new Map<string, ProjectInfo>()),
+    (cli(["issue-status", "list"]) as Promise<{ key: string; name: string }[] | null>).then(
+      (list) => new Map((list ?? []).map((status) => [status.key, status.name])),
+      () => new Map<string, string>(),
+    ),
   ]);
   const people = new Map<string, string>();
   const emojis = new Map<string, string>();
@@ -382,7 +388,7 @@ async function loadNames(cli: Cli): Promise<Names> {
     people.set(member.id, member.name);
     people.set(member.user_id, member.name);
   }
-  return { agents: agents ?? [], people, emojis, projects, members: (members ?? []).map((member) => ({ userId: member.user_id, name: member.name })) };
+  return { agents: agents ?? [], people, emojis, projects, statuses, members: (members ?? []).map((member) => ({ userId: member.user_id, name: member.name })) };
 }
 
 // The names, at most NAMES_MS old before a refresh starts; the old ones are served meanwhile. A
