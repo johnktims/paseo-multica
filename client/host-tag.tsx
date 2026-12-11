@@ -12,14 +12,14 @@ export function HostPip({ color, size = 7, hollow }: { color: string; size?: num
 
 // Which host a row of a merged list comes from: outlined and marked in the host's colour, with the
 // label in the usual muted text so it stays readable in every theme.
-export function HostTag({ theme, label, hostId }: { theme: PluginTheme; label: string; hostId?: string }) {
+export function HostTag({ theme, label, hostId, maxWidth = 120 }: { theme: PluginTheme; label: string; hostId?: string; maxWidth?: number }) {
   const colors = paletteOf(theme);
   const hosts = useOptionalShownHosts();
   const tint = hostId && hosts ? hosts.tint(hostId, theme) : null;
   return (
     <View
       accessibilityLabel={`On ${label}`}
-      style={{ flexDirection: "row", alignItems: "center", gap: space[1], paddingHorizontal: space[1.5], paddingVertical: 1, borderRadius: radii.sm, borderWidth: 1, borderColor: tint ?? colors.border, backgroundColor: colors.surface, maxWidth: 120 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space[1], paddingHorizontal: space[1.5], paddingVertical: 1, borderRadius: radii.sm, borderWidth: 1, borderColor: tint ?? colors.border, backgroundColor: colors.surface, maxWidth }}
     >
       {tint ? <HostPip color={tint} size={6} /> : null}
       <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.textMuted, ...font.micro }}>

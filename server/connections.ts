@@ -11,6 +11,8 @@ export interface Connections {
   list(paseo?: unknown): Promise<Connection[]>;
   // The connection an RPC names; null, missing or "default" is the default one.
   resolve(id: string | null | undefined, paseo?: unknown): Promise<Connection>;
+  // The name the user gave the default connection, if any (the settings' Edit).
+  defaultLabel?(): Promise<string | null>;
   // Called whenever the saved connections change.
   subscribe(listener: () => void): () => void;
 }
@@ -52,12 +54,17 @@ export function resetDefaultConnection(): void {
 
 export function connections(server: Pick<PluginServerContext, "registerSettings">): Connections {
   const settings = server.registerSettings(connectionsSettings);
+  async function defaultLabel(): Promise<string | null> {
+    const state = await settings.read().catch(() => null);
+    return (state?.status === "ready" && state.values.defaultLabel) || null;
+  }
   async function list(paseo?: unknown): Promise<Connection[]> {
     const state = await settings.read().catch(() => null);
     return withDefault(state?.status === "ready" ? state.values.connections : [], defaultConnection(paseo));
   }
   return {
     list,
+    defaultLabel,
     async resolve(id, paseo) {
       if (!id || id === DEFAULT_CONNECTION_ID) return defaultConnection(paseo);
       return findConnection(await list(paseo), id, defaultConnection(paseo));

@@ -4,6 +4,7 @@ import { useRef } from "react";
 import { inboxFilterOptionsRpc, type InboxFilterCatalog } from "../shared/contracts";
 import { inboxActionRpc, inboxBulkRowsRpc, inboxBulkRpc, inboxCountRpc, inboxListRpc, type INBOX_TABS, type InboxListEntry } from "../shared/contracts";
 import { mergeNewestFirst } from "./host-selection";
+import { useHostWaves } from "./host-waves";
 import { afterAction, afterBulk, afterRows, rowKey, tagRows, toRows, unreadEntries, type BulkAction, type HostRow, type InboxRow } from "./inbox-list";
 import { forgetPlaceBack, keepOrder, placeBack } from "./inbox-order";
 import { filterSignature, isFilteredOn, keepMatching, meBySource, shownFilters, type InboxFilters } from "./inbox-filter";
@@ -67,13 +68,15 @@ export function useInboxRows(tab: InboxTab, sources: readonly Source[]): InboxRo
   });
   const loading = queries.some((query) => query.data === undefined && !query.error);
   const id = inboxListId(tab, sources);
+  // A host that answers after another is shown below its rows, not among them (client/host-waves.ts).
+  const waves = useHostWaves(sources.map((source) => `${tab}:${sourceKey(source)}`), queries.map((query) => query.data !== undefined || Boolean(query.error)));
   const minute = Math.floor(Date.now() / 60_000);
   const rows = useMemoBy(() => {
     const now = Date.now();
-    const lists = sources.map((source, index) => ({ ...source, items: queries[index]?.data ? toRows(queries[index].data, now) : [] }));
+    const lists = sources.map((source, index) => ({ ...source, wave: waves[index], items: queries[index]?.data ? toRows(queries[index].data, now) : [] }));
     const newest = mergeNewestFirst(lists, (row: InboxRow) => row.at).flatMap(({ hostId, connection, item }) => tagRows(hostId, [item], connection));
     return keepOrder(id, newest, !loading);
-  }, [id, loading, minute, ...queries.map((query) => query.data)]);
+  }, [id, loading, minute, waves.join(), ...queries.map((query) => query.data)]);
   return {
     rows,
     loading,

@@ -34,7 +34,9 @@ export const connectionsSettings = defineSettings({
   id: "connections",
   scope: "host",
   version: 1,
-  schema: z.object({ connections: z.array(connection).default([]) }),
+  // `defaultLabel`: the name the user gave the default connection (Settings → Connections → Edit);
+  // without one it is named after its workspace.
+  schema: z.object({ connections: z.array(connection).default([]), defaultLabel: z.string().min(1).max(60).optional() }),
 });
 
 // The id of the "Local (Paseo)" connection; a host has at most one.

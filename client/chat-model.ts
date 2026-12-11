@@ -11,9 +11,9 @@ export interface ChatRow {
 }
 
 // Every shown host's chats in one list, newest activity first (as the inbox merges its rows).
-export function mergeChats(lists: readonly { hostId: string; connection?: string | null; chats: readonly ChatSummary[] }[]): ChatRow[] {
+export function mergeChats(lists: readonly { hostId: string; connection?: string | null; wave?: number; chats: readonly ChatSummary[] }[]): ChatRow[] {
   return mergeNewestFirst(
-    lists.map((list) => ({ hostId: list.hostId, connection: list.connection ?? null, items: list.chats })),
+    lists.map((list) => ({ hostId: list.hostId, connection: list.connection ?? null, wave: list.wave, items: list.chats })),
     (chat) => chat.updatedAt,
   ).map(({ hostId, connection, item }) => ({ hostId, connection, chat: item }));
 }

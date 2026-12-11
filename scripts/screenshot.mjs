@@ -75,6 +75,8 @@ const url = values.url ?? `http://127.0.0.1:${readFileSync(join(home, "port"), "
 const out = resolve(values.out ?? join(repo, "docs/screenshots"));
 mkdirSync(out, { recursive: true });
 
+// SHOT_SCHEME=dark takes the sets in dark mode (use another --out so the light PNGs stay).
+const SCHEME = process.env.SHOT_SCHEME === "dark" ? "dark" : "light";
 const SIZES = {
   desktop: { width: 1440, height: 900 },
   phone: { width: 390, height: 844 },
@@ -150,7 +152,7 @@ async function openMultica(page, compact) {
 }
 
 // The Multica navigation: a rail on wide layouts, the home screen on a phone (back returns to it).
-async function navTo(page, compact, name) {
+async function navTo(page, compact, name, { track = false } = {}) {
   if (compact) {
     const home = page.getByRole("button", { name: "New issue", exact: true });
     for (let i = 0; i < 4 && !(await home.isVisible().catch(() => false)); i++) {
@@ -159,6 +161,10 @@ async function navTo(page, compact, name) {
     }
   }
   await page.getByRole("button", { name }).first().click();
+  if (track) {
+    await page.waitForTimeout(150);
+    await page.evaluate(() => window.__moves.seen.clear());
+  }
   await settle(page, 500);
 }
 
@@ -1007,7 +1013,7 @@ async function shootMotion(context, page, label, compact) {
 
 // Reduced motion emulated: no shimmer band, a still beam and spinner, and the chat opens at once.
 async function checkReducedMotion(browser, label, compact) {
-  const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light", reducedMotion: "reduce" });
+  const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, reducedMotion: "reduce" });
   const page = await context.newPage();
   await openApp(page, compact);
   await openBoard(page, compact);
@@ -2681,6 +2687,104 @@ async function shootDown(context, label, compact) {
   console.log(`${label}: Build box back, banner gone`);
 }
 
+// Issue #155 item 1: when a host answers slowly, nothing already on screen may move when it lands.
+// With both hosts on, one host's reads are slowed (comment-control.json / chat-control.json's
+// readDelayMs) and each merged list is opened on a fresh page load. A sampler in the page records,
+// every frame, the top of every labelled element and heading; the check fails when one that was on
+// screen has moved more than 2 px by the time both hosts have answered. Run for each host as the slow one.
+const SLOW_MS = 3500;
+
+async function installMoveSampler(page) {
+  await page.evaluate(() => {
+    // By DOM node, so two rows with the same text are told apart and a row that is re-rendered in place
+    // (a skeleton filled in) isn't a move. The navigation rail (the 320 px column at x 320-560 on a wide
+    // layout) is left out: rows under its Projects list shift by the section a host adds, which is
+    // counted separately ("rail").
+    const seen = new Map();
+    window.__moves = { seen, frames: 0 };
+    const tick = () => {
+      for (const el of document.querySelectorAll("[aria-label], [role=heading], [dir=auto]")) {
+        const box = el.getBoundingClientRect();
+        if (box.width === 0 || box.height === 0 || box.bottom < 0 || box.top > innerHeight) continue;
+        const style = getComputedStyle(el);
+        if (style.visibility === "hidden" || style.display === "none") continue;
+        const name = el.getAttribute("aria-label") || el.textContent || "";
+        // Placeholders aren't content: a skeleton gives way to what it stands for.
+        if (/^Loading/.test(name)) continue;
+        // The chat list's footer link sits under the list, so it goes down with the list's own end.
+        if (/^(Show )?[Aa]rchived chats$/.test(name)) continue;
+        const rail = innerWidth > 700 && box.left >= 320 && box.right <= 560;
+        const entry = seen.get(el);
+        if (!entry) seen.set(el, { name, rail, first: box.top, last: box.top, max: 0 });
+        else {
+          entry.last = box.top;
+          entry.max = Math.max(entry.max, Math.abs(box.top - entry.first));
+        }
+      }
+      window.__moves.frames++;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+async function readMoves(page) {
+  return page.evaluate(() => [...window.__moves.seen.values()].filter((entry) => entry.max > 0).map((entry) => ({ key: entry.name, rail: entry.rail, first: entry.first, last: entry.last, max: entry.max })));
+}
+
+function setReadDelay(dir, ms) {
+  const base = join(dir, "fake-multica");
+  for (const name of ["comment-control.json", "chat-control.json"]) {
+    if (ms) writeFileSync(join(base, name), JSON.stringify({ readDelayMs: ms }));
+    else rmSync(join(base, name), { force: true });
+  }
+}
+
+async function checkSlowHost(context, label, compact) {
+  const dirs = { Laptop: home, "Build box": secondHome };
+  const lists = [
+    { name: "agents", nav: /^Agents/ },
+    { name: "working", nav: /^Working, / },
+    { name: "pull-requests", nav: /^Pull requests, \d+ need your review$/ },
+    { name: "inbox", nav: /^Inbox, \d+ unread$/ },
+    { name: "chat", nav: /^Chat, \d+ unread$/ },
+  ];
+  const failures = [];
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await addSecondHost(page, compact);
+  try {
+    for (const slow of Object.keys(dirs)) {
+      for (const list of lists) {
+        for (const dir of Object.values(dirs)) setReadDelay(dir, 0);
+        // A cold start: the slow host's reads are slow from the first request, so nothing of it is cached.
+        setReadDelay(dirs[slow], SLOW_MS);
+        await page.goto(url);
+        await passOnboarding(page, compact);
+        await openMultica(page, compact);
+        await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
+        await installMoveSampler(page);
+        // Tracking starts once the screen has changed (the old screen's elements going away aren't moves).
+        await navTo(page, compact, list.nav, { track: true });
+        await page.waitForTimeout(500);
+        await shoot(page, `${label}-slow-host-${list.name}-${slow === "Laptop" ? "first" : "second"}-early`);
+        await page.waitForTimeout(SLOW_MS + 2500);
+        const all = await readMoves(page);
+        const moved = all.filter((entry) => !entry.rail);
+        const railWorst = all.filter((entry) => entry.rail).reduce((max, entry) => Math.max(max, entry.max), 0);
+        const worst = moved.reduce((max, entry) => Math.max(max, entry.max), 0);
+        console.log(`${label}: ${list.name}, ${slow} slow: largest move of anything on screen ${worst.toFixed(1)} px (rail ${railWorst.toFixed(1)} px)${moved.length ? ` (${moved.slice(0, 12).map((entry) => `${entry.key.slice(0, 40)} ${entry.first.toFixed(0)}->${entry.last.toFixed(0)}`).join("; ")})` : ""}`);
+        if (worst > 2) failures.push(`${list.name} with ${slow} slow moved ${worst.toFixed(1)} px`);
+        await shoot(page, `${label}-slow-host-${list.name}-${slow === "Laptop" ? "first" : "second"}-late`);
+      }
+    }
+  } finally {
+    setReadDelay(dirs.Laptop, 0);
+    setReadDelay(dirs["Build box"], 0);
+  }
+  if (failures.length) throw new Error(`${label}: something on screen moved when a slow host landed: ${failures.join("; ")}`);
+}
+
 // Paseo's header host picker (it shows once the plugin is on two hosts): the host it names.
 async function pickerLabel(page) {
   return (await page.getByTestId("plugin-host-filter-trigger").filter({ visible: true }).first().innerText().catch(() => "")).trim();
@@ -2840,6 +2944,27 @@ async function checkLastHostShake(context, page, label, compact) {
   await filmstrip(context, `${label}-hosts-shake`, [{ caption: "Tapping the last host on: the chip shakes once (frames as they were drawn, offset beneath), then rests; with reduced motion it stays still. No message.", frames, times, width: Math.round(clip.width * 2) }]);
 }
 
+// Issue #155 item 2: a host or connection chip on a phone has a 44 pt tap area (its box plus hitSlop), and a merged
+// inbox row names its host in text beside the colour mark. `name` is the chip's accessibility label.
+async function checkChipTap(page, name, where) {
+  const chip = page.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
+  await chip.waitFor({ timeout: 15_000 });
+  const box = await chip.boundingBox();
+  const extra = Math.max(0, (44 - box.height) / 2);
+  const hits = await page.evaluate(({ x, ys, name }) => ys.map((y) => Boolean(document.elementFromPoint(x, y)?.closest(`[aria-label="${name}"]`))), { x: box.x + box.width / 2, ys: [box.y - extra + 1, box.y + box.height + extra - 1], name });
+  console.log(`${where}: "${name}" is ${box.height} px high, its tap area is ${box.height >= 43.5 ? "its own box" : `${extra.toFixed(0)} px past it (${hits.join("/")})`}`);
+  if (box.height < 43.5 && !hits.every(Boolean)) throw new Error(`${where}: "${name}" (${box.height} px high) has no 44 pt tap area`);
+  return box;
+}
+
+async function checkRowHostText(page, host, where) {
+  const tags = page.getByLabel(`On ${host}`, { exact: true }).filter({ visible: true });
+  await tags.first().waitFor({ timeout: 15_000 });
+  const text = (await tags.first().innerText()).trim();
+  console.log(`${where}: a merged row's host mark reads "${text}"`);
+  if (text !== host) throw new Error(`${where}: the merged row's host mark reads "${text}", expected the host's name "${host}"`);
+}
+
 async function shootHosts(context, label, compact) {
   const page = await context.newPage();
   await openApp(page, compact);
@@ -2859,6 +2984,15 @@ async function shootHosts(context, label, compact) {
   await page.getByLabel("On Build box", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page, 1500);
   await shoot(page, `${label}-hosts-all-inbox`);
+  await checkRowHostText(page, "Build box", `${label} merged inbox`);
+  if (compact) {
+    await page.goBack();
+    await settle(page, 500);
+    await checkChipTap(page, "Host Laptop", label);
+    await checkChipTap(page, "Host Build box", label);
+    await navTo(page, compact, /^Inbox, \d+ unread$/);
+    await settle(page, 600);
+  }
   await shootHeaderHost(page, label, compact);
   if (compact) {
     await navTo(page, compact, "New issue");
@@ -3027,6 +3161,16 @@ async function fillSetting(page, testId, text) {
   await input.fill(text);
 }
 
+// The saved connections' ids, from the settings screen's test ids.
+async function savedConnectionIds(page) {
+  return page.evaluate(() => [...new Set([...document.querySelectorAll("[data-testid^=\"multica-connection-\"]")].map((el) => el.getAttribute("data-testid").slice("multica-connection-".length)))].filter((id) => !/^(default|label|profile|workspace|add|local)$|^(name|save|remove|done)-/.test(id)));
+}
+
+async function pressIn(page, testId) {
+  const row = page.getByTestId(testId);
+  await row.getByRole("button").first().click().catch(() => row.click());
+}
+
 async function shootConnections(context, label, compact) {
   const page = await context.newPage();
   await openApp(page, compact);
@@ -3035,27 +3179,98 @@ async function shootConnections(context, label, compact) {
   await page.getByText("multica", { exact: true }).first().click();
   await page.getByTestId("plugin-settings-tab-connections").click();
   await page.getByTestId("multica-connections").waitFor({ timeout: 30_000 });
-  // Connections are saved on the host and outlive a daemon restart: start from none.
-  const remove = page.getByTestId("multica-connections").getByText("Remove", { exact: true });
-  for (let i = 0; i < 10 && (await remove.count()) > 0; i++) {
-    await remove.first().click();
+  // Connections are saved on the host and outlive a daemon restart: start from none (Edit, Remove, Confirm remove).
+  for (const id of await savedConnectionIds(page)) {
+    await pressIn(page, `multica-connection-${id}`);
+    await pressIn(page, `multica-connection-remove-${id}`);
+    await pressIn(page, `multica-connection-remove-${id}`);
     await settle(page, 600);
+  }
+  // Item 3: the default connection is named after its workspace, not "Default".
+  const defaultRow = page.getByTestId("multica-connection-default");
+  await defaultRow.getByText("Lumen", { exact: true }).waitFor({ timeout: 15_000 });
+  console.log(`${label}: the default connection's row is named "Lumen"`);
+  // Item 4: neutral placeholders, so they don't look like the values just entered.
+  for (const [id, expected] of [["multica-connection-label", "e.g. Staging"], ["multica-connection-profile", "e.g. staging"]]) {
+    const field = page.getByTestId(id);
+    const input = (await field.evaluate((el) => el.tagName === "INPUT" || el.tagName === "TEXTAREA")) ? field : field.locator("input, textarea").first();
+    const placeholder = await input.getAttribute("placeholder");
+    if (placeholder !== expected) throw new Error(`${label}: the ${id} placeholder is "${placeholder}", expected "${expected}"`);
   }
   await fillSetting(page, "multica-connection-label", "Operations");
   await fillSetting(page, "multica-connection-profile", "ops");
   await page.getByText("The profile's default").first().waitFor({ timeout: 10_000 }).catch(() => {});
   await settle(page, 1500);
   await shoot(page, `${label}-connections-form`);
-  await page.getByTestId("multica-connection-add").getByRole("button").first().click().catch(() => page.getByTestId("multica-connection-add").click());
+  await pressIn(page, "multica-connection-add");
   await page.locator("[data-testid^=\"multica-connection-operations-\"]").first().waitFor({ timeout: 15_000 });
   await settle(page, 800);
   await shoot(page, `${label}-connections-settings`);
+
+  // Item 4: the same name, then the same profile again: Add stays off and the hint says which.
+  const addRow = page.getByTestId("multica-connection-add");
+  const placeholderAfter = await page.getByTestId("multica-connection-label").locator("input, textarea").first().getAttribute("placeholder").catch(() => null);
+  if (placeholderAfter !== null && placeholderAfter !== "e.g. Staging") throw new Error(`${label}: after Add the Name placeholder is "${placeholderAfter}"`);
+  await fillSetting(page, "multica-connection-label", "Operations");
+  await fillSetting(page, "multica-connection-profile", "ops");
+  await addRow.getByText("A connection named Operations already exists. Pick another name.").waitFor({ timeout: 10_000 });
+  await fillSetting(page, "multica-connection-label", "Ops again");
+  await addRow.getByText("Profile ops is already added as Operations.").waitFor({ timeout: 10_000 });
+  await settle(page, 400);
+  await shoot(page, `${label}-connections-duplicate`);
+  const disabled = await addRow.getByRole("button").first().evaluate((el) => el.getAttribute("aria-disabled") === "true" || el.hasAttribute("disabled"));
+  if (!disabled) throw new Error(`${label}: Add is on for a duplicate profile`);
+  console.log(`${label}: Add is off for a duplicate name and a duplicate profile, and the hint says which`);
+  await fillSetting(page, "multica-connection-label", "");
+  await fillSetting(page, "multica-connection-profile", "");
+
+  // Item 3: Remove asks first; Edit renames; the default can be named.
+  const opsId = (await savedConnectionIds(page)).find((id) => id.startsWith("operations-"));
+  await pressIn(page, `multica-connection-${opsId}`);
+  await page.getByTestId(`multica-connection-remove-${opsId}`).waitFor({ timeout: 10_000 });
+  await settle(page, 400);
+  await shoot(page, `${label}-connections-edit`);
+  await pressIn(page, `multica-connection-remove-${opsId}`);
+  await page.getByText("Confirm remove").first().waitFor({ timeout: 10_000 });
+  await settle(page, 600);
+  await shoot(page, `${label}-connections-confirm`);
+  if ((await page.getByTestId(`multica-connection-remove-${opsId}`).count()) === 0) throw new Error(`${label}: Remove removed the connection on the first press`);
+  await pressIn(page, `multica-connection-done-${opsId}`);
+  await settle(page, 600);
+  if (!(await savedConnectionIds(page)).includes(opsId)) throw new Error(`${label}: Done after a first Remove press removed the connection`);
+  console.log(`${label}: Remove asks for a confirmation and Done keeps the connection`);
+  await pressIn(page, `multica-connection-${opsId}`);
+  await fillSetting(page, `multica-connection-name-${opsId}`, "Ops East");
+  await pressIn(page, `multica-connection-save-${opsId}`);
+  await page.getByTestId(`multica-connection-${opsId}`).getByText("Ops East", { exact: true }).waitFor({ timeout: 15_000 });
+  await pressIn(page, `multica-connection-${opsId}`);
+  await fillSetting(page, `multica-connection-name-${opsId}`, "Operations");
+  await pressIn(page, `multica-connection-save-${opsId}`);
+  await page.getByTestId(`multica-connection-${opsId}`).getByText("Operations", { exact: true }).waitFor({ timeout: 15_000 });
+  console.log(`${label}: a connection can be renamed`);
+  await pressIn(page, "multica-connection-default");
+  await fillSetting(page, "multica-connection-name-default", "Home base");
+  await pressIn(page, "multica-connection-save-default");
+  await page.getByTestId("multica-connection-default").getByText("Home base", { exact: true }).waitFor({ timeout: 15_000 });
+  await settle(page, 400);
+  await shoot(page, `${label}-connections-default-named`);
+  // Emptying the name goes back to the workspace's.
+  await pressIn(page, "multica-connection-default");
+  await fillSetting(page, "multica-connection-name-default", "");
+  await pressIn(page, "multica-connection-save-default");
+  await page.getByTestId("multica-connection-default").getByText("Lumen", { exact: true }).waitFor({ timeout: 15_000 });
+  console.log(`${label}: the default connection can be named, and goes back to "Lumen"`);
 
   await page.goto(url);
   await passOnboarding(page, compact);
   await openMultica(page, compact);
   const operations = page.getByRole("button", { name: "Connection Operations", exact: true }).first();
   await operations.waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Connection Lumen", exact: true }).first().waitFor({ timeout: 15_000 });
+  if (compact) {
+    await checkChipTap(page, "Connection Operations", label);
+    await checkChipTap(page, "Connection Lumen", label);
+  }
   await navTo(page, compact, /^Inbox, \d+ unread$/);
   await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
   await settle(page, 1000);
@@ -4882,7 +5097,7 @@ async function shootInboxFilters(context, label, compact) {
   if (!(await menuOpen())) await openMenu();
   await shoot(page, `${label}-inbox-filters-dark`);
   await closeMenu();
-  await page.emulateMedia({ colorScheme: "light" });
+  await page.emulateMedia({ colorScheme: SCHEME });
   await page.evaluate(() => localStorage.setItem("@paseo:plugin-device-settings:multica/appearance", JSON.stringify({ version: 1, values: { multicaTheme: false } })));
   await page.reload();
   await passOnboarding(page, compact);
@@ -5117,7 +5332,7 @@ async function shootInboxUsability(context, label, compact) {
   await visible(page.getByRole("textbox", { name: "Time of day" })).waitFor({ timeout: 3000 });
   await settle(page, 400);
   await shoot(page, `${label}-inbox-snooze-pick-dark`);
-  await page.emulateMedia({ colorScheme: "light" });
+  await page.emulateMedia({ colorScheme: SCHEME });
 }
 
 const browser = await chromium.launch();
@@ -5125,7 +5340,7 @@ try {
   if (only === "inbox-usability") {
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light", ...(compact ? { hasTouch: true } : {}) });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, ...(compact ? { hasTouch: true } : {}) });
       await shootInboxUsability(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `inbox-usability-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5136,8 +5351,11 @@ try {
   if (only === "connections") {
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
-      await shootConnections(context, label, compact);
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
+      await shootConnections(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `connections-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
       await context.close();
     }
   }
@@ -5145,7 +5363,7 @@ try {
     if (!secondHome) throw new Error("--only inbox-filters-old needs --second-home (a host on the plugin from before #141)");
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootInboxFiltersOld(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `inbox-filters-old-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5156,7 +5374,7 @@ try {
   if (only === "inbox-filters") {
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await (secondHome ? shootInboxFiltersHosts : shootInboxFilters)(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `inbox-filters-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5167,7 +5385,7 @@ try {
   if (only === "local") {
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootLocal(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `local-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5178,7 +5396,7 @@ try {
   if (only === "local-write") {
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootLocalWrite(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `local-write-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5189,7 +5407,7 @@ try {
   if (only === "local-inbox") {
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootLocalInbox(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `local-inbox-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5201,7 +5419,7 @@ try {
     if (only !== set) continue;
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await run(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `${set}-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5213,7 +5431,7 @@ try {
     if (!secondHome) throw new Error("--only search needs --second-home");
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootSearch(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `search-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5225,7 +5443,7 @@ try {
     if (!secondHome) throw new Error("--only command needs --second-home");
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootCommand(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `command-failed-${label}.png`) }).catch(() => {});
         throw error;
@@ -5238,7 +5456,7 @@ try {
     for (const label of sizes) {
       const compact = label === "phone";
       // Scale 1 on phones too: headless Chromium draws Paseo's terminal blank at scale 2.
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootPaseo(context, label, compact);
       await context.close();
     }
@@ -5247,7 +5465,7 @@ try {
     if (!secondHome) throw new Error("--only hop needs --second-home");
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await checkHop(context, label, compact);
       await context.close();
     }
@@ -5256,9 +5474,21 @@ try {
     if (!secondHome) throw new Error("--only down needs --second-home");
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootDown(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `down-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
+      await context.close();
+    }
+  }
+  if (only === "slow-host") {
+    if (!secondHome) throw new Error("--only slow-host needs --second-home");
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
+      await checkSlowHost(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `slow-host-failed-${label}.png`) }).catch(() => {});
         throw error;
       });
       await context.close();
@@ -5268,19 +5498,19 @@ try {
     if (!secondHome) throw new Error("--only hosts needs --second-home");
     for (const label of sizes) {
       const compact = label === "phone";
-      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light" });
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
       await shootHosts(context, label, compact);
       await context.close();
     }
   }
-  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" ? [] : sizes) {
+  for (const label of only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" ? [] : sizes) {
     if (only === "theme") {
       await shootTheme(label);
       continue;
     }
     const viewport = SIZES[label];
     const compact = label === "phone";
-    const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light", ...(only === "scroll" && compact ? { hasTouch: true } : {}) });
+    const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, ...(only === "scroll" && compact ? { hasTouch: true } : {}) });
     const page = await context.newPage();
     await openApp(page, compact);
     await openBoard(page, compact);
