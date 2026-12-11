@@ -36,13 +36,20 @@ export const COLUMN_LABELS: Record<string, string> = {
 // back to it) draws only what shows; the idle fill below adds the rest. Scrolling near the end draws
 // BOARD_STEP more per column at a time, small enough that adding them doesn't hold up a frame.
 export const BOARD_PAGE = 12;
+// A phone shows one column, five or six cards tall: its first draw stops there and the idle fill
+// draws the rest (issue #135).
+export const BOARD_PAGE_COMPACT = 6;
+
+export function firstPage(compact: boolean): number {
+  return compact ? BOARD_PAGE_COMPACT : BOARD_PAGE;
+}
 export const BOARD_STEP = 10;
 // ...drawn a couple per column per frame, so no frame waits on a batch of new cards.
 export const BOARD_TRICKLE = 2;
 // After the first draw, columns fill up to BOARD_PREFILL cards BOARD_TRICKLE at a time while nothing
 // else is happening (no scroll for PREFILL_QUIET_MS), so scrolling rarely has to wait for cards and
 // draws none while it moves. Past that, scrolling near the end draws more.
-export const BOARD_PREFILL = 100;
+export const BOARD_PREFILL = 40;
 export const PREFILL_QUIET_MS = 250;
 // The shortest a card is, for how many cards coming back to a scrolled board needs at once.
 const SHORTEST_CARD = 90;

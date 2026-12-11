@@ -1,7 +1,7 @@
 import { PrChips, usePrsByIssue } from "./pr-list";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, ScrollView as HostScrollView } from "@getpaseo/plugin/client/ui";
-import { memo, useCallback, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import type { ScrollView as NativeScrollView } from "react-native";
 import { Animated, PanResponder, Pressable, Text, View } from "react-native";
 import type { IssueCard, PrListRow } from "../shared/contracts";
@@ -21,7 +21,7 @@ import { paletteOf } from "./palette";
 import { countRender } from "./perf";
 const PREFERRED_PHONE_COLUMN = "in_progress";
 
-interface BoardViewProps {
+export interface BoardViewProps {
   theme: PluginTheme;
   compact: boolean;
   issues: IssueCard[];
@@ -41,6 +41,8 @@ interface BoardViewProps {
   onCreateInColumn?(category: string): void;
   // Shown at the right of the phone's status tabs (the working chip).
   switcherAccessory?: ReactNode;
+  // False while the board is kept, hidden, under another section (issue #135): its keys are off.
+  active?: boolean;
 }
 
 type Column = { category: string; issues: IssueCard[] };
@@ -272,13 +274,22 @@ function EdgeFade({ color }: { color: string }) {
   );
 }
 
-function ColumnPill({ theme, column, selected, onPress }: { theme: PluginTheme; column: Column; selected: boolean; onPress(): void }) {
+// A phone's status tab, memoised: drawing more cards into the column redraws no tab (issue #135).
+const ColumnTab = memo(function ColumnTab({ theme, category, count, selected, onSelect, onTabLayout }: { theme: PluginTheme; category: string; count: number; selected: boolean; onSelect(category: string): void; onTabLayout(category: string, x: number): void }) {
+  return (
+    <View onLayout={(event) => onTabLayout(category, event.nativeEvent.layout.x)}>
+      <ColumnPill theme={theme} category={category} count={count} selected={selected} onPress={() => onSelect(category)} />
+    </View>
+  );
+});
+
+function ColumnPill({ theme, category, count, selected, onPress }: { theme: PluginTheme; category: string; count: number; selected: boolean; onPress(): void }) {
   const colors = paletteOf(theme);
-  const label = COLUMN_LABELS[column.category] ?? column.category;
+  const label = COLUMN_LABELS[category] ?? category;
   return (
     <Pressable
       accessibilityRole="tab"
-      accessibilityLabel={`${label}, ${column.issues.length}`}
+      accessibilityLabel={`${label}, ${count}`}
       accessibilityState={{ selected }}
       onPress={onPress}
       style={{
@@ -293,9 +304,9 @@ function ColumnPill({ theme, column, selected, onPress }: { theme: PluginTheme; 
         backgroundColor: selected ? colors.surface : colors.control,
       }}
     >
-      <StatusIcon theme={theme} category={column.category} size={iconSize.xs} />
+      <StatusIcon theme={theme} category={category} size={iconSize.xs} />
       <Text style={{ color: selected ? colors.text : colors.textMuted, ...font.caption, fontWeight: selected ? weight.semibold : weight.regular }}>{label}</Text>
-      <Text style={{ color: colors.textMuted, ...font.caption }}>{column.issues.length}</Text>
+      <Text style={{ color: colors.textMuted, ...font.caption }}>{count}</Text>
     </Pressable>
   );
 }
@@ -324,14 +335,15 @@ function ShowMore({ theme, label, hidden, onPress }: { theme: PluginTheme; label
   );
 }
 
-export function BoardView({ theme, compact, issues, showDone, limit, onShowMore, moreRef, scrollX, onScrollX, onOpenIssue, onMoveToColumn, onCreateInColumn, switcherAccessory }: BoardViewProps) {
+export function BoardView({ theme, compact, issues, showDone, limit, onShowMore, moreRef, scrollX, onScrollX, onOpenIssue, onMoveToColumn, onCreateInColumn, switcherAccessory, active = true }: BoardViewProps) {
   // A phone shows one column at a time, so Done is just another tab there.
-  const columns = groupByCategory(issues, showDone || compact);
+  const columns = useMemo(() => groupByCategory(issues, showDone || compact), [issues, showDone || compact]);
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const prsFor = usePrsByIssue();
   // A phone: the selected tab names the column, so it is scrolled into view (the tabs share their row).
   const tabsRef = useRef<NativeScrollView>(null);
   const tabX = useRef(new Map<string, number>());
+  const onTabLayout = useCallback((category: string, x: number) => void tabX.current.set(category, x), []);
   const shownCategory = compact ? pickActive(columns, activeCategory).category : null;
   useEffect(() => {
     if (!shownCategory) return;
@@ -359,9 +371,7 @@ export function BoardView({ theme, compact, issues, showDone, limit, onShowMore,
           <View style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
             <HostScrollView ref={tabsRef} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space[1], paddingRight: FADE_WIDTH }}>
               {columns.map((column) => (
-                <View key={column.category} onLayout={(event) => tabX.current.set(column.category, event.nativeEvent.layout.x)}>
-                  <ColumnPill theme={theme} column={column} selected={column.category === active.category} onPress={() => setActiveCategory(column.category)} />
-                </View>
+                <ColumnTab key={column.category} theme={theme} category={column.category} count={column.issues.length} selected={column.category === active.category} onSelect={setActiveCategory} onTabLayout={onTabLayout} />
               ))}
             </HostScrollView>
             <EdgeFade color={paletteOf(theme).page} />
@@ -387,13 +397,14 @@ export function BoardView({ theme, compact, issues, showDone, limit, onShowMore,
     );
   }
 
-  return <DesktopBoard theme={theme} columns={columns} limit={limit} onShowMore={onShowMore} moreRef={moreRef} scrollX={scrollX} onScrollX={onScrollX} prsFor={prsFor} onOpenIssue={onOpenIssue} onMoveToColumn={onMoveToColumn} onCreateInColumn={onCreateInColumn} />;
+  return <DesktopBoard theme={theme} active={active} columns={columns} limit={limit} onShowMore={onShowMore} moreRef={moreRef} scrollX={scrollX} onScrollX={onScrollX} prsFor={prsFor} onOpenIssue={onOpenIssue} onMoveToColumn={onMoveToColumn} onCreateInColumn={onCreateInColumn} />;
 }
 
 let lastWidth = 0;
 
 function DesktopBoard({
   theme,
+  active,
   columns,
   limit,
   onShowMore,
@@ -406,6 +417,7 @@ function DesktopBoard({
   onCreateInColumn,
 }: {
   theme: PluginTheme;
+  active: boolean;
   columns: Column[];
   limit: number;
   onShowMore(): void;
@@ -432,6 +444,12 @@ function DesktopBoard({
     setMore((current) => (current === next ? current : next));
   };
   const restoreX = useRef(scrollX ?? 0);
+  // Shown again after being kept hidden (BoardSection): back to its sideways scroll.
+  const wasActive = useRef(active);
+  useLayoutEffect(() => {
+    if (active && !wasActive.current && box.current.x > 0) scroller.current?.scrollTo({ x: box.current.x, animated: false });
+    wasActive.current = active;
+  }, [active]);
   const [hover, setHover] = useState<string | null>(null);
   const webHover = useWebHover();
   // Keyboard: J / K walk the cards column by column, O opens the one they rest on. (Arrow keys and
@@ -443,7 +461,7 @@ function DesktopBoard({
   // A card that comes into a column after the board was drawn (its status changed, here or by an
   // agent) fades in there (issue #104); the 10 s refresh brings the same cards back and moves none.
   const arrived = useArrivals(columns.flatMap((column) => column.issues.map((issue) => `${column.category}:${issue.id}`)));
-  const scope = useShortcutScope("board");
+  const scope = useShortcutScope("board", active);
   const step = (by: number) => {
     if (order.length === 0) return false;
     const at = focusedId ? order.indexOf(focusedId) : -1;
@@ -477,6 +495,8 @@ function DesktopBoard({
       horizontal
       scrollEventThrottle={32}
       onLayout={(event) => {
+        // Hidden under another section (no size): keep the columns as they are.
+        if (event.nativeEvent.layout.width === 0) return;
         box.current.width = lastWidth = event.nativeEvent.layout.width;
         setWidth(event.nativeEvent.layout.width);
         updateMore();
@@ -491,6 +511,7 @@ function DesktopBoard({
         updateMore();
       }}
       onScroll={(event) => {
+        if (!active) return;
         box.current.x = event.nativeEvent.contentOffset.x;
         onScrollX?.(box.current.x);
         updateMore();
