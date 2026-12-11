@@ -13,7 +13,7 @@ import { HeaderButton } from "./ticket-page";
 import type { TicketNav } from "./rapid";
 import type { Source } from "./source";
 import { ScreenRoot } from "./screen-root";
-import { ChatFabClearance, HeaderChatButton, useFabInset } from "./chat-panel";
+import { ChatFabClearance, HeaderChatButton, useChatPage, useFabInset } from "./chat-panel";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -259,6 +259,8 @@ export function PrBody({ theme, compact, params, openScreen, onBack, backLabel }
   useShortcut("pr.approve", () => (page.data ? dispatch({ type: "sheet", open: true }) : false), { scope });
   useShortcut("pr.comment", () => (!page.data ? false : issueId ? setQuick(true) : setTab("conversation")), { scope });
   useShortcut("pr.merge", () => (page.data?.pr.state === "OPEN" ? setManage({ open: true, view: "merge" }) : false), { scope });
+  // The chat offers this pull request as context (issue #156).
+  useChatPage(page.data ? { kind: "pr", id: `${repo}#${number}`, label: `${repo.split("/").pop()}#${number}`, title: page.data.pr.title, url: page.data.pr.url, source: sourceKey(source) } : null);
 
   if (!page.data) {
     return (

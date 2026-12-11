@@ -8,6 +8,7 @@ import { createContext, useContext, useEffect, useId, useState, type ReactNode }
 import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { Spinner } from "./motion-views";
 import { period } from "./motion";
+import type { ChatPage } from "../shared/chat-page";
 import { FAB_GAP, FAB_SIZE, type ChatButtonState } from "./chat-dock-model";
 import { KeyHint } from "./shortcut-runtime";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
@@ -35,6 +36,8 @@ export interface ChatHostControl {
   close(): void;
   // The host of the record the screen shows in place (the board's open ticket), or null.
   setViewHost(hostId: string | null): void;
+  // The ticket or pull request the screen shows, which the chat offers as context (issue #156).
+  setPage(page: ChatPage | null): void;
   // The phone's navigation (home) has its own Chat button beside New issue, so the floating one steps aside.
   setFabHidden(hidden: boolean): void;
   // How this screen opens a ticket made from a chat (in place on the wide board); null for the default.
@@ -43,10 +46,20 @@ export interface ChatHostControl {
 
 export const ChatHostContext = createContext<ChatHostControl | null>(null);
 
-const NO_CHAT: ChatHostControl = { available: false, header: false, reserve: false, state: { unread: 0, replying: false, value: "" }, open: false, toggle() {}, openChat() {}, close() {}, setViewHost() {}, setFabHidden() {}, setTicketOpener() {} };
+const NO_CHAT: ChatHostControl = { available: false, header: false, reserve: false, state: { unread: 0, replying: false, value: "" }, open: false, toggle() {}, openChat() {}, close() {}, setViewHost() {}, setPage() {}, setFabHidden() {}, setTicketOpener() {} };
 
 export function useChatHost(): ChatHostControl {
   return useContext(ChatHostContext) ?? NO_CHAT;
+}
+
+// A screen tells the chat which ticket or pull request it shows (null: none), for as long as it shows it.
+export function useChatPage(page: ChatPage | null): void {
+  const { setPage } = useChatHost();
+  const key = page ? [page.source, page.kind, page.id, page.label, page.title, page.url ?? ""].join("\u0000") : "";
+  useEffect(() => {
+    setPage(page);
+    return () => setPage(null);
+  }, [key, setPage]);
 }
 
 // --- Clearance for the phone's floating button ----------------------------------------------------

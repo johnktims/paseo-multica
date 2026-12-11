@@ -8,6 +8,7 @@
 // metadata, in the plugin's scratch folder ($PASEO_HOME/plugin-data/multica/chats) or, when you pick
 // one at New chat, in a project's own folder (no worktree). How far it was read, whether it is
 // archived and the messages waiting for a turn of their own are the plugin's (local-store.ts).
+import { withoutContext } from "../shared/chat-page.ts";
 import type { ChatMessage, ChatSummary } from "../shared/contracts.ts";
 import type { ChatRecord, PendingMessage } from "./local-store.ts";
 import type { LocalAgent, QueueItem } from "./paseo-api.ts";
@@ -46,7 +47,8 @@ const TITLE_LIMIT = 30;
 // Named from the first message, as Multica names its chats: on one line, cut to 29 characters and
 // "…" when it is longer than 30.
 export function chatTitle(text: string | undefined): string {
-  const line = (text ?? "").replace(/\s+/g, " ").trim();
+  // Not the context line a page adds ahead of the message (shared/chat-page.ts).
+  const line = withoutContext(text ?? "").replace(/\s+/g, " ").trim();
   if (!line) return "New chat";
   return line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT - 1).trimEnd()}…` : line;
 }

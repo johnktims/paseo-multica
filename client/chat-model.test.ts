@@ -67,13 +67,19 @@ test("Make this a ticket: title from your first message, the conversation quoted
     message("m3", false, "", {}),
     message("m4", true, "", { failure: "run failed" }),
   ]);
-  assert.equal(prefill.title, "Why does the retry test fail on Mondays?");
+  assert.equal(prefill.title, "Retry flakes");
   assert.equal(prefill.assigneeId, "a1");
   assert.equal(
     prefill.description,
     "From a chat with Builder:\n\n**You:**\n\n> Why does the retry test fail on Mondays?\n> It passes on a rerun.\n\n**Builder:**\n\n> It reads the clock twice.\n>\n> Freeze it in the test.\n\n**Builder:**\n\n> (failed: run failed)",
   );
-  const long = ticketFromChat({ title: "T", agentId: "a1", agentName: "Builder" }, [message("m1", false, "x".repeat(200))]);
+  const mondays = message("m1", false, "[LUM-1](mention://issue/i1)\n\nThe checkout retry test fails most Monday mornings and passes on a rerun. Any idea why that is?");
+  const cut = ticketFromChat({ title: "The checkout retry test fails…", agentId: "a1", agentName: "B" }, [mondays]);
+  // A title Multica cut with "…" gives way to the first message, cut at a word, without the mention.
+  assert.equal(cut.title, "The checkout retry test fails most Monday mornings and passes on a rerun. Any…");
+  assert.ok(cut.title.length <= 80);
+  assert.equal(ticketFromChat({ title: "New chat", agentId: "a1", agentName: "B" }, [message("m1", false, "Short one")]).title, "Short one");
+  const long = ticketFromChat({ title: "New chat", agentId: "a1", agentName: "Builder" }, [message("m1", false, "x".repeat(200))]);
   assert.equal(long.title.length, 80);
   assert.ok(long.title.endsWith("…"));
   assert.equal(ticketFromChat({ title: "Chat title", agentId: "a1", agentName: "B" }, []).title, "Chat title");

@@ -3,7 +3,7 @@ import { sourceKey, useSource } from "./source";
 import { ticketDraftPrefix } from "./drafts";
 import { useDraft } from "./use-draft";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { TapTarget } from "./tap-target";
 
@@ -16,6 +16,13 @@ import { queueComment } from "./outbox-store";
 import { useMentionBox } from "./mention-box";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+
+export interface ComposerContext {
+  chip: ReactNode;
+  wrap(content: string): string;
+  active: boolean;
+  used(): void;
+}
 
 interface ComposerProps {
   theme: PluginTheme;
@@ -36,6 +43,12 @@ interface ComposerProps {
   focusRequest?: number;
   // The send button's label (default "Send comment" or "Send reply").
   sendLabel?: string;
+  // A chat's context chip above the box (issue #156) and what it adds to the message; `used` is told
+  // when a message went out with it.
+  context?: ComposerContext | null;
+  // Chat: takes the message in place of the outbox (a new chat is made first, then the message is queued).
+  // `restore` puts the text back in the box if that fails.
+  submit?(content: string, restore: () => void): void;
 }
 
 // A comment box: @ suggests the agents you can invoke, Send posts it. The main composer docks at the
@@ -47,7 +60,7 @@ interface ComposerProps {
 // typed is lost if the send fails or the screen goes away.
 // A chat (issue #100) uses the same box: its `issueId` is the chat's outbox lane (outbox.ts
 // chatLane) and it passes no agents, which leaves out @ mentions.
-export function Composer({ theme, issueId, identifier, parentId, agents, placeholder, accessibilityLabel, onFocus, onQueued, onSent, focusRequest, sendLabel }: ComposerProps) {
+export function Composer({ theme, issueId, identifier, parentId, agents, placeholder, accessibilityLabel, onFocus, onQueued, onSent, focusRequest, sendLabel, context, submit }: ComposerProps) {
   const colors = paletteOf(theme);
   const source = sourceKey(useSource());
   // The text survives leaving the ticket (drafts.ts).
@@ -73,7 +86,13 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
     const content = latest();
     if (!content.trim()) return;
     setDraft("");
-    const id = queueComment({ source, issueId, identifier, parentId, content, draftKey }, onSent);
+    const wrapped = context?.active ? context.wrap(content) : content;
+    if (context?.active) context.used();
+    if (submit) {
+      submit(wrapped, () => setDraft(content));
+      return;
+    }
+    const id = queueComment({ source, issueId, identifier, parentId, content: wrapped, draftKey }, onSent);
     onQueued?.(id);
     // Ready for the next one.
     inputRef.current?.focus();
@@ -112,6 +131,7 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
         backgroundColor: reply ? colors.page : colors.surface,
       }}
     >
+      {context?.chip}
       {suggestions.length > 0 && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>
           {suggestions.map((agent) => (

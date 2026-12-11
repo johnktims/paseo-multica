@@ -22,6 +22,11 @@ import { Avatar } from "./avatar";
 import { choiceLabel, groupChoices } from "./assignee-picker";
 import { updateChatPrefs, useChat, useChatLists, useChatPrefs, useMarkRead } from "./chat-data";
 import { chatToShow, rememberChat } from "./chat-dock-model";
+import { withPage, type ChatPage } from "../shared/chat-page";
+import { PageChip } from "./chat-page-chip";
+import { ticketDraftPrefix } from "./drafts";
+import { dismissUndoToast, showUndoToast } from "./undo-toast";
+import { UndoToastRow } from "./inbox-ticket";
 import { UnreadBadge, useFabInset } from "./chat-panel";
 import { chatGone, messageHint, pendingFor, queuePositions, rowPreview, ticketFromChat, turnLine, type ChatRow } from "./chat-model";
 import { CreateTicketDialog } from "./create-ticket";
@@ -34,13 +39,13 @@ import { KeyboardAwareView } from "./keyboard";
 import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
 import { Modal } from "./modal";
 import { chatLane } from "./outbox";
-import { forgetShown, useOutboxEntries, useShownTicket } from "./outbox-store";
+import { forgetShown, queueComment, useOutboxEntries, useShownTicket } from "./outbox-store";
 import { PendingComment, useRecentlySent } from "./outbox-view";
 import { KeyHint } from "./shortcut-runtime";
 import { ListSkeleton } from "./skeleton";
 import { callOn, keyFor, parseSourceKey, sourceKey, SourceProvider, sourceOf, useRpc, useSource, type Source } from "./source";
 import { CommentView } from "./ticket-activity";
-import { Composer } from "./ticket-composer";
+import { Composer, type ComposerContext } from "./ticket-composer";
 import { useNow } from "./use-now";
 import { avatarSize, font, heights, iconSize, panels, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
@@ -66,6 +71,8 @@ interface ChatHomeProps {
   // The host of the record the screen shows, whose last chat opens (chat-dock-model.ts); null on a
   // merged view, which opens the last chat used.
   viewHost?: string | null;
+  // The ticket or pull request the screen behind the chat shows, offered as context (issue #156).
+  page?: ChatPage | null;
   onClose?(): void;
   onExpand?(): void;
   onCollapse?(): void;
@@ -73,12 +80,28 @@ interface ChatHomeProps {
   onOpenTicket(source: Source, issueId: string): void;
 }
 
+// A chat that exists only here until its first message goes out.
+interface DraftChat {
+  source: Source;
+  agentId: string;
+  agentName: string;
+  projectId: string | null;
+  projectName: string | null;
+}
+
+export interface PickedAgent {
+  agentId: string;
+  agentName: string;
+  projectId: string | null;
+  projectName: string | null;
+}
+
 interface OpenChat {
   source: Source;
   chatId: string;
 }
 
-export function ChatHome({ theme, compact, mode, newRequest, focusRequest, viewHost = null, onClose, onExpand, onCollapse, onOpenTicket }: ChatHomeProps) {
+export function ChatHome({ theme, compact, mode, newRequest, focusRequest, viewHost = null, page = null, onClose, onExpand, onCollapse, onOpenTicket }: ChatHomeProps) {
   const colors = paletteOf(theme);
   const hosts = useShownHosts();
   const prefs = useChatPrefs();
@@ -88,11 +111,16 @@ export function ChatHome({ theme, compact, mode, newRequest, focusRequest, viewH
   const place = chatToShow(prefs, viewHost, shownKeys);
   const current: OpenChat | null = place ? { source: parseSourceKey(place.source), chatId: place.chatId } : null;
   const [creating, setCreating] = useState(false);
+  // An agent picked in New chat: the chat itself is made when the first message is sent (issue #156).
+  const [draftChat, setDraftChat] = useState<DraftChat | null>(null);
+  // Puts the cursor in the message box of the chat just made from a draft.
+  const [madeFocus, setMadeFocus] = useState(0);
   useEffect(() => {
     if (newRequest) setCreating(true);
   }, [newRequest]);
 
   function openChat(next: OpenChat | null) {
+    setDraftChat(null);
     const after = rememberChat(prefs, next ? { source: sourceKey(next.source), chatId: next.chatId } : null, place);
     updateChatPrefs({ last: after.last, byHost: after.byHost });
   }
@@ -105,9 +133,26 @@ export function ChatHome({ theme, compact, mode, newRequest, focusRequest, viewH
     </>
   );
 
-  const body = current ? (
+  const body = draftChat ? (
+    <SourceProvider key={`draft:${sourceKey(draftChat.source)}:${draftChat.agentId}`} source={draftChat.source}>
+      <DraftChatView
+        theme={theme}
+        compact={compact}
+        mode={mode}
+        draft={draftChat}
+        page={page}
+        onBack={() => openChat(null)}
+        onNew={() => setCreating(true)}
+        windowButtons={windowButtons}
+        onCreated={(chat) => {
+          setMadeFocus(Date.now());
+          openChat({ source: draftChat.source, chatId: chat.id });
+        }}
+      />
+    </SourceProvider>
+  ) : current ? (
     <SourceProvider key={`${sourceKey(current.source)}:${current.chatId}`} source={current.source}>
-      <ChatConversation theme={theme} compact={compact} mode={mode} chatId={current.chatId} focusRequest={focusRequest} onBack={() => openChat(null)} onNew={() => setCreating(true)} windowButtons={windowButtons} onOpenTicket={onOpenTicket} />
+      <ChatConversation theme={theme} compact={compact} mode={mode} chatId={current.chatId} page={page} focusRequest={Math.max(focusRequest ?? 0, madeFocus)} onBack={() => openChat(null)} onNew={() => setCreating(true)} windowButtons={windowButtons} onOpenTicket={onOpenTicket} />
     </SourceProvider>
   ) : (
     <View style={{ flex: 1 }}>
@@ -118,7 +163,8 @@ export function ChatHome({ theme, compact, mode, newRequest, focusRequest, viewH
         <HeadButton theme={theme} icon="SquarePen" label="New chat" onPress={() => setCreating(true)} hint="chat.new" />
         {windowButtons}
       </Header>
-      <ChatList theme={theme} compact={compact} onOpen={(row) => openChat({ source: sourceOf(row), chatId: row.chat.id })} onNew={() => setCreating(true)} />
+      <ChatList theme={theme} compact={compact} page={page} onOpen={(row) => openChat({ source: sourceOf(row), chatId: row.chat.id })} onNew={() => setCreating(true)} />
+      <UndoToastRow theme={theme} compact={compact} onReopen={() => {}} />
     </View>
   );
 
@@ -128,10 +174,11 @@ export function ChatHome({ theme, compact, mode, newRequest, focusRequest, viewH
       <NewChatDialog
         theme={theme}
         open={creating}
+        page={page}
         onClose={() => setCreating(false)}
-        onCreated={(source, chat) => {
+        onPicked={(source, picked) => {
           setCreating(false);
-          openChat({ source, chatId: chat.id });
+          setDraftChat({ source, ...picked });
         }}
       />
     </View>
@@ -163,7 +210,7 @@ function HeadButton({ theme, icon, label, onPress, active = false, hint }: { the
 
 // --- The list ------------------------------------------------------------------------------------
 
-function ChatList({ theme, compact, onOpen, onNew }: { theme: PluginTheme; compact: boolean; onOpen(row: ChatRow): void; onNew(): void }) {
+function ChatList({ theme, compact, page, onOpen, onNew }: { theme: PluginTheme; compact: boolean; page: ChatPage | null; onOpen(row: ChatRow): void; onNew(): void }) {
   const hosts = useShownHosts();
   const lists = useChatLists(hosts.shown, false, true);
   const supportedKeys = new Set(lists.supported.map(sourceKey));
@@ -181,6 +228,17 @@ function ChatList({ theme, compact, onOpen, onNew }: { theme: PluginTheme; compa
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: space[1.5], paddingBottom: Math.max(space[1.5], fabInset) }}>
       <HostDownBanner theme={theme} onRetry={() => void lists.refetch()} />
+      {page && lists.supported.length > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`New chat about ${page.label}`}
+          onPress={onNew}
+          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: compact ? heights.tap : heights.row, marginHorizontal: compact ? 0 : space[2], paddingHorizontal: compact ? space[3] : space[2], borderRadius: compact ? 0 : radii.md, backgroundColor: pressed ? paletteOf(theme).pressed : "transparent" })}
+        >
+          <Icon name="SquarePen" size={iconSize.md} color={paletteOf(theme).textMuted} />
+          <Text numberOfLines={1} style={{ flex: 1, color: paletteOf(theme).text, ...font.body, fontWeight: weight.medium }}>{`New chat about ${page.label}`}</Text>
+        </Pressable>
+      ) : null}
       {lists.errors.map((error) => (
         <ListError key={error.hostId} theme={theme} message={error.message} where={hosts.multi ? hosts.label(error.hostId) : null} host={hosts.label(error.hostId)} onRetry={() => void lists.refetch()} />
       ))}
@@ -197,9 +255,16 @@ function ChatList({ theme, compact, onOpen, onNew }: { theme: PluginTheme; compa
           <ChatRowView theme={theme} compact={compact} row={row} hostLabel={hosts.multi ? hosts.label(row.hostId) : null} onOpen={open} />
         </StaleRow>
       ))}
-      {lists.supported.length > 0 ? <ArchivedChats theme={theme} compact={compact} onOpen={onOpen} /> : null}
+      {lists.supported.length > 0 ? lists.rows.length > 0 ? <ArchivedChats theme={theme} compact={compact} onOpen={onOpen} /> : lists.loading ? null : <ArchivedChatsIfAny theme={theme} compact={compact} onOpen={onOpen} /> : null}
     </ScrollView>
   );
+}
+
+// With no active chat the fold is only worth showing when something is archived.
+function ArchivedChatsIfAny(props: { theme: PluginTheme; compact: boolean; onOpen(row: ChatRow): void }) {
+  const hosts = useShownHosts();
+  const archived = useChatLists(hosts.shown, true);
+  return archived.rows.length > 0 ? <ArchivedChats {...props} /> : null;
 }
 
 // Archived chats, folded away under the list: an archived chat opens read only, with Restore.
@@ -289,7 +354,7 @@ function ChatRowBody({ theme, compact, row, hostLabel, onOpen }: ChatRowProps) {
 
 // --- New chat ------------------------------------------------------------------------------------
 
-function NewChatDialog({ theme, open, onClose, onCreated }: { theme: PluginTheme; open: boolean; onClose(): void; onCreated(source: Source, chat: ChatSummary): void }) {
+function NewChatDialog({ theme, open, page, onClose, onPicked }: { theme: PluginTheme; open: boolean; page: ChatPage | null; onClose(): void; onPicked(source: Source, picked: PickedAgent): void }) {
   const hosts = useShownHosts();
   const lists = useChatLists(hosts.shown);
   const choices = lists.supported;
@@ -300,11 +365,11 @@ function NewChatDialog({ theme, open, onClose, onCreated }: { theme: PluginTheme
   const source = picked ?? (choices.length === 1 ? choices[0]! : null);
   const colors = paletteOf(theme);
   return (
-    <Modal title={source && hosts.multi ? `New chat on ${hosts.label(source.hostId)}` : "New chat"} open={open} onOpenChange={(next) => !next && onClose()}>
+    <Modal title={source && hosts.multi ? `New chat on ${hosts.label(source.hostId)}` : page ? `New chat about ${page.label}` : "New chat"} open={open} onOpenChange={(next) => !next && onClose()}>
       <Modal.Content style={{ backgroundColor: colors.dialog }}>
         {!open ? null : source ? (
           <SourceProvider source={source}>
-            <AgentChoices theme={theme} onCreated={(chat) => onCreated(source, chat)} />
+            <AgentChoices theme={theme} onPicked={(picked) => onPicked(source, picked)} />
           </SourceProvider>
         ) : choices.length === 0 ? (
           <Text style={{ ...font.body, color: colors.textMuted }}>{lists.loading ? "Loading…" : (lists.reasons[0] ?? "None of the hosts on show has chats.")}</Text>
@@ -333,25 +398,14 @@ function NewChatDialog({ theme, open, onClose, onCreated }: { theme: PluginTheme
 // connection each provider's models under its name). On a local connection (issue #106) the agent
 // works in a scratch folder of the plugin's unless you pick a project, where it works in the
 // project's own folder.
-function AgentChoices({ theme, onCreated }: { theme: PluginTheme; onCreated(chat: ChatSummary): void }) {
+function AgentChoices({ theme, onPicked }: { theme: PluginTheme; onPicked(picked: PickedAgent): void }) {
   const source = useSource();
   const colors = paletteOf(theme);
-  const toast = useToast();
-  const queryClient = useQueryClient();
   const listAgents = useRpc(usableAgentsRpc);
   const agents = useQuery({ queryKey: keyFor(source, "usable-agents"), queryFn: () => listAgents({}), staleTime: 5 * 60_000 });
   const local = useIsLocal();
   const projects = useProjects();
   const [projectId, setProjectId] = useState<string | null>(null);
-  const create = useRpc(chatCreateRpc);
-  const mutation = useMutation({
-    mutationFn: (agentId: string) => create({ agentId, ...(local && projectId ? { projectId } : {}) }),
-    onSuccess: (chat) => {
-      void queryClient.invalidateQueries({ queryKey: keyFor(source, "chats") });
-      onCreated(chat);
-    },
-    onError: (error: Error) => toast.error(`Couldn't start the chat: ${error.message}`),
-  });
   if (agents.error) return <Text style={{ ...font.body, color: colors.danger }}>{`Couldn't load the agents: ${agents.error.message}`}</Text>;
   if (!agents.data) return <Spinner size={iconSize.md} color={colors.textMuted} />;
   return (
@@ -360,9 +414,9 @@ function AgentChoices({ theme, onCreated }: { theme: PluginTheme; onCreated(chat
         <View style={{ gap: space[1] }}>
           <Text style={{ color: colors.textMuted, ...font.caption, fontWeight: weight.semibold }}>Works in</Text>
           <Options>
-            <Option theme={theme} label="Scratch folder" accessibilityLabel="Work in a scratch folder" selected={projectId === null} disabled={mutation.isPending} onPress={() => setProjectId(null)} />
+            <Option theme={theme} label="Scratch folder" accessibilityLabel="Work in a scratch folder" selected={projectId === null} onPress={() => setProjectId(null)} />
             {projects.map((project) => (
-              <Option key={project.id} theme={theme} label={project.title} accessibilityLabel={`Work in ${project.title}`} selected={projectId === project.id} disabled={mutation.isPending} onPress={() => setProjectId(project.id)} />
+              <Option key={project.id} theme={theme} label={project.title} accessibilityLabel={`Work in ${project.title}`} selected={projectId === project.id} onPress={() => setProjectId(project.id)} />
             ))}
           </Options>
           <Text style={{ color: colors.textMuted, ...font.caption }}>
@@ -371,20 +425,53 @@ function AgentChoices({ theme, onCreated }: { theme: PluginTheme; onCreated(chat
         </View>
       ) : null}
       <Text style={{ color: colors.textMuted, ...font.label }}>Chat with which agent? It answers each message you send, one after another.</Text>
-      {agents.data.length === 0 ? <Text style={{ ...font.body, color: colors.textMuted }}>No agents you can invoke here.</Text> : null}
+      {agents.data.length === 0 ? (
+        <Text style={{ ...font.body, color: colors.textMuted }}>{local ? "No agent providers are on for this host. Turn one on in Paseo's Settings → Providers." : "No agents you can invoke here."}</Text>
+      ) : null}
       {groupChoices(agents.data).map(({ group, items }) => (
         <View key={group ?? ""} style={{ gap: space[1] }}>
           {group ? <Text style={{ color: colors.textMuted, ...font.caption, fontWeight: weight.semibold }}>{group}</Text> : null}
           <Options>
             {items.map((agent) => (
-              <Option key={agent.id} theme={theme} label={agent.name} accessibilityLabel={`Chat with ${choiceLabel(agent)}`} selected={mutation.variables === agent.id && mutation.isPending} disabled={mutation.isPending} onPress={() => mutation.mutate(agent.id)} />
+              <Option key={agent.id} theme={theme} label={agent.name} selected={false} accessibilityLabel={`Chat with ${choiceLabel(agent)}`} onPress={() => onPicked({ agentId: agent.id, agentName: agent.name, projectId: local ? projectId : null, projectName: local ? (projects.find((project) => project.id === projectId)?.title ?? null) : null })} />
             ))}
           </Options>
         </View>
       ))}
-      {mutation.isPending ? <Text style={{ color: colors.textMuted, ...font.caption }}>Starting…</Text> : null}
     </View>
   );
+}
+
+// --- The page as context (issue #156) ------------------------------------------------------------
+
+// Which pages were taken off a message (or went with one) in each chat, so a page is never put
+// back on its own. Kept for the session, beyond the chat's screen coming and going.
+const declined = new Map<string, Set<string>>();
+const pageKey = (page: ChatPage) => `${page.source}:${page.kind}:${page.id}`;
+
+// The composer's context for the page behind the chat: its chip, what it adds to the message, and
+// its use. `chatKey` names the chat (or its draft).
+function usePageContext(theme: PluginTheme, page: ChatPage | null, chatKey: string): ComposerContext | null {
+  const source = useSource();
+  const local = useIsLocal();
+  const [, bump] = useState(0);
+  if (!page) return null;
+  const key = pageKey(page);
+  const attached = !declined.get(chatKey)?.has(key);
+  const set = (on: boolean) => {
+    const pages = declined.get(chatKey) ?? new Set<string>();
+    if (on) pages.delete(key);
+    else pages.add(key);
+    declined.set(chatKey, pages);
+    bump((n) => n + 1);
+  };
+  return {
+    chip: <PageChip theme={theme} page={page} attached={attached} onRemove={() => set(false)} onAdd={() => set(true)} />,
+    wrap: (content) => withPage(content, page, { source: sourceKey(source), local }),
+    active: attached,
+    // It goes with this message only; the next starts without it (Multica's composer does the same).
+    used: () => set(false),
+  };
 }
 
 // --- One chat ------------------------------------------------------------------------------------
@@ -394,6 +481,7 @@ interface ConversationProps {
   compact: boolean;
   mode: Mode;
   chatId: string;
+  page: ChatPage | null;
   focusRequest?: number;
   onBack(): void;
   onNew(): void;
@@ -401,7 +489,7 @@ interface ConversationProps {
   onOpenTicket(source: Source, issueId: string): void;
 }
 
-function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, onNew, windowButtons, onOpenTicket }: ConversationProps) {
+function ChatConversation({ theme, compact, mode, chatId, page, focusRequest, onBack, onNew, windowButtons, onOpenTicket }: ConversationProps) {
   countRender("ChatConversation");
   const colors = paletteOf(theme);
   const source = useSource();
@@ -464,12 +552,20 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
     onSuccess: (_result, archived) => {
       void queryClient.invalidateQueries({ queryKey: keyFor(source, "chats") });
       void queryClient.invalidateQueries({ queryKey: keyFor(source, "chat", chatId) });
-      toast.show(archived ? "Chat archived." : "Chat restored.");
-      if (archived) onBack();
+      if (!archived) return void toast.show("Chat restored.");
+      // As in the inbox: ten seconds of Undo, on the list you land on.
+      showUndoToast("Chat archived.", () => {
+        void callOn(source, chatArchiveRpc, { chatId, archived: false }).then(
+          () => void queryClient.invalidateQueries({ queryKey: keyFor(source, "chats") }),
+          (error: Error) => toast.error(`Couldn't restore the chat: ${error.message}`),
+        );
+      });
+      onBack();
     },
     onError: (error: Error, archived: boolean) => toast.error(`Couldn't ${archived ? "archive" : "restore"} the chat: ${error.message}`),
   });
 
+  const pageContext = usePageContext(theme, page, `${sourceKey(source)}:${chatId}`);
   const chat = data?.chat;
   const agentName = chat?.agentName ?? "the agent";
   const positions = queuePositions(data?.messages ?? []);
@@ -596,6 +692,7 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
         accessibilityLabel="Message"
         sendLabel="Send message"
         focusRequest={focusRequest}
+        context={pageContext}
         onQueued={() => {
           atEnd.current = true;
         }}
@@ -647,6 +744,72 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
           onCreated={(issueId) => onOpenTicket(source, issueId)}
         />
       ) : null}
+    </KeyboardAwareView>
+  );
+}
+
+// A chat that isn't made yet (issue #156): the agent picked in New chat, an empty conversation and the
+// message box. The chat is created when the first message is sent, and that message goes out through
+// the outbox like any other, so an abandoned try leaves nothing behind.
+function DraftChatView({ theme, compact, mode, draft, page, onBack, onNew, windowButtons, onCreated }: { theme: PluginTheme; compact: boolean; mode: Mode; draft: DraftChat; page: ChatPage | null; onBack(): void; onNew(): void; windowButtons: ReactNode; onCreated(chat: ChatSummary): void }) {
+  const colors = paletteOf(theme);
+  const source = useSource();
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const hosts = useShownHosts();
+  const create = useRpc(chatCreateRpc);
+  const [starting, setStarting] = useState(false);
+  const [focus] = useState(() => Date.now());
+  const draftKey = `${sourceKey(source)}:draft:${draft.agentId}`;
+  const pageContext = usePageContext(theme, page, draftKey);
+  const sourceId = sourceKey(source);
+  const submit = (content: string, restore: () => void) => {
+    setStarting(true);
+    create({ agentId: draft.agentId, ...(draft.projectId ? { projectId: draft.projectId } : {}) }).then(
+      (chat) => {
+        // The page that went with the message stays off this chat's next ones.
+        const used = declined.get(draftKey);
+        if (used) declined.set(`${sourceId}:${chat.id}`, new Set(used));
+        declined.delete(draftKey);
+        queueComment({ source: sourceId, issueId: chatLane(chat.id), identifier: chat.agentName, parentId: null, content, draftKey: ticketDraftPrefix(sourceId, chatLane(chat.id)) });
+        void queryClient.invalidateQueries({ queryKey: keyFor(source, "chats") });
+        onCreated(chat);
+      },
+      (error: Error) => {
+        // Nothing was made or sent: the text is back in the box, and the page back on it.
+        const pages = declined.get(draftKey);
+        if (page) pages?.delete(pageKey(page));
+        setStarting(false);
+        restore();
+        toast.error(`Couldn't start the chat: ${error.message}`);
+      },
+    );
+  };
+  return (
+    <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.page }}>
+      <Header theme={theme} compact={compact}>
+        <HeadButton theme={theme} icon="ArrowLeft" label="All chats" onPress={onBack} />
+        <Avatar theme={theme} name={draft.agentName} agent size={22} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text accessibilityRole="header" numberOfLines={1} style={{ color: colors.text, ...font.body, fontWeight: weight.semibold }}>
+            New chat
+          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+            <Text numberOfLines={1} style={{ color: colors.textMuted, ...font.caption }}>{`with ${draft.agentName}${draft.projectName ? ` · in ${draft.projectName}` : ""}`}</Text>
+            {hosts.multi ? <HostTag theme={theme} label={hosts.label(source.hostId)} hostId={source.hostId} /> : null}
+          </View>
+        </View>
+        <HeadButton theme={theme} icon="SquarePen" label="New chat" onPress={onNew} />
+        {windowButtons}
+      </Header>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[4], width: "100%", maxWidth: mode === "full" && !compact ? panels.chat : undefined, alignSelf: "center" }} keyboardShouldPersistTaps="handled">
+        <Text style={{ ...font.body, color: colors.textMuted, textAlign: "center", paddingVertical: space[6] }}>{starting ? "Starting…" : `Ask ${draft.agentName} anything. Each message gets its own reply.`}</Text>
+      </ScrollView>
+      <View style={{ borderTopWidth: 1, borderTopColor: colors.divider }}>
+        <View style={{ paddingHorizontal: compact ? space[2] : space[3], paddingTop: space[2], paddingBottom: compact ? space[2] : space[3] }}>
+          <Composer theme={theme} issueId={chatLane(`new:${draft.agentId}`)} identifier={draft.agentName} parentId={null} agents={[]} placeholder={`Message ${draft.agentName}…`} accessibilityLabel="Message" sendLabel="Send message" focusRequest={focus} context={pageContext} submit={submit} />
+        </View>
+      </View>
     </KeyboardAwareView>
   );
 }

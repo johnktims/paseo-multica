@@ -1,5 +1,6 @@
 // Chat with an agent outside any ticket (issue #100): the pure parts, so they are tested. What the
 // list, the conversation and "Make this a ticket" show; client/chat-data.ts and chat-view.tsx use it.
+import { titleLine } from "../shared/chat-page.ts";
 import type { ChatMessage, ChatSummary } from "../shared/contracts.ts";
 import { mergeNewestFirst } from "./host-selection.ts";
 import { chatLane, type OutboxEntry } from "./outbox.ts";
@@ -96,6 +97,14 @@ export function pendingFor(entries: readonly OutboxEntry[], source: string, chat
 const TITLE_MAX = 80;
 const DESCRIPTION_MAX = 20_000;
 
+// Cut at the last word that fits, with "…" (a single long word is cut where it stands).
+export function shortTitle(text: string): string {
+  if (text.length <= TITLE_MAX) return text;
+  const cut = text.slice(0, TITLE_MAX - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > TITLE_MAX / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
 function quote(text: string): string {
   return text
     .trim()
@@ -108,8 +117,11 @@ function quote(text: string): string {
 // description the conversation as quoted text, newest last, and the chat's agent as the assignee.
 export function ticketFromChat(chat: Pick<ChatSummary, "title" | "agentId" | "agentName">, messages: readonly ChatMessage[]): { title: string; description: string; assigneeId: string } {
   const first = messages.find((message) => !message.fromAgent && message.content.trim());
-  const line = (first?.content ?? chat.title).trim().split("\n")[0]!.replace(/\s+/g, " ");
-  const title = line.length > TITLE_MAX ? `${line.slice(0, TITLE_MAX - 1).trimEnd()}…` : line || chat.title;
+  // The chat's own title once Multica has named it (a cut-off one, "…", is shorter than the first
+  // message says); else the first message's first line, cut at a word.
+  const named = chat.title.trim() && chat.title.trim() !== "New chat" ? chat.title.trim() : "";
+  const line = (first ? titleLine(first.content) : "").replace(/\s+/g, " ");
+  const title = shortTitle(named.endsWith("…") && line ? line : named || line || chat.title);
   const parts = messages
     .filter((message) => message.content.trim() || message.failure)
     .map((message) => `**${message.fromAgent ? chat.agentName : "You"}:**\n\n${quote(message.content.trim() || `(failed: ${message.failure})`)}`);

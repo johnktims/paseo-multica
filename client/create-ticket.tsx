@@ -4,7 +4,7 @@ import { useOptionalShownHosts } from "./hosts";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, Switch, Text, View } from "react-native";
 import { KeyboardAwareScrollView, KeyboardInHostSheet, TextInput } from "./keyboard";
 import { KeyHint, useCompactKeys } from "./shortcut-runtime";
@@ -97,7 +97,14 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
   const [choosing, setChoosing] = useState<"assignee" | "priority" | null>(null);
   const [another, setAnother] = useState(false);
   const [lastCreated, setLastCreated] = useState<{ id: string; identifier: string } | null>(null);
-  const titleRef = useRef<{ focus?(): void } | null>(null);
+  const titleRef = useRef<{ focus?(): void; setSelection?(start: number, end: number): void; setSelectionRange?(start: number, end: number): void } | null>(null);
+  // A title given in advance (Make this a ticket) shows from its start, not scrolled to its end
+  // where the focus leaves the cursor.
+  useEffect(() => {
+    if (!prefill?.title) return;
+    const timer = setTimeout(() => (titleRef.current?.setSelection ?? titleRef.current?.setSelectionRange)?.call(titleRef.current, 0, 0), 50);
+    return () => clearTimeout(timer);
+  }, []);
   const [projectId, setProjectId] = useState(project?.id ?? null);
   const [choosingProject, setChoosingProject] = useState(false);
   const projectTitle = useProjects().find((candidate) => candidate.id === projectId)?.title ?? (projectId === project?.id ? project?.label : undefined);
