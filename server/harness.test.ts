@@ -119,6 +119,37 @@ test("cards carry project, labels and updated time from the list call alone", as
   assert.equal((await handlers.getIssue({ id: created.id })).statusCategory, "in_review");
 });
 
+test("status names come from the workspace's statuses: Multica sends status_name empty for built-in ones (issue #153)", async () => {
+  const { runMultica } = await import("./cli.ts");
+  // The fake answers as the real server does.
+  const raw = (await runMultica(["issue", "get", "LUM-3"])) as { status: string; status_name: string };
+  assert.deepEqual([raw.status, raw.status_name], ["in_review", ""]);
+  const catalog = new Map(((await runMultica(["issue-status", "list"])) as { key: string; name: string }[]).map((status) => [status.key, status.name]));
+  // Board cards, the ticket, search hits, inbox rows and sub-issues all read the picker's names.
+  const cards = await handlers.getIssues({ projectIds: null });
+  for (const card of cards) assert.equal(card.statusName, catalog.get(card.statusKey!), card.identifier);
+  assert.equal(cards.find((card) => card.identifier === "LUM-3")?.statusName, "In Review");
+  assert.equal((await handlers.getIssue({ id: "LUM-3" })).statusName, "In Review");
+  const hits = await handlers.searchIssues({ query: "NullPointer", includeClosed: false, limit: 10 });
+  assert.equal(hits[0]?.statusName, "Todo");
+  for (const row of await handlers.getInboxList({ filter: "inbox" })) assert.equal(row.status?.name, catalog.get(row.status?.category ?? ""), row.identifier);
+  const parent = await handlers.getTicketActivity({ issueId: "LUM-1" });
+  assert.equal(parent.children.find((child) => child.identifier === "LUM-3")?.statusName, "In Review");
+  // A status set through the plugin reads the same.
+  const created = await handlers.createIssue({ title: "Status name ticket", description: "", projectId: null, status: "todo" });
+  assert.equal((await handlers.getIssue({ id: created.id })).statusName, "Todo");
+  await handlers.setStatus({ issueId: created.id, status: "in_progress" });
+  assert.equal((await handlers.getIssue({ id: created.id })).statusName, "In Progress");
+  // The fake's other fields as the real server sends them: runs without trigger_summary (the summary
+  // comes from the attribution), an assignment as {to_id, to_type} with the actor's name, and a
+  // comment notification carrying its comment's id.
+  const lum1 = await handlers.getIssue({ id: "LUM-1" });
+  assert.ok(lum1.runs.length > 0 && lum1.runs.every((run) => run.summary && !/_/.test(run.summary)), JSON.stringify(lum1.runs.map((run) => run.summary)));
+  assert.ok(parent.events.some((event) => event.text === "assigned to Builder" && event.actorName === "Alex Rivera"), JSON.stringify(parent.events.map((event) => event.text)));
+  const inbox = await handlers.getInboxList({ filter: "inbox" });
+  assert.ok(inbox.some((row) => row.kind === "new_comment" && row.commentId), "a comment row carries its comment id");
+});
+
 test("ticket, comments, runs and agents", async () => {
   const issue = await handlers.getIssue({ id: "LUM-3" });
   assert.equal(issue.details.parent?.identifier, "LUM-1");

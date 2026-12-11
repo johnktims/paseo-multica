@@ -99,11 +99,12 @@ export function findIssue(state, ref) {
   return issue;
 }
 
-export function notify(state, issueId, actorType, actorName, summary, type = "new_comment") {
+export function notify(state, issueId, actorType, actorName, summary, type = "new_comment", commentId = null) {
   state.notifications.push({
     id: nextId(state, "91"),
     issue_id: issueId,
     type,
+    ...(commentId ? { comment_id: commentId } : {}),
     actor_type: actorType,
     actor_id: state.agents.find((agent) => agent.name === actorName)?.id ?? null,
     actor: `${actorType}:${actorName}`,
@@ -127,7 +128,8 @@ export function createIssue(state, { title, description, projectId, creatorId, c
     title,
     description: description ?? "",
     status: "todo",
-    status_name: "Todo",
+    // Empty for a built-in status, as Multica sends it (issue #153).
+    status_name: "",
     status_category: "todo",
     priority: "none",
     assignee_id: null,

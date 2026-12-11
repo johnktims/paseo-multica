@@ -8,6 +8,7 @@ export interface RawIssue {
   title: string;
   description: string | null;
   status_category: string;
+  // Empty on the real server for the built-in statuses: see statusLabel.
   status_name: string;
   status: string;
   priority: string;
@@ -46,8 +47,19 @@ export async function listIssues(run: RunMultica, projectId: string | null, fiel
   }
 }
 
+// A ticket's status as the picker names it. Multica leaves `status_name` empty for the built-in
+// statuses (issue #153), so the name comes from the workspace's catalog (`issue-status list`), then
+// from the key in words ("in_review" -> "In review").
+export function statusLabel(issue: { status: string; status_name?: string | null }, statusNames: Map<string, string> = new Map()): string {
+  if (issue.status_name) return issue.status_name;
+  const known = statusNames.get(issue.status);
+  if (known) return known;
+  const spaced = issue.status.replace(/_/g, " ").trim();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
 // `activity` is the ticket's entry from issueActivity, if it has an active run.
-export function toCard(issue: RawIssue, people: Map<string, string>, activity: IssueCard["activity"] | null = null, projects?: Map<string, ProjectInfo>, emojis: Map<string, string> = new Map()): IssueCard {
+export function toCard(issue: RawIssue, people: Map<string, string>, activity: IssueCard["activity"] | null = null, projects?: Map<string, ProjectInfo>, emojis: Map<string, string> = new Map(), statusNames: Map<string, string> = new Map()): IssueCard {
   const assigneeName = issue.assignee_id
     ? (people.get(issue.assignee_id) ?? issue.assignee_type ?? "Unknown")
     : null;
@@ -56,7 +68,7 @@ export function toCard(issue: RawIssue, people: Map<string, string>, activity: I
     identifier: issue.identifier,
     title: issue.title,
     statusCategory: issue.status_category,
-    statusName: issue.status_name || issue.status,
+    statusName: statusLabel(issue, statusNames),
     statusKey: issue.status,
     priority: issue.priority,
     assigneeName,

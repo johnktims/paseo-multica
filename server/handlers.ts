@@ -9,7 +9,7 @@ import { emojiAvatar, previewText } from "../shared/inbox-text.ts";
 import { buildThreads } from "./comments.ts";
 import { buildDetails, type RawDetailsIssue } from "./details.ts";
 import { latestStep, runsNeedingSteps, toActivityEvents, toRunEntries, toTranscript, type RawActivity, type RawRunDetail, type RawRunMessage } from "./runs.ts";
-import { createArgs, duplicateRefusal, updateArgs, assignArgs, fromSnoozed, groupInbox, inboxBulkArgs, inboxRowsArgs, inboxActionArgs, inboxListArgs, searchArgs, toCard, type RawIssue, type RawNotification, type RawSnoozed } from "./issues.ts";
+import { createArgs, statusLabel, duplicateRefusal, updateArgs, assignArgs, fromSnoozed, groupInbox, inboxBulkArgs, inboxRowsArgs, inboxActionArgs, inboxListArgs, searchArgs, toCard, type RawIssue, type RawNotification, type RawSnoozed } from "./issues.ts";
 import { loadRuns } from "./task-snapshot.ts";
 import { currentRuns, forgetRuns, issueRows, names, touchIssues, type Names } from "./issue-store.ts";
 import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
@@ -108,17 +108,17 @@ export async function getIssues({ projectIds, fresh }: RpcInput<typeof issuesRpc
   ]);
   const active = issueActivity(runs, known.people, known.emojis);
   const wanted = projectIds === null ? null : new Set(projectIds);
-  return rows.filter((issue) => !wanted || (issue.project_id !== null && wanted.has(issue.project_id))).map((issue) => toCard(issue, known.people, active.get(issue.id), known.projects, known.emojis));
+  return rows.filter((issue) => !wanted || (issue.project_id !== null && wanted.has(issue.project_id))).map((issue) => toCard(issue, known.people, active.get(issue.id), known.projects, known.emojis, known.statuses));
 }
 
 export async function getIssue({ id }: RpcInput<typeof issueRpc>): Promise<RpcOutput<typeof issueRpc>> {
   const agentList = knownAgents();
   const issueRequest = runMultica(["issue", "get", id]) as Promise<RawIssue & RawDetailsIssue & { parent_issue_id: string | null }>;
   const optional = <T,>(request: Promise<T>, fallback: T) => request.catch(() => fallback);
-  const [issue, runs, people, agents, children, propertyDefinitions, parent, project] = await Promise.all([
+  const [issue, runs, { people, statuses }, agents, children, propertyDefinitions, parent, project] = await Promise.all([
     issueRequest,
     runMultica(["issue", "runs", id]) as Promise<RawRun[] | null>,
-    knownPeople(),
+    names(),
     mentionableAgents(agentList),
     optional(runMultica(["issue", "children", id]) as Promise<{ total?: number }>, { total: 0 }),
     optional(runMultica(["property", "list"]) as Promise<{ id: string; name: string }[]>, []),
@@ -135,7 +135,7 @@ export async function getIssue({ id }: RpcInput<typeof issueRpc>): Promise<RpcOu
     .slice(0, RUNS_IN_ISSUE_DETAIL)
     .map((run) => toRun(run, people.get(run.agent_id ?? "") ?? "Unknown agent", issueNames));
   return {
-    ...toCard(issue, people, issueActivity(runs ?? [], people).get(issue.id)),
+    ...toCard(issue, people, issueActivity(runs ?? [], people).get(issue.id), undefined, undefined, statuses),
     description: issue.description ?? "",
     runs: recentRuns,
     agents,
@@ -316,7 +316,7 @@ export async function searchIssues({ query, includeClosed, limit }: RpcInput<typ
     names().catch((): Names => ({ agents: [], people: new Map(), emojis: new Map(), projects: new Map() })),
   ]);
   return (result?.issues ?? []).map((issue) => {
-    const card = toCard(issue, known.people, null, known.projects, known.emojis);
+    const card = toCard(issue, known.people, null, known.projects, known.emojis, known.statuses);
     const snippet = issue.match_source === "comment" ? issue.matched_comment_snippet : issue.match_source === "description" ? issue.matched_description_snippet : null;
     return {
       id: issue.id,
@@ -350,7 +350,8 @@ interface TicketFacts {
 // tickets it doesn't have (gone from the list since) fall back to `issue get`.
 async function loadTicketFacts(issueIds: string[]): Promise<Map<string, TicketFacts>> {
   const facts = new Map<string, TicketFacts>();
-  const note = (issue: RawIssue) => facts.set(issue.id, { title: issue.title, status: { name: issue.status_name || issue.status, category: issue.status_category }, projectId: issue.project_id ?? null, issue });
+  const statuses = (await names().catch(() => null))?.statuses;
+  const note = (issue: RawIssue) => facts.set(issue.id, { title: issue.title, status: { name: statusLabel(issue, statuses), category: issue.status_category }, projectId: issue.project_id ?? null, issue });
   const wanted = new Set(issueIds);
   for (const issue of await issueRows()) if (wanted.has(issue.id)) note(issue);
   const missing = issueIds.filter((id) => !facts.has(id));
@@ -515,7 +516,7 @@ export async function getTicketActivity({ issueId }: RpcInput<typeof ticketActiv
       identifier: child.identifier,
       title: child.title,
       statusCategory: child.status_category,
-      statusName: child.status_name || statusNames.get(child.status) || child.status,
+      statusName: statusLabel(child, statusNames),
     })),
   };
 }

@@ -146,19 +146,19 @@ const COMMENTS = [
   [18, "c18", null, "priya", 11960, "Support asked for a printable version. Not urgent; the web page covers what they need for now, and the search box finds every term by its first letters."],
 ];
 
-// [issue, agent, status, startedMinutesAgo, completedMinutesAgo, summary, trigger, tokens]
-// trigger: [evidence kind, initiator] as in `issue runs` attribution; tokens: [input, output] for finished runs.
+// [issue, agent, status, startedMinutesAgo, completedMinutesAgo, trigger, tokens]
+// trigger: [evidence kind, initiator] as in `issue runs` attribution (Multica sends no trigger_summary); tokens: [input, output] for finished runs.
 const RUNS = [
-  [1, "builder", "running", 6, null, "Reply from Sam Okafor", ["comment", "sam"]],
-  [1, "builder", "completed", 112, 100, "Assigned by Alex Rivera", ["issue_assignment", "me"], [48200, 3100]],
-  [12, "builder", "running", 3, null, "Assigned by Alex Rivera", ["issue_assignment", "me"]],
-  [6, "docsBot", "running", 14, null, "Triggered by a comment", ["comment", "priya"]],
-  [15, "reviewer", "queued", 1, null, "Mentioned by Priya Nair", ["comment_mention", "priya"]],
-  [3, "reviewer", "completed", 34, 29, "Review requested", ["comment", "me"], [31800, 2400]],
-  [3, "reviewer", "failed", 90, 85, "Review requested", ["issue_assignment", "me"], [9100, 400]],
-  [8, "builder", "completed", 3000, 2950, "Assigned by Alex Rivera", ["issue_assignment", "me"], [120400, 8800]],
-  [10, "reviewer", "completed", 20100, 20050, "Assigned by Sam Okafor", ["issue_assignment", "sam"], [22000, 1500]],
-  [16, "docsBot", "cancelled", 610, 605, "Assigned by Alex Rivera", ["issue_assignment", "me"], null],
+  [1, "builder", "running", 6, null, ["comment", "sam"]],
+  [1, "builder", "completed", 112, 100, ["issue_assignment", "me"], [48200, 3100]],
+  [12, "builder", "running", 3, null, ["issue_assignment", "me"]],
+  [6, "docsBot", "running", 14, null, ["comment", "priya"]],
+  [15, "reviewer", "queued", 1, null, ["comment_mention", "priya"]],
+  [3, "reviewer", "completed", 34, 29, ["comment", "me"], [31800, 2400]],
+  [3, "reviewer", "failed", 90, 85, ["issue_assignment", "me"], [9100, 400]],
+  [8, "builder", "completed", 3000, 2950, ["issue_assignment", "me"], [120400, 8800]],
+  [10, "reviewer", "completed", 20100, 20050, ["issue_assignment", "sam"], [22000, 1500]],
+  [16, "docsBot", "cancelled", 610, 605, ["issue_assignment", "me"], null],
 ];
 
 // Where each run worked (issue #63), keyed by its row in RUNS (1-based): [on disk, runtime]. The
@@ -225,15 +225,15 @@ const RUN_MESSAGES = {
 // task_completed / task_failed. [issue, action, actor, minutesAgo, details]; "@name" in details is that person's id.
 const ACTIVITIES = [
   [1, "priority_changed", "me", 603, { from: "none", to: "high" }],
-  [1, "assignee_changed", "me", 125, { from: null, to: "@builder" }],
+  [1, "assignee_changed", "me", 125, { to_id: "@builder", to_type: PEOPLE.builder[0] }],
   [1, "status_changed", "builder", 112, { from: "todo", to: "in_progress" }],
   [3, "priority_changed", "me", 628, { from: "none", to: "high" }],
-  [3, "assignee_changed", "me", 95, { from: null, to: "@reviewer" }],
+  [3, "assignee_changed", "me", 95, { to_id: "@reviewer", to_type: PEOPLE.reviewer[0] }],
   [3, "status_changed", "reviewer", 89, { from: "todo", to: "in_progress" }],
   [3, "status_changed", "reviewer", 36, { from: "in_progress", to: "in_review" }],
-  [6, "assignee_changed", "priya", 300, { from: null, to: "@docsBot" }],
+  [6, "assignee_changed", "priya", 300, { to_id: "@docsBot", to_type: PEOPLE.docsBot[0] }],
   [6, "status_changed", "docsBot", 14, { from: "todo", to: "in_progress" }],
-  [12, "assignee_changed", "me", 4, { from: null, to: "@builder" }],
+  [12, "assignee_changed", "me", 4, { to_id: "@builder", to_type: PEOPLE.builder[0] }],
   [15, "status_changed", "reviewer", 48, { from: "todo", to: "in_progress" }],
 ];
 
@@ -342,7 +342,6 @@ function setWorkDirs(state, slug) {
 function seedDefault(now) {
   const at = (minutesAgo) => new Date(now - minutesAgo * 60_000).toISOString();
   const day = (daysFromNow) => new Date(now + daysFromNow * 86_400_000).toISOString().slice(0, 10);
-  const statusOf = new Map(STATUSES.map(([key, name]) => [key, name]));
   const projectId = (n) => (n === null ? null : uuid("d1", n));
   const issueId = (n) => uuid("e1", n);
   const labelById = new Map(LABELS.map((label) => [label.n, { id: uuid("f1", label.n), name: label.name, color: label.color }]));
@@ -355,7 +354,8 @@ function seedDefault(now) {
     title,
     description,
     status,
-    status_name: statusOf.get(status),
+    // Every fixture status is built in, and Multica sends their status_name empty (issue #153).
+    status_name: "",
     status_category: status,
     priority,
     assignee_id: assignee ? PEOPLE[assignee][1] : null,
@@ -393,13 +393,12 @@ function seedDefault(now) {
     updated_at: at(minutesAgo),
   }));
 
-  const runs = RUNS.map(([issue, agent, status, started, completed, summary, [evidence, initiator], tokens], index) => ({
+  const runs = RUNS.map(([issue, agent, status, started, completed, [evidence, initiator], tokens], index) => ({
     id: uuid("81", index + 1),
     agent_id: PEOPLE[agent][1],
     issue_id: issueId(issue),
     status,
     kind: "issue",
-    trigger_summary: summary,
     attribution: { source: "direct_human", precise: true, evidence: { kind: evidence, ref_id: issueId(issue) }, initiator: { id: PEOPLE[initiator][1], name: nameOf(initiator) } },
     usage: tokens ? [{ provider: "claude", model: "invented-model", input_tokens: tokens[0], output_tokens: tokens[1], cache_read_tokens: 0, cache_write_tokens: 0 }] : [],
     created_at: at(started + 1),
@@ -429,6 +428,7 @@ function seedDefault(now) {
     action,
     actor_type: PEOPLE[actor][0],
     actor_id: PEOPLE[actor][1],
+    actor_name: nameOf(actor),
     details: Object.fromEntries(Object.entries(details).map(([key, value]) => [key, person(value)])),
     created_at: at(minutesAgo),
   }));
@@ -441,6 +441,10 @@ function seedDefault(now) {
     actor_id: PEOPLE[actor][1],
     actor: `${PEOPLE[actor][0]}:${nameOf(actor)}`,
     summary,
+    // Multica links a comment notification to its comment; other kinds have no comment_id.
+    ...(type === "new_comment" && comments.some((comment) => comment.issue_id === issueId(issue) && comment.content === summary)
+      ? { comment_id: comments.find((comment) => comment.issue_id === issueId(issue) && comment.content === summary).id }
+      : {}),
     read,
     severity: extras.severity ?? "info",
     archived: extras.archived ?? false,
