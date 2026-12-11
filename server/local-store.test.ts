@@ -16,7 +16,7 @@ test("the store lives in the plugin's data directory under the daemon's home", (
 });
 
 test("parse: keeps what is valid and drops the rest", () => {
-  assert.deepEqual(parseStore("not json"), { version: 1, drafts: [], archived: [], pinnedProjects: [], inbox: {} });
+  assert.deepEqual(parseStore("not json"), { version: 1, drafts: [], archived: [], pinnedProjects: [], inbox: {}, chats: [] });
   const parsed = parseStore(
     JSON.stringify({
       drafts: [{ id: "draft-a", key: "LW-9", title: "Ok", projectId: "prj_1" }, { id: "draft-b", title: "No key" }, null],
@@ -29,6 +29,23 @@ test("parse: keeps what is valid and drops the rest", () => {
   assert.deepEqual(parsed.drafts, [{ id: "draft-a", key: "LW-9", title: "Ok", projectId: "prj_1", labels: [], notes: [] }]);
   assert.equal(parsed.archived.length, 1);
   assert.deepEqual(parsed.pinnedProjects, ["prj-1"]);
+});
+
+test("parse: chats keep their read mark, archive and waiting messages (issue #106)", () => {
+  const parsed = parseStore(
+    JSON.stringify({
+      chats: [
+        { agentId: "a-1", createdAt: "2026-03-02T09:00:00.000Z", readThrough: "2026-03-02T09:05:00.000Z", pending: [{ id: "paseo-1", text: "Next", at: "2026-03-02T09:06:00.000Z" }, { id: 2 }] },
+        { agentId: "a-2", archivedAt: "2026-03-03T09:00:00.000Z" },
+        { createdAt: "no agent" },
+        null,
+      ],
+    }),
+  );
+  assert.deepEqual(parsed.chats, [
+    { agentId: "a-1", createdAt: "2026-03-02T09:00:00.000Z", readThrough: "2026-03-02T09:05:00.000Z", pending: [{ id: "paseo-1", text: "Next", at: "2026-03-02T09:06:00.000Z" }] },
+    { agentId: "a-2", createdAt: "", archivedAt: "2026-03-03T09:00:00.000Z", pending: [] },
+  ]);
 });
 
 test("updates run one at a time and are saved to disk", async () => {

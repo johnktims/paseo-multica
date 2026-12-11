@@ -8,6 +8,9 @@
 //   - inbox: per ticket, the event it was marked read, archived or snoozed on (local-inbox.ts). Kept
 //     here rather than in each workspace's metadata so a bulk action is one atomic write and marking
 //     a row read doesn't count as a change to the ticket.
+//   - chats (issue #106): per chat (its agent's id), how far it was read, whether it is archived,
+//     and the messages waiting for their own turn (local-chat.ts). The conversation itself is the
+//     agent's, in Paseo.
 // The SDK gives plugins no data directory, so it lives under the daemon's home, beside the plugins
 // Paseo keeps there: $PASEO_HOME/plugin-data/multica/local.json (PASEO_MULTICA_DATA overrides the
 // directory, for tests). Writes go one at a time and replace the file atomically.
@@ -56,17 +59,47 @@ export interface ArchivedTicket {
   archivedAt: string;
 }
 
+// A message sent to a chat while its agent was busy, waiting for a turn of its own (Paseo would fold
+// several queued messages into one turn). `id` is the outbox key it was sent with.
+export interface PendingMessage {
+  id: string;
+  text: string;
+  at: string;
+}
+
+export interface ChatRecord {
+  agentId: string;
+  createdAt: string;
+  // The newest agent message's time when the chat was last read: replies after it are unread.
+  readThrough?: string;
+  archivedAt?: string;
+  pending: PendingMessage[];
+}
+
 export interface StoreData {
   version: 1;
   drafts: Draft[];
   archived: ArchivedTicket[];
   // Favorite projects (their encoded ids), like Multica's project pins.
   pinnedProjects: string[];
-  // Inbox marks by ticket (the encoded workspace id).
+  // Inbox marks by ticket (the encoded workspace id), and by chat (its chat inbox id).
   inbox: Record<string, InboxMark>;
+  chats: ChatRecord[];
 }
 
-const EMPTY: StoreData = { version: 1, drafts: [], archived: [], pinnedProjects: [], inbox: {} };
+const EMPTY: StoreData = { version: 1, drafts: [], archived: [], pinnedProjects: [], inbox: {}, chats: [] };
+
+function parseChats(raw: unknown): ChatRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+  return raw.flatMap((item): ChatRecord[] => {
+    if (!item || typeof item !== "object" || typeof item.agentId !== "string" || !item.agentId) return [];
+    const pending = Array.isArray(item.pending) ? item.pending.filter((entry: unknown): entry is PendingMessage => Boolean(entry) && typeof (entry as PendingMessage).id === "string" && typeof (entry as PendingMessage).text === "string" && typeof (entry as PendingMessage).at === "string") : [];
+    const readThrough = text(item.readThrough);
+    const archivedAt = text(item.archivedAt);
+    return [{ agentId: item.agentId, createdAt: text(item.createdAt) ?? "", ...(readThrough ? { readThrough } : {}), ...(archivedAt ? { archivedAt } : {}), pending }];
+  });
+}
 
 function parseMarks(raw: unknown): Record<string, InboxMark> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
@@ -104,7 +137,7 @@ export function parseStore(text: string): StoreData {
   const drafts = Array.isArray(value?.drafts) ? value.drafts.filter((draft) => draft && typeof draft.id === "string" && typeof draft.key === "string" && typeof draft.title === "string" && typeof draft.projectId === "string") : [];
   const archived = Array.isArray(value?.archived) ? value.archived.filter((ticket) => ticket && typeof ticket.workspaceId === "string" && typeof ticket.title === "string") : [];
   const pinned = Array.isArray(value?.pinnedProjects) ? value.pinnedProjects.filter((id): id is string => typeof id === "string") : [];
-  return { version: 1, drafts: drafts.map((draft) => ({ ...draft, labels: draft.labels ?? [], notes: draft.notes ?? [] })), archived, pinnedProjects: pinned, inbox: parseMarks(value?.inbox) };
+  return { version: 1, drafts: drafts.map((draft) => ({ ...draft, labels: draft.labels ?? [], notes: draft.notes ?? [] })), archived, pinnedProjects: pinned, inbox: parseMarks(value?.inbox), chats: parseChats((value as { chats?: unknown } | null)?.chats) };
 }
 
 let chain: Promise<unknown> = Promise.resolve();

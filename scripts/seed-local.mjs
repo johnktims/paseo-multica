@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Seeds a dev daemon (scripts/dev-daemon.sh seed-local) with invented Paseo projects, workspaces and
 // agents for the "Local (Paseo)" connection: tickets in every derived state, with metadata, labels
-// and agent conversations from the harness's fake agent provider (scripts/fake-agent). Idempotent:
-// a workspace whose title is already there is left alone.
+// and agent conversations from the harness's fake agent provider (scripts/fake-agent). And three chats
+// (issue #106) as the plugin makes them: background agents marked "multica.chat" in the plugin's
+// scratch folder, one read, one with an unread reply, one still replying. Idempotent: a workspace
+// whose title is already there, or a chat whose first message is, is left alone.
 //
 //   node scripts/seed-local.mjs <home> <port>
 import { execFileSync } from "node:child_process";
@@ -17,6 +19,15 @@ if (!home || !port) {
 }
 
 const META = "multica.ticket";
+const CHAT_META = "multica.chat";
+
+// Oldest first, so the list (newest first) shows the replying one on top. `read`: the chat carries a
+// read mark past its reply (the plugin's own store has none for it yet); `holds`: still replying.
+const CHATS = [
+  { prompt: "How do I run the checkout tests locally?", read: true },
+  { prompt: "Draft release notes for the retry change." },
+  { prompt: "Compare the two plans for the router upgrade.", holds: true },
+];
 const agent = "fake-agent/echo-1";
 
 // What the fake agent does with each prompt (its tool call, its answer, holding the turn or failing
@@ -145,6 +156,22 @@ try {
     }
   }
   console.log(made ? `seeded ${made} local tickets` : "local tickets already seeded");
+
+  // Chats: in the plugin's scratch folder, as the plugin starts them (paseo-chat.ts).
+  const folder = join(home, "plugin-data", "multica", "chats");
+  mkdirSync(folder, { recursive: true });
+  const { entries: everyAgent } = await client.agents.list({ includeBackground: true, page: { limit: 200 } });
+  const seeded = new Set(everyAgent.map((entry) => entry.agent.metadata?.[CHAT_META]?.seed).filter(Boolean));
+  let chats = 0;
+  for (const chat of CHATS) {
+    if (seeded.has(chat.prompt)) continue;
+    const meta = { createdAt: new Date().toISOString(), seed: chat.prompt };
+    const handle = await client.agents.create({ config: { provider: agent }, cwd: folder, background: true, title: "Chat", prompt: chat.prompt, metadata: { [CHAT_META]: meta } });
+    if (!chat.holds) await handle.waitForFinish(15_000);
+    if (chat.read) await handle.setMetadata({ [CHAT_META]: { ...meta, readThrough: new Date(Date.now() + 1000).toISOString() } });
+    chats++;
+  }
+  console.log(chats ? `seeded ${chats} local chats` : "local chats already seeded");
 } finally {
   await client.close();
 }

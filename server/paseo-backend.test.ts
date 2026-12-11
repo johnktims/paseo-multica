@@ -771,18 +771,203 @@ test("live: a page opened on a draft hears its ticket after it starts (topics un
   assert.deepEqual(backend.ticketTopics(made!.id.replace(/_/g, "-")), [`issue:${made!.id.replace(/_/g, "-")}`, `issue:${created.id}`]);
 });
 
-test("chat (issue #100): a local connection answers that it has none, so the client hides Chat", async () => {
-  const answer = await call("multica.chats", {}, stubPaseo());
+test("chat (issue #106): a Paseo that can't start an agent outside a workspace says so, so the client hides Chat", async () => {
+  const old = stubPaseo({ noChat: true });
+  const answer = await call("multica.chats", {}, old);
   assert.equal(answer.supported, false);
-  assert.match(answer.reason, /Multica connection/);
+  assert.match(answer.reason, /update Paseo to chat/);
   assert.deepEqual(answer.chats, []);
   for (const [name, input] of [
     ["multica.chat", { chatId: "c1" }],
-    ["multica.chat.create", { agentId: "a1" }],
+    ["multica.chat.create", { agentId: "fake-agent" }],
     ["multica.chat.send", { chatId: "c1", content: "hi", clientId: "chat-local-0001" }],
     ["multica.chat.read", { chatId: "c1" }],
     ["multica.chat.archive", { chatId: "c1", archived: true }],
+    ["multica.chat.stop", { chatId: "c1" }],
   ] as const) {
-    await assert.rejects(handlers.get(name)!.handler({ connection: "paseo", ...input }, { paseo: stubPaseo() }), (error: Error) => error instanceof NotSupportedError && /Multica connection/.test(error.message), name);
+    await assert.rejects(handlers.get(name)!.handler({ connection: "paseo", ...input }, { paseo: old }), (error: Error) => error instanceof NotSupportedError && /update Paseo/.test(error.message), name);
   }
+});
+
+// ---- Chat on a local connection (issue #106) ----
+
+async function idle() {
+  await (await import("./paseo-chat.ts")).chatQueuesIdle();
+}
+
+async function startChat(paseo: StubPaseo, input: Record<string, unknown> = { agentId: "fake-agent/echo-1" }) {
+  const chat = await call("multica.chat.create", input, paseo);
+  return { chat, agentId: paseo.created.agents.at(-1)!.id };
+}
+
+test("chat: New chat starts a background agent in the plugin's scratch folder, marked as a chat, never a ticket", async () => {
+  const paseo = stubPaseo();
+  const before = (await call("multica.issues", { projectIds: null }, paseo)).length;
+  const { chat, agentId } = await startChat(paseo);
+  const options = paseo.created.agents[0]!.options as { cwd: string; background: boolean; config: { provider: string }; metadata: Record<string, { createdAt: string; projectId?: string }> };
+  assert.equal(options.cwd, join(dir, "data", "chats"));
+  assert.ok(existsSync(options.cwd));
+  assert.equal(options.background, true);
+  assert.equal(options.config.provider, "fake-agent/echo-1");
+  assert.equal(typeof options.metadata["multica.chat"]!.createdAt, "string");
+  assert.equal(chat.id, agentId);
+  assert.equal(chat.title, "New chat");
+  assert.equal(chat.agentName, "Fake agent");
+  assert.equal(chat.agentId, "fake-agent/echo-1");
+  assert.equal(chat.projectId, null);
+  assert.equal(chat.unread, 0);
+  const list = await call("multica.chats", {}, paseo);
+  assert.equal(list.supported, true);
+  assert.deepEqual(list.chats.map((item: { id: string }) => item.id), [agentId]);
+  // Not a ticket: not on the board, the Agents page, the inbox or Working, nor its folder a project.
+  assert.equal((await call("multica.issues", { projectIds: null }, paseo)).length, before);
+  assert.equal((await call("multica.agents", {}, paseo)).flatMap((row: { activeRuns: unknown[] }) => row.activeRuns).length, 1);
+  assert.equal((await call("multica.inbox.list", { filter: "inbox" }, paseo)).some((row: { chatId?: string }) => row.chatId), false);
+  // A model picked by its bare provider gets the default model; one that isn't there is refused.
+  await startChat(paseo, { agentId: "fake-agent" });
+  assert.equal((paseo.created.agents[1]!.options as { config: { provider: string } }).config.provider, "fake-agent/echo-1");
+  await assert.rejects(call("multica.chat.create", { agentId: "claude/opus" }, paseo), /isn't available/);
+});
+
+test("chat: a chat at a project runs in the project's folder, and Make this a ticket gets that project", async () => {
+  const paseo = stubPaseo();
+  const projectId = "prj-0a1b2c3d4e5f6071";
+  const { chat } = await startChat(paseo, { agentId: "fake-agent/echo-mini", projectId });
+  assert.equal((paseo.created.agents[0]!.options as { cwd: string }).cwd, "/srv/code/lumen-web");
+  assert.equal(chat.projectId, projectId);
+  assert.equal(chat.projectName, "lumen-web");
+  assert.equal(chat.agentId, "fake-agent/echo-mini");
+  await assert.rejects(call("multica.chat.create", { agentId: "fake-agent", projectId: "prj-gone" }, paseo), /isn't on this host/);
+});
+
+test("chat: a message starts a turn, its reply is unread until read, and a repeat under the same outbox id posts once", async () => {
+  const paseo = stubPaseo();
+  const { chat, agentId } = await startChat(paseo);
+  const sent = await call("multica.chat.send", { chatId: chat.id, content: "What does the retry do?", clientId: "chat-0001-aaaa" }, paseo);
+  assert.equal(sent.queued, false);
+  assert.deepEqual(paseo.sends.map((item) => [item.text, item.messageId, item.delivered]), [["What does the retry do?", "paseo-chat-0001-aaaa", "turn"]]);
+  let open = await call("multica.chat", { chatId: chat.id }, paseo);
+  assert.equal(open.chat.title, "What does the retry do?");
+  assert.equal(open.turn.state, "running");
+  assert.equal(open.messages[0].id, sent.id);
+  assert.equal(open.chat.replying, true);
+  // The same entry again (a reload mid-send): nothing new reaches Paseo.
+  const again = await call("multica.chat.send", { chatId: chat.id, content: "What does the retry do?", clientId: "chat-0001-aaaa", retry: true }, paseo);
+  assert.equal(again.replayed, true);
+  assert.equal(again.id, sent.id);
+  assert.equal(paseo.sends.length, 1);
+  paseo.finishTurn(agentId, "It tries twice, 1 s then 3 s apart.");
+  open = await call("multica.chat", { chatId: chat.id }, paseo);
+  assert.equal(open.turn, null);
+  assert.deepEqual(open.messages.map((message: { fromAgent: boolean; content: string }) => [message.fromAgent, message.content]), [[false, "What does the retry do?"], [true, "It tries twice, 1 s then 3 s apart."]]);
+  assert.equal(typeof open.messages[1].elapsedMs, "number");
+  assert.equal(open.chat.unread, 1);
+  assert.equal(open.chat.lastMessage.fromAgent, true);
+  await call("multica.chat.read", { chatId: chat.id }, paseo);
+  assert.equal((await call("multica.chats", {}, paseo)).chats[0].unread, 0);
+  // A long first message names the chat in 29 characters and an ellipsis.
+  const other = await startChat(paseo);
+  await call("multica.chat.send", { chatId: other.chat.id, content: "Summarise what changed in the checkout this week", clientId: "chat-0002-aaaa" }, paseo);
+  assert.equal((await call("multica.chat", { chatId: other.chat.id }, paseo)).chat.title, "Summarise what changed in the…");
+});
+
+test("chat: two messages sent during a turn each get a turn of their own, in order, once each", async () => {
+  const paseo = stubPaseo();
+  const { chat, agentId } = await startChat(paseo);
+  await call("multica.chat.send", { chatId: chat.id, content: "First", clientId: "chat-0010-aaaa" }, paseo);
+  const second = await call("multica.chat.send", { chatId: chat.id, content: "Second", clientId: "chat-0011-aaaa" }, paseo);
+  const third = await call("multica.chat.send", { chatId: chat.id, content: "Third", clientId: "chat-0012-aaaa" }, paseo);
+  assert.equal(second.queued, true);
+  assert.equal(third.queued, true);
+  // One in Paseo's queue (it would fold several into one turn); the next waits in the plugin's.
+  assert.deepEqual(paseo.queueOf(agentId).items.map((item) => item.text), ["Second"]);
+  assert.deepEqual(paseo.sends.map((item) => item.text), ["First", "Second"]);
+  let open = await call("multica.chat", { chatId: chat.id }, paseo);
+  assert.deepEqual(open.messages.map((message: { content: string; queued: boolean }) => [message.content, message.queued]), [["First", false], ["Second", true], ["Third", true]]);
+  assert.equal(open.messages[2].id, third.id);
+  for (const reply of ["One", "Two", "Three"]) {
+    paseo.finishTurn(agentId, reply);
+    // The turn's end moves the queue on (Paseo's hook, or the next look).
+    await call("multica.chat", { chatId: chat.id }, paseo);
+    await idle();
+  }
+  open = await call("multica.chat", { chatId: chat.id }, paseo);
+  assert.deepEqual(open.messages.map((message: { fromAgent: boolean; content: string }) => `${message.fromAgent ? "agent" : "you"}: ${message.content}`), ["you: First", "agent: One", "you: Second", "agent: Two", "you: Third", "agent: Three"]);
+  assert.equal(open.turn, null);
+  assert.deepEqual(paseo.sends.map((item) => [item.text, item.delivered]), [["First", "turn"], ["Second", "queued"], ["Third", "queued"]]);
+});
+
+test("chat: a failed turn says why, Stop ends a turn and the next message goes on, archive and restore", async () => {
+  const paseo = stubPaseo({ sdkStop: true });
+  const { chat, agentId } = await startChat(paseo);
+  await call("multica.chat.send", { chatId: chat.id, content: "Run the slow tests", clientId: "chat-0020-aaaa" }, paseo);
+  paseo.failTurn(agentId, "the test runner crashed");
+  let open = await call("multica.chat", { chatId: chat.id }, paseo);
+  const failed = open.messages.at(-1);
+  assert.equal(failed.fromAgent, true);
+  assert.equal(failed.failure, "the test runner crashed");
+  assert.equal(open.chat.lastMessage.failed, true);
+  // Stop: the running turn ends; the message queued behind it goes on as its own turn.
+  await call("multica.chat.send", { chatId: chat.id, content: "Try the fast ones", clientId: "chat-0021-aaaa" }, paseo);
+  await call("multica.chat.send", { chatId: chat.id, content: "Then the rest", clientId: "chat-0022-aaaa" }, paseo);
+  open = await call("multica.chat", { chatId: chat.id }, paseo);
+  assert.deepEqual(open.stop, { available: true, reason: null });
+  await call("multica.chat.stop", { chatId: chat.id }, paseo);
+  await idle();
+  assert.deepEqual(paseo.stops, [agentId]);
+  open = await call("multica.chat", { chatId: chat.id }, paseo);
+  assert.equal(open.messages.find((message: { content: string }) => message.content === "Stopped before it replied.")?.fromAgent, true);
+  assert.equal(open.turn.state, "running");
+  assert.deepEqual(open.messages.filter((message: { queued: boolean }) => !message.queued).map((message: { content: string }) => message.content).at(-1), "Then the rest");
+  paseo.finishTurn(agentId, "All green.");
+  await assert.rejects(call("multica.chat.stop", { chatId: chat.id }, paseo), /isn't replying/);
+  // Archive: in the store, the agent left as it is; an archived chat takes no message until restored.
+  await call("multica.chat.archive", { chatId: chat.id, archived: true }, paseo);
+  assert.deepEqual((await call("multica.chats", {}, paseo)).chats, []);
+  assert.equal((await call("multica.chats", { archived: true }, paseo)).chats[0].archived, true);
+  await assert.rejects(call("multica.chat.send", { chatId: chat.id, content: "More", clientId: "chat-0023-aaaa" }, paseo), /archived/);
+  await call("multica.chat.archive", { chatId: chat.id, archived: false }, paseo);
+  assert.equal((await call("multica.chats", {}, paseo)).chats.length, 1);
+  assert.equal(paseo.archived.length, 0);
+  await assert.rejects(call("multica.chat", { chatId: "55555555-5555-4555-8555-999999999999" }, paseo), /HTTP 404/);
+});
+
+test("chat: a permission the agent asks shows in the chat and as an inbox row that opens the chat; answering marks it read", async () => {
+  const paseo = stubPaseo();
+  const { chat, agentId } = await startChat(paseo);
+  await call("multica.chat.send", { chatId: chat.id, content: "Clean the build folder", clientId: "chat-0030-aaaa" }, paseo);
+  paseo.ask(agentId, { id: "perm-1", title: "Run rm -rf build", description: "The agent wants to delete build/." });
+  const open = await call("multica.chat", { chatId: chat.id }, paseo);
+  assert.deepEqual(open.permissions.map((item: { title: string; agentId: string }) => [item.title, item.agentId]), [["Run rm -rf build", agentId]]);
+  const rows = await call("multica.inbox.list", { filter: "inbox" }, paseo);
+  const row = rows.find((item: { chatId?: string }) => item.chatId === chat.id);
+  assert.equal(row.issueId, contracts.chatInboxId(chat.id));
+  assert.equal(row.read, false);
+  assert.equal(row.activity.state, "waiting");
+  assert.match(row.preview, /waiting for permission: Run rm -rf build/);
+  assert.equal(row.title, "Clean the build folder");
+  const count = (await call("multica.inbox.count", {}, paseo)).unread;
+  // Snooze and archive work on the row as on a ticket's.
+  await call("multica.inbox.action", { issueId: row.issueId, notificationId: row.notificationId, action: "done", until: null }, paseo);
+  assert.equal((await call("multica.inbox.count", {}, paseo)).unread, count - 1);
+  await call("multica.inbox.action", { issueId: row.issueId, notificationId: row.notificationId, action: "unarchive", until: null }, paseo);
+  await call("multica.permission.respond", { issueId: row.issueId, agentId, requestId: "perm-1", allow: false }, paseo);
+  assert.deepEqual(paseo.permissionAnswers, [{ agentId, requestId: "perm-1", behavior: "deny" }]);
+  // Answered: no longer asking, so its row is gone.
+  assert.equal((await call("multica.inbox.list", { filter: "inbox" }, paseo)).some((item: { chatId?: string }) => item.chatId), false);
+  assert.deepEqual((await call("multica.chat", { chatId: chat.id }, paseo)).permissions, []);
+});
+
+test("chat: live updates tell the chat and the chat list, not the board, when a chat's agent moves", async () => {
+  const { localFingerprints, changedTopics } = await import("./watch/local-live.ts");
+  const { readStore } = await import("./local-store.ts");
+  const paseo = stubPaseo();
+  const { chat, agentId } = await startChat(paseo);
+  const before = await localFingerprints(paseo, await readStore());
+  await call("multica.chat.send", { chatId: chat.id, content: "Hello", clientId: "chat-0040-aaaa" }, paseo);
+  const topics = changedTopics(before, await localFingerprints(paseo, await readStore()));
+  assert.deepEqual(topics, ["chats", `chat:${chat.id}`, "inbox"]);
+  paseo.finishTurn(agentId, "Hi.");
+  const after = changedTopics(before, await localFingerprints(paseo, await readStore()));
+  assert.equal(after.includes("issues"), false);
 });

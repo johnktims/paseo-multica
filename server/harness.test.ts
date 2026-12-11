@@ -1104,6 +1104,98 @@ test("fake agent: a pending permission is 'waiting' on the ticket until it is al
   }
 });
 
+// Chat on a local connection (issue #106): the real chat handlers against a stand-in Paseo whose chat
+// agent is the fake agent provider. Paseo's part is bridged by hand: a turn the stand-in starts goes
+// to the provider as a prompt, and the provider's answer, failure or permission request comes back to
+// the stand-in. The provider refuses a prompt while a turn runs, as a real one does, so the plugin must
+// hand it one message per turn.
+test("fake agent: a local chat answers each message in its own turn, in order, once; a failure and a permission", async () => {
+  const { stubPaseo } = await import("./paseo-fixtures.ts");
+  const { paseoBackend } = await import("./paseo-backend.ts");
+  const { pumpChat, chatQueuesIdle } = await import("./paseo-chat.ts");
+  const { withConnection } = await import("./connection.ts");
+  const local = { id: "paseo", label: "Local", profile: null, workspaceId: null, type: "paseo" as const };
+  let provider: { connect(request: unknown): Promise<{ send(input: unknown): Promise<void>; onEvent(listener: (event: Record<string, any>) => void): () => void; close(): Promise<void> }> } | undefined;
+  const { default: contribute } = await import("../scripts/fake-agent/index.server.ts");
+  contribute({ registerProvider: (definition: never) => void (provider = definition) } as never);
+  const connection = await provider!.connect({ versions: [1], capabilities: ["prompt.message", "session.configure", "session.persistence", "permission"] });
+  const paseo = stubPaseo();
+  const backend = paseoBackend(paseo);
+  let agentId = "";
+  const forwarded = new Set<string>();
+  const refused: string[] = [];
+  let answer = "";
+  connection.onEvent((event) => {
+    if (event.type === "timeline.item" && event.item.type === "assistant_message") answer = event.item.text;
+    if (event.type === "session.prompt_result" && event.result.type === "failed") refused.push(event.result.error.message);
+    if (event.type === "session.permission") paseo.ask(agentId, { id: event.request.id, title: event.request.title, description: event.request.description });
+    if (event.type !== "session.turn" || event.state === "started") return;
+    if (event.state === "failed") paseo.failTurn(agentId, event.error.message);
+    else paseo.finishTurn(agentId, answer);
+    // Paseo's turn hook moves the chat's queue on.
+    void pumpChat(paseo, agentId);
+  });
+  // Paseo hands each turn it starts to the provider.
+  const bridge = setInterval(async () => {
+    const turn = agentId ? paseo.agent(agentId).activeTurn : null;
+    if (!turn || forwarded.has(turn.turnId)) return;
+    forwarded.add(turn.turnId);
+    const { entries } = await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 200 });
+    const text = entries.filter((entry) => entry.turnId === turn.turnId && entry.item.type === "user_message").map((entry) => entry.item.text).join("\n");
+    await connection.send({ type: "session.prompt", sessionId: "s-1", prompt: { clientMessageId: turn.turnId, input: { type: "message", content: [{ type: "text", text }] } } });
+  }, 5);
+  const lines = async (chatId: string) => (await backend.chat({ chatId })).messages.filter((message) => !message.queued).map((message) => `${message.fromAgent ? "agent" : "you"}: ${message.failure ? `failed (${message.failure})` : message.content}`);
+  const settle = async (chatId: string, count: number) => {
+    for (let i = 0; i < 600 && (await lines(chatId)).length < count; i++) await new Promise((done) => setTimeout(done, 10));
+    await chatQueuesIdle();
+    return lines(chatId);
+  };
+  try {
+    await connection.send({ type: "session.open", requestId: "r-1", sessionId: "s-1", config: { cwd: dir, model: "echo-1", env: {}, settings: {} } });
+    await withConnection(local, async () => {
+      const chat = await backend.chatCreate({ agentId: "fake-agent/echo-1" });
+      agentId = paseo.created.agents.at(-1)!.id;
+      // Three messages at once: the first runs (each turn takes 200 ms), the others wait for turns of
+      // their own.
+      process.env.FAKE_AGENT_CONTROL = join(dir, "fake-agent-control.json");
+      writeFileSync(process.env.FAKE_AGENT_CONTROL, JSON.stringify({ delayMs: 200 }));
+      for (const [n, text] of ["Why does the build cache miss?", "And the payment ones?", "Thanks"].entries()) await backend.chatSend({ chatId: chat.id, content: text, clientId: `chat-010${n}-aaaa` });
+      // The same outbox id again sends nothing.
+      await backend.chatSend({ chatId: chat.id, content: "Thanks", clientId: "chat-0102-aaaa", retry: true });
+      assert.deepEqual(await settle(chat.id, 6), [
+        "you: Why does the build cache miss?",
+        "agent: Done: Why does the build cache miss?",
+        "you: And the payment ones?",
+        "agent: Done: And the payment ones?",
+        "you: Thanks",
+        "agent: Done: Thanks",
+      ]);
+      assert.deepEqual(refused, []);
+      assert.deepEqual(paseo.sends.map((item) => item.delivered), ["turn", "queued", "queued"]);
+      writeFileSync(process.env.FAKE_AGENT_CONTROL, "{}");
+
+      // A failed turn, then a permission: Allow, and the answer finishes the turn.
+      await backend.chatSend({ chatId: chat.id, content: "Check the logs [fail]", clientId: "chat-0110-aaaa" });
+      assert.equal((await settle(chat.id, 8)).at(-1), "agent: failed (The fake agent failed on purpose)");
+      await backend.chatSend({ chatId: chat.id, content: "Clear the cache [ask]\nTOOL: rm -rf .cache", clientId: "chat-0111-aaaa" });
+      for (let i = 0; i < 400 && !(await backend.chat({ chatId: chat.id })).permissions?.length; i++) await new Promise((done) => setTimeout(done, 10));
+      const [asked] = (await backend.chat({ chatId: chat.id })).permissions!;
+      assert.equal(asked!.title, "Run rm -rf .cache");
+      const row = (await backend.inboxList({ filter: "inbox" })).find((item) => item.chatId === chat.id);
+      assert.equal(row?.activity?.state, "waiting");
+      await backend.respondPermission({ issueId: row!.issueId, agentId: asked!.agentId, requestId: asked!.requestId, allow: true });
+      await connection.send({ type: "session.permission", sessionId: "s-1", permissionId: asked!.requestId, response: { behavior: "allow" } });
+      assert.equal((await settle(chat.id, 10)).at(-1), "agent: Done: Clear the cache");
+      assert.equal((await backend.inboxList({ filter: "inbox" })).some((item) => item.chatId), false);
+      assert.deepEqual(refused, []);
+    });
+  } finally {
+    clearInterval(bridge);
+    delete process.env.FAKE_AGENT_CONTROL;
+    await connection.close();
+  }
+});
+
 // Chat with an agent outside any ticket (issue #100): every route the plugin calls, against the fake
 // API server's chats (scripts/fake-multica/chat.mjs) and its chat-control.json switches.
 function chatControl(value: Record<string, unknown> | null) {

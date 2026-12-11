@@ -19,6 +19,7 @@ import type {
   chatReadRpc,
   chatRpc,
   chatSendRpc,
+  chatStopRpc,
   chatsRpc,
   commentsRpc,
   createIssueRpc,
@@ -95,14 +96,16 @@ export interface Backend {
   // Local connections only: archiving the ticket's workspace, answering an agent's permission.
   archiveIssue: Method<typeof archiveIssueRpc>;
   respondPermission: Method<typeof permissionRespondRpc>;
-  // Chat with an agent outside any ticket (issue #100). A backend without chats answers `chats` with
-  // `supported: false` (the client then hides Chat) and throws NotSupportedError for the rest.
+  // Chat with an agent outside any ticket (issue #100; local connections, issue #106). A backend
+  // without chats answers `chats` with `supported: false` (the client then hides Chat) and throws
+  // NotSupportedError for the rest. Stop is local only (Multica's chat routes have none).
   chats: Method<typeof chatsRpc>;
   chat: Method<typeof chatRpc>;
   chatCreate: Method<typeof chatCreateRpc>;
   chatSend: Method<typeof chatSendRpc>;
   chatRead: Method<typeof chatReadRpc>;
   chatArchive: Method<typeof chatArchiveRpc>;
+  chatStop: Method<typeof chatStopRpc>;
 }
 
 export class NotSupportedError extends Error {}

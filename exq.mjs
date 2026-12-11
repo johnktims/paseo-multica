@@ -1,0 +1,14 @@
+import { createPaseoClient } from "@getpaseo/client";
+const c = createPaseoClient({ url: "ws://127.0.0.1:6860/ws" });
+await c.connect();
+const id = "29cf1025-f73e-426a-8b5e-7804e858d30f";
+const h = c.agents.ref(id);
+await h.send("first slow one", { messageId: "paseo-q1", activeTurnBehavior: "queue" });
+await new Promise(r => setTimeout(r, 300));
+await h.send("queued A", { messageId: "paseo-q2", activeTurnBehavior: "queue" });
+await h.send("queued B", { messageId: "paseo-q3", activeTurnBehavior: "queue" });
+console.log(JSON.stringify(await h.queue.list()));
+await new Promise(r => setTimeout(r, 9000));
+const tl = await h.timeline.refetch({ direction: "tail", limit: 50 });
+console.log(JSON.stringify(tl.entries.slice(-10).map(e => [e.seqStart, e.item.type, e.item.text ?? e.item.name, e.turnId, e.item.messageId, e.timestamp])));
+await c.close();

@@ -1,0 +1,16 @@
+import { createPaseoClient } from "@getpaseo/client";
+const c = createPaseoClient({ url: "ws://127.0.0.1:6860/ws" });
+await c.connect();
+const id = "29cf1025-f73e-426a-8b5e-7804e858d30f";
+const h = c.agents.ref(id);
+await h.send("break please [fail]\nREPLY: the widget exploded", { messageId: "paseo-f1", activeTurnBehavior: "queue" });
+await new Promise(r => setTimeout(r, 1500));
+let a = (await h.refresh()).agent; console.log("after fail", a.status, a.lastError, a.updatedAt, a.lastUserMessageAt);
+await h.send("may I [ask]", { messageId: "paseo-p1", activeTurnBehavior: "queue" });
+await new Promise(r => setTimeout(r, 1500));
+a = (await h.refresh()).agent; console.log("asking", a.status, JSON.stringify(a.pendingPermissions).slice(0,300), a.attentionTimestamp, JSON.stringify(a.activeTurn));
+await h.respondToPermission({ requestId: a.pendingPermissions[0].id, response: { behavior: "deny", message: "no" } });
+await new Promise(r => setTimeout(r, 1000));
+const tl = await h.timeline.refetch({ direction: "tail", limit: 50 });
+console.log(JSON.stringify(tl.entries.slice(-9).map(e => [e.seqStart, e.item.type, e.item.text ?? e.item.message ?? e.item.name, e.item.status, e.turnId, e.item.messageId, e.timestamp])));
+await c.close();

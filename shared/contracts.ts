@@ -1076,6 +1076,8 @@ const inboxEntry = z.object({
   activity: z.object({ state: z.enum(ACTIVITY_STATES), agentId: z.string().optional(), agentName: z.string().optional() }).nullable(),
   // On the Snoozed tab: when the ticket comes back.
   snoozedUntil: z.string().optional(),
+  // A local chat's row (issue #106: its agent asks a permission): it opens that chat, not a ticket.
+  chatId: z.string().optional(),
 });
 
 export const inboxListRpc = defineRpc({
@@ -1302,9 +1304,11 @@ export const liveSubscription = defineSubscription({
   event: z.object({ topics: z.array(z.string()), error: z.string().nullable().optional(), stream: z.boolean().optional() }),
 });
 
-// --- Chat (issue #100): Multica's chats with an agent, outside any ticket ---------------------------
-// Multica connections only; a local (Paseo) connection answers `supported: false`, so the client
-// hides Chat there. Live topics: "chats" (the list or an unread count changed) and "chat:<id>".
+// --- Chat (issue #100): chats with an agent, outside any ticket -------------------------------------
+// Multica's own chats on a Multica connection; on a local (Paseo) connection (issue #106) a chat is a
+// background Paseo agent the plugin started, which is never a ticket. A connection without chats
+// answers `supported: false` (with the reason), so the client hides Chat for it. Live topics:
+// "chats" (the list or an unread count changed) and "chat:<id>".
 
 const chatSummary = z.object({
   id: z.string(),
@@ -1319,6 +1323,10 @@ const chatSummary = z.object({
   updatedAt: z.string(),
   // The agent has a turn in flight (queued or running).
   replying: z.boolean(),
+  // Local connections (issue #106): the project the chat's agent runs in (its encoded id and name),
+  // null for the plugin's scratch folder. Missing on Multica.
+  projectId: z.string().nullable().optional(),
+  projectName: z.string().nullable().optional(),
 });
 export type ChatSummary = z.infer<typeof chatSummary>;
 
@@ -1350,12 +1358,24 @@ export const chatRpc = defineRpc({
     messages: z.array(chatMessage),
     // The agent's turn in flight, if any: queued (not picked up yet) or running.
     turn: z.object({ id: z.string(), state: z.enum(["queued", "running"]), since: z.string() }).nullable(),
+    // Local connections (issue #106): whether Stop can end the turn in flight (and why not), and
+    // the permissions the agent is waiting on, answered with permissionRespondRpc under the chat's
+    // inbox id (chatInboxId). Missing on Multica, which has neither for chats.
+    stop: z.object({ available: z.boolean(), reason: z.string().nullable() }).optional(),
+    permissions: z.array(permissionRequest).optional(),
   }),
 });
 
+// The id a local chat's inbox row (a permission its agent asks for) and its permission answers go
+// under: a chat isn't a ticket, so it has an id of its own beside the tickets'.
+export const CHAT_INBOX_PREFIX = "chat-";
+export const chatInboxId = (chatId: string) => `${CHAT_INBOX_PREFIX}${chatId}`;
+
+// `agentId` on a local connection is an assignee choice ("provider/model", issue #106) and
+// `projectId` the project it runs in (none: the plugin's scratch folder); Multica ignores it.
 export const chatCreateRpc = defineRpc({
   name: "multica.chat.create",
-  input: z.object({ agentId: recordId }),
+  input: z.object({ agentId: agentChoiceId, projectId: recordId.nullable().optional() }),
   output: chatSummary,
 });
 
@@ -1376,5 +1396,12 @@ export const chatReadRpc = defineRpc({
 export const chatArchiveRpc = defineRpc({
   name: "multica.chat.archive",
   input: z.object({ chatId: recordId, archived: z.boolean() }),
+  output: z.object({ ok: z.boolean() }),
+});
+
+// Stops the agent's turn in flight (local connections, issue #106); messages queued behind it go on.
+export const chatStopRpc = defineRpc({
+  name: "multica.chat.stop",
+  input: z.object({ chatId: recordId }),
   output: z.object({ ok: z.boolean() }),
 });

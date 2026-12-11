@@ -1454,8 +1454,9 @@ async function shootChat(page, label, compact) {
       console.log(`${label}: the panel sat beside a ticket, expanded and collapsed back to it`);
     }
 
-    // Make this a ticket: the New ticket dialog, prefilled from the chat.
-    await page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true }).first().click();
+    // Make this a ticket: the New ticket dialog, prefilled from the chat. (Beside a ticket, the
+    // ticket's own More actions comes first; the chat's is the last.)
+    await page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true }).last().click();
     await page.getByRole("button", { name: "Make this a ticket", exact: true }).filter({ visible: true }).first().click();
     const title = page.getByRole("textbox", { name: "Title", exact: true }).filter({ visible: true }).first();
     await title.waitFor({ timeout: 10_000 });
@@ -1469,7 +1470,7 @@ async function shootChat(page, label, compact) {
       if (Date.now() > deadline) throw new Error("Make this a ticket created nothing");
       await page.waitForTimeout(250);
     }
-    const made = fakeState().issues.at(-1);
+    const made = fakeState().issues.find((issue) => issue.title.startsWith("Chat check: why does the build cache miss")) ?? fakeState().issues.at(-1);
     if (!made.title.startsWith("Chat check: why does the build cache miss") || !made.description?.includes("> Chat check:")) throw new Error(`made ${JSON.stringify(made.title)}`);
     console.log(`${label}: Make this a ticket created ${made.identifier} with the chat quoted`);
     await settle(page, 800);
@@ -3341,6 +3342,342 @@ async function shootLocalWaiting(context, label, compact) {
   await page.close();
 }
 
+// Chat on a local connection (issue #106, --only local-chat), on a host without Multica after
+// `seed-local` (a fresh daemon per size): the seeded chats (read, one unread reply, one still replying)
+// listed, Stop on the one replying, New chat in a project with the grouped picker, two messages during
+// a running turn answered in order once each (and how long after its turn ended each reply showed), a
+// failed turn, a reload mid-send, Allow and Deny on permission cards (the request also in the inbox),
+// no Copy link, Make this a ticket, a daemon restart keeping every chat, and no chat on the board, the
+// inbox or Working as a ticket. With --second-home (a Multica fake) it instead shoots the chat list
+// merged across both hosts.
+const SEEDED_CHATS = ["How do I run the checkout tests locally?", "Draft release notes for the retry change.", "Compare the two plans for the router upgrade."];
+const chatRowName = (text, rest = "") => new RegExp(`^Chat ${(text.length > 30 ? text.slice(0, 29) : text).replace(/[.?*+()[\]]/g, "\\$&")}.* with Fake agent${rest}`);
+
+// The chat agent (a background agent) whose first message starts with `text`, and its conversation
+// as "user: …" / "assistant: …" lines, oldest first.
+async function localChatLines(client, text) {
+  const { entries } = await client.agents.list({ includeBackground: true, page: { limit: 200 } });
+  for (const { agent } of entries) {
+    if (!agent.metadata?.["multica.chat"]) continue;
+    const page = await client.agents.ref(agent.id).timeline.refetch({ direction: "tail", limit: 400 });
+    const lines = page.entries.filter((entry) => entry.item.type === "user_message" || entry.item.type === "assistant_message").map((entry) => ({ line: `${entry.item.type === "user_message" ? "user" : "assistant"}: ${entry.item.text ?? ""}`, at: Date.parse(entry.timestamp) }));
+    if (lines[0]?.line.startsWith(`user: ${text}`)) return { agent, lines };
+  }
+  return { agent: null, lines: [] };
+}
+
+async function waitForLocalChat(client, text, check, what, ms = 40_000) {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const found = await localChatLines(client, text);
+    if (check(found.lines.map((entry) => entry.line))) return found;
+    if (Date.now() > deadline) throw new Error(`${what}: got ${JSON.stringify(found.lines.map((entry) => entry.line))}`);
+    await new Promise((done) => setTimeout(done, 300));
+  }
+}
+
+// Each of `texts` sent once, in this order, each followed by its own reply.
+function answeredInOrder(texts) {
+  return (lines) => {
+    const mine = lines.filter((line) => texts.some((text) => line === `user: ${text}`));
+    if (JSON.stringify(mine) !== JSON.stringify(texts.map((text) => `user: ${text}`))) return false;
+    return texts.every((text) => {
+      const at = lines.indexOf(`user: ${text}`);
+      return lines[at + 1]?.startsWith("assistant: ");
+    });
+  };
+}
+
+// No chat on the board, in Working or in the inbox (other than a permission row) as a ticket.
+async function noChatAsTicket(page, compact, label, titles) {
+  const seen = async (where) => {
+    for (const title of titles) {
+      const hit = page.getByText(title.slice(0, 25), { exact: false }).filter({ visible: true });
+      if (await hit.count()) {
+        const inChat = await hit.first().evaluate((el) => Boolean(el.closest("[aria-label^='Chat '], [aria-label='Message']")));
+        if (!inChat) throw new Error(`a chat ("${title}") showed on ${where}`);
+      }
+    }
+  };
+  await navTo(page, compact, /^Issues/);
+  const card = page.getByRole("button", { name: /^[A-Z]+-\d+: / });
+  await card.filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  const cards = new Set(await card.evaluateAll((items) => items.map((item) => item.getAttribute("aria-label"))));
+  // A phone shows one column at a time.
+  if (compact) {
+    const tabs = page.getByRole("tab", { name: /, \d+$/ });
+    for (let i = 0; i < (await tabs.count()); i++) {
+      await tabs.nth(i).click();
+      await settle(page, 400);
+      for (const name of await card.evaluateAll((items) => items.map((item) => item.getAttribute("aria-label")))) cards.add(name);
+    }
+  }
+  if ([...cards].some((name) => titles.some((title) => name.includes(title.slice(0, 20))))) throw new Error(`a chat is a card: ${JSON.stringify([...cards])}`);
+  if (!compact) await seen("the board");
+  await navTo(page, compact, /^Working, /);
+  await settle(page, 800);
+  const working = await page.getByRole("button", { name: /^[A-Z]+-\d+: / }).filter({ visible: true }).evaluateAll((items) => items.map((item) => item.getAttribute("aria-label")));
+  if (working.some((name) => titles.some((title) => name.includes(title.slice(0, 20))))) throw new Error(`a chat is in Working: ${JSON.stringify(working)}`);
+  await navTo(page, compact, /^Inbox, /);
+  await settle(page, 800);
+  const rows = await page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).evaluateAll((items) => items.map((item) => item.getAttribute("aria-label")));
+  if (rows.some((name) => titles.some((title) => name.startsWith(title.slice(0, 20))))) throw new Error(`a chat is an inbox row: ${JSON.stringify(rows)}`);
+  console.log(`${label}: no chat on the board (${cards.size} cards), in Working (${working.length}) or the inbox (${rows.length} rows)`);
+  return [...cards];
+}
+
+function restartLocalDaemon() {
+  const port = readFileSync(join(home, "port"), "utf8").trim();
+  const env = { ...process.env, PASEO_DEV_HOME: home, PASEO_DEV_PORT: port, PASEO_DEV_NO_MULTICA: "1", KEEP_STATE: "1" };
+  execFileSync(join(repo, "scripts", "dev-daemon.sh"), ["stop"], { stdio: "ignore", env });
+  execFileSync(join(repo, "scripts", "dev-daemon.sh"), ["start"], { stdio: "ignore", env });
+  // Brings the harness's fake agent provider back (and adds nothing: the seed is idempotent).
+  execFileSync(join(repo, "scripts", "dev-daemon.sh"), ["seed-local"], { stdio: "ignore", env });
+}
+
+async function shootLocalChatHosts(context, label, compact) {
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await addSecondHost(page, compact);
+  await openMultica(page, compact).catch(() => {});
+  await openChatSection(page, compact);
+  const local = page.getByRole("button", { name: chatRowName(SEEDED_CHATS[0]) }).first();
+  await local.waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: /^Chat What to check in a payments PR with Reviewer/ }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  await shoot(page, `${label}-local-chat-hosts`);
+  await page.getByRole("button", { name: /^Chat What to check in a payments PR with Reviewer/ }).first().click();
+  await page.getByText("Amounts", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  console.log(`${label}: the local host's chats and the Multica host's in one list; a Multica chat opened from it`);
+  await page.close();
+}
+
+async function shootLocalChat(context, label, compact) {
+  if (secondHome) return shootLocalChatHosts(context, label, compact);
+  const page = await context.newPage();
+  const client = await localClient();
+  const visible = (text, exact = true) => page.getByText(text, { exact }).filter({ visible: true }).first();
+  const box = page.getByRole("textbox", { name: "Message", exact: true }).filter({ visible: true }).first();
+  const send = page.getByRole("button", { name: "Send message", exact: true }).filter({ visible: true }).first();
+  const say = async (text) => {
+    await box.fill(text);
+    await send.click();
+    if ((await box.inputValue()) !== "") throw new Error("the box kept the text after Send");
+  };
+  const allChats = async () => {
+    await page.getByRole("button", { name: "All chats", exact: true }).filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  };
+  const reopen = async (name) => {
+    if (await box.isVisible().catch(() => false)) return;
+    await openMultica(page, compact).catch(() => {});
+    await openChatSection(page, compact);
+    // A phone's Chat screen opens on the chat shown last.
+    if (!(await box.isVisible().catch(() => false))) await page.getByRole("button", { name }).first().click();
+    await box.waitFor({ timeout: 15_000 });
+  };
+  try {
+    await openApp(page, compact);
+    await openMultica(page, compact);
+    await noChatAsTicket(page, compact, label, SEEDED_CHATS);
+
+    // The list: three seeded chats, one read, one with an unread reply, one still replying.
+    await openChatSection(page, compact);
+    await page.getByRole("button", { name: chatRowName(SEEDED_CHATS[0], "$") }).first().waitFor({ timeout: 30_000 });
+    await page.getByRole("button", { name: chatRowName(SEEDED_CHATS[1], ", 1 unread$") }).first().waitFor({ timeout: 15_000 });
+    await page.getByRole("button", { name: chatRowName(SEEDED_CHATS[2], ", replying$") }).first().waitFor({ timeout: 15_000 });
+    await settle(page, 800);
+    await shoot(page, `${label}-local-chat-list`);
+
+    // A conversation: opening it marks it read. No Copy link: a local chat has no address.
+    await page.getByRole("button", { name: chatRowName(SEEDED_CHATS[1]) }).first().click();
+    await visible("The work is in", false).waitFor({ timeout: 15_000 });
+    await settle(page, 800);
+    await shoot(page, `${label}-local-chat-conversation`);
+    await page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: "Make this a ticket", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 5000 });
+    if (await page.getByRole("button", { name: "Copy link", exact: true }).filter({ visible: true }).count()) throw new Error("a local chat offered Copy link");
+    await page.keyboard.press("Escape");
+    await settle(page, 400);
+    if (await page.getByRole("button", { name: "Make this a ticket", exact: true }).filter({ visible: true }).count()) {
+      await page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true }).first().click();
+      await settle(page, 300);
+    }
+    await allChats();
+    await page.getByRole("button", { name: chatRowName(SEEDED_CHATS[1], "$") }).first().waitFor({ timeout: 15_000 });
+    console.log(`${label}: opening a chat marked it read; its menu has no Copy link`);
+
+    // Stop: the chat still replying stops, and says so.
+    await page.getByRole("button", { name: chatRowName(SEEDED_CHATS[2]) }).first().click();
+    const stop = page.getByRole("button", { name: "Stop the reply", exact: true }).filter({ visible: true }).first();
+    await stop.waitFor({ timeout: 15_000 });
+    await settle(page, 600);
+    await shoot(page, `${label}-local-chat-running`);
+    await stop.click();
+    await visible("Stopped before it replied.").waitFor({ timeout: 15_000 });
+    await settle(page, 600);
+    await shoot(page, `${label}-local-chat-stopped`);
+    console.log(`${label}: Stop ended the reply in flight`);
+    await allChats();
+
+    // New chat: where it works (the scratch folder or a project), then the agent from the grouped picker.
+    await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: "Work in a scratch folder", exact: true }).first().waitFor({ timeout: 15_000 });
+    await page.getByRole("button", { name: "Work in lumen-web", exact: true }).first().click();
+    await page.getByRole("button", { name: "Chat with Fake agent · Echo 1", exact: true }).first().waitFor({ timeout: 15_000 });
+    await settle(page, 400);
+    await shoot(page, `${label}-local-chat-new`);
+    await page.getByRole("button", { name: "Chat with Fake agent · Echo 1", exact: true }).first().click();
+    await box.waitFor({ timeout: 15_000 });
+    await visible("in lumen-web", false).waitFor({ timeout: 10_000 });
+
+    // Two messages during a running turn: the second waits, each gets its own turn, in order, once.
+    agentControl({ delayMs: 6000 });
+    const first = `Why does the image cache miss after a deploy? (${label})`;
+    const second = `And is it the same on a phone? (${label})`;
+    await say(first);
+    await visible(/Fake agent is replying/).waitFor({ timeout: 15_000 });
+    await say(second);
+    await page.getByLabel("Your message, queued").filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    await settle(page, 300);
+    await shoot(page, `${label}-local-chat-replying`);
+    const latencies = [];
+    for (const text of [first, second]) {
+      await visible(`Done: ${text}`).waitFor({ timeout: 40_000 });
+      const shownAt = Date.now();
+      const { lines } = await localChatLines(client, first);
+      const reply = lines.find((entry) => entry.line === `assistant: Done: ${text}`);
+      latencies.push(shownAt - reply.at);
+    }
+    console.log(`${label}: replies showed ${latencies.join(" ms and ")} ms after their turns ended`);
+    if (latencies.some((ms) => ms > 1000)) throw new Error(`a reply took ${Math.max(...latencies)} ms to show`);
+    await waitForLocalChat(client, first, answeredInOrder([first, second]), "two messages during a turn");
+    await page.getByText(/Fake agent is replying/).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 10_000 });
+    await settle(page, 600);
+    await shoot(page, `${label}-local-chat-replied`);
+    console.log(`${label}: two messages sent during a turn were answered in order, once each`);
+    agentControl({});
+    // Replies that land while the chat is open are read (the rail's count stays at 0).
+    if (!compact) {
+      await page.getByRole("button", { name: "Chat, 0 unread", exact: true }).first().waitFor({ timeout: 5000 });
+      console.log(`${label}: replies read while the chat was open left nothing unread`);
+    }
+
+    // Make this a ticket (before the [fail] and [ask] messages, which its agent would act on): the
+    // ticket starts in the chat's project, the chat quoted.
+    await page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: "Make this a ticket", exact: true }).filter({ visible: true }).first().click();
+    const title = page.getByRole("textbox", { name: "Title", exact: true }).filter({ visible: true }).first();
+    await title.waitFor({ timeout: 10_000 });
+    if (!(await title.inputValue()).startsWith("Why does the image cache miss")) throw new Error(`ticket title ${await title.inputValue()}`);
+    await settle(page, 400);
+    await shoot(page, `${label}-local-chat-ticket`);
+    // The chat's agent comes preset, so it starts at once: a worktree workspace in the chat's project.
+    await page.getByRole("button", { name: /^(Create|Start now)(?! another)/ }).filter({ visible: true }).first().click();
+    await page.getByText(/^LW-\d+$/).filter({ visible: true }).first().waitFor({ timeout: 30_000 }).catch(() => {});
+    let made = null;
+    for (const deadline = Date.now() + 30_000; !made; await page.waitForTimeout(400)) {
+      made = (await client.workspaces.list()).entries.find((workspace) => (workspace.title ?? workspace.name ?? "").startsWith("Why does the image cache miss"));
+      if (!made && Date.now() > deadline) throw new Error("Make this a ticket made no workspace");
+    }
+    await settle(page, 1200);
+    await shoot(page, `${label}-local-chat-ticket-made`);
+    console.log(`${label}: Make this a ticket started "${made.title ?? made.name}" in its project`);
+
+    // Back to the chat (the panel stays on it on wide layouts).
+    await reopen(chatRowName(first));
+    // A failed turn.
+    const failing = `Check the payment logs [fail] (${label})`;
+    await say(failing);
+    await page.getByLabel(/^The reply failed: /).filter({ visible: true }).first().waitFor({ timeout: 20_000 });
+    await settle(page, 600);
+    await shoot(page, `${label}-local-chat-failed`);
+    console.log(`${label}: a failed turn shows as failed`);
+
+    // A reload mid-send: a message waiting behind a running turn, the page reloaded at once; both go
+    // through once each, in order.
+    agentControl({ delayMs: 4000 });
+    const before = `Is the cache warmed on start? (${label})`;
+    const during = `And after a restart? (${label})`;
+    await say(before);
+    await visible(/Fake agent is replying/).waitFor({ timeout: 15_000 });
+    await say(during);
+    await page.reload();
+    await passOnboarding(page, compact);
+    await waitForLocalChat(client, first, answeredInOrder([first, second, before, during]), "a reload mid-send", 60_000);
+    agentControl({});
+    await reopen(chatRowName(first));
+    await visible(`Done: ${during}`).waitFor({ timeout: 30_000 });
+    console.log(`${label}: a reload mid-send sent each message once, in order`);
+
+    // Permissions: the card in the chat (and a row in the inbox), Allow, then Deny.
+    const asking = `Clear the image cache [ask] (${label})`;
+    await say(asking);
+    const allow = page.getByRole("button", { name: "Allow Run git status", exact: true }).filter({ visible: true }).first();
+    await allow.waitFor({ timeout: 20_000 });
+    await settle(page, 600);
+    await shoot(page, `${label}-local-chat-permission`);
+    if (!compact) {
+      // The panel stays on the chat; the inbox lists the request as the chat's.
+      await navTo(page, compact, /^Inbox, /);
+      const row = page.getByRole("button", { name: /^Why does the image cache miss.*, (un)?read$/ }).filter({ visible: true }).first();
+      await row.waitFor({ timeout: 20_000 });
+      const fresh = page.getByRole("button", { name: /^Show \d+ new notification/ }).filter({ visible: true }).first();
+      if (await fresh.isVisible().catch(() => false)) await fresh.click();
+      await row.click();
+      await visible("A chat's agent is waiting for you.").waitFor({ timeout: 10_000 });
+      await settle(page, 800);
+      await shoot(page, `${label}-local-chat-inbox`);
+      console.log(`${label}: the permission request is in the inbox as the chat's`);
+    }
+    await allow.click();
+    await visible(`Done: Clear the image cache (${label})`).waitFor({ timeout: 20_000 });
+    const denying = `Delete the old builds [ask] (${label})`;
+    await say(denying);
+    const deny = page.getByRole("button", { name: "Deny Run git status", exact: true }).filter({ visible: true }).first();
+    await deny.waitFor({ timeout: 20_000 });
+    await deny.click();
+    await visible(/didn't run/i).waitFor({ timeout: 20_000 });
+    await settle(page, 800);
+    await shoot(page, `${label}-local-chat-denied`);
+    console.log(`${label}: Allow ran the tool and finished the turn; Deny answered without running it`);
+
+    // A daemon restart keeps every chat, with its read state.
+    restartLocalDaemon();
+    await page.goto(url);
+    await passOnboarding(page, compact);
+    await openMultica(page, compact).catch(() => {});
+    // The chat shown last comes back (in the panel, or the phone's Chat screen); its list from there.
+    if (await box.waitFor({ timeout: 15_000 }).then(() => true, () => false)) {
+      await visible(`Done: ${during}`).waitFor({ timeout: 15_000 });
+      // Past the page's start-up (the device's settings reopen the chat shown last once they load).
+      await settle(page, 2500);
+      await allChats();
+    } else {
+      // A phone's Chat screen opens on the chat shown last.
+      await openChatSection(page, compact);
+      if (await box.isVisible().catch(() => false)) await allChats();
+    }
+    await page.getByRole("button", { name: chatRowName(first) }).first().waitFor({ timeout: 30_000 });
+    for (const text of SEEDED_CHATS) await page.getByRole("button", { name: chatRowName(text) }).first().waitFor({ timeout: 15_000 });
+    await page.getByRole("button", { name: chatRowName(SEEDED_CHATS[1], "$") }).first().waitFor({ timeout: 15_000 });
+    await settle(page, 800);
+    await shoot(page, `${label}-local-chat-restarted`);
+    console.log(`${label}: after a daemon restart all four chats are listed, read state kept`);
+    // The page came back on the ticket made from the chat.
+    if (!compact && (await page.getByRole("button", { name: "Back to board" }).isVisible().catch(() => false))) await closeTicket(page, compact);
+    // The chat made into a ticket is that ticket once; the chat itself is no card.
+    const cards = await noChatAsTicket(page, compact, label, SEEDED_CHATS);
+    const twins = cards.filter((name) => name.includes(": Why does the image cache miss"));
+    if (twins.length !== 1) throw new Error(`the chat made into a ticket shows ${twins.length} times: ${JSON.stringify(cards)}`);
+  } finally {
+    agentControl({});
+    await Promise.resolve(client.close?.()).catch(() => {});
+  }
+  await page.close();
+}
+
 // The inbox of a local connection (issue #90). See --only local-inbox above.
 async function localClient() {
   const { createPaseoClient } = await import("@getpaseo/client");
@@ -4482,7 +4819,7 @@ try {
       await context.close();
     }
   }
-  for (const [set, run] of [["local-empty", shootLocalEmpty], ["local-check", shootLocalCheck], ["local-waiting", shootLocalWaiting]]) {
+  for (const [set, run] of [["local-empty", shootLocalEmpty], ["local-check", shootLocalCheck], ["local-waiting", shootLocalWaiting], ["local-chat", shootLocalChat]]) {
     if (only !== set) continue;
     for (const label of sizes) {
       const compact = label === "phone";
@@ -4558,7 +4895,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" ? [] : sizes) {
+  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" ? [] : sizes) {
     if (only === "theme") {
       await shootTheme(label);
       continue;

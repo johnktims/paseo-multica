@@ -5,9 +5,11 @@
 // seconds. Local reads, so a look costs little. Phone push doesn't need this: it comes from Paseo's
 // lifecycle hooks (local-push.ts).
 import { nextSnoozeEnd } from "../local-inbox.ts";
-import { onStoreChange, readStore } from "../local-store.ts";
+import { isChatAgent } from "../local-chat.ts";
+import { onStoreChange, readStore, type StoreData } from "../local-store.ts";
 import { liveFeed, type LocalPaseo } from "../paseo-api.ts";
 import { listAll } from "../paseo-backend.ts";
+import { chatTopics, listAllAgents, pumpWaiting } from "../paseo-chat.ts";
 import { encodeId, TICKET_META } from "../paseo-model.ts";
 import { issueTopic, TOPICS } from "./diff.ts";
 
@@ -18,10 +20,12 @@ export const LOCAL_FALLBACK_POLL_MS = 30_000;
 // the burst settles.
 export const LOCAL_SETTLE_MS = 120;
 
-// One line per ticket: what the board, the ticket page and the inbox show of it.
-export async function localFingerprints(paseo: LocalPaseo): Promise<Map<string, string>> {
-  // Paseo pages lists at 200 at most.
-  const [workspaces, agents] = await Promise.all([listAll((options) => paseo.workspaces.list(options)), listAll((options) => paseo.agents.list(options))]);
+// One line per ticket: what the board, the ticket page and the inbox show of it; and one per chat
+// (issue #106, keyed "chat:<id>"): its agent's state, which moves with every message and reply.
+export async function localFingerprints(paseo: LocalPaseo, store?: Pick<StoreData, "chats"> | null): Promise<Map<string, string>> {
+  // Paseo pages lists at 200 at most. Background agents too: a chat's agent is one.
+  const [workspaces, agents] = await Promise.all([listAll((options) => paseo.workspaces.list(options)), listAllAgents(paseo)]);
+  const chats = new Set((store?.chats ?? []).map((chat) => chat.agentId));
   const lines = new Map<string, string>();
   // A ticket that started as a draft is also watched under the draft's id (a page opened on it).
   const aliases = new Map<string, string>();
@@ -30,8 +34,15 @@ export async function localFingerprints(paseo: LocalPaseo): Promise<Map<string, 
     if (typeof draftId === "string") aliases.set(encodeId(workspace.id), encodeId(draftId));
     lines.set(encodeId(workspace.id), JSON.stringify([workspace.title ?? workspace.name, workspace.status, workspace.labels ?? [], workspace.metadata?.[TICKET_META] ?? null, workspace.pinnedAt ?? null, workspace.githubRuntime?.pullRequest ?? null]));
   }
-  for (const { agent } of agents) {
-    if (!agent.workspaceId) continue;
+  for (const agent of agents) {
+    if (isChatAgent(agent, chats)) {
+      const pending = store?.chats.find((chat) => chat.agentId === agent.id)?.pending.map((item) => item.id).join(",") ?? "";
+      const waiting = (agent.pendingPermissions ?? []).map((request) => request.id).join(",");
+      lines.set(chatTopics(agent.id)[1]!, `${agent.status}:${agent.updatedAt}:${agent.lastUserMessageAt ?? ""}:${agent.archivedAt ?? ""}:${waiting}:${pending}`);
+      continue;
+    }
+    // Other plugins' background agents aren't tickets' either.
+    if (!agent.workspaceId || agent.background) continue;
     const id = encodeId(agent.workspaceId);
     const waiting = (agent.pendingPermissions ?? []).map((request) => request.id).join(",");
     lines.set(id, `${lines.get(id) ?? ""}|${agent.id}:${agent.status}:${agent.updatedAt}:${agent.archivedAt ?? ""}:${waiting}`);
@@ -42,7 +53,11 @@ export async function localFingerprints(paseo: LocalPaseo): Promise<Map<string, 
 
 export function changedTopics(previous: Map<string, string>, next: Map<string, string>): string[] {
   const changed = [...new Set([...previous.keys(), ...next.keys()])].filter((id) => previous.get(id) !== next.get(id));
-  return changed.length ? [TOPICS.issues, TOPICS.runs, TOPICS.inbox, ...changed.map(issueTopic)] : [];
+  const chats = changed.filter((id) => id.startsWith("chat:"));
+  const tickets = changed.filter((id) => !id.startsWith("chat:"));
+  // A chat's change is its own: the board and the ticket pages don't look again for it. The inbox
+  // does, for a permission its agent asks.
+  return [...(tickets.length ? [TOPICS.issues, TOPICS.runs, TOPICS.inbox, ...tickets.map(issueTopic)] : []), ...(chats.length ? ["chats", ...chats, ...(tickets.length ? [] : [TOPICS.inbox])] : [])];
 }
 
 // Snoozes that have run out bring their rows back to the Inbox tab with nothing else changing.
@@ -84,7 +99,10 @@ export function watchLocal(paseo: LocalPaseo, deliver: (event: { topics: string[
     running = true;
     clearTimeout(timer);
     try {
-      const [next, store] = await Promise.all([localFingerprints(paseo), readStore().catch(() => null)]);
+      const store = await readStore().catch(() => null);
+      const next = await localFingerprints(paseo, store);
+      // A chat message left waiting for its own turn goes on when the turn before it has ended.
+      void pumpWaiting(paseo);
       if (signal.aborted) return;
       if (failing) deliver({ topics: [], error: (failing = null) });
       const nextClock = snoozeClock(store?.inbox ?? {}, Date.now());

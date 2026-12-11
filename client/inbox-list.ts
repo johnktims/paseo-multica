@@ -42,6 +42,8 @@ export interface InboxRow {
   age: string;
   // When the newest notification arrived, for merging several hosts' lists.
   at: string;
+  // A local chat's row (a permission its agent asks, issue #106): it opens that chat.
+  chatId?: string;
 }
 
 // A row in the list the navigation shows, which may hold several hosts' inboxes.
@@ -96,6 +98,7 @@ export function toRows(entries: InboxListEntry[], now = Date.now()): InboxRow[] 
         status: entry.status,
         age: timeAgo(entry.at, { now }),
         at: entry.at,
+        ...(entry.chatId ? { chatId: entry.chatId } : {}),
       },
     ];
   });
