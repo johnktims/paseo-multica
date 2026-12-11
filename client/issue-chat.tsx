@@ -14,6 +14,7 @@ import { Keyboard, Pressable, Text, View, type EmitterSubscription, type TextInp
 import { TextInput } from "./keyboard";
 import { type Comment } from "../shared/contracts";
 import { applyMention, mentionQuery, mentionSuggestions } from "./mention";
+import { useMentionBox } from "./mention-box";
 import { newestCommentId } from "./newest";
 import { formatTime } from "./format";
 import { useLiveUpdates } from "./live";
@@ -51,6 +52,8 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
   // The text survives leaving the ticket (drafts.ts).
   const draftKey = ticketDraftPrefix(source, issueId) + "chat";
   const { text: draft, setText: setDraft, latest } = useDraft(draftKey);
+  // The box shows a mention as "@Name"; the draft and the comment keep its link (mention-box.ts).
+  const box = useMentionBox(draft, setDraft, latest);
   const [replyTarget, setReplyTarget] = useState<{ id: string; authorName: string } | null>(null);
   const outbox = useOutboxEntries();
   const inputRef = useRef<NativeTextInput>(null);
@@ -195,8 +198,7 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
           onFocus={startRevealingComposer}
           onBlur={stopRevealingComposer}
           placeholderTextColor={colors.textMuted}
-          value={draft}
-          onChangeText={setDraft}
+          {...box}
           onSend={submit}
           onPick={suggestions.length > 0 ? () => setDraft(applyMention(draft, suggestions[0]!)) : undefined}
           canSend={canSend}

@@ -13,6 +13,7 @@ const NO_OUTLINE = (Platform.OS === "web" ? { outlineStyle: "none", outlineWidth
 import { TextInput } from "./keyboard";
 import { applyMention, mentionQuery, mentionSuggestions } from "./mention";
 import { queueComment } from "./outbox-store";
+import { useMentionBox } from "./mention-box";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 
@@ -52,6 +53,8 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
   // The text survives leaving the ticket (drafts.ts).
   const draftKey = ticketDraftPrefix(source, issueId) + (parentId ?? "");
   const { text: draft, setText: setDraft, latest } = useDraft(draftKey);
+  // The box shows a mention as "@Name"; the draft and the comment keep its link (mention-box.ts).
+  const box = useMentionBox(draft, setDraft, latest);
   const [focused, setFocused] = useState(false);
   const focusedNow = useRef(false);
   const inputRef = useRef<NativeTextInput>(null);
@@ -133,8 +136,7 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
           accessibilityLabel={accessibilityLabel}
           placeholder={placeholder}
           placeholderTextColor={colors.textMuted}
-          value={draft}
-          onChangeText={setDraft}
+          {...box}
           onFocus={() => {
             focusedNow.current = true;
             setFocused(true);
