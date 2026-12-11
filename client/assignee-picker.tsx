@@ -5,6 +5,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Pressable, Text, View } from "react-native";
 import { assignRpc, type AgentChoice } from "../shared/contracts";
 import { useIsLocal } from "./local";
+import { useChoiceFocus } from "./choice-focus";
+import { useCompactKeys } from "./shortcut-runtime";
 import { useUpdateViewPrefs } from "./view-prefs";
 import { font, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
@@ -34,9 +36,13 @@ interface AssigneeOptionsProps {
   assigneeId: string | null;
   agents: AgentChoice[];
   onDone(): void;
+  // Esc: close the choices and give focus back to what opened them (issue #153).
+  onClose?(): void;
 }
 
-export function AssigneeOptions({ theme, issueId, statusCategory, assigneeId, agents, onDone }: AssigneeOptionsProps) {
+// The agent chips, then Unassign. With a keyboard they take focus on the current assignee: arrows
+// move, Enter picks, Esc closes (choice-focus.tsx).
+export function AssigneeOptions({ theme, issueId, statusCategory, assigneeId, agents, onDone, onClose }: AssigneeOptionsProps) {
   const qk = useKey();
   const colors = paletteOf(theme);
   const assign = useRpc(assignRpc);
@@ -55,22 +61,33 @@ export function AssigneeOptions({ theme, issueId, statusCategory, assigneeId, ag
     onError: (failure: Error) => toast.error(`Couldn't change the assignee: ${failure.message}`),
   });
 
-  function Option({ label, agentId, a11y }: { label: string; agentId: string | null; a11y?: string }) {
+  const groups = groupChoices(agents);
+  // Every choice in the order drawn, for the keys: the agents, then Unassign.
+  const ids: (string | null)[] = [...groups.flatMap(({ items }) => items.map((agent) => agent.id)), ...(assigneeId ? [null] : [])];
+  const focus = useChoiceFocus({ count: ids.length, current: ids.indexOf(assigneeId), enabled: !useCompactKeys(), onClose: onClose ?? onDone });
+
+  // Not a component: a nested component type would remount the chips (and lose focus) on each render.
+  function option({ label, agentId, a11y }: { label: string; agentId: string | null; a11y?: string }) {
     const current = agentId === assigneeId;
+    const index = ids.indexOf(agentId);
+    const focused = focus.focused === index;
     return (
       <Pressable
+        key={agentId ?? "unassign"}
+        {...focus.item(index)}
         accessibilityRole="button"
         accessibilityLabel={a11y ?? label}
         accessibilityState={{ selected: current, disabled: mutation.isPending }}
-        disabled={mutation.isPending || current}
-        onPress={() => mutation.mutate(agentId)}
+        disabled={mutation.isPending}
+        // The current assignee is a choice too, so focus can start on it; picking it just closes.
+        onPress={() => (current ? onDone() : mutation.mutate(agentId))}
         style={{
           paddingHorizontal: space[2.5],
           paddingVertical: space[1.5],
           borderRadius: radii.full,
           borderWidth: 1,
-          borderColor: current ? colors.selectedBorder : colors.border,
-          backgroundColor: current ? colors.selected : colors.surface,
+          borderColor: current || focused ? colors.selectedBorder : colors.border,
+          backgroundColor: current ? colors.selected : focused ? colors.hover : colors.surface,
         }}
       >
         <Text style={{ ...font.body, color: colors.text }}>{label}</Text>
@@ -87,21 +104,21 @@ export function AssigneeOptions({ theme, issueId, statusCategory, assigneeId, ag
             ? "A new agent starts in this ticket's workspace as soon as you pick it."
             : "The agent starts working as soon as you assign it."}
       </Text>
-      {groupChoices(agents).map(({ group, items }) => (
+      <View accessibilityRole="menu" accessibilityLabel="Assignees" {...focus.container} style={{ gap: space[2] }}>
+      {groups.map(({ group, items }) => (
         <View key={group ?? ""} style={{ gap: space[1] }}>
           {group && <Text style={{ color: colors.textMuted, ...font.caption, fontWeight: weight.semibold }}>{group}</Text>}
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>
-            {items.map((agent) => (
-              <Option key={agent.id} label={agent.name} a11y={choiceLabel(agent)} agentId={agent.id} />
-            ))}
+            {items.map((agent) => option({ label: agent.name, a11y: choiceLabel(agent), agentId: agent.id }))}
           </View>
         </View>
       ))}
       {assigneeId && (
         <View style={{ flexDirection: "row" }}>
-          <Option label="Unassign" agentId={null} />
+          {option({ label: "Unassign", agentId: null })}
         </View>
       )}
+      </View>
       {mutation.isPending && <Text style={{ color: colors.textMuted, ...font.caption }}>Saving…</Text>}
     </View>
   );
