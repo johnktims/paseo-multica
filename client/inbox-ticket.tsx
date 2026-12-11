@@ -1,8 +1,8 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useRef, useState } from "react";
+import { SnoozeMenu } from "./snooze-menu";
 import { Pressable, Text, View } from "react-native";
-import { INBOX_SNOOZES } from "../shared/contracts";
 import { useFilteredInboxRows, useInboxActions, type TicketRef, type Until } from "./inbox-data";
 import { dismissUndoToast, showUndoToast, useUndoToast } from "./undo-toast";
 import { nextAfter, rowKey } from "./inbox-list";
@@ -50,7 +50,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
   const opener = useOpener(openScreen);
   // The next row after archive or snooze, and ‹ ›, walk the rows the filters show (issue #138).
   const { rows } = useFilteredInboxRows("inbox", hosts.shown);
-  const { act, undo } = useInboxActions();
+  const { act, undo, restore } = useInboxActions();
   const key = rowKey(source.hostId, issueId, source.connection);
   const row = rows.find((candidate) => candidate.key === key);
   const rapid = useRapid({
@@ -68,7 +68,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
       const gone = row;
       act(gone, change, until);
       setPanel(null);
-      rapid.handedBack(change === "archive" ? `Archived ${gone.identifier}.` : `Snoozed ${gone.identifier}.`, () => act(gone, change === "archive" ? "unarchive" : "unsnooze"));
+      rapid.handedBack(change === "archive" ? `Archived ${gone.identifier}.` : `Snoozed ${gone.identifier}.`, () => restore(gone, change));
       return;
     }
     const next = nextAfter(rows, key, (candidate) => candidate.key);
@@ -76,8 +76,9 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
     act(row, change, until);
     if (next?.unread) act(next, "read");
     setPanel(null);
-    // Ten seconds of Undo, above the composer of whatever shows next.
-    showUndoToast(change === "archive" ? `Archived ${gone.identifier}.` : `Snoozed ${gone.identifier}.`, () => act(gone, change === "archive" ? "unarchive" : "unsnooze"));
+    // Ten seconds of Undo, above the composer of whatever shows next. Undo brings the ticket back in
+    // its place in the list and shows it again, here or on the screen showing the toast (issue #151).
+    showUndoToast(change === "archive" ? `Archived ${gone.identifier}.` : `Snoozed ${gone.identifier}.`, () => restore(gone, change), Date.now(), { ...sourceOf(gone), issueId: gone.issueId, identifier: gone.identifier, title: gone.title });
     onSelect(next ? { ...sourceOf(next), issueId: next.issueId, identifier: next.identifier, title: next.title } : null);
   }
 
@@ -97,7 +98,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
   const navigation = ticketNavigation(rapid, at < 0 && rows.length === 0 ? null : { previous: at > 0 ? () => moveTo(-1) : null, next: at < 0 || at < rows.length - 1 ? () => moveTo(1) : null });
   useShortcut("inbox.archive", () => (row ? leave("archive") : false), { scope });
   useShortcut("inbox.snooze", () => (row ? setPanel(panel === "snooze" ? null : "snooze") : false), { scope });
-  useShortcut("inbox.unread", () => (row ? act(row, row.unread ? "read" : "unread", null, true) : false), { scope });
+  useShortcut("inbox.unread", () => (row ? void act(row, row.unread ? "read" : "unread", null, true) : false), { scope });
   useShortcut(
     "inbox.undo",
     () => {
@@ -113,9 +114,16 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
   useShortcut("inbox.next", () => (navigation.next ? navigation.next.go() : false), { scope, enabled: compact });
   useShortcut("inbox.previous", () => (navigation.previous ? navigation.previous.go() : false), { scope, enabled: compact });
 
+  // The Snooze button, to give focus back when the menu closes from the keyboard.
+  const snoozeButton = useRef<View>(null);
+  const closeSnooze = () => {
+    setPanel(null);
+    setTimeout(() => (snoozeButton.current as unknown as { focus?(): void } | null)?.focus?.(), 0);
+  };
   const button = (label: string, onPress: () => void, accessibilityLabel: string, active = false, shortcut?: string) => (
     <Pressable
       key={label}
+      ref={label === "Snooze" ? snoozeButton : undefined}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ expanded: active }}
@@ -150,12 +158,8 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
     ...(row ? [{ label: "Mark unread", accessibilityLabel: "Mark this ticket unread", onPress: () => act(row, "unread") }] : []),
     ...(compact ? [{ label: "Jump to next", checked: rapid.on, onPress: () => rapid.setOn(!rapid.on) }] : []),
   ];
-  const actionsPanel =
-    row && panel ? (
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5], justifyContent: "flex-end", paddingHorizontal: compact ? space[3] : space[4], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
-        {INBOX_SNOOZES.map((option) => button(option.label, () => leave("snooze", option.until), `Snooze for ${option.label}`))}
-      </View>
-    ) : null;
+  // The snooze times (issue #151): each with when it ends, then Pick a time; keyboard on wide layouts.
+  const actionsPanel = row && panel ? <SnoozeMenu theme={theme} compact={compact} onPick={(until) => leave("snooze", until)} onClose={closeSnooze} /> : null;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.page }}>
@@ -170,7 +174,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
         onOpenIssue={(id, identifier) => opener.open(source.hostId, { screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source), ...(identifier ? { identifier } : {}), ...(compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } })}
         navigation={navigation}
         menu={menu}
-        footer={<UndoToastRow theme={theme} compact={compact} />}
+        footer={<UndoToastRow theme={theme} compact={compact} onReopen={onSelect} />}
         rapid={
           <>
             {compact ? null : <RapidBar theme={theme} rapid={rapid} compact={compact} navigation={false} />}
@@ -188,7 +192,8 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
 
 // "Archived LUM-6." with Undo, above the composer, for ten seconds after leaving a ticket.
 // It slides up into place and back down as it goes, as Multica's toasts do (400 ms).
-function UndoToastRow({ theme, compact }: { theme: PluginTheme; compact: boolean }) {
+// Undo shows the ticket it brought back in place of this one (`onReopen`).
+function UndoToastRow({ theme, compact, onReopen }: { theme: PluginTheme; compact: boolean; onReopen(ticket: TicketRef): void }) {
   const current = useUndoToast();
   const last = useRef(current);
   if (current) last.current = current;
@@ -213,6 +218,7 @@ function UndoToastRow({ theme, compact }: { theme: PluginTheme; compact: boolean
         onPress={() => {
           toast.undo();
           dismissUndoToast();
+          if (toast.reopen) onReopen(toast.reopen);
         }}
         style={({ pressed }) => ({ paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.md, backgroundColor: pressed ? colors.surface : "transparent", ...hover })}
       >

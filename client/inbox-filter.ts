@@ -124,6 +124,12 @@ export function isFiltered(filters: InboxFilters): boolean {
   return activeDimensions(filters).length > 0;
 }
 
+// Whether the filters narrow this tab (issue #151): on Snoozed, Unread and the others a snoozed row
+// lacks are kept for the Inbox tab but filter nothing, so there is no "n of m" for them.
+export function isFilteredOn(filters: InboxFilters, tab: Tab): boolean {
+  return activeDimensions(filters).some((dimension) => appliesOn(tab, dimension));
+}
+
 // How many filters are on: the switcher's count, one per chip (Unread counts too).
 export function filterCount(filters: InboxFilters): number {
   return activeDimensions(filters).length;

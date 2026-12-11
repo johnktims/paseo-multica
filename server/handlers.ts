@@ -403,8 +403,8 @@ export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): P
   });
 }
 
-export async function runInboxAction({ issueId, notificationId, action, until }: RpcInput<typeof inboxActionRpc>): Promise<RpcOutput<typeof inboxActionRpc>> {
-  await runMultica(inboxActionArgs(issueId, notificationId, action, until));
+export async function runInboxAction({ issueId, notificationId, action, until, at }: RpcInput<typeof inboxActionRpc>): Promise<RpcOutput<typeof inboxActionRpc>> {
+  await runMultica(inboxActionArgs(issueId, notificationId, action, at ?? until));
   publish([TOPICS.inbox]);
   return { ok: true };
 }

@@ -686,9 +686,12 @@ async function checkHop(context, label, compact) {
   await shoot(page, `${label}-inbox-archived-hop`);
   if (!shown) throw new Error(`no Undo 500 ms after archiving ${gone} and landing on ${next}`);
   await undo.click();
+  // Undo shows the archived ticket again (issue #151), on its own host's screen.
+  const reopened = await page.getByText(gone, { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 10_000 }).then(() => true, () => false);
   await settle(page, 1500);
   const calls = readFileSync(join(home, "fake-multica", "calls.log"), "utf8");
-  console.log(JSON.stringify({ archived: gone, landedOn: next, undoShown: shown, undoReachedFirstHost: /multica inbox unarchive /.test(calls) }));
+  console.log(JSON.stringify({ archived: gone, landedOn: next, undoShown: shown, undoReachedFirstHost: /multica inbox unarchive /.test(calls), reopened, onFirstHost: !page.url().includes(secondId) }));
+  if (!reopened || page.url().includes(secondId)) throw new Error(`Undo didn't reopen ${gone} on its own host: ${page.url()}`);
   await measureTaps(page, compact);
 }
 
@@ -3788,7 +3791,7 @@ async function shootLocalInbox(context, label, compact) {
   await row("Cache headers for status").click();
   await visible("Cache-Control: public, max-age=10").waitFor({ timeout: 30_000 });
   await button("Snooze this ticket").click();
-  await button("Snooze for 1 hour").click();
+  await page.getByRole("menuitem", { name: /^Snooze for 1 hour, until / }).filter({ visible: true }).first().click();
   await settle(page, 800);
   await toList();
   await page.getByRole("tab", { name: "Show Snoozed" }).filter({ visible: true }).first().click();
@@ -4031,7 +4034,7 @@ async function shootLocalCheck(context, label, compact) {
     await row("Cache headers for status").click();
     await visible("Cache-Control: public, max-age=10").waitFor({ timeout: 30_000 });
     await button("Snooze this ticket").click();
-    await button("Snooze for 1 hour").click();
+    await page.getByRole("menuitem", { name: /^Snooze for 1 hour, until / }).filter({ visible: true }).first().click();
     const snoozed = Date.now();
     if (compact) {
       for (let i = 0; i < 4 && !(await page.getByRole("tab", { name: "Show Inbox" }).filter({ visible: true }).count()); i++) {
@@ -4893,8 +4896,243 @@ async function shootInboxFilters(context, label, compact) {
   return page;
 }
 
+// --only inbox-usability (issue #151; a fresh daemon per size): Undo after archiving returns to the
+// archived ticket with its row in place (phone: in place of the next ticket; desktop: selected, in view,
+// never counted "new"); the snooze choices work from the keyboard (desktop: H focuses the first, arrows
+// move, Enter snoozes, Esc closes and gives focus back; the row menu's too) and each says when the
+// ticket comes back, with Pick a time; the Unread switch is off and disabled on the Snoozed tab and
+// doesn't filter the Inbox tab behind it.
+async function shootInboxUsability(context, label, compact) {
+  const page = await context.newPage();
+  const visible = (locator) => locator.filter({ visible: true }).first();
+  const button = (name) => visible(page.getByRole("button", { name, exact: true }));
+  const rowName = (title) => new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, (un)?read$`);
+  const rowNames = () => page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label").replace(/, (un)?read$/, "")));
+  const fresh = () => page.getByRole("button", { name: /^Show \d+ new notifications?$/ }).filter({ visible: true }).count();
+  const until = async (what, test, ms = 5000) => {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      if (await test()) return;
+      await page.waitForTimeout(150);
+    }
+    throw new Error(`${label}: ${what}`);
+  };
+  const selectedRow = async () => {
+    const row = page.getByTestId("inbox-row-selected").filter({ visible: true });
+    return (await row.count()) ? (await row.first().getAttribute("aria-label")).replace(/, (un)?read$/, "") : null;
+  };
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName ?? null);
+  const LUM2 = "Show the order summary above the fold on small screens";
+  await openApp(page, compact);
+  await openMultica(page, compact);
+  if (compact) await page.getByRole("button", { name: "New issue", exact: true }).waitFor({ timeout: 30_000 });
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 1200);
+
+  // 1. Undo after archive.
+  const before = await rowNames();
+  console.log(`${label}: rows before: ${before.length}`);
+  if (compact) {
+    await visible(page.getByRole("button", { name: rowName(LUM2) })).click();
+    await visible(page.getByText(LUM2, { exact: true })).waitFor({ timeout: 30_000 });
+    await settle(page, 800);
+    await button("Archive this ticket").click();
+    await visible(page.getByText("Archived LUM-2.", { exact: true })).waitFor({ timeout: 5000 });
+    await until("the next ticket didn't open after Archive", async () => !(await page.getByText(LUM2, { exact: true }).filter({ visible: true }).count()));
+    await settle(page, 600);
+    await shoot(page, `${label}-inbox-undo-archived`);
+    await button("Undo").click();
+    await until("Undo didn't reopen LUM-2 in place of the next ticket", async () => (await page.getByText(LUM2, { exact: true }).filter({ visible: true }).count()) > 0);
+    await button("Archive this ticket").waitFor({ timeout: 5000 });
+    await settle(page, 800);
+    await shoot(page, `${label}-inbox-undo-reopened`);
+    await page.goBack();
+    await settle(page, 1000);
+  } else {
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("j");
+    const first = before[0];
+    await until(`J didn't select ${first}`, async () => (await selectedRow()) === first);
+    await settle(page, 800);
+    await page.keyboard.press("e");
+    await until(`E didn't archive ${first}`, async () => !(await rowNames()).includes(first));
+    await settle(page, 600);
+    await page.keyboard.press("z");
+    await until(`Z didn't bring ${first} back`, async () => (await rowNames()).includes(first));
+    await until(`${first} isn't selected after Z`, async () => (await selectedRow()) === first);
+    await settle(page, 800);
+    await shoot(page, `${label}-inbox-undo-key`);
+    // The same with the Undo button, from the second row.
+    const second = (await rowNames())[1];
+    await visible(page.getByRole("button", { name: rowName(second) })).click();
+    await settle(page, 800);
+    await button("Archive this ticket").click();
+    await until(`Archive didn't take ${second}`, async () => !(await rowNames()).includes(second));
+    await settle(page, 400);
+    await button("Undo").click();
+    await until(`Undo didn't bring ${second} back`, async () => (await rowNames()).includes(second));
+    await until(`${second} isn't selected after Undo`, async () => (await selectedRow()) === second, 3000);
+    if (!(await visible(page.getByText(second, { exact: true }).last()).isVisible())) throw new Error(`${label}: the pane doesn't show ${second} after Undo`);
+    await settle(page, 800);
+    await shoot(page, `${label}-inbox-undo-button`);
+  }
+  const after = await rowNames();
+  if (after.join("\n") !== before.join("\n")) throw new Error(`${label}: after Undo the rows moved:\n${before.join("\n")}\n---\n${after.join("\n")}`);
+  if (await fresh()) throw new Error(`${label}: the restored row is counted as new`);
+  console.log(`${label}: Undo restored the row in place, not counted new`);
+
+  // 2 and 3. The snooze choices: when each ends, the keyboard (desktop), Pick a time.
+  const calls = join(home, "fake-multica", "calls.log");
+  const snoozeCalls = () => readFileSync(calls, "utf8").split("\n").filter((line) => / inbox snooze /.test(line));
+  const lastUntil = () => /--until (\S+)/.exec(snoozeCalls().at(-1) ?? "")?.[1] ?? null;
+  const choiceNames = async () => page.getByRole("menuitem", { name: /^Snooze for / }).filter({ visible: true }).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
+  const target = (await rowNames())[2];
+  await visible(page.getByRole("button", { name: rowName(target) })).click();
+  await visible(page.getByText(target, { exact: true }).last()).waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  if (compact) await button("Snooze this ticket").click();
+  else {
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("h");
+  }
+  await visible(page.getByRole("menuitem", { name: /^Snooze for 1 hour, until / })).waitFor({ timeout: 5000 });
+  await settle(page, 400);
+  const names = await choiceNames();
+  console.log(`${label}: snooze choices: ${names.join(" | ")}`);
+  // The context runs in UTC: 1 day is tomorrow, at this time (or 9:00 at night).
+  if (names.length !== 5 || !names.every((name) => /, until .*\d:\d\d [AP]M$/.test(name)) || !/^Snooze for 1 day, until Tomorrow, /.test(names[2])) throw new Error(`${label}: the snooze choices don't say when the ticket comes back`);
+  await shoot(page, `${label}-inbox-snooze-times`);
+  if (!compact) {
+    // H focuses the first choice; arrows move; Esc closes and gives focus back to Snooze.
+    await until("H didn't focus the first snooze choice", async () => /^Snooze for 1 hour/.test((await focused()) ?? ""), 2000);
+    await page.keyboard.press("ArrowDown");
+    await until("↓ didn't move to 3 hours", async () => /^Snooze for 3 hours/.test((await focused()) ?? ""), 2000);
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await until("↑ from the first didn't wrap to Pick a time", async () => (await focused()) === "Pick a time to snooze until", 2000);
+    await page.keyboard.press("Escape");
+    await until("Esc didn't close the snooze choices", async () => (await page.getByRole("menuitem", { name: /^Snooze for / }).filter({ visible: true }).count()) === 0, 2000);
+    await until("focus didn't go back to Snooze", async () => (await focused()) === "Snooze this ticket", 2000);
+    if (!(await visible(page.getByText(target, { exact: true }).last()).isVisible())) throw new Error(`${label}: Esc left the ticket`);
+    // Enter on a choice snoozes: 3 hours, as a time.
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("h");
+    await until("H didn't open the choices again", async () => /^Snooze for 1 hour/.test((await focused()) ?? ""), 2000);
+    await page.keyboard.press("ArrowRight");
+    const before = snoozeCalls().length;
+    const started = Date.now();
+    await page.keyboard.press("Enter");
+    await until("Enter didn't snooze", async () => snoozeCalls().length > before, 5000);
+    const sent = Date.parse(lastUntil());
+    if (!(Math.abs(sent - (started + 3 * 3_600_000)) < 90_000)) throw new Error(`${label}: 3 hours sent --until ${lastUntil()}`);
+    await until(`${target} still listed after snoozing`, async () => !(await rowNames()).includes(target));
+    console.log(`${label}: keyboard snooze sent --until ${lastUntil()}`);
+    await page.keyboard.press("z");
+    await until(`Z didn't bring ${target} back`, async () => (await rowNames()).includes(target));
+    await settle(page, 800);
+    // The row menu's choices: the same, with keys; Esc goes back to the actions.
+    await button(`Actions for ${target}`).click();
+    await visible(page.getByRole("button", { name: "Snooze", exact: true })).click();
+    await until("the row menu's snooze choices didn't take focus", async () => /^Snooze for 1 hour/.test((await focused()) ?? ""), 3000);
+    await settle(page, 300);
+    await shoot(page, `${label}-inbox-snooze-row-menu`);
+    // Esc closes the dialog (Paseo's dialogs take it) and focus goes back to the row's ... button.
+    await page.keyboard.press("Escape");
+    await until("Esc didn't close the row menu", async () => (await page.getByRole("button", { name: "Back to actions" }).filter({ visible: true }).count()) === 0, 3000);
+    await until(`focus didn't go back to the row's actions (on ${await focused()})`, async () => (await focused()) === `Actions for ${target}`, 3000);
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("h");
+    await until("H didn't open the choices for Pick a time", async () => /^Snooze for 1 hour/.test((await focused()) ?? ""), 2000);
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+  } else {
+    await visible(page.getByRole("menuitem", { name: "Pick a time to snooze until", exact: true })).click();
+  }
+  // Pick a time: tomorrow (the default) at 10:30.
+  const time = visible(page.getByRole("textbox", { name: "Time of day" }));
+  await time.waitFor({ timeout: 3000 });
+  if (!compact) await until("Pick a time didn't focus the time", async () => (await focused()) === "Time of day", 2000);
+  await time.fill("10:30");
+  await button("Later day").click();
+  await button("Earlier day").click();
+  await settle(page, 300);
+  const says = await visible(page.getByText(/^Comes back /)).innerText();
+  if (says !== "Comes back Tomorrow, 10:30 AM") throw new Error(`${label}: the picker says "${says}"`);
+  await shoot(page, `${label}-inbox-snooze-pick`);
+  await time.fill("25:00");
+  await visible(page.getByText(/^Enter a time/)).waitFor({ timeout: 2000 });
+  await time.fill("10:30");
+  const pickedBefore = snoozeCalls().length;
+  if (compact) await button("Snooze until the picked time").click();
+  else await time.press("Enter");
+  await until("Pick a time didn't snooze", async () => snoozeCalls().length > pickedBefore, 5000);
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  if (lastUntil() !== `${tomorrow}T10:30:00Z`) throw new Error(`${label}: Pick a time sent --until ${lastUntil()}`);
+  console.log(`${label}: Pick a time sent --until ${lastUntil()}`);
+  if (compact) await page.goBack();
+  await settle(page, 800);
+  await visible(page.getByRole("tab", { name: "Show Snoozed", exact: true })).click();
+  await visible(page.getByText(/^Snoozed until tomorrow, 10:30 AM$/)).waitFor({ timeout: 10_000 });
+  await settle(page, 600);
+  await shoot(page, `${label}-inbox-snoozed-tab`);
+
+  // 4. Unread on the Snoozed tab: snoozed tickets have no read state, so the switch is off there and
+  // can't be turned on (Shift+U neither), the tab shows no "n of m", and the Inbox tab stays whole.
+  const unreadSwitch = () => visible(page.getByRole("switch", { name: "Unread only" }));
+  const ofShown = () => page.getByLabel(/^\d+ of \d+ shown$/).filter({ visible: true }).count();
+  if ((await unreadSwitch().getAttribute("aria-disabled")) !== "true") throw new Error(`${label}: the Unread switch is enabled on the Snoozed tab`);
+  await unreadSwitch().click({ force: true });
+  if (!compact) await page.keyboard.press("Shift+U");
+  await settle(page, 500);
+  if ((await unreadSwitch().getAttribute("aria-checked")) === "true") throw new Error(`${label}: Unread turned on on the Snoozed tab`);
+  if (await ofShown()) throw new Error(`${label}: the Snoozed tab says "n of m shown" for a filter it doesn't use`);
+  await shoot(page, `${label}-inbox-snoozed-unread`);
+  await visible(page.getByRole("tab", { name: "Show Inbox", exact: true })).click();
+  await settle(page, 800);
+  if (await ofShown()) throw new Error(`${label}: the Inbox tab is filtered after touching Unread on Snoozed`);
+  if ((await unreadSwitch().getAttribute("aria-disabled")) === "true") throw new Error(`${label}: the Unread switch is disabled on the Inbox tab`);
+  // Turned on in the Inbox tab, it stays on (kept for Inbox) but doesn't count on Snoozed.
+  await unreadSwitch().click();
+  await until("Unread didn't filter the Inbox tab", async () => (await ofShown()) > 0);
+  await visible(page.getByRole("tab", { name: "Show Snoozed", exact: true })).click();
+  await settle(page, 800);
+  if (await ofShown()) throw new Error(`${label}: Unread counts as a filter on the Snoozed tab`);
+  await visible(page.getByRole("tab", { name: "Show Inbox", exact: true })).click();
+  await settle(page, 500);
+  await unreadSwitch().click();
+  console.log(`${label}: Unread is disabled on Snoozed and leaves the Inbox tab as it was`);
+
+  // Dark mode: the snooze choices and the picker.
+  await page.emulateMedia({ colorScheme: "dark" });
+  const first = (await rowNames())[0];
+  await visible(page.getByRole("button", { name: rowName(first) })).click();
+  await visible(page.getByText(first, { exact: true }).last()).waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  await button("Snooze this ticket").click();
+  await visible(page.getByRole("menuitem", { name: /^Snooze for 1 hour, until / })).waitFor({ timeout: 5000 });
+  await settle(page, 400);
+  await shoot(page, `${label}-inbox-snooze-times-dark`);
+  await visible(page.getByRole("menuitem", { name: "Pick a time to snooze until" })).click();
+  await visible(page.getByRole("textbox", { name: "Time of day" })).waitFor({ timeout: 3000 });
+  await settle(page, 400);
+  await shoot(page, `${label}-inbox-snooze-pick-dark`);
+  await page.emulateMedia({ colorScheme: "light" });
+}
+
 const browser = await chromium.launch();
 try {
+  if (only === "inbox-usability") {
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: "light", ...(compact ? { hasTouch: true } : {}) });
+      await shootInboxUsability(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `inbox-usability-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
+      await context.close();
+    }
+  }
   if (only === "connections") {
     for (const label of sizes) {
       const compact = label === "phone";
@@ -5035,7 +5273,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" ? [] : sizes) {
+  for (const label of only === "hosts" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" ? [] : sizes) {
     if (only === "theme") {
       await shootTheme(label);
       continue;
@@ -5213,7 +5451,7 @@ try {
     await page.getByRole("button", { name: "Snooze this ticket" }).click();
     await settle(page, 400);
     if (compact) await shoot(page, `${label}-inbox-ticket-snooze`);
-    await page.getByRole("button", { name: "Snooze for 1 hour" }).click();
+    await page.getByRole("menuitem", { name: /^Snooze for 1 hour, until / }).filter({ visible: true }).first().click();
     await page.getByText(third, { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
     console.log(`${label}: Archive and Snooze on an open ticket each moved to the next row`);
     if (compact) {

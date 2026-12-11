@@ -276,6 +276,14 @@ export function inboxRowsArgs(action: "read" | "archive", notificationIds: reado
   return ["inbox", action, ...notificationIds];
 }
 
+// `--until`: a preset ("1h", "1d") as it is, a time as RFC 3339 in UTC (what the CLI takes).
+export function snoozeUntilArg(until: string): string {
+  if (/^\d+[mhdw]$/.test(until)) return until;
+  const time = Date.parse(until);
+  if (!Number.isFinite(time)) throw new Error(`Can't snooze until "${until}"`);
+  return new Date(time).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
 export function inboxActionArgs(issueId: string, notificationId: string, action: InboxAction, until: string | null): string[] {
   switch (action) {
     case "read":
@@ -290,6 +298,6 @@ export function inboxActionArgs(issueId: string, notificationId: string, action:
       return ["inbox", "unsnooze", notificationId];
     case "snooze":
       if (!until) throw new Error("Snooze needs a time");
-      return ["inbox", "snooze", notificationId, "--until", until];
+      return ["inbox", "snooze", notificationId, "--until", snoozeUntilArg(until)];
   }
 }

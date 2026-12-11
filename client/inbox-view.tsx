@@ -18,6 +18,7 @@ import { INBOX_TICKET_SCOPE } from "./ticket-queue";
 import { font, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 import { ScreenBar } from "./screen-bar";
+import { dismissUndoToast } from "./undo-toast";
 
 export const LIST_WIDTH = 360;
 
@@ -73,6 +74,8 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
     () => {
       const row = undo();
       if (!row) return false;
+      // The toast offered the same Undo; it is done now.
+      dismissUndoToast();
       setSelected({ ...sourceOf(row), issueId: row.issueId });
     },
     { scope },

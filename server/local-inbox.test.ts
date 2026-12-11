@@ -130,6 +130,11 @@ test("every row action is taken back exactly by its reverse", () => {
   assert.equal(placeOf("e1", snoozed, NOW + 3 * 3_600_000 + 1), "inbox");
   assert.equal(isRead("e1", snoozed), true);
   assert.throws(() => applyAction(undefined, "e1", "snooze", null, NOW), /needs a time/);
+  // A time (issue #151): until then; in the future and within a year, as Multica wants.
+  const until = new Date(NOW + 20 * 3_600_000).toISOString();
+  assert.deepEqual(applyAction(undefined, "e1", "snooze", until, NOW).snoozed, { event: "e1", until });
+  assert.throws(() => applyAction(undefined, "e1", "snooze", new Date(NOW - 1000).toISOString(), NOW), /in the future/);
+  assert.throws(() => applyAction(undefined, "e1", "snooze", new Date(NOW + 400 * 86_400_000).toISOString(), NOW), /within a year/);
 });
 
 test("bulk actions follow the CLI's rules over the Inbox tab", () => {

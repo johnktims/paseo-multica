@@ -47,6 +47,10 @@ test("inbox actions map to Multica's own read, archive, and snooze", () => {
   assert.deepEqual(inboxActionArgs("issue-1", "n1", "done", null), ["inbox", "archive", "n1"]);
   assert.deepEqual(inboxActionArgs("issue-1", "n1", "snooze", "1d"), ["inbox", "snooze", "n1", "--until", "1d"]);
   assert.throws(() => inboxActionArgs("issue-1", "n1", "snooze", null), /needs a time/);
+  // A time worked out on the device (issue #151): RFC 3339 in UTC, to the second, as the CLI takes it.
+  assert.deepEqual(inboxActionArgs("issue-1", "n1", "snooze", "2026-12-13T09:00:00-07:00"), ["inbox", "snooze", "n1", "--until", "2026-12-13T16:00:00Z"]);
+  assert.deepEqual(inboxActionArgs("issue-1", "n1", "snooze", "2026-12-13T16:00:00.000Z"), ["inbox", "snooze", "n1", "--until", "2026-12-13T16:00:00Z"]);
+  assert.throws(() => inboxActionArgs("issue-1", "n1", "snooze", "--all"), /Can't snooze until/);
 });
 
 test("field edits never start an agent run, and an empty value clears the field", () => {

@@ -8,9 +8,10 @@ import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native"
 import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
 import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
-import { INBOX_BULK_ACTIONS, INBOX_TABS, INBOX_SNOOZES } from "../shared/contracts";
-import { inboxListId, resetKept, useFilteredInboxRows, useInboxActions, useUnreadCounts, type InboxTab } from "./inbox-data";
-import { resetOrder } from "./inbox-order";
+import { INBOX_BULK_ACTIONS, INBOX_TABS } from "../shared/contracts";
+import { SnoozeMenu } from "./snooze-menu";
+import { inboxListId, resetKept, useFilteredInboxRows, useInboxActions, useUnreadCounts, type InboxTab, type Until } from "./inbox-data";
+import { isPlacedBack, resetOrder } from "./inbox-order";
 import { bulkConfirmText, bulkLabel, bulkRows, bulkScope, countText, quietNotes, type OptionContext } from "./inbox-filter";
 import { InboxFilterBar, type FilterPage } from "./inbox-filter-view";
 import { usePresets } from "./inbox-preset-data";
@@ -69,7 +70,7 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
   const unread = tab === "inbox" ? unreadCount(list.all) : counts.total;
   const { act, bulk, bulkRows: bulkSome } = useInboxActions();
   // Another filter is another list: its place starts at the top, and "N new" counts matching rows only.
-  const keep = useKeptPlace(viewId, rows.map((row) => row.key), list.loading);
+  const keep = useKeptPlace(viewId, rows.map((row) => row.key), list.loading, selectedKey);
   // Motion (issue #104): a row you archive or snooze folds away where it was (150 ms, as Multica's); a row that arrives
   // later (a new notification, Undo bringing one back) fades and rises in. The 10 s refresh brings
   // the same keys back, so it animates nothing.
@@ -111,7 +112,7 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
     </Pressable>
   );
 
-  function runRowAction(row: HostRow, action: string, until?: (typeof INBOX_SNOOZES)[number]["until"]) {
+  function runRowAction(row: HostRow, action: string, until?: Until) {
     setMenu(null);
     setSwiped(null);
     if (action === "snooze" && until) act(row, "snooze", until);
@@ -156,11 +157,16 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
     if (menu.kind === "row") {
       const { row } = menu;
       if (menu.stage === "snooze") {
+        // Each with when it ends, then Pick a time (issue #151); keys on wide layouts, Esc back to the actions.
         return (
-          <View>
-            {choice("‹ Back", () => setMenu({ ...menu, stage: "main" }), "Back to actions")}
-            {INBOX_SNOOZES.map((option) => choice(option.label, () => runRowAction(row, "snooze", option.until), `Snooze for ${option.label}`))}
-          </View>
+          <SnoozeMenu
+            theme={theme}
+            compact={compact}
+            variant="list"
+            header={choice("‹ Back", () => setMenu({ ...menu, stage: "main" }), "Back to actions")}
+            onPick={(until) => runRowAction(row, "snooze", until)}
+            onClose={() => setMenu({ ...menu, stage: "main" })}
+          />
         );
       }
       return (
@@ -353,7 +359,11 @@ const FIRST_SCREEN = 16;
 // the first row in view stays at the same height on screen, the list scrolls by what was added,
 // and "N new" floats over the list until you scroll up to them or tap it. A row you archive or
 // snooze still closes up as before.
-function useKeptPlace(listId: string, keys: readonly string[], loading: boolean) {
+//
+// Undo (issue #151) is the exception: the row it brings back is not "new", and when it goes back just
+// above the first row in view it takes that row's place on screen, so you see it. The open row
+// (wide layouts: J / K, Undo, a click) is scrolled into view when it isn't.
+function useKeptPlace(listId: string, keys: readonly string[], loading: boolean, selectedKey: string | null = null) {
   const scrollRef = useRef<ScrollView>(null);
   const rows = useRef(new Map<string, { y: number; height: number }>());
   const y = useRef(0);
@@ -436,14 +446,41 @@ function useKeptPlace(listId: string, keys: readonly string[], loading: boolean)
     shown.current = new Set(keys);
     if (!before) return;
     const added = keys.filter((key) => !before.has(key));
+    // A row Undo put back just above the first row in view takes its place on screen.
+    const restored = added.filter((key) => isPlacedBack(key));
+    for (const key of restored) {
+      const kept = anchor.current;
+      if (kept && keys[keys.indexOf(key) + 1] === kept.key) anchor.current = { key, offset: kept.offset };
+    }
     const kept = anchor.current?.key;
     const above = kept ? keys.slice(0, keys.indexOf(kept)) : [];
-    const arrived = added.filter((key) => above.includes(key));
+    const arrived = added.filter((key) => above.includes(key) && !restored.includes(key));
     setFresh((current) => {
       const next = [...new Set([...current, ...arrived])].filter((key) => keys.includes(key));
       return next.length === current.length && next.every((key, index) => key === current[index]) ? current : next;
     });
   }, [keys.join("\n"), loading]);
+
+  // The open row in view: once it is selected and once it has a place (a restored row arrives later).
+  const selectedShown = selectedKey !== null && keys.includes(selectedKey);
+  const revealed = useRef<string | null>(null);
+  function reveal() {
+    if (!selectedKey || revealed.current === selectedKey) return;
+    const row = rows.current.get(selectedKey);
+    const top = positions().get(selectedKey);
+    if (!row || top === undefined || viewport.current === 0) return;
+    revealed.current = selectedKey;
+    const bottom = top + row.height;
+    const target = top < y.current ? top : bottom > y.current + viewport.current ? bottom - viewport.current : null;
+    if (target === null) return;
+    scrollRef.current?.scrollTo({ y: Math.max(0, target), animated: false });
+    y.current = Math.max(0, target);
+    measureAnchor();
+  }
+  useEffect(() => {
+    if (!selectedShown) revealed.current = null;
+    else setTimeout(reveal, 0);
+  }, [selectedKey, selectedShown]);
 
   return {
     scrollRef,
@@ -453,6 +490,7 @@ function useKeptPlace(listId: string, keys: readonly string[], loading: boolean)
       rows.current.set(key, { y: rowY, height });
       if (!anchor.current) measureAnchor();
       else hold();
+      if (key === selectedKey && revealed.current !== key) setTimeout(reveal, 0);
     },
     onScroll(event: { nativeEvent: { contentOffset: { y: number } } }) {
       y.current = event.nativeEvent.contentOffset.y;

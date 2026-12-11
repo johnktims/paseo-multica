@@ -188,11 +188,19 @@ export const isRead = (eventId: string, mark: InboxMark | undefined) => mark?.re
 const SNOOZE_MS: Record<string, number> = { "1h": 3_600_000, "3h": 3 * 3_600_000, "1d": 86_400_000, "3d": 3 * 86_400_000, "1w": 7 * 86_400_000 };
 
 // PASEO_MULTICA_SNOOZE_SECONDS (set only by the dev harness, scripts/dev-daemon.sh) makes every
-// snooze that many seconds, so a browser check can watch a snoozed row come back.
-function snoozeMs(until: string): number | undefined {
-  const ms = SNOOZE_MS[until];
+// snooze that many seconds, so a browser check can watch a snoozed row come back. `until` is a preset
+// or (issue #151) a time, which must be in the future and within a year, as Multica wants.
+function snoozeMs(until: string, now: number): number | undefined {
+  let ms = SNOOZE_MS[until];
+  if (ms === undefined) {
+    const time = Date.parse(until);
+    if (!Number.isFinite(time)) return undefined;
+    ms = time - now;
+    if (ms <= 0) throw new Error("Snooze until a time in the future");
+    if (ms > 366 * 86_400_000) throw new Error("Snooze until a time within a year");
+  }
   const short = Number(process.env.PASEO_MULTICA_SNOOZE_SECONDS);
-  return ms && Number.isFinite(short) && short > 0 ? short * 1000 : ms;
+  return Number.isFinite(short) && short > 0 ? short * 1000 : ms;
 }
 
 // The first snooze still running out after `now` (ms), for the live updates' timer.
@@ -224,7 +232,7 @@ export function applyAction(mark: InboxMark | undefined, eventId: string, action
       if (next.archived === eventId) delete next.archived;
       break;
     case "snooze": {
-      const ms = until ? snoozeMs(until) : undefined;
+      const ms = until ? snoozeMs(until, now) : undefined;
       if (!ms) throw new Error("Snooze needs a time");
       next.snoozed = { event: eventId, until: new Date(now + ms).toISOString() };
       break;

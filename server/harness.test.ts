@@ -296,6 +296,16 @@ test("inbox list shows read items and the snoozed and archived filters", async (
   assert.deepEqual(both.map((entry) => entry.at), [...both.map((entry) => entry.at)].sort().reverse());
   await act("unsnooze");
   assert.equal(await has("inbox"), true);
+  // Issue #151: a time worked out on the device wins over the preset, and comes back as that time; a
+  // time in the past or more than a year away is refused, as the real CLI does.
+  const at = new Date(Date.now() + 26 * 3_600_000);
+  at.setUTCSeconds(0, 0);
+  await handlers.runInboxAction({ issueId: id, notificationId: target!.notificationId, action: "snooze", until: "1d", at: at.toISOString() });
+  assert.equal((await handlers.getInboxList({ filter: "snoozed" })).find((entry) => entry.issueId === id)?.snoozedUntil, at.toISOString());
+  await act("unsnooze");
+  await assert.rejects(handlers.runInboxAction({ issueId: id, notificationId: target!.notificationId, action: "snooze", until: "1h", at: new Date(Date.now() - 60_000).toISOString() }), /in the future/);
+  await assert.rejects(handlers.runInboxAction({ issueId: id, notificationId: target!.notificationId, action: "snooze", until: "1w", at: new Date(Date.now() + 400 * 86_400_000).toISOString() }), /within a year/);
+  assert.equal(await has("inbox"), true);
 });
 
 test("watcher snapshot sees run, inbox and field changes; mutations publish topics", async () => {

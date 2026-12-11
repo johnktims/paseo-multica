@@ -1034,14 +1034,6 @@ export const linkScopeRpc = defineRpc({
 // The inbox's tabs. Not the filters (issue #138), which narrow whichever tab is shown.
 export const INBOX_TABS = ["inbox", "snoozed", "archived"] as const;
 
-export const INBOX_SNOOZES = [
-  { until: "1h", label: "1 hour" },
-  { until: "3h", label: "3 hours" },
-  { until: "1d", label: "1 day" },
-  { until: "3d", label: "3 days" },
-  { until: "1w", label: "1 week" },
-] as const;
-
 export const INBOX_BULK_ACTIONS = [
   { action: "read_all", label: "Mark all as read" },
   { action: "archive_read", label: "Archive all read" },
@@ -1093,6 +1085,9 @@ export const inboxActionRpc = defineRpc({
     notificationId: recordId,
     action: z.enum(["read", "unread", "done", "unarchive", "snooze", "unsnooze"]),
     until: z.enum(["1h", "3h", "1d", "3d", "1w"]).nullable(),
+    // A snooze's end as an RFC 3339 time (issue #151: worked out on the device, or picked). Wins over
+    // `until`, which stays for hosts on an older plugin: they drop `at` and use the preset.
+    at: z.string().max(40).optional(),
   }),
   output: z.object({ ok: z.boolean() }),
 });
