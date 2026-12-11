@@ -1,5 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { sourceKey, useRpc, useKey, useSource } from "./source";
+import { sourceKey, useKey, useSource } from "./source";
+import { useCommentsLoader } from "./issues-query";
 import { ticketDraftPrefix } from "./drafts";
 import { Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -11,7 +12,7 @@ import { useRef, useState } from "react";
 import { Shimmer } from "./motion-views";
 import { Keyboard, Pressable, Text, View, type EmitterSubscription, type TextInput as NativeTextInput } from "react-native";
 import { TextInput } from "./keyboard";
-import { commentsRpc, type Comment } from "../shared/contracts";
+import { type Comment } from "../shared/contracts";
 import { applyMention, mentionQuery, mentionSuggestions } from "./mention";
 import { newestCommentId } from "./newest";
 import { formatTime } from "./format";
@@ -45,7 +46,7 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
   const compact = useCompactKeys();
   const qk = useKey();
   const colors = paletteOf(theme);
-  const getComments = useRpc(commentsRpc);
+  const getComments = useCommentsLoader();
   const source = sourceKey(useSource());
   // The text survives leaving the ticket (drafts.ts).
   const draftKey = ticketDraftPrefix(source, issueId) + "chat";

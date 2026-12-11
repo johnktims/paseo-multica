@@ -1,11 +1,12 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useRpc, useKey, useSource, sourceParams } from "./source";
+import { useIssuesLoader } from "./issues-query";
 import { useOpener } from "./open-on";
 import { Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Text, View } from "react-native";
-import { issuesRpc, treeRpc } from "../shared/contracts";
+import { treeRpc } from "../shared/contracts";
 import { parseSelection, projectIdsFor, selectionKey } from "./picker";
 import { useLiveUpdates } from "./live";
 import { QueueView } from "./queue-view";
@@ -44,7 +45,7 @@ function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, 
   const layout = { compact };
   const selection = parseSelection(params.scope);
   const getTree = useRpc(treeRpc);
-  const getIssues = useRpc(issuesRpc);
+  const getIssues = useIssuesLoader();
 
   const prefs = useViewPrefs();
   const tree = useQuery({ queryKey: qk("tree"), queryFn: () => getTree({}), });

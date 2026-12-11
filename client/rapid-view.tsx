@@ -7,7 +7,7 @@ import { Icon, SettingsCard, SettingsSection, SettingsSwitch, useToast } from "@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Switch, Text, View } from "react-native";
-import { issuesRpc, rapidSettings } from "../shared/contracts";
+import { rapidSettings } from "../shared/contracts";
 import { prGroup } from "../shared/pr-rules";
 import { useAssigneeFilter, useMe } from "./assignee-chips";
 import { useInboxActions, useInboxRows } from "./inbox-data";
@@ -18,7 +18,8 @@ import { useOptionalShownHosts } from "./hosts";
 import { HostPip } from "./host-tag";
 import { OutboxAlert } from "./outbox-view";
 import { bannerReducer, bannerText, handBackOutcome, nextTicket, pickNavigation, previousTicket, rapidKey, rapidOrder, reviewTickets, splitRapidKey, stableOrder, visit, type RapidItem } from "./rapid";
-import { parseSourceKey, sourceKey, sourceOf, useKey, useRpc, useSource, type Source } from "./source";
+import { parseSourceKey, sourceKey, sourceOf, useKey, useSource, type Source } from "./source";
+import { useIssuesLoader } from "./issues-query";
 import { useViewPrefs } from "./view-prefs";
 import { font, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
@@ -79,7 +80,7 @@ function useRapidOrder(currentId: string | null): { order: RapidItem[]; unread: 
   const inboxSources = [...(hosts?.shown ?? [])];
   if (!inboxSources.some((shown) => sourceKey(shown) === here)) inboxSources.unshift(source);
   const qk = useKey();
-  const getIssues = useRpc(issuesRpc);
+  const getIssues = useIssuesLoader();
   const { boardView, categories } = useViewPrefs().prefs;
   const me = useMe();
   const issues = useQuery({ queryKey: qk("issues", "all"), queryFn: () => getIssues({ projectIds: null }), staleTime: 30_000 });
