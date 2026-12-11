@@ -24,6 +24,7 @@ import type {
   createIssueRpc,
   inboxActionRpc,
   inboxBulkRpc,
+  inboxBulkRowsRpc,
   inboxCountRpc,
   inboxListRpc,
   issueRpc,
@@ -88,6 +89,7 @@ export interface Backend {
   cancelRun: Method<typeof cancelRunRpc>;
   inboxAction: Method<typeof inboxActionRpc>;
   inboxBulk: Method<typeof inboxBulkRpc>;
+  inboxBulkRows: Method<typeof inboxBulkRowsRpc>;
   // Local connections only: archiving the ticket's workspace, answering an agent's permission.
   archiveIssue: Method<typeof archiveIssueRpc>;
   respondPermission: Method<typeof permissionRespondRpc>;

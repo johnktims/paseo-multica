@@ -437,8 +437,9 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       read: isRead(event.id, mark),
       kind: event.kind,
       preview: event.preview,
-      actor: { name: event.actorName, kind: event.actorKind, emoji: null },
+      actor: { name: event.actorName, kind: event.actorKind, emoji: null, id: event.actorId },
       status: { name: card.statusName, category: card.statusCategory },
+      project: card.projectId ? { id: card.projectId, name: card.projectName ?? "Project" } : null,
       activity: card.activity ?? null,
     };
   }
@@ -1083,6 +1084,22 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       await updateStore((data) => {
         // Read over the store's own copy: a row action that landed meanwhile is kept.
         data.inbox = pruneMarks({ ...data.inbox, ...bulkMarks(rows, data.inbox, action) }, current, Date.now());
+      });
+      publish([TOPICS.inbox]);
+      return { ok: true };
+    },
+
+    // Some rows only (issue #138): the client picked them by the action's rule.
+    async inboxBulkRows({ action, rows }) {
+      const { events, marks } = await inboxState();
+      const wanted = new Set(rows.map((row) => row.issueId));
+      const picked = events
+        .filter(inTab("inbox", marks))
+        .filter((item) => wanted.has(item.card.id))
+        .map((item) => ({ ticketId: item.card.id, eventId: item.event.id, read: isRead(item.event.id, marks[item.card.id]), statusCategory: item.card.statusCategory }));
+      const current = new Map(events.map((item) => [item.card.id, item.event.id]));
+      await updateStore((data) => {
+        data.inbox = pruneMarks({ ...data.inbox, ...bulkMarks(picked, data.inbox, action === "read" ? "read_all" : "archive_all") }, current, Date.now());
       });
       publish([TOPICS.inbox]);
       return { ok: true };

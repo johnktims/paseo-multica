@@ -21,6 +21,8 @@ export interface LocalEvent {
   at: string;
   actorName: string;
   actorKind: "agent" | "member";
+  // The agent's id (the inbox's From filter, issue #138); null for GitHub's rows.
+  actorId: string | null;
   // Line 2 of the row: "Fake agent finished: Checkout now retries twice."
   preview: string;
   // The comment the row opens at: an agent's final answer.
@@ -93,6 +95,7 @@ export function permissionEvent(agentId: string, agentName: string, request: Per
     at,
     actorName: agentName,
     actorKind: "agent",
+    actorId: agentId,
     preview: `${agentName} is waiting for permission: ${what}`,
     commentId: null,
     headline: `${agentName} needs permission`,
@@ -107,7 +110,7 @@ export function turnEvent(agent: InboxAgent, turn: Turn, agentName: string, isLa
   const id = runId(agent.id, turn.firstSeq);
   if (status === "failed") {
     const why = firstLine(failureText(turn) ?? agent.lastError ?? "The run failed");
-    return { id, kind: "agent_failed", at, actorName: agentName, actorKind: "agent", preview: `${agentName} failed: ${why}`, commentId: null, headline: `${agentName} failed`, detail: why };
+    return { id, kind: "agent_failed", at, actorName: agentName, actorKind: "agent", actorId: agent.id, preview: `${agentName} failed: ${why}`, commentId: null, headline: `${agentName} failed`, detail: why };
   }
   if (status !== "completed") return null;
   const answer = finalMessage(turn)!;
@@ -115,10 +118,10 @@ export function turnEvent(agent: InboxAgent, turn: Turn, agentName: string, isLa
   const comment = commentId(agent.id, answer.seqStart);
   if (isQuestion(text)) {
     const question = questionLine(text);
-    return { id, kind: "agent_question", at, actorName: agentName, actorKind: "agent", preview: `${agentName} asked: ${question}`, commentId: comment, headline: `${agentName} asked a question`, detail: question };
+    return { id, kind: "agent_question", at, actorName: agentName, actorKind: "agent", actorId: agent.id, preview: `${agentName} asked: ${question}`, commentId: comment, headline: `${agentName} asked a question`, detail: question };
   }
   const line = firstLine(text);
-  return { id, kind: "agent_finished", at, actorName: agentName, actorKind: "agent", preview: `${agentName} finished: ${line}`, commentId: comment, headline: `${agentName} finished`, detail: line };
+  return { id, kind: "agent_finished", at, actorName: agentName, actorKind: "agent", actorId: agent.id, preview: `${agentName} finished: ${line}`, commentId: comment, headline: `${agentName} finished`, detail: line };
 }
 
 // One agent's newest event: a permission it is waiting on, else its newest finished or failed turn
@@ -132,7 +135,7 @@ export function agentEvent(agent: InboxAgent, turns: readonly Turn[], agentName:
   }
   if (agent.status === "error" && agent.lastError) {
     const why = firstLine(agent.lastError);
-    return { id: `${encodeId(agent.id)}-e${Date.parse(agent.updatedAt) || 0}`, kind: "agent_failed", at: agent.updatedAt, actorName: agentName, actorKind: "agent", preview: `${agentName} failed: ${why}`, commentId: null, headline: `${agentName} failed`, detail: why };
+    return { id: `${encodeId(agent.id)}-e${Date.parse(agent.updatedAt) || 0}`, kind: "agent_failed", at: agent.updatedAt, actorName: agentName, actorKind: "agent", actorId: agent.id, preview: `${agentName} failed: ${why}`, commentId: null, headline: `${agentName} failed`, detail: why };
   }
   return null;
 }
@@ -146,12 +149,12 @@ export function prEvent(ticketId: string, pr: PrSummary, seenAt: string): LocalE
   const name = `#${pr.number}`;
   if (pr.checks.failed > 0) {
     const detail = `${pr.checks.failed} failing check${pr.checks.failed === 1 ? "" : "s"} on ${pr.repo}${name}`;
-    return { id: `${encodeId(ticketId)}-pr${pr.number}-checks-${head}`.slice(0, 100), kind: "pr_checks_failed", at: seenAt, actorName: "GitHub", actorKind: "member", preview: `Checks failed: ${detail}`, commentId: null, headline: "Checks failed", detail };
+    return { id: `${encodeId(ticketId)}-pr${pr.number}-checks-${head}`.slice(0, 100), kind: "pr_checks_failed", at: seenAt, actorName: "GitHub", actorKind: "member", actorId: null, preview: `Checks failed: ${detail}`, commentId: null, headline: "Checks failed", detail };
   }
   if (pr.checks.pending > 0) return null;
   if (pr.reviewDecision === null || pr.reviewDecision === "REVIEW_REQUIRED") {
     const detail = `${pr.repo}${name}: ${clip(pr.title, 100)}`;
-    return { id: `${encodeId(ticketId)}-pr${pr.number}-review-${head}`.slice(0, 100), kind: "pr_review", at: seenAt, actorName: "GitHub", actorKind: "member", preview: `Pull request ${name} needs your review`, commentId: null, headline: "Pull request needs your review", detail };
+    return { id: `${encodeId(ticketId)}-pr${pr.number}-review-${head}`.slice(0, 100), kind: "pr_review", at: seenAt, actorName: "GitHub", actorKind: "member", actorId: null, preview: `Pull request ${name} needs your review`, commentId: null, headline: "Pull request needs your review", detail };
   }
   return null;
 }

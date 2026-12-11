@@ -220,7 +220,12 @@ test("a row has the actor, text, ticket status and no severity", async () => {
   const list = await handlers.getInboxList({ filter: "inbox" });
   assert.equal((await handlers.getInboxCount({})).unread, list.filter((entry) => !entry.read).length);
   const builder = list.find((entry) => entry.actor.name === "Builder");
-  assert.deepEqual(builder?.actor, { name: "Builder", kind: "agent", emoji: "🛠️" });
+  assert.deepEqual(builder?.actor, { name: "Builder", kind: "agent", emoji: "🛠️", id: "b1000000-0000-4000-8000-000000000001" });
+  // Issue #138: each row has its project (from the CLI's issue_project_id), null outside one.
+  assert.ok(list.some((entry) => entry.project?.name === "Checkout revamp"));
+  assert.equal(list.find((entry) => entry.identifier === "LUM-17")?.project, null);
+  // Every filter group is in the fixtures.
+  for (const kind of ["new_comment", "mentioned", "issue_assigned", "review_requested", "status_changed", "task_failed", "agent_blocked", "quick_create_done"]) assert.ok(list.some((entry) => entry.kind === kind), kind);
   assert.ok(list.every((entry) => entry.title.length > 0 && entry.status !== null && !("actionRequired" in entry)));
   assert.equal(list.find((entry) => entry.kind === "mentioned")?.preview, "Mentioned");
   assert.equal(list.find((entry) => entry.kind === "issue_assigned")?.preview, "Assigned to you");
@@ -359,6 +364,22 @@ test("ticket activity: events, runs with the live step, transcript and stop", as
   const changed = await handlers.getTicketActivity({ issueId: lum9.id });
   assert.equal(changed.events.at(-1)?.text.endsWith("to Blocked"), true);
   assert.equal(changed.events.at(-1)?.actorName, "Alex Rivera");
+});
+
+test("a bulk action over some rows reads or archives those tickets only, in one call (issue #138)", async () => {
+  const inbox = async () => handlers.getInboxList({ filter: "inbox" });
+  const before = await inbox();
+  const unread = before.filter((entry) => !entry.read).slice(0, 2);
+  assert.equal(unread.length, 2);
+  const rows = (list: typeof before) => list.map((entry) => ({ issueId: entry.issueId, notificationId: entry.notificationId }));
+  await handlers.runInboxBulkRows({ action: "read", rows: rows(unread) });
+  const read = await inbox();
+  for (const entry of before) assert.equal(read.find((other) => other.issueId === entry.issueId)?.read, entry.read || unread.some((other) => other.issueId === entry.issueId), entry.identifier);
+  const [gone] = read;
+  await handlers.runInboxBulkRows({ action: "archive", rows: rows([gone!]) });
+  const left = await inbox();
+  assert.deepEqual(left.map((entry) => entry.identifier), read.slice(1).map((entry) => entry.identifier));
+  assert.ok((await handlers.getInboxList({ filter: "archived" })).some((entry) => entry.issueId === gone!.issueId));
 });
 
 test("bulk actions: mark all read, archive read, archive completed, archive all", async () => {

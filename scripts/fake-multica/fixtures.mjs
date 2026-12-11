@@ -253,6 +253,14 @@ const NOTIFICATIONS = [
   [10, "sam", 2900, "Can you take a look before the release?", false, "mentioned"],
   [16, "docsBot", 4000, "Draft is ready for review.", true, "new_comment", { archived: true }],
   [5, "priya", 900, "Pushing this to next sprint, ok?", false, "new_comment", { snoozedMinutes: 180 }],
+  // Inbox filters (issue #138): every type group (assignments, reviews, issue changes, agent runs,
+  // a kind no group knows), a ticket in no project, and more actors, statuses and projects.
+  [2, "sam", 140, "Assigned to you", false, "issue_assigned"],
+  [4, "builder", 380, "Waiting on the vault export before it can go on.", false, "agent_blocked", { severity: "action_required" }],
+  [7, "priya", 2000, "Asked for your review", false, "review_requested"],
+  [14, "samsHelper", 6500, "Changed the priority", true, "priority_changed"],
+  [19, "docsBot", 7900, "Diagrams added to the guide.", true, "task_completed"],
+  [17, "docsBot", 2950, "Created the ticket from your prompt", true, "quick_create_done"],
 ];
 
 // FAKE_MULTICA_FIXTURES picks a fixture set, so two dev hosts (or two connections) look different:

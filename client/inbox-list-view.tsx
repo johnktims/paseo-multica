@@ -8,7 +8,7 @@ import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native"
 import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
 import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
-import { INBOX_BULK_ACTIONS, INBOX_FILTERS, INBOX_SNOOZES } from "../shared/contracts";
+import { INBOX_BULK_ACTIONS, INBOX_TABS, INBOX_SNOOZES } from "../shared/contracts";
 import { inboxListId, useInboxActions, useInboxRows, useUnreadCounts, type InboxFilter } from "./inbox-data";
 import { resetOrder } from "./inbox-order";
 import { useShownHosts } from "./hosts";
@@ -159,7 +159,7 @@ export function InboxList({ theme, compact, filter, onFilter, selectedKey, onOpe
         }}
       >
         <View style={{ flexDirection: "row", gap: space[0.5] }}>
-          {INBOX_FILTERS.map((value) => {
+          {INBOX_TABS.map((value) => {
             const selected = filter === value;
             return (
               <Pressable

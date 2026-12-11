@@ -1,5 +1,5 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import type { workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { issueActivity, summarizeRuns, toRun, usableAgents, type InvocableAgent, type IssueActivity, type RawRun } from "./agents.ts";
 import { fetchFolders, listPins, multicaApi, setProjectPin } from "./api.ts";
 import { CliTimeoutError, runMultica, runMulticaWithStdin } from "./cli.ts";
@@ -9,7 +9,7 @@ import { emojiAvatar, previewText } from "../shared/inbox-text.ts";
 import { buildThreads } from "./comments.ts";
 import { buildDetails, type RawDetailsIssue } from "./details.ts";
 import { latestStep, runsNeedingSteps, toActivityEvents, toRunEntries, toTranscript, type RawActivity, type RawRunDetail, type RawRunMessage } from "./runs.ts";
-import { createArgs, duplicateRefusal, updateArgs, assignArgs, fromSnoozed, groupInbox, inboxBulkArgs, inboxActionArgs, inboxListArgs, searchArgs, toCard, type RawIssue, type RawNotification, type RawSnoozed } from "./issues.ts";
+import { createArgs, duplicateRefusal, updateArgs, assignArgs, fromSnoozed, groupInbox, inboxBulkArgs, inboxRowsArgs, inboxActionArgs, inboxListArgs, searchArgs, toCard, type RawIssue, type RawNotification, type RawSnoozed } from "./issues.ts";
 import { loadRuns } from "./task-snapshot.ts";
 import { currentRuns, forgetRuns, issueRows, names, touchIssues, type Names } from "./issue-store.ts";
 import { buildTree, type RawFolders, type RawProject } from "./tree.ts";
@@ -342,13 +342,14 @@ const INBOX_LIST_LIMIT = 60;
 interface TicketFacts {
   title: string;
   status: { name: string; category: string };
+  projectId: string | null;
 }
 
 // Titles and statuses for the tickets in view, from the server's ticket copy (issue-store.ts); only
 // tickets it doesn't have (gone from the list since) fall back to `issue get`.
 async function loadTicketFacts(issueIds: string[]): Promise<Map<string, TicketFacts>> {
   const facts = new Map<string, TicketFacts>();
-  const note = (issue: RawIssue) => facts.set(issue.id, { title: issue.title, status: { name: issue.status_name || issue.status, category: issue.status_category } });
+  const note = (issue: RawIssue) => facts.set(issue.id, { title: issue.title, status: { name: issue.status_name || issue.status, category: issue.status_category }, projectId: issue.project_id ?? null });
   const wanted = new Set(issueIds);
   for (const issue of await issueRows()) if (wanted.has(issue.id)) note(issue);
   const missing = issueIds.filter((id) => !facts.has(id));
@@ -358,11 +359,12 @@ async function loadTicketFacts(issueIds: string[]): Promise<Map<string, TicketFa
 }
 
 export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): Promise<RpcOutput<typeof inboxListRpc>> {
-  const agentList = knownAgents();
+  // Agents' avatars and project names, looked up once a minute per connection (issue-store.ts).
+  const known = names().catch((): Names => ({ agents: [], people: new Map(), emojis: new Map(), projects: new Map() }));
   // The Working mark only matters on the Inbox tab.
-  const [rawNotifications, agents, activity] = await Promise.all([
+  const [rawNotifications, { agents, projects }, activity] = await Promise.all([
     runMultica(inboxListArgs(filter)) as Promise<(RawNotification & RawSnoozed)[] | null>,
-    agentList.catch(() => [] as RawAgent[]),
+    known,
     filter === "inbox" ? loadActivity() : Promise.resolve(new Map<string, IssueActivity>()),
   ]);
   const raw = rawNotifications ?? [];
@@ -373,6 +375,8 @@ export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): P
   return entries.flatMap((entry) => {
     const ticket = facts.get(entry.issueId);
     if (!ticket) return [];
+    const projectId = entry.projectId ?? ticket.projectId;
+    const projectName = projectId ? projects.get(projectId)?.title : undefined;
     return [
       {
         issueId: entry.issueId,
@@ -384,8 +388,9 @@ export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): P
         read: entry.read,
         kind: entry.kind,
         preview: previewText(entry.kind, entry.summary),
-        actor: { name: entry.actorName, kind: entry.actorKind, emoji: entry.actorKind === "agent" && entry.actorId ? (avatars.get(entry.actorId) ?? null) : null },
+        actor: { name: entry.actorName, kind: entry.actorKind, emoji: entry.actorKind === "agent" && entry.actorId ? (avatars.get(entry.actorId) ?? null) : null, id: entry.actorId },
         status: ticket.status,
+        project: projectId ? { id: projectId, name: projectName ?? "Project" } : null,
         activity: activity.get(entry.issueId) ?? null,
         ...(snoozedUntil.has(entry.issueId) ? { snoozedUntil: snoozedUntil.get(entry.issueId)! } : {}),
       },
@@ -401,6 +406,12 @@ export async function runInboxAction({ issueId, notificationId, action, until }:
 
 export async function runInboxBulk({ action }: RpcInput<typeof inboxBulkRpc>): Promise<RpcOutput<typeof inboxBulkRpc>> {
   await runMultica(inboxBulkArgs(action));
+  publish([TOPICS.inbox]);
+  return { ok: true };
+}
+
+export async function runInboxBulkRows({ action, rows }: RpcInput<typeof inboxBulkRowsRpc>): Promise<RpcOutput<typeof inboxBulkRowsRpc>> {
+  await runMultica(inboxRowsArgs(action, [...new Set(rows.map((row) => row.notificationId))]));
   publish([TOPICS.inbox]);
   return { ok: true };
 }

@@ -1,14 +1,14 @@
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { inboxActionRpc, inboxBulkRpc, inboxCountRpc, inboxListRpc, type INBOX_FILTERS, type InboxListEntry } from "../shared/contracts";
+import { inboxActionRpc, inboxBulkRpc, inboxCountRpc, inboxListRpc, type INBOX_TABS, type InboxListEntry } from "../shared/contracts";
 import { mergeNewestFirst } from "./host-selection";
 import { afterAction, afterBulk, tagRows, toRows, unreadEntries, type BulkAction, type HostRow, type InboxRow } from "./inbox-list";
 import { keepOrder } from "./inbox-order";
 import { liveStateOf, useLiveSources } from "./live";
 import { callOn, keyFor, type Source, sourceKey, sourceOf } from "./source";
 
-export type InboxFilter = (typeof INBOX_FILTERS)[number];
+export type InboxFilter = (typeof INBOX_TABS)[number];
 export type Until = "1h" | "3h" | "1d" | "3d" | "1w";
 
 // A ticket on a host (and one of its connections).

@@ -146,6 +146,8 @@ export interface RawNotification {
   issue_id: string | null;
   issue_identifier?: string | null;
   comment_id?: string | null;
+  // The ticket's project, as `inbox list --output json` gives it.
+  issue_project_id?: string | null;
   type?: string | null;
   created_at: string;
   actor_type: string | null;
@@ -207,6 +209,7 @@ export interface InboxEntry {
   summary: string;
   kind: string;
   read: boolean;
+  projectId: string | null;
 }
 
 export function actorName(notification: RawNotification): string {
@@ -239,6 +242,7 @@ export function groupInbox(notifications: RawNotification[]): InboxEntry[] {
       summary: notification.summary ?? "",
       kind: notification.type ?? "",
       read: !unread.has(notification.issue_id!),
+      projectId: notification.issue_project_id ?? null,
     }));
 }
 
@@ -264,6 +268,12 @@ export function inboxBulkArgs(action: InboxBulk): string[] {
 }
 
 export type InboxAction = "read" | "unread" | "done" | "unarchive" | "snooze" | "unsnooze";
+
+// A bulk action over some tickets (issue #138): reading or archiving one notification reads or
+// archives every notification on its ticket, and the CLI takes several ids in one call.
+export function inboxRowsArgs(action: "read" | "archive", notificationIds: readonly string[]): string[] {
+  return ["inbox", action, ...notificationIds];
+}
 
 export function inboxActionArgs(issueId: string, notificationId: string, action: InboxAction, until: string | null): string[] {
   switch (action) {

@@ -959,7 +959,8 @@ export const linkScopeRpc = defineRpc({
   output: z.object({ appUrl: z.string().nullable(), workspaceSlug: z.string().nullable(), prefixes: z.array(z.string()) }),
 });
 
-export const INBOX_FILTERS = ["inbox", "snoozed", "archived"] as const;
+// The inbox's tabs. Not the filters (issue #138), which narrow whichever tab is shown.
+export const INBOX_TABS = ["inbox", "snoozed", "archived"] as const;
 
 export const INBOX_SNOOZES = [
   { until: "1h", label: "1 hour" },
@@ -989,8 +990,12 @@ const inboxEntry = z.object({
   kind: z.string(),
   // The comment body for comments, otherwise a phrase for the notification type.
   preview: z.string(),
-  actor: z.object({ name: z.string(), kind: z.enum(["agent", "member"]), emoji: z.string().nullable() }),
+  // `id` (issue #138, for the From filter): the agent's or member's id, null when the notification
+  // names none (a local connection's GitHub rows). Optional, so a newer client reads an older host.
+  actor: z.object({ name: z.string(), kind: z.enum(["agent", "member"]), emoji: z.string().nullable(), id: z.string().nullable().optional() }),
   status: z.object({ name: z.string(), category: z.string() }).nullable(),
+  // The ticket's project (issue #138, for the Project filter); null for a ticket in no project.
+  project: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
   // The agent run on the ticket, when one is queued or running.
   activity: z.object({ state: z.enum(ACTIVITY_STATES), agentId: z.string().optional(), agentName: z.string().optional() }).nullable(),
   // On the Snoozed tab: when the ticket comes back.
@@ -999,7 +1004,7 @@ const inboxEntry = z.object({
 
 export const inboxListRpc = defineRpc({
   name: "multica.inbox.list",
-  input: z.object({ filter: z.enum(INBOX_FILTERS) }),
+  input: z.object({ filter: z.enum(INBOX_TABS) }),
   output: z.array(inboxEntry),
 });
 
@@ -1017,6 +1022,19 @@ export const inboxActionRpc = defineRpc({
 export const inboxBulkRpc = defineRpc({
   name: "multica.inbox.bulk",
   input: z.object({ action: z.enum(["read_all", "archive_read", "archive_completed", "archive_all"]) }),
+  output: z.object({ ok: z.boolean() }),
+});
+
+// A bulk action over some rows only (issue #138: "Archive 12 matching" while the inbox is filtered).
+// The client picks the rows by the action's rule; the host reads or archives each row's ticket, the
+// way reading or archiving one notification does. A new name, so a host without it refuses instead
+// of running the whole-inbox action.
+export const inboxBulkRowsRpc = defineRpc({
+  name: "multica.inbox.bulk-rows",
+  input: z.object({
+    action: z.enum(["read", "archive"]),
+    rows: z.array(z.object({ issueId: recordId, notificationId: recordId })).min(1).max(200),
+  }),
   output: z.object({ ok: z.boolean() }),
 });
 
