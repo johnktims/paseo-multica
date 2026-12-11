@@ -3,6 +3,7 @@
 // host has already loaded. A screen of its own on a phone, the Multica screen's main area on wide
 // layouts. Each host's answer shows as it arrives; a host that fails or is slow gets its own row and
 // never holds up the others. Ordering and the stale-answer guard live in search-model.ts.
+import { countRender } from "./perf";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useQueries } from "@tanstack/react-query";
@@ -90,6 +91,7 @@ interface Row {
 }
 
 export function SearchView({ theme, compact, open, focusRequest, onClose }: SearchViewProps) {
+  countRender("SearchView");
   const colors = paletteOf(theme);
   const hosts = useShownHosts();
   const memory = searchMemory();

@@ -1,3 +1,4 @@
+import { countRender } from "./perf";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Pressable, Text, View } from "react-native";
 import type { AgentSummary, Run } from "../shared/contracts";
@@ -31,6 +32,7 @@ function RunRow({ theme, run, onOpenIssue }: { theme: PluginTheme; run: Run; onO
 }
 
 function AgentCard({ theme, agent, onOpenIssue }: { theme: PluginTheme; agent: AgentSummary; onOpenIssue(id: string): void }) {
+  countRender("AgentCard");
   const colors = paletteOf(theme);
   const state = agent.waiting ? "waiting on you" : agent.working ? `working (${agent.activeRuns.length})` : "idle";
   return (

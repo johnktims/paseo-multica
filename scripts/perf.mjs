@@ -68,6 +68,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
+import { HEAVY_BUDGETS, heavyInPage, heavySteps, HEAVY_STEPS } from "./perf-heavy.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const { values } = parseArgs({
@@ -148,6 +149,7 @@ const BUDGETS = {
     "inbox-filter.liveRowRenders": { max: 2, margin: 1 },
   },
 }[size];
+Object.assign(BUDGETS, HEAVY_BUDGETS[size]);
 
 // ---- statistics and the machine ---------------------------------------------------------------
 
@@ -296,6 +298,10 @@ function inPage() {
       for (const el of document.querySelectorAll("[aria-label]")) if (re.test(el.getAttribute("aria-label")) && onScreen(el)) return true;
     } else if (target.kind === "changed") {
       return changedSignature(target.pattern) !== target.before;
+    } else if (target.kind === "contains") {
+      // A text node holding the words, its element on screen (Markdown draws plain DOM text).
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.textContent.includes(target.text) && node.parentElement && onScreen(node.parentElement)) return true;
     } else if (target.kind === "text") {
       for (const el of document.querySelectorAll('[dir="auto"]')) if (el.textContent === target.text && !(target.notInside && inside(el, target.notInside)) && onScreen(el)) return true;
     } else {
@@ -370,6 +376,7 @@ function inPage() {
 async function startPage(browser) {
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1, ...(existsSync(statePath()) ? { storageState: statePath() } : {}) });
   await context.addInitScript(inPage);
+  await context.addInitScript(heavyInPage);
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
   await cdp.send("Performance.enable");
@@ -1318,6 +1325,10 @@ async function main() {
     if (steps.includes("live")) await liveStep(page, cdp, wire);
 
     if (steps.includes("inbox-filter")) await measure("inbox-filter", page, cdp, wire, () => inboxFilterStep(page, cdp, wire));
+
+    // Performance round 3 (scripts/perf-heavy.mjs): with the heavy fixtures, FAKE_MULTICA_HEAVY=1.
+    const heavyRun = heavySteps({ page, cdp, wire, measure: null, compact, RUNS, home, real, cli, cliJson, navTo, untilQuiet, counters, arm, watched, longSince, scrollFps, metrics, waitCard, target, CARD, INBOX_ROW, passOnboarding, openMultica, logSize, serverSince });
+    for (const name of HEAVY_STEPS) if (steps.includes(name)) await measure(name, page, cdp, wire, heavyRun[name]);
 
     if (steps.includes("quiet") && !real) {
       const state = join(home, "fake-multica", "state.json");

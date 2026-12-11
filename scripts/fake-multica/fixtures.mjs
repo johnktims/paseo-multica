@@ -5,6 +5,7 @@ import { seedChats } from "./chat.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { addHeavy, heavyEnabled } from "./heavy.mjs";
 import { scaleTarget, scaleUp } from "./scale.mjs";
 
 const WORKSPACE_ID = "0f000000-0000-4000-8000-000000000001";
@@ -309,6 +310,7 @@ export function seed(now = Date.now(), variant = process.env.FAKE_MULTICA_FIXTUR
   setWorkDirs(state, alt ? "ops" : "lumen");
   const scale = scaleTarget();
   if (scale > state.issues.length) scaleUp(state, scale, now);
+  if (heavyEnabled()) addHeavy(state, now);
   if (!alt) return state;
   state.workspace_name = alt.workspaceName;
   state.workspace_id = alt.workspaceId;

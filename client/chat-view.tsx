@@ -5,6 +5,7 @@
 // with the ticket page's pieces: the comment view (avatar, name, time, markdown, "✓ Sent"), the
 // comment box with its Enter-to-send and keyboard handling, and the outbox, so a message goes out
 // exactly once, in order, with "Sending…", "Waiting to send", Retry, Edit and Discard.
+import { countRender } from "./perf";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -223,6 +224,7 @@ function ArchivedRows({ theme, compact, onOpen }: { theme: PluginTheme; compact:
 }
 
 function ChatRowView({ theme, compact, row, hostLabel, onPress }: { theme: PluginTheme; compact: boolean; row: ChatRow; hostLabel: string | null; onPress(): void }) {
+  countRender("ChatRow");
   const colors = paletteOf(theme);
   const hover = useWebHover();
   const { chat } = row;
@@ -379,6 +381,7 @@ interface ConversationProps {
 }
 
 function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, onNew, windowButtons, onOpenTicket }: ConversationProps) {
+  countRender("ChatConversation");
   const colors = paletteOf(theme);
   const source = useSource();
   const hosts = useShownHosts();
@@ -625,6 +628,7 @@ function ChatConversation({ theme, compact, mode, chatId, focusRequest, onBack, 
 }
 
 function MessageView({ theme, message, chat, hint, justSent, now }: { theme: PluginTheme; message: ChatMessage; chat: ChatSummary; hint: string | null; justSent: boolean; now: number }) {
+  countRender("ChatMessage");
   const colors = paletteOf(theme);
   const comment = { id: message.id, authorName: message.fromAgent ? chat.agentName : "You", authorIsAgent: message.fromAgent, content: message.content, createdAt: message.at };
   return (

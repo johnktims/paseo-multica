@@ -1,3 +1,4 @@
+import { countRender } from "./perf";
 import { usePullRefresh } from "./pull-refresh";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
@@ -20,6 +21,7 @@ import { ScreenBar } from "./screen-bar";
 // Tickets an agent is queued or running on, across the shown hosts, newest activity first; tickets
 // an agent is waiting on you for come first, under a "Waiting on you" heading (issue #96).
 export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; compact: boolean; onOpen(ticket: TicketRef): void }) {
+  countRender("WorkingView");
   const colors = paletteOf(theme);
   const hosts = useShownHosts();
   const working = useWorking(hosts.shown);
