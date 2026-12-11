@@ -318,7 +318,10 @@ async function shootPr(page, label, compact) {
     await shoot(page, `${label}-pr-file-list`);
   }
   // Viewed: ticked in the list, the file folds.
-  await page.getByRole("checkbox", { name: "Viewed docs/payments.md" }).first().click();
+  // On a phone the file list is a sheet over the diff, whose own "Viewed" box for the file is also in
+  // the page behind it (first in the DOM, covered by the sheet): tick the one in the list.
+  const viewed = page.getByRole("checkbox", { name: "Viewed docs/payments.md" });
+  await (compact ? viewed.last() : viewed.first()).click();
   await page.getByRole("button", { name: "Jump to src/config/defaults.ts" }).click();
   await page.getByText("Name the unit so nobody reads it as seconds", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
   await settle(page, 800);
@@ -583,7 +586,9 @@ async function shootActivity(page, label) {
 async function swipeLeft(page, locator, distance = 110) {
   // After a sheet has been opened and closed, the web build's responder needs one click on an empty spot
   // before it takes a mouse drag again (finger input is not affected).
-  await page.mouse.click(5, page.viewportSize().height - 20);
+  // The spot is the strip above the screen's header, which holds nothing: a list now runs to the
+  // bottom edge (the inbox has more rows since #141), so a click down there opens whatever row is under it.
+  await page.mouse.click(Math.round(page.viewportSize().width / 2), 3);
   await page.waitForTimeout(300);
   const box = await locator.boundingBox();
   const y = box.y + box.height / 2;
@@ -685,7 +690,10 @@ async function checkHop(context, label, compact) {
   await settle(page, 800);
   await archive.click();
   await page.getByText(next, { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
-  if (!page.url().includes(secondId)) throw new Error(`archiving ${gone} did not open ${next} on the second host: ${page.url()}`);
+  // A phone opens a row on another host's own screen (the URL changes). A wide layout shows the ticket
+  // beside the list on whichever host's screen the page is on, fetching it from the row's host, so the
+  // URL says nothing there (it follows which host Paseo listed first); the ticket's text is the check.
+  if (compact && !page.url().includes(secondId)) throw new Error(`archiving ${gone} did not open ${next} on the second host: ${page.url()}`);
   await page.waitForTimeout(500);
   const undo = page.getByRole("button", { name: "Undo", exact: true }).filter({ visible: true }).first();
   const shown = await undo.isVisible().catch(() => false);
@@ -696,8 +704,11 @@ async function checkHop(context, label, compact) {
   const reopened = await page.getByText(gone, { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 10_000 }).then(() => true, () => false);
   await settle(page, 1500);
   const calls = readFileSync(join(home, "fake-multica", "calls.log"), "utf8");
-  console.log(JSON.stringify({ archived: gone, landedOn: next, undoShown: shown, undoReachedFirstHost: /multica inbox unarchive /.test(calls), reopened, onFirstHost: !page.url().includes(secondId) }));
-  if (!reopened || page.url().includes(secondId)) throw new Error(`Undo didn't reopen ${gone} on its own host: ${page.url()}`);
+  const undoReachedFirstHost = /multica inbox unarchive /.test(calls);
+  const ticketOpen = await archive.isVisible().catch(() => false);
+  console.log(JSON.stringify({ archived: gone, landedOn: next, undoShown: shown, undoReachedFirstHost, reopened, ticketOpen, onFirstHost: !page.url().includes(secondId) }));
+  if (!undoReachedFirstHost || !ticketOpen) throw new Error(`Undo didn't reach the first host or open ${gone} again`);
+  if (!reopened || (compact && page.url().includes(secondId))) throw new Error(`Undo didn't reopen ${gone} on its own host: ${page.url()}`);
   await measureTaps(page, compact);
 }
 
@@ -985,7 +996,13 @@ async function shootMotion(context, page, label, compact) {
   const spokeStates = [await spokeOpacity()];
   const turnFrames = await grab(page, { x: Math.max(0, turnBox.x - 40), y: turnBox.y - 10, width: 300, height: turnBox.height + 20 }, 4, 200);
   spokeStates.push(await spokeOpacity());
-  if (spokeStates[0] === spokeStates[1]) throw new Error(`${label}: the replying spokes are still`);
+  // The frames take about one 800 ms turn of the spokes, so the first and last samples can be the same
+  // phase on a loop that is running; sample again a fraction of a turn apart.
+  for (let i = 0; i < 3; i++) {
+    await page.waitForTimeout(130);
+    spokeStates.push(await spokeOpacity());
+  }
+  if (new Set(spokeStates).size < 2) throw new Error(`${label}: the replying spokes are still`);
   moving.push({ caption: `Chat ${compact ? "sheet" : "panel"} opening (fade + slide, measured ${transitionLength(panelSamples, "opacity")} ms)`, frames: panelFrames.map((frame) => frame.png), times: panelFrames.map((frame) => `${frame.t} ms`), width: compact ? 170 : 300, crop: panelClip, pageWidth });
   moving.push({ caption: "Chat: reply in flight, spokes fading in turn (800 ms) and shimmer", frames: turnFrames, times: ["0", "200 ms", "400 ms", "600 ms"], width: 300 });
   await page.getByRole("button", { name: "Close chat", exact: true }).filter({ visible: true }).first().click().catch(() => {});
@@ -3082,8 +3099,12 @@ async function shootSearch(context, label, compact) {
   const page = await context.newPage();
   await openApp(page, compact);
   await addSecondHost(page, compact);
-  await openMultica(page, compact);
+  // Laptop's own Multica screen. The sidebar item opens whichever host's screen Paseo lists first, and
+  // the ids are random on each start, so half the runs began on Build box, where a Build box ticket
+  // opens in place and Back leaves the page instead of returning to Search.
+  await page.goto(`${url}h/${encodeURIComponent(readFileSync(join(home, "server-id"), "utf8").trim())}/plugin/multica/surface/board`);
   await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
+  await expectPicker(page, "Laptop", "Search's starting screen");
   await settle(page, 800);
   // Search sits at the top of the navigation (the phone's home screen).
   if (compact) await shoot(page, `${label}-search-nav`);
