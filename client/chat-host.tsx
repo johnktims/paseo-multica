@@ -10,6 +10,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { BackHandler, View } from "react-native";
+import type { ChatPage } from "../shared/chat-page";
 import { useChatLists, useChatPrefs } from "./chat-data";
 import { chatAvailability, chatButtonState, fabBottom, panelAfter, type PanelAction } from "./chat-dock-model";
 import { ChatButton, ChatHostContext, CHAT_PANEL_WIDTH, FAB_INSET, FabClearanceContext, FabInsetContext, type ChatHostControl } from "./chat-panel";
@@ -58,6 +59,8 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
   const [fabHidden, setFabHidden] = useState(false);
   const [shownHost, setShownHost] = useState<string | null>(null);
   const viewHost = recordHost ?? shownHost;
+  // The ticket or pull request in view, offered to the chat as context.
+  const [page, setPage] = useState<ChatPage | null>(null);
   // Bumped to open New chat, and (wide) to put the cursor in the message box when you open the panel.
   const [newRequest, setNewRequest] = useState(0);
   const [focusRequest, setFocusRequest] = useState(0);
@@ -120,6 +123,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
     openChat,
     close,
     setViewHost: setShownHost,
+    setPage,
     setFabHidden,
     setTicketOpener: (fn) => {
       ticketOpener.current = fn;
@@ -138,6 +142,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
       compact={compact}
       mode={mode}
       viewHost={viewHost}
+      page={page}
       newRequest={newRequest}
       focusRequest={focusRequest}
       onClose={close}

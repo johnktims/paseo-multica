@@ -19,7 +19,7 @@ import { Pressable, RefreshControl, type ScrollView, Text, View } from "react-na
 import { issueRpc, navSettings, ticketActivityRpc } from "../shared/contracts";
 import { contextBarShown, followOffset, initialScroll, latestItem, latestOffscreen, latestOffset, spanVisible, unseenAfter, type ScrollGeometry } from "./ticket-scroll";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
-import { ChatFabClearance, HeaderChatButton, useFabInset } from "./chat-panel";
+import { ChatFabClearance, HeaderChatButton, useChatPage, useFabInset } from "./chat-panel";
 import { useLiveUpdates } from "./live";
 import { anchorOffset, begin, cancel, IDLE, mayScroll, pickAnchor, scrolled, scrollEvent, settle, type AutoScroll } from "./auto-scroll";
 import { StopUnavailable, TicketActivity } from "./ticket-activity";
@@ -270,6 +270,8 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   };
   // Search's "Recently opened", on this device.
   useRememberOpenedTicket(source, issue.data ? { issueId, identifier: issue.data.identifier, title: issue.data.title } : null);
+  // The chat offers this ticket as context (issue #156).
+  useChatPage(issue.data ? { kind: "issue", id: issueId, label: issue.data.identifier, title: issue.data.title, source: sourceKey(source) } : null);
   const activity = useQuery({
     queryKey: qk("activity", issueId),
     queryFn: () => getActivity({ issueId }),

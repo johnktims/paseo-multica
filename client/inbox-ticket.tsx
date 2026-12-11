@@ -193,7 +193,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
 // "Archived LUM-6." with Undo, above the composer, for ten seconds after leaving a ticket.
 // It slides up into place and back down as it goes, as Multica's toasts do (400 ms).
 // Undo shows the ticket it brought back in place of this one (`onReopen`).
-function UndoToastRow({ theme, compact, onReopen }: { theme: PluginTheme; compact: boolean; onReopen(ticket: TicketRef): void }) {
+export function UndoToastRow({ theme, compact, onReopen }: { theme: PluginTheme; compact: boolean; onReopen(ticket: TicketRef): void }) {
   const current = useUndoToast();
   const last = useRef(current);
   if (current) last.current = current;

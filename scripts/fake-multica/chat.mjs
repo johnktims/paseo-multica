@@ -67,11 +67,35 @@ const CHATS = [
 // show which host a row came from.
 const OPS_TITLES = { 1: "Why the nightly export stalls on Sundays", 2: "What to check before a failover", 3: "Incident summary for the status page" };
 
-// The title Multica gives a chat from its first message: the message on one line, or its first 29
-// characters and "…" when it is longer than 30.
+// The title Multica gives a chat from its first message (its chattitle.Derive): the first line outside
+// fenced code, skipping lines of nothing but mention links (the page a client puts ahead of the
+// message), with Markdown marks removed and links reduced to their label, whitespace collapsed, at
+// most 30 characters with a single "…".
+const MENTIONS_ONLY = /^(?:\[(?:\\.|[^\]\\])*\]\(mention:\/\/[^)]*\)\s*)+$/;
 export function chatTitle(text) {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > 30 ? `${flat.slice(0, 29).trimEnd()}…` : flat;
+  let line = "";
+  let fence = "";
+  for (const candidate of text.split("\n")) {
+    const trimmed = candidate.trim();
+    if (!trimmed) continue;
+    const open = /^(?:`{3,}|~{3,})/.exec(trimmed)?.[0] ?? "";
+    if (fence) {
+      if (open === trimmed && open.startsWith(fence)) fence = "";
+      continue;
+    }
+    if (open && (open[0] === "~" || !trimmed.slice(open.length).includes("`"))) {
+      fence = open;
+      continue;
+    }
+    if (!line) line = candidate;
+    if (!MENTIONS_ONLY.test(trimmed)) {
+      line = candidate;
+      break;
+    }
+  }
+  line = line.replace(/```.*?```/g, " ").replace(/[#*`>~_]/g, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
+  const chars = [...line];
+  return chars.length <= 30 ? line : `${chars.slice(0, 29).join("").trimEnd()}…`;
 }
 
 // The reply the scripted agent writes for a message.

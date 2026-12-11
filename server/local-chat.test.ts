@@ -46,6 +46,8 @@ test("titles: the first message on one line, cut as Multica cuts them", () => {
   assert.equal(chatTitle("x".repeat(30)), "x".repeat(30));
   assert.equal(chatTitle("How do I run the checkout tests locally?"), "How do I run the checkout tes…");
   assert.equal(chatTitle(""), "New chat");
+  // The context line a page adds ahead of the message is not what names the chat.
+  assert.equal(chatTitle('Context: LUM-1 "Retry failed card payments"\n\nWhy is it slow?'), "Why is it slow?");
   assert.equal(chatTitle(undefined), "New chat");
 });
 
