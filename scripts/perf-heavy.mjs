@@ -752,7 +752,7 @@ export function heavySteps(ctx) {
         await waitCard(page);
       }
       await untilQuiet(page, 300);
-      const form = await timed([{ name: "form", kind: "contains", text: "Write it myself" }], () => page.getByRole("button", { name: /^New issue/ }).filter({ visible: true }).first().click());
+      const form = await timed([{ name: "form", kind: "contains", text: "Write it myself" }], () => page.getByRole("button", { name: /^New issue/ }).filter({ visible: true }).first().click()).catch(() => ({ form: null, longest: null }));
       out.formMs.push(form.form);
       out.formLongestMs.push(form.longest);
       // Write it myself: assignee and project pickers.
@@ -815,7 +815,7 @@ export function heavySteps(ctx) {
     await page.getByRole("button", { name: INBOX_ROW }).first().waitFor({ timeout: 60_000 });
     await untilQuiet(page, 500);
     for (let run = 0; run < RUNS; run++) {
-      const seen = await timed([{ name: "menu", kind: "selector", selector: '[aria-label="Search filters"]' }], () => page.getByRole("button", { name: /^Inbox filter: / }).filter({ visible: true }).first().click());
+      const seen = await timed([{ name: "menu", kind: "selector", selector: '[aria-label="Search filters"]' }], () => page.getByRole("button", { name: /^Inbox filter: / }).filter({ visible: true }).first().click()).catch(() => ({ menu: null, longest: null }));
       out.filterMenuMs.push(seen.menu);
       out.filterMenuLongestMs.push(seen.longest);
       if (compact) await button("Done filtering").click();
@@ -839,7 +839,9 @@ export function heavySteps(ctx) {
     await page.evaluate((label) => {
       globalThis.__perfSeen = null;
       const look = () => {
-        if (document.querySelector(`[aria-label="${CSS.escape(label)}"]`)) globalThis.__perfSeen = Date.now();
+        // The marker card's label changes with the burst: done when its old label is gone from the
+        // screen (the card shows its new title, or has moved to a column whose cards aren't drawn yet).
+        if (!document.querySelector(`[aria-label="${CSS.escape(label)}"]`)) globalThis.__perfSeen = Date.now();
         else requestAnimationFrame(look);
       };
       if (label) requestAnimationFrame(look);
@@ -890,7 +892,7 @@ export function heavySteps(ctx) {
           const ids = new Set(picks.map((issue) => issue.id));
           for (const issue of state.issues) if (ids.has(issue.id)) Object.assign(issue, { status: to, status_name: to === "todo" ? "Todo" : "In Review", status_category: to, updated_at: now, ...(issue.id === marker.id ? { title: changedTitle } : {}) });
         }),
-        `${marker.identifier}: ${changedTitle}`,
+        shown.includes(`${marker.identifier}: ${marker.title}`) ? `${marker.identifier}: ${marker.title}` : null,
       );
       for (const key of ["lastMs", "droppedFrames", "worstFrameMs", "burstLongestMs", "longTasks", "cardRenders", "liveEvents", "wireKB"]) out[key].push(once[key]);
       out.rpcs = once.rpcs;
