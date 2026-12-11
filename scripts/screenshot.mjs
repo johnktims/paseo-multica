@@ -1454,8 +1454,9 @@ async function shootChat(page, label, compact) {
       console.log(`${label}: the panel sat beside a ticket, expanded and collapsed back to it`);
     }
 
-    // Make this a ticket: the New ticket dialog, prefilled from the chat.
-    await page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true }).first().click();
+    // Make this a ticket: the New ticket dialog, prefilled from the chat. (Beside a ticket, the
+    // ticket's own More actions comes first; the chat's is the last.)
+    await page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true }).last().click();
     await page.getByRole("button", { name: "Make this a ticket", exact: true }).filter({ visible: true }).first().click();
     const title = page.getByRole("textbox", { name: "Title", exact: true }).filter({ visible: true }).first();
     await title.waitFor({ timeout: 10_000 });
@@ -1469,7 +1470,7 @@ async function shootChat(page, label, compact) {
       if (Date.now() > deadline) throw new Error("Make this a ticket created nothing");
       await page.waitForTimeout(250);
     }
-    const made = fakeState().issues.at(-1);
+    const made = fakeState().issues.find((issue) => issue.title.startsWith("Chat check: why does the build cache miss")) ?? fakeState().issues.at(-1);
     if (!made.title.startsWith("Chat check: why does the build cache miss") || !made.description?.includes("> Chat check:")) throw new Error(`made ${JSON.stringify(made.title)}`);
     console.log(`${label}: Make this a ticket created ${made.identifier} with the chat quoted`);
     await settle(page, 800);
