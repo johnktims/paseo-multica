@@ -19,8 +19,9 @@ export const SEND_KEY_OPTIONS: readonly { label: string; value: SendKeySetting }
   { label: "Cmd/Ctrl+Enter", value: "mod-enter" },
 ];
 
-// What the device has stored. `enterSends` is the setting before issue #121: a device that saved it
-// (either way) keeps that choice; one that never did follows Paseo.
+// What the device has stored. `enterSends` is the setting before issue #121, whose default was
+// false: a stored false is that default as often as a choice (the two can't be told apart), so only
+// a switch that was turned on counts (issue #184). Cmd/Ctrl+Enter is chosen with `sendKey`.
 export interface StoredSendKey {
   sendKey?: SendKeySetting | undefined;
   enterSends?: boolean | undefined;
@@ -29,7 +30,6 @@ export interface StoredSendKey {
 export function resolveSendKey(stored: StoredSendKey): SendKeySetting {
   if (stored.sendKey) return stored.sendKey;
   if (stored.enterSends === true) return "enter";
-  if (stored.enterSends === false) return "mod-enter";
   return "paseo";
 }
 

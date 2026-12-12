@@ -62,7 +62,7 @@ test("Follow Paseo and Enter both send on Enter; only Cmd/Ctrl+Enter does not", 
 test("a stored setting keeps its choice; a device that never chose follows Paseo", () => {
   assert.equal(resolveSendKey({}), "paseo");
   assert.equal(resolveSendKey({ enterSends: true }), "enter", "saved the old switch on");
-  assert.equal(resolveSendKey({ enterSends: false }), "mod-enter", "saved the old switch off: keeps Cmd/Ctrl+Enter");
+  assert.equal(resolveSendKey({ enterSends: false }), "paseo", "the old default, stored: Enter sends (issue #184)");
   assert.equal(resolveSendKey({ sendKey: "paseo", enterSends: false }), "paseo", "the new setting wins");
   assert.equal(resolveSendKey({ sendKey: "mod-enter", enterSends: true }), "mod-enter");
 });
