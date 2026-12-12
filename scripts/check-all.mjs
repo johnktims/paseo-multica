@@ -98,7 +98,13 @@ function stopAll(daemons) {
 }
 
 // Runs one attempt of one set at one size: fresh homes, the daemons it needs, the set, then stops them.
+// A failed attempt's whole output goes to <home>/logs/<set>-<size>-<n>.log (issue #157: a note of
+// "name: 'TimeoutError'" said nothing of where the set had stopped).
+const logs = join(base, "logs");
+const tries = new Map();
 async function attempt(set, size) {
+  const tryNumber = (tries.get(`${set}-${size}`) ?? 0) + 1;
+  tries.set(`${set}-${size}`, tryNumber);
   const kind = SETS[set];
   rmSync(homeA, { recursive: true, force: true });
   rmSync(homeB, { recursive: true, force: true });
@@ -141,10 +147,18 @@ async function attempt(set, size) {
     const run = spawnSync("node", args, { cwd: repo, env, encoding: "utf8", timeout: Number(values.timeout) * 1000, maxBuffer: 64 * 1024 * 1024 });
     const output = `${run.stdout ?? ""}${run.stderr ?? ""}`;
     if (run.status === 0) return { ok: true, note: "" };
+    mkdirSync(logs, { recursive: true });
+    const saved = join(logs, `${set}-${size}-${tryNumber}.log`);
+    writeFileSync(saved, output);
     const lines = output.split("\n").map((line) => line.trim()).filter(Boolean);
-    const error = [...lines].reverse().find((line) => /^(\w*Error\b|Error\b)/.test(line)) ?? [...lines].reverse().find((line) => !/^(at |Node\.js|\^|\{|\})/.test(line)) ?? "";
+    // Playwright's "locator.waitFor: Timeout 10000ms exceeded." and what it was waiting for, or the
+    // script's own Error message, rather than the trailing "name: 'TimeoutError'".
+    const last = (test) => [...lines].reverse().find(test);
+    const thrown = last((line) => /^[\w.]+: Timeout \d+ms exceeded/.test(line)) ?? last((line) => /^(\w*Error\b|Error\b)/.test(line)) ?? last((line) => !/^(at |Node\.js|\^|\{|\}|name:|-)/.test(line)) ?? "";
+    const waiting = last((line) => /^- waiting for /.test(line));
+    const error = waiting && /Timeout/.test(thrown) ? `${thrown} ${waiting.replace(/^- /, "")}` : thrown;
     const why = run.error?.code === "ETIMEDOUT" ? `timed out after ${values.timeout} s` : error;
-    return { ok: false, note: why.slice(0, 200) };
+    return { ok: false, note: `${why.slice(0, 240)} (${saved})` };
   } catch (error) {
     return { ok: false, note: String(error.message ?? error).slice(0, 200) };
   } finally {
