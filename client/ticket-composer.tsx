@@ -1,7 +1,9 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { sourceKey, useSource } from "./source";
 import { ticketDraftPrefix } from "./drafts";
-import { useDraft } from "./use-draft";
+import { useDraft, useDraftFocus } from "./use-draft";
+import type { ChatPage } from "../shared/chat-page";
+import type { OutboxContext } from "./outbox";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
@@ -18,6 +20,8 @@ import { font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 
 export interface ComposerContext {
+  // The page the chip stands for.
+  page: ChatPage;
   chip: ReactNode;
   wrap(content: string): string;
   active: boolean;
@@ -48,7 +52,7 @@ interface ComposerProps {
   context?: ComposerContext | null;
   // Chat: takes the message in place of the outbox (a new chat is made first, then the message is queued).
   // `restore` puts the text back in the box if that fails.
-  submit?(content: string, restore: () => void): void;
+  submit?(content: string, restore: () => void, context: OutboxContext | null): void;
 }
 
 // A comment box: @ suggests the agents you can invoke, Send posts it. The main composer docks at the
@@ -81,18 +85,21 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
   useEffect(() => {
     if (open) inputRef.current?.focus();
   }, [open]);
+  // The outbox's Edit put a comment back here: focused, caret at the end (issue #157).
+  useDraftFocus(draftKey, inputRef, () => box.value.length, reply ? () => setOpen(true) : undefined);
 
   const send = () => {
     const content = latest();
     if (!content.trim()) return;
     setDraft("");
-    const wrapped = context?.active ? context.wrap(content) : content;
-    if (context?.active) context.used();
+    const went = context?.active ? { text: content, page: context.page } : null;
+    const wrapped = went ? context!.wrap(content) : content;
+    if (went) context!.used();
     if (submit) {
-      submit(wrapped, () => setDraft(content));
+      submit(wrapped, () => setDraft(content), went);
       return;
     }
-    const id = queueComment({ source, issueId, identifier, parentId, content: wrapped, draftKey }, onSent);
+    const id = queueComment({ source, issueId, identifier, parentId, content: wrapped, draftKey, context: went }, onSent);
     onQueued?.(id);
     // Ready for the next one.
     inputRef.current?.focus();

@@ -28,6 +28,13 @@ test("no client file writes a colour literal: hex, rgb() or hsl()", () => {
   assert.deepEqual(found, [], "colour literals outside client/palette.ts");
 });
 
+// Issue #157: a Switch keeps the platform's own colours, as the board's Done switch does. The Jump to
+// next switch set its thumb to the page colour on a control-coloured track, dark on dark in dark mode.
+test("no Switch sets its own track or thumb colour", () => {
+  const found = sources.flatMap(({ name, text }) => (/\b(trackColor|thumbColor|ios_backgroundColor|activeThumbColor|activeTrackColor)\b/.test(text) ? [name] : []));
+  assert.deepEqual(found, [], "Switch colours overridden (use the plain Switch, as board-section.tsx does)");
+});
+
 const light = {
   surface0: "#ffffff",
   surface1: "#f6f6f6",

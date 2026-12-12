@@ -942,6 +942,15 @@ const outboxEntrySchema = z.object({
   sentAt: z.string().nullable(),
   pr: z.object({ repo: z.string(), number: z.number(), body: z.string(), done: z.boolean() }).nullable(),
   dismissed: z.boolean(),
+  // A chat message's typed text and the page it went with (issue #157), for Edit.
+  context: z
+    .object({
+      text: z.string(),
+      page: z.object({ kind: z.enum(["issue", "pr"]), id: z.string(), label: z.string(), title: z.string(), url: z.string().optional(), source: z.string() }),
+    })
+    .nullable()
+    .optional()
+    .catch(null),
 });
 export const outboxSettings = defineSettings({
   id: "outbox",

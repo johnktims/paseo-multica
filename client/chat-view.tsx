@@ -24,7 +24,7 @@ import { updateChatPrefs, useChat, useChatLists, useChatPrefs, useMarkRead } fro
 import { chatToShow, rememberChat } from "./chat-dock-model";
 import { withPage, type ChatPage } from "../shared/chat-page";
 import { PageChip } from "./chat-page-chip";
-import { ticketDraftPrefix } from "./drafts";
+import { draftPageKey, readDraft, ticketDraftPrefix, watchDraft, writeDraft } from "./drafts";
 import { dismissUndoToast, showUndoToast } from "./undo-toast";
 import { UndoToastRow } from "./inbox-ticket";
 import { UnreadBadge, useFabInset } from "./chat-panel";
@@ -38,7 +38,7 @@ import { useShownHosts } from "./hosts";
 import { KeyboardAwareView } from "./keyboard";
 import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
 import { Modal } from "./modal";
-import { chatLane } from "./outbox";
+import { chatLane, type OutboxContext } from "./outbox";
 import { forgetShown, queueComment, useOutboxEntries, useShownTicket } from "./outbox-store";
 import { PendingComment, useRecentlySent } from "./outbox-view";
 import { KeyHint } from "./shortcut-runtime";
@@ -450,22 +450,33 @@ const declined = new Map<string, Set<string>>();
 const pageKey = (page: ChatPage) => `${page.source}:${page.kind}:${page.id}`;
 
 // The composer's context for the page behind the chat: its chip, what it adds to the message, and
-// its use. `chatKey` names the chat (or its draft).
-function usePageContext(theme: PluginTheme, page: ChatPage | null, chatKey: string): ComposerContext | null {
+// its use. `chatKey` names the chat (or its draft), `draftKey` its composer's draft. A message put
+// back by the outbox's Edit brings the page it went with (issue #157), shown attached in place of the
+// page behind the chat until it goes again or is taken off.
+function usePageContext(theme: PluginTheme, behind: ChatPage | null, chatKey: string, draftKey: string): ComposerContext | null {
   const source = useSource();
   const local = useIsLocal();
   const [, bump] = useState(0);
+  const restoredKey = draftPageKey(draftKey);
+  const [restored, setRestored] = useState<ChatPage | null>(() => readDraft<ChatPage>(restoredKey) ?? null);
+  useEffect(() => {
+    setRestored(readDraft<ChatPage>(restoredKey) ?? null);
+    return watchDraft(restoredKey, (value) => setRestored((value as ChatPage | null | undefined) ?? null));
+  }, [restoredKey]);
+  const page = restored ?? behind;
   if (!page) return null;
   const key = pageKey(page);
-  const attached = !declined.get(chatKey)?.has(key);
+  const attached = restored ? true : !declined.get(chatKey)?.has(key);
   const set = (on: boolean) => {
     const pages = declined.get(chatKey) ?? new Set<string>();
     if (on) pages.delete(key);
     else pages.add(key);
     declined.set(chatKey, pages);
+    if (!on && restored) writeDraft(restoredKey, null);
     bump((n) => n + 1);
   };
   return {
+    page,
     chip: <PageChip theme={theme} page={page} attached={attached} onRemove={() => set(false)} onAdd={() => set(true)} />,
     wrap: (content) => withPage(content, page, { source: sourceKey(source), local }),
     active: attached,
@@ -565,7 +576,7 @@ function ChatConversation({ theme, compact, mode, chatId, page, focusRequest, on
     onError: (error: Error, archived: boolean) => toast.error(`Couldn't ${archived ? "archive" : "restore"} the chat: ${error.message}`),
   });
 
-  const pageContext = usePageContext(theme, page, `${sourceKey(source)}:${chatId}`);
+  const pageContext = usePageContext(theme, page, `${sourceKey(source)}:${chatId}`, ticketDraftPrefix(sourceKey(source), lane));
   const chat = data?.chat;
   const agentName = chat?.agentName ?? "the agent";
   const positions = queuePositions(data?.messages ?? []);
@@ -761,9 +772,9 @@ function DraftChatView({ theme, compact, mode, draft, page, onBack, onNew, windo
   const [starting, setStarting] = useState(false);
   const [focus] = useState(() => Date.now());
   const draftKey = `${sourceKey(source)}:draft:${draft.agentId}`;
-  const pageContext = usePageContext(theme, page, draftKey);
   const sourceId = sourceKey(source);
-  const submit = (content: string, restore: () => void) => {
+  const pageContext = usePageContext(theme, page, draftKey, ticketDraftPrefix(sourceId, chatLane(`new:${draft.agentId}`)));
+  const submit = (content: string, restore: () => void, context: OutboxContext | null) => {
     setStarting(true);
     create({ agentId: draft.agentId, ...(draft.projectId ? { projectId: draft.projectId } : {}) }).then(
       (chat) => {
@@ -771,7 +782,7 @@ function DraftChatView({ theme, compact, mode, draft, page, onBack, onNew, windo
         const used = declined.get(draftKey);
         if (used) declined.set(`${sourceId}:${chat.id}`, new Set(used));
         declined.delete(draftKey);
-        queueComment({ source: sourceId, issueId: chatLane(chat.id), identifier: chat.agentName, parentId: null, content, draftKey: ticketDraftPrefix(sourceId, chatLane(chat.id)) });
+        queueComment({ source: sourceId, issueId: chatLane(chat.id), identifier: chat.agentName, parentId: null, content, draftKey: ticketDraftPrefix(sourceId, chatLane(chat.id)), context });
         void queryClient.invalidateQueries({ queryKey: keyFor(source, "chats") });
         onCreated(chat);
       },

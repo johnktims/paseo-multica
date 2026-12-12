@@ -328,8 +328,6 @@ export function RapidBar({ theme, rapid, compact, children, navigation: withNavi
         accessibilityLabel="Jump to next"
         value={rapid.on}
         onValueChange={rapid.setOn}
-        trackColor={{ true: colors.primary, false: colors.control }}
-        thumbColor={colors.page}
         style={{ transform: [{ scale: 0.8 }] }}
       />
       <Text numberOfLines={1} style={{ color: colors.textMuted, ...font.caption, flexShrink: 1 }}>
