@@ -2,6 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useRef, useState } from "react";
 import { SnoozeMenu } from "./snooze-menu";
+import { isNoticeId } from "../shared/contracts";
 import { Pressable, Text, View } from "react-native";
 import { useFilteredInboxRows, useInboxActions, type TicketRef, type Until } from "./inbox-data";
 import { dismissUndoToast, showUndoToast, useUndoToast } from "./undo-toast";
@@ -51,7 +52,9 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
   const hosts = useShownHosts();
   const opener = useOpener(openScreen);
   // The next row after archive or snooze, and ‹ ›, walk the rows the filters show (issue #138).
-  const { rows } = useFilteredInboxRows("inbox", hosts.shown);
+  // A phone's ticket screen walks tickets only: a notification on no ticket opens in the inbox's sheet.
+  const { rows: inboxRows } = useFilteredInboxRows("inbox", hosts.shown);
+  const rows = compact ? inboxRows.filter((candidate) => !isNoticeId(candidate.issueId)) : inboxRows;
   const { act, undo, restore } = useInboxActions();
   const key = rowKey(source.hostId, issueId, source.connection);
   const row = rows.find((candidate) => candidate.key === key);

@@ -149,6 +149,16 @@ export async function getIssue({ id }: RpcInput<typeof issueRpc>): Promise<RpcOu
   };
 }
 
+// Every chat's title by id, archived ones too; best effort (a chat turn then reads "Chat with …").
+async function chatTitles(): Promise<Map<string, string>> {
+  try {
+    const sessions = (await multicaApi("GET", "/api/chat/sessions?status=all")) as { id: string; title?: string | null }[] | null;
+    return new Map((sessions ?? []).flatMap((session) => (session.title?.trim() ? [[session.id, session.title.trim()] as const] : [])));
+  } catch {
+    return new Map();
+  }
+}
+
 export async function getAgents(_: RpcInput<typeof agentsRpc>): Promise<RpcOutput<typeof agentsRpc>> {
   const agentList = listAgents();
   const [agents, runtimes, issues, { runs: allRuns }] = await Promise.all([
@@ -160,17 +170,18 @@ export async function getAgents(_: RpcInput<typeof agentsRpc>): Promise<RpcOutpu
   ]);
   const onlineRuntimes = new Set(runtimes.filter((r) => r.status === "online").map((r) => r.id));
   const issueNames = new Map(issues.map((issue) => [issue.id, { identifier: issue.identifier, title: issue.title }]));
-  return agents.map((agent) => {
-    const { working, activeRuns, lastRun } = summarizeRuns(allRuns.filter((run) => run.agent_id === agent.id));
-    return {
-      id: agent.id,
-      name: agent.name,
-      runtimeOnline: onlineRuntimes.has(agent.runtime_id),
-      working,
-      activeRuns: activeRuns.map((run) => toRun(run, agent.name, issueNames)),
-      lastRun: lastRun ? toRun(lastRun, agent.name, issueNames) : null,
-    };
-  });
+  const summaries = agents.map((agent) => ({ agent, ...summarizeRuns(allRuns.filter((run) => run.agent_id === agent.id)) }));
+  // Chat turns are named by their chat (issue #157): its title, looked up only when one is shown.
+  const shown = summaries.flatMap(({ working, activeRuns, lastRun }) => (working ? activeRuns : lastRun ? [lastRun] : []));
+  const chats = shown.some((run) => run.chat_session_id) ? await chatTitles() : new Map<string, string>();
+  return summaries.map(({ agent, working, activeRuns, lastRun }) => ({
+    id: agent.id,
+    name: agent.name,
+    runtimeOnline: onlineRuntimes.has(agent.runtime_id),
+    working,
+    activeRuns: activeRuns.map((run) => toRun(run, agent.name, issueNames, chats)),
+    lastRun: lastRun ? toRun(lastRun, agent.name, issueNames, chats) : null,
+  }));
 }
 
 export async function getComments({ issueId }: RpcInput<typeof commentsRpc>): Promise<RpcOutput<typeof commentsRpc>> {
@@ -372,9 +383,34 @@ export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): P
   const raw = rawNotifications ?? [];
   const entries = groupInbox(filter === "snoozed" ? fromSnoozed(raw) : raw).slice(0, INBOX_LIST_LIMIT);
   const snoozedUntil = new Map(filter === "snoozed" ? raw.flatMap((row) => (row.issue_id && row.snoozed_until ? [[row.issue_id, row.snoozed_until] as const] : [])) : []);
-  const facts = await loadTicketFacts(entries.map((entry) => entry.issueId));
+  const facts = await loadTicketFacts(entries.flatMap((entry) => (entry.ticketless ? [] : [entry.issueId])));
   const avatars = new Map(agents.map((agent) => [agent.id, emojiAvatar(agent.avatar_url)]));
-  return entries.flatMap((entry) => {
+  const actorOf = (entry: (typeof entries)[number]) => ({ name: entry.actorName, kind: entry.actorKind, emoji: entry.actorKind === "agent" && entry.actorId ? (avatars.get(entry.actorId) ?? null) : null, id: entry.actorId });
+  return entries.flatMap((entry): RpcOutput<typeof inboxListRpc> => {
+    // A notification on no ticket (issue #157): its own title and text, and none of a ticket's fields.
+    if (entry.ticketless) {
+      return [
+        {
+          issueId: entry.issueId,
+          identifier: "",
+          title: entry.ticketless.title,
+          notificationId: entry.notificationId,
+          commentId: null,
+          at: entry.at,
+          read: entry.read,
+          kind: entry.kind,
+          preview: previewText(entry.kind, entry.summary),
+          actor: actorOf(entry),
+          status: null,
+          project: null,
+          labels: [],
+          assignee: null,
+          priority: "none",
+          dueDate: null,
+          activity: null,
+        },
+      ];
+    }
     const ticket = facts.get(entry.issueId);
     if (!ticket) return [];
     const projectId = entry.projectId ?? ticket.projectId;
@@ -390,7 +426,7 @@ export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): P
         read: entry.read,
         kind: entry.kind,
         preview: previewText(entry.kind, entry.summary),
-        actor: { name: entry.actorName, kind: entry.actorKind, emoji: entry.actorKind === "agent" && entry.actorId ? (avatars.get(entry.actorId) ?? null) : null, id: entry.actorId },
+        actor: actorOf(entry),
         status: ticket.status,
         project: projectId ? { id: projectId, name: projectName ?? "Project" } : null,
         labels: (ticket.issue.labels ?? []).map(({ name, color }) => ({ name, color })),

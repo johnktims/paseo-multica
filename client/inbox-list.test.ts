@@ -125,6 +125,8 @@ test("the row menu depends on the tab and read state", () => {
   assert.deepEqual(menuActions("inbox", false), ["unread", "snooze", "archive"]);
   assert.deepEqual(menuActions("snoozed", true), ["unsnooze"]);
   assert.deepEqual(menuActions("archived", false), ["unarchive"]);
+  // A notification on no ticket can't be snoozed (issue #157).
+  assert.deepEqual(menuActions("inbox", true, false), ["read", "archive"]);
 });
 
 test("a swipe only reveals Archive; it never goes past it", () => {

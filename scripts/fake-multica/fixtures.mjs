@@ -409,6 +409,23 @@ function seedDefault(now) {
     runtime_id: RUN_DIRS[index + 1]?.[1] === "cloud" ? ids.runtimeCloud : ids.runtimeLaptop,
     work_dir: null,
   }));
+  // A Quick Create that failed (issue #157), as Multica keeps it: a task of kind "quick_create" with
+  // `issue_id: ""` and its failure_reason; the inbox gets a "Quick create failed" notification on no
+  // ticket (below).
+  runs.push({
+    id: uuid("81", 90),
+    agent_id: PEOPLE.samsHelper[1],
+    issue_id: "",
+    status: "failed",
+    kind: "quick_create",
+    attribution: { source: "direct_human", precise: true, evidence: { kind: "quick_create" }, initiator: { id: PEOPLE.me[1], name: nameOf("me") } },
+    usage: [],
+    created_at: at(51),
+    started_at: at(51),
+    completed_at: at(50),
+    failure_reason: "agent_error",
+    runtime_id: ids.runtimeLaptop,
+  });
 
   let messageCount = 0;
   const runMessages = Object.entries(RUN_MESSAGES).flatMap(([row, messages]) =>
@@ -453,6 +470,23 @@ function seedDefault(now) {
     snoozed_until: extras.snoozedMinutes ? new Date(now + extras.snoozedMinutes * 60_000).toISOString() : null,
     created_at: at(minutesAgo),
   }));
+  // A notification on no ticket (issue #157), in the real shape: `issue_id: null`, its own title, the
+  // failure as the summary, no comment or project.
+  notifications.push({
+    id: uuid("91", 90),
+    issue_id: null,
+    type: "quick_create_failed",
+    title: "Quick create failed",
+    actor_type: "agent",
+    actor_id: PEOPLE.samsHelper[1],
+    actor: `agent:${nameOf("samsHelper")}`,
+    summary: "The model provider refused the request: the daily token budget for this runtime is used up. It resets at midnight UTC.",
+    read: false,
+    severity: "attention",
+    archived: false,
+    snoozed_until: null,
+    created_at: at(50),
+  });
 
   return {
     workspace_id: WORKSPACE_ID,
