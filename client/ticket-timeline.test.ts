@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ActivityEvent, RunEntry, Thread } from "../shared/contracts.ts";
-import { buildTimeline, commentRunHint, formatElapsed, formatTokens, runDuration, runRowModel, workingLabel } from "./ticket-timeline.ts";
+import { buildTimeline, commentRunHint, formatElapsed, formatTokens, runDuration, runRowModel, waitingRunIds, workingLabel } from "./ticket-timeline.ts";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 12, minute)).toISOString();
 
@@ -106,4 +106,24 @@ test("a run in flight sits in the thread of the comment that started it, not at 
   const card = items[1];
   assert.ok(card?.kind === "thread");
   assert.deepEqual(card.live.map((entry) => entry.id), ["r1"]);
+});
+
+// Issue #157: an agent waiting on a permission (local connections) doesn't look like it is working:
+// its run row is still, with no time ticking, and the line under its comment says it waits.
+test("a run whose agent waits on you is still and says so", () => {
+  const start = Date.parse(at(0));
+  const going = run("r1", "running", 0, { triggerCommentId: "c1", latestStep: "rotate-keys.sh", agentName: "Fake agent" });
+  const other = run("r2", "running", 0, { triggerCommentId: "c2", agentName: "Builder" });
+  const queued = run("r3", "queued", 0, { triggerCommentId: "c3", agentName: "Fake agent", startedAt: null });
+  const runs = [going, other, queued];
+  const waiting = waitingRunIds(runs, { agentName: "Fake agent" });
+  assert.deepEqual([...waiting], ["r1"]);
+  assert.deepEqual(runRowModel(going, start + 41_000, waiting.has("r1")), { state: "waiting", elapsed: null, step: "Waiting for your permission" });
+  assert.equal(runRowModel(other, start + 41_000, waiting.has("r2")).state, "running");
+  assert.equal(commentRunHint("c1", runs, true, waiting), "Fake agent is waiting for your permission");
+  assert.equal(commentRunHint("c2", runs, true, waiting), "Builder is working on this");
+  assert.equal(commentRunHint("c1", runs, true), "Fake agent is working on this");
+  // No run carries the waiting agent's name: every run in flight waits; nothing waits without it.
+  assert.deepEqual([...waitingRunIds(runs, { agentName: "Someone" })], ["r1", "r2"]);
+  assert.equal(waitingRunIds(runs, null).size, 0);
 });

@@ -88,14 +88,30 @@ export function formatTokens(tokens: number): string {
 }
 
 export interface RunRowModel {
-  state: "running" | "queued";
+  state: "running" | "queued" | "waiting";
   elapsed: string | null;
   step: string;
 }
 
-// The live run row: a queued run waits for a runtime, anything else in flight is working.
-export function runRowModel(run: RunEntry, now = Date.now()): RunRowModel {
+// The runs in flight that wait on you (issue #157): on a local connection an agent asking for a
+// permission is "waiting" (the ticket's activity, issue #96), which its run can't say. The runs of
+// that agent, or, when no run carries its name, every run in flight.
+export function waitingRunIds(runs: RunEntry[], waitingOn: { agentName?: string } | null): ReadonlySet<string> {
+  if (!waitingOn) return NO_RUNS;
+  const going = runs.filter((run) => isActive(run) && run.status !== "queued");
+  const named = going.filter((run) => run.agentName === waitingOn.agentName);
+  return new Set((named.length ? named : going).map((run) => run.id));
+}
+
+const NO_RUNS: ReadonlySet<string> = new Set();
+
+export const WAITING_HINT = "is waiting for your permission";
+
+// The live run row: a queued run waits for a runtime, one waiting on you is still (no time ticking,
+// issue #157), anything else in flight is working.
+export function runRowModel(run: RunEntry, now = Date.now(), waiting = false): RunRowModel {
   if (run.status === "queued") return { state: "queued", elapsed: null, step: "Queued" };
+  if (waiting) return { state: "waiting", elapsed: null, step: "Waiting for your permission" };
   const started = Date.parse(run.startedAt ?? run.createdAt);
   const fallback = run.status === "dispatched" ? "Starting…" : run.status === "waiting_local_directory" ? "Waiting for the local directory" : "Working…";
   return { state: "running", elapsed: formatElapsed(now - started), step: run.latestStep ?? fallback };
@@ -136,10 +152,11 @@ export function runOutcome(run: RunEntry): string {
 // going (issue #68). Null once the run is over, or when the comment started none.
 // `together`: a local (Paseo) connection, where every comment waiting for an agent reaches it at
 // once, as its next turn, rather than one run each.
-export function commentRunHint(commentId: string, runs: RunEntry[], together = false): string | null {
+// `waiting`: the runs waiting on you (waitingRunIds).
+export function commentRunHint(commentId: string, runs: RunEntry[], together = false, waiting: ReadonlySet<string> = NO_RUNS): string | null {
   const run = runs.find((candidate) => candidate.triggerCommentId === commentId && isActive(candidate));
   if (!run) return null;
-  if (run.status !== "queued") return `${run.agentName} is working on this`;
+  if (run.status !== "queued") return waiting.has(run.id) ? `${run.agentName} ${WAITING_HINT}` : `${run.agentName} is working on this`;
   if (together) {
     const sameAgent = runs.filter((other) => other !== run && other.agentName === run.agentName);
     const busy = sameAgent.some((other) => isActive(other) && other.status !== "queued");

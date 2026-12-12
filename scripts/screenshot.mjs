@@ -4222,6 +4222,22 @@ async function shootLocalWaiting(context, label, compact) {
   await waitingChip.waitFor({ timeout: 30_000 });
   const allow = page.getByRole("button", { name: "Allow Run ./scripts/rotate-keys --env staging", exact: true }).filter({ visible: true }).first();
   await allow.waitFor({ timeout: 30_000 });
+  // The thread waits too (issue #157): the run row is still and says so, the line under the comment
+  // says the agent waits for your permission, nothing in it says working, and no time ticks.
+  const waitingRow = page.getByLabel("Fake agent is waiting on you", { exact: true }).filter({ visible: true }).last();
+  await page.getByLabel("Fake agent is waiting for your permission", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+  if ((await page.getByLabel("Fake agent is waiting on you", { exact: true }).filter({ visible: true }).count()) < 2) throw new Error("the run row doesn't say the agent waits on you");
+  for (const working of ["Fake agent is working on this", "Fake agent is working"]) {
+    if (await page.getByLabel(working, { exact: true }).filter({ visible: true }).count()) throw new Error(`the thread says "${working}" while the agent waits on you`);
+  }
+  const rowText = await waitingRow.innerText();
+  await page.waitForTimeout(2500);
+  if ((await waitingRow.innerText()) !== rowText) throw new Error(`the waiting run row changed: ${JSON.stringify(rowText)} then ${JSON.stringify(await waitingRow.innerText())}`);
+  if (/\d+s\b/.test(rowText)) throw new Error(`the waiting run row shows a time: ${JSON.stringify(rowText)}`);
+  // The execution log, where the ticket shows its properties beside it.
+  const log = await visible("Execution log").isVisible().catch(() => false);
+  if (log) await page.getByLabel(/, Fake agent, waiting on you$/).filter({ visible: true }).first().waitFor({ timeout: 5_000 });
+  console.log(`${label}: the thread's run row, the line under the comment${log ? " and the execution log" : ""} wait, still`);
   await settle(page, 1000);
   await shoot(page, `${label}-local-waiting-ticket`);
   agentControl({ delayMs: 15_000 });
@@ -4232,6 +4248,7 @@ async function shootLocalWaiting(context, label, compact) {
     const latency = Date.now() - clicked;
     console.log(`${label}: allowed; "waiting on you" left the header ${latency} ms later`);
     if (latency > 2500) throw new Error(`the header still said waiting after ${latency} ms`);
+    await page.getByLabel("Fake agent is working", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 5_000 });
     await settle(page, 300);
     await shoot(page, `${label}-local-waiting-allowed`);
     // The agent runs its tool call now (15 s): the Working list has it as working, no waiting group.
