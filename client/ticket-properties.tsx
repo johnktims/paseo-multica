@@ -53,7 +53,8 @@ function Row({ theme, label, open, onPress, children, buttonRef }: { theme: Plug
 
 // Status, assignee and the ticket's fields, then the execution log and who created it. The ticket
 // page shows it as a side panel on wide layouts and as a collapsible section on phones.
-export function TicketProperties({ theme, compact = false, issue, runs, now, request }: { theme: PluginTheme; compact?: boolean; issue: Issue; runs: RunEntry[]; now: number; request?: FieldRequest | null }) {
+// `waiting`: the runs in flight whose agent waits on you for a permission (issue #157).
+export function TicketProperties({ theme, compact = false, issue, runs, waiting, now, request }: { theme: PluginTheme; compact?: boolean; issue: Issue; runs: RunEntry[]; waiting?: ReadonlySet<string>; now: number; request?: FieldRequest | null }) {
   const colors = paletteOf(theme);
   const [open, setOpen] = useState<"status" | "assignee" | null>(null);
   // S and A open the status and assignee pickers; the other fields' shortcuts go to TicketDetails.
@@ -113,15 +114,20 @@ export function TicketProperties({ theme, compact = false, issue, runs, now, req
       {newestFirst.length === 0 && <Text style={{ color: colors.textMuted, ...font.label }}>No runs yet.</Text>}
       {newestFirst.map((run) => {
         const active = isActive(run);
+        const waits = active && run.status !== "queued" && Boolean(waiting?.has(run.id));
         const duration = runDuration(run, now);
         const detail = active
           ? run.status === "queued"
             ? "Queued"
-            : duration
+            : waits
+              ? "Waiting on you"
+              : duration
           : [duration, run.tokens !== null ? formatTokens(run.tokens) : null].filter(Boolean).join(" · ");
         return (
-          <View key={run.id} accessibilityLabel={`${run.trigger}, ${run.agentName}, ${run.status}`} style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: heights.button }}>
-            {active && run.status !== "queued" ? (
+          <View key={run.id} accessibilityLabel={`${run.trigger}, ${run.agentName}, ${waits ? "waiting on you" : run.status}`} style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: heights.button }}>
+            {waits ? (
+              <Icon name="ShieldAlert" size={iconSize.sm} color={colors.warning} />
+            ) : active && run.status !== "queued" ? (
               <Spinner size={iconSize.sm} color={colors.working} />
             ) : (
               <Icon name={RUN_STATE_ICONS[run.status] ?? "Circle"} size={iconSize.sm} color={run.status === "failed" ? colors.danger : colors.textMuted} />
@@ -130,7 +136,7 @@ export function TicketProperties({ theme, compact = false, issue, runs, now, req
               {run.trigger}
               <Text style={{ color: colors.textMuted }}> · {run.agentName}</Text>
             </Text>
-            {detail ? <Text style={{ color: colors.textMuted, ...font.caption, fontVariant: ["tabular-nums"] }}>{detail}</Text> : null}
+            {detail ? <Text style={{ color: waits ? colors.warningText : colors.textMuted, ...font.caption, fontVariant: ["tabular-nums"] }}>{detail}</Text> : null}
           </View>
         );
       })}

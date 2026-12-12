@@ -10,7 +10,7 @@ import { Avatar } from "./avatar";
 import { useOptionalShownHosts } from "./hosts";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { openExternalUrl, useSettings } from "@getpaseo/plugin/client";
 import { useLinkScope } from "./link-chips";
 import { ticketMarkdown, ticketWebUrl } from "../shared/web-links";
@@ -22,7 +22,7 @@ import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { ChatFabClearance, HeaderChatButton, useChatPage, useFabInset } from "./chat-panel";
 import { useLiveUpdates } from "./live";
 import { anchorOffset, begin, cancel, IDLE, mayScroll, pickAnchor, scrolled, scrollEvent, settle, type AutoScroll } from "./auto-scroll";
-import { StopUnavailable, TicketActivity } from "./ticket-activity";
+import { StopUnavailable, TicketActivity, WaitingRuns } from "./ticket-activity";
 import { activityPhrase } from "./activity";
 import { TicketPermissions } from "./ticket-permissions";
 import { TicketHeading } from "./ticket-heading";
@@ -34,7 +34,7 @@ import type { FieldRequest } from "./ticket-details";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { StatusIcon } from "./status-icon";
 import { TicketPrs } from "./ticket-prs";
-import { buildTimeline, isActive, workingLabel } from "./ticket-timeline";
+import { buildTimeline, isActive, waitingRunIds, workingLabel } from "./ticket-timeline";
 import { settleMemory, settleRuns } from "./run-settle";
 import type { TicketNav } from "./rapid";
 import { useNow } from "./use-now";
@@ -500,6 +500,9 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   // An agent waiting on you (a pending permission, issue #96) says so even beside the live run row,
   // which can't tell waiting from working.
   const waitingOn = data?.activity?.state === "waiting" ? data.activity : null;
+  // The runs that wait with it: their row, the line under their comment and the execution log are
+  // still and say so (issue #157).
+  const waitingRuns = useMemo(() => waitingRunIds(runs, waitingOn), [runs, waitingOn?.agentName, Boolean(waitingOn)]);
   const chip = waitingOn ? activityPhrase("waiting", waitingOn.agentName) : liveShown ? null : workingLabel(runs);
   const chipRun = runs.find((run) => isActive(run) && run.status !== "queued") ?? runs.find(isActive);
   const chipRingColor = waitingOn ? colors.warning : chipRun?.status === "queued" ? colors.queued : colors.working;
@@ -718,7 +721,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     );
   }
 
-  const properties = <TicketProperties theme={theme} compact={compact} issue={data} runs={runs} now={now} request={fieldRequest} />;
+  const properties = <TicketProperties theme={theme} compact={compact} issue={data} runs={runs} waiting={waitingRuns} now={now} request={fieldRequest} />;
   const children = activity.data?.children ?? [];
 
   const column: ReactNode = (
@@ -799,6 +802,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       {activity.error && <Text style={{ ...font.body, color: colors.danger }}>{activity.error.message}</Text>}
       {comments.data && activity.data && (
         <StopUnavailable.Provider value={activity.data.stop && !activity.data.stop.available ? activity.data.stop.reason : null}>
+        <WaitingRuns.Provider value={waitingRuns}>
         <TicketActivity
           theme={theme}
           compact={compact}
@@ -826,6 +830,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           settling={settledRuns.settling}
           windowFrom={openAtLatest ? "end" : "start"}
         />
+        </WaitingRuns.Provider>
         </StopUnavailable.Provider>
       )}
     </View>

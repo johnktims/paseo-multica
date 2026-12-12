@@ -10,7 +10,7 @@ import { Platform, Pressable, Text, View } from "react-native";
 import { cancelRunRpc, runTranscriptRpc, type Comment, type RunEntry, type Thread } from "../shared/contracts";
 import { Composer } from "./ticket-composer";
 import { useIsLocal } from "./local";
-import { commentRunHint, runDuration, runOutcome, runRowModel, type TimelineItem, type TimelineLine } from "./ticket-timeline";
+import { commentRunHint, runDuration, runOutcome, runRowModel, WAITING_HINT, type TimelineItem, type TimelineLine } from "./ticket-timeline";
 import { Arrive, Collapse, Fade, Spinner, useArrivals, useWebHover } from "./motion-views";
 import { duration } from "./motion";
 import type { Settled } from "./run-settle";
@@ -53,6 +53,10 @@ const RUN_ICONS: Record<string, string> = { completed: "CircleCheck", failed: "C
 // Why Stop can't work on this ticket's host (a local connection whose daemon the plugin can't
 // identify), or null. The ticket page provides it from the activity answer.
 export const StopUnavailable = createContext<string | null>(null);
+
+// The runs in flight whose agent waits on you for a permission (local connections, issue #157): their
+// row and the line under their comment say so, still, as the header does. The ticket page provides it.
+export const WaitingRuns = createContext<ReadonlySet<string>>(new Set());
 
 interface ActivityProps {
   theme: PluginTheme;
@@ -102,6 +106,7 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
   countRender("TicketActivity");
   const colors = paletteOf(theme);
   const local = useIsLocal();
+  const waiting = useContext(WaitingRuns);
   const sent = useRecentlySent(outbox);
   // Comments and activity that come in while the page is open fade and rise into place (issue #104);
   // what was there when it opened, and your own comment replacing its pending card, just show.
@@ -181,7 +186,7 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
         // What the card shows beyond its thread, as one string: it draws again only when this, the
         // thread or its runs and waiting replies change (performance round 3).
         const signature = [
-          ...comments.map((comment) => `${comment.id}|${commentRunHint(comment.id, runs, local) ?? ""}|${sent.has(comment.id) ? 1 : 0}|${timeAgo(comment.createdAt, { now, ago: true })}`),
+          ...comments.map((comment) => `${comment.id}|${commentRunHint(comment.id, runs, local, waiting) ?? ""}|${sent.has(comment.id) ? 1 : 0}|${timeAgo(comment.createdAt, { now, ago: true })}`),
           ...item.live.map((run) => `${run.id}|${settling?.get(run.id) ? "settling" : ""}`),
           item.live.length ? String(now) : "",
           threadPending.some((entry) => entry.id === followId) ? `follow:${followId}` : "",
@@ -321,8 +326,8 @@ function CommentViewBody({ theme, comment, now, highlighted, small, hint, justSe
         {hint ? (
           // What Multica did with the comment: the run it queued for an agent, as `issue runs` shows it.
           <View accessibilityLabel={hint} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], marginTop: space[0.5] }}>
-            <Icon name={hint.startsWith("Queued") ? "Clock" : "Bot"} size={iconSize.sm} color={colors.textMuted} />
-            <Text style={{ flex: 1, color: colors.textMuted, ...font.caption }}>{hint}</Text>
+            <Icon name={hint.startsWith("Queued") ? "Clock" : hint.endsWith(WAITING_HINT) ? "ShieldAlert" : "Bot"} size={iconSize.sm} color={hint.endsWith(WAITING_HINT) ? colors.warning : colors.textMuted} />
+            <Text style={{ flex: 1, color: hint.endsWith(WAITING_HINT) ? colors.warningText : colors.textMuted, ...font.caption }}>{hint}</Text>
           </View>
         ) : null}
       </View>
@@ -376,6 +381,7 @@ function CommentCardBody({ theme, issueId, identifier, thread, live, compact, ru
   const colors = paletteOf(theme);
   // Queued comments on a local connection reach the agent together (commentRunHint).
   const local = useIsLocal();
+  const waiting = useContext(WaitingRuns);
   const linkScope = useLinkScope(useSource());
   const comments = [thread.root, ...thread.replies];
   return (
@@ -390,7 +396,7 @@ function CommentCardBody({ theme, issueId, identifier, thread, live, compact, ru
             style={index > 0 ? { marginLeft: space[3], paddingLeft: space[3], borderLeftWidth: 2, borderLeftColor: colors.divider } : undefined}
           >
             <Arrive animate={index > 0 && Boolean(arrived?.has(comment.id)) && !sent.has(comment.id)}>
-              <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs, local)} justSent={sent.has(comment.id)} link={canCopy ? commentWebUrl(linkScope, identifier, comment.id) : null} />
+              <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs, local, waiting)} justSent={sent.has(comment.id)} link={canCopy ? commentWebUrl(linkScope, identifier, comment.id) : null} />
             </Arrive>
             {live
               .filter((run) => run.triggerCommentId === comment.id)
@@ -429,7 +435,8 @@ function CommentCardBody({ theme, issueId, identifier, thread, live, compact, ru
 // cross, the time stops, and after a moment the row folds away (client/run-settle.ts).
 function LiveRunRow({ theme, compact, issueId, run, now, settled }: { theme: PluginTheme; compact: boolean; issueId: string; run: RunEntry; now: number; settled?: Settled }) {
   const colors = paletteOf(theme);
-  const live = runRowModel(run, now);
+  const waiting = useContext(WaitingRuns).has(run.id);
+  const live = runRowModel(run, now, waiting);
   const model = settled ? { state: "running" as const, elapsed: runDuration(run, now), step: settled === "completed" ? "Done" : settled === "cancelled" ? "Stopped" : "Failed" } : live;
   // The step only fades when it changes, not when the row first shows.
   const firstStep = useRef(model.step);
@@ -455,9 +462,9 @@ function LiveRunRow({ theme, compact, issueId, run, now, settled }: { theme: Plu
       <Text
         numberOfLines={1}
         style={{
-          color: model.state === "queued" ? colors.textMuted : colors.text,
+          color: model.state === "queued" ? colors.textMuted : model.state === "waiting" ? colors.warningText : colors.text,
           ...font.label,
-          ...(model.state === "queued" || !run.latestStep ? {} : { fontFamily: MONO }),
+          ...(model.state !== "running" || !run.latestStep ? {} : { fontFamily: MONO }),
         }}
       >
         {model.step}
@@ -469,14 +476,16 @@ function LiveRunRow({ theme, compact, issueId, run, now, settled }: { theme: Plu
   return (
     <Collapse open={!closing}>
     <View
-      accessibilityLabel={`${run.agentName} ${settled ? (settled === "completed" ? "finished" : settled === "cancelled" ? "stopped" : "failed") : model.state === "queued" ? "queued" : "is working"}`}
-      style={{ gap: space[2], padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: model.state === "queued" ? colors.queued : settled ? settledColour : colors.working, backgroundColor: colors.surface, ...hover }}
+      accessibilityLabel={`${run.agentName} ${settled ? (settled === "completed" ? "finished" : settled === "cancelled" ? "stopped" : "failed") : model.state === "queued" ? "queued" : model.state === "waiting" ? "is waiting on you" : "is working"}`}
+      style={{ gap: space[2], padding: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: model.state === "queued" ? colors.queued : model.state === "waiting" ? colors.warning : settled ? settledColour : colors.working, backgroundColor: colors.surface, ...hover }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Avatar theme={theme} name={run.agentName} agent size={24} />
         <Text style={{ ...font.body, color: colors.text, fontWeight: weight.semibold }}>{run.agentName}</Text>
         {model.state === "queued" ? (
           <Icon name="Clock" size={iconSize.sm} color={colors.textMuted} />
+        ) : model.state === "waiting" && !settled ? (
+          <Icon name="ShieldAlert" size={iconSize.sm} color={colors.warning} />
         ) : settled ? (
           <Fade show appear testID="run-settled">
             <Icon name={settled === "completed" ? "CircleCheck" : settled === "cancelled" ? "CircleStop" : "CircleX"} size={iconSize.sm} color={settledColour} />
