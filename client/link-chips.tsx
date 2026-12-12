@@ -22,6 +22,7 @@ import { ticketWebUrl } from "../shared/web-links";
 import { findReferences, referenceId, referenceLabel, type LinkScope, type PrReference, type Reference, type TicketReference } from "./links";
 import { useOpenOn } from "./open-on";
 import { paletteOf } from "./palette";
+import { RenderBoundary, SafeText } from "./safe-render";
 import { prStateLabel } from "./ticket-prs";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 import { callOn, keyFor, sourceKey, sourceParams, useOptionalSource, type Source } from "./source";
@@ -69,8 +70,13 @@ export function useOpenLinksInPlugin(): boolean {
 export const LinkedMarkdown = memo(function LinkedMarkdown({ theme, children }: { theme: PluginTheme; children: string }) {
   return (
     <>
-      <Markdown>{children}</Markdown>
-      <LinkChips theme={theme} text={children} />
+      <SafeText theme={theme} text={children}>
+        <Markdown>{children}</Markdown>
+      </SafeText>
+      {/* The chips are an extra: if reading the text's links fails, the text still shows. */}
+      <RenderBoundary resetKey={children} fallback={null}>
+        <LinkChips theme={theme} text={children} />
+      </RenderBoundary>
     </>
   );
 });

@@ -74,7 +74,7 @@ export function parsePrUrl(raw: string): PrReference | null {
   const [, owner, repo, digits, rest = ""] = match;
   const number = Number(digits);
   if (!Number.isSafeInteger(number) || number <= 0) return null;
-  const anchor = url.hash.length > 1 ? decodeURIComponent(url.hash.slice(1)) : null;
+  const anchor = url.hash.length > 1 ? decodeSafe(url.hash.slice(1)) : null;
   const sub = rest.replace(/\/+$/, "").split("/")[1] ?? "";
   let tab: PrTab | null = sub === "files" || sub === "commits" ? "files" : sub === "checks" ? "checks" : null;
   if (anchor && /^(discussion_r\d+|diff-[0-9a-f]+|r\d+)/.test(anchor)) tab = "files";

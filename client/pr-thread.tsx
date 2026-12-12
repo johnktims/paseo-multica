@@ -10,6 +10,7 @@ import { timeAgo } from "./format";
 import { font, mono, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 import { LinkedMarkdown } from "./link-chips";
+import { SafeText } from "./safe-render";
 
 interface ThreadCardProps {
   theme: PluginTheme;
@@ -46,11 +47,13 @@ export function SuggestionDiff({ theme, before, after }: { theme: PluginTheme; b
 
 export function CommentBody({ theme, body, before }: { theme: PluginTheme; body: string; before: string[] | null }) {
   return (
-    <View style={{ gap: space[1.5] }}>
-      {splitSuggestions(body).map((part, i) =>
-        part.kind === "text" ? <LinkedMarkdown key={i} theme={theme}>{part.text}</LinkedMarkdown> : <SuggestionDiff key={i} theme={theme} before={before} after={part.lines} />,
-      )}
-    </View>
+    <SafeText theme={theme} text={body}>
+      <View style={{ gap: space[1.5] }}>
+        {splitSuggestions(body).map((part, i) =>
+          part.kind === "text" ? <LinkedMarkdown key={i} theme={theme}>{part.text}</LinkedMarkdown> : <SuggestionDiff key={i} theme={theme} before={before} after={part.lines} />,
+        )}
+      </View>
+    </SafeText>
   );
 }
 
