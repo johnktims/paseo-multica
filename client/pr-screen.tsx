@@ -31,6 +31,7 @@ import { DraftNotes, LineComposer, PendingBar } from "./pr-composer";
 import { PrConversation, PrOutbox, QuickSend } from "./pr-conversation";
 import { useDraft } from "./use-draft";
 import { PrOverview } from "./pr-overview-view";
+import { SafeSection } from "./safe-render";
 import { PrFiles } from "./pr-files";
 import { INITIAL_REVIEW, pendingCount, reviewReducer, savingReview, type ReviewState } from "./pr-review-state";
 import { SubmitReviewSheet } from "./pr-submit";
@@ -379,6 +380,7 @@ export function PrBody({ theme, compact, params, openScreen, onBack, backLabel }
       <RapidBanner theme={theme} rapid={rapid} compact={compact} />
       <PrOutbox theme={theme} page={data} compact={compact} />
       {tab === "files" ? (
+        <SafeSection theme={theme} what="files" resetKey={String(data.pr.updatedAt)}>
         <View style={{ flex: 1 }}>
           <PrFiles
             theme={theme}
@@ -409,6 +411,7 @@ export function PrBody({ theme, compact, params, openScreen, onBack, backLabel }
           )}
           </ChatFabClearance>
         </View>
+        </SafeSection>
       ) : (
         <KeyboardAwareScrollView
           refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.textMuted} />}
@@ -419,7 +422,10 @@ export function PrBody({ theme, compact, params, openScreen, onBack, backLabel }
           {tab === "conversation" ? (
             <>
               {compact && <PrDetails theme={theme} page={data} />}
-              <PrOverview theme={theme} page={data} onTab={setTab} />
+              <SafeSection theme={theme} what="overview" resetKey={String(data.pr.updatedAt)}>
+                <PrOverview theme={theme} page={data} onTab={setTab} />
+              </SafeSection>
+              <SafeSection theme={theme} what="conversation" resetKey={String(data.pr.updatedAt)}>
               <PrConversation
                 theme={theme}
                 page={data}
@@ -427,6 +433,7 @@ export function PrBody({ theme, compact, params, openScreen, onBack, backLabel }
                 onQuickSent={() => rapid.handedBack("Commented on the PR and told the agent.", undefined, { quiet: true })}
                 mergeBox={<MergeBox theme={theme} page={data} issueId={issueId} onMerged={() => rapid.handedBack("Merged.")} />}
               />
+              </SafeSection>
             </>
           ) : data.checks.length ? (
             <>

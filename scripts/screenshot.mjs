@@ -627,6 +627,41 @@ async function shootPrActions(page, label, compact) {
 }
 
 // PR chips on the board and in the inbox, the Pull requests list, and opening a PR from it.
+// A pull request whose text is shaped like real GitHub's (fixture lumen-demo/status-page#9, linked to
+// LUM-22): a deleted author, embedded images, raw HTML and comments, a table, task lists, a 6,000
+// character line, a link whose fragment has a broken percent escape (which crashed the Conversation tab
+// with "Plugin failed: URI malformed"), an approval with no text and a bot comment. Opens on every tab,
+// must not crash and must draw its Conversation with no "Couldn't render this" fallback.
+async function shootPrNastyText(page, label, compact) {
+  if (compact) {
+    // Back to the phone's home, then the board.
+    await navTo(page, compact, /^Issues/);
+    await boardReady(page);
+    await page.getByRole("tab", { name: /^Backlog, / }).first().click();
+  } else {
+    await page.reload();
+    await passOnboarding(page, compact);
+    await openBoard(page, compact);
+  }
+  await page.getByRole("button", { name: /^LUM-22: / }).filter({ visible: true }).first().click();
+  await page.getByRole("button", { name: "Open pull request lumen-demo/status-page number 9" }).click();
+  await page.getByText("Rewrite the uptime banner copy").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await page.getByLabel("Pull request overview").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await page.getByText("Summary", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  await page.getByText("Please link the", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  await settle(page, 800);
+  const fallback = await page.getByLabel("Couldn't render this").count();
+  if (fallback) throw new Error(`${label}: ${fallback} pieces of the nasty PR fell back to raw text (the Markdown should draw)`);
+  if (!(await page.getByRole("link", { name: /^Open pull request lumen-demo\/status-page number 7 in Multica$/ }).first().isVisible().catch(() => false))) throw new Error(`${label}: the PR link with a broken escape lost its chip`);
+  await shoot(page, `${label}-pr-nasty-text`);
+  for (const tab of ["Files", "Checks", "Conversation"]) {
+    await page.getByRole("tab", { name: new RegExp(`^Show ${tab}`) }).click();
+    await settle(page, 600);
+    await assertNoCrash(page, `${label}: ${tab} tab`);
+  }
+  console.log(`${label}: a PR with images, HTML, a table, a deleted author and a broken link escape drew on every tab`);
+}
+
 async function shootPrList(page, label, compact) {
   const chip = page.getByLabel(/^Pull request lumen-demo\/checkout-web number 101: /).filter({ visible: true }).first();
   await chip.waitFor({ timeout: 30_000 });
@@ -668,8 +703,20 @@ async function shootPrList(page, label, compact) {
   }
 }
 
+// Every set fails on a crash. Paseo catches an uncaught error in a plugin screen and draws "Plugin
+// failed: <message>" instead (no pageerror reaches the page), so both are watched: `crashes` collects
+// uncaught page errors from every page of every context (see the browser setup below), and each
+// screenshot checks the page isn't showing that failure.
+const crashes = [];
+async function assertNoCrash(page, name) {
+  const failed = await page.getByText(/^Plugin failed: /).filter({ visible: true }).first().textContent({ timeout: 300 }).catch(() => null);
+  if (failed) throw new Error(`${name}: the screen crashed: ${failed}`);
+  if (crashes.length) throw new Error(`${name}: uncaught page error: ${crashes[0]}`);
+}
+
 async function shoot(page, name) {
   const path = join(out, `${name}.png`);
+  await assertNoCrash(page, name);
   await page.screenshot({ path });
   console.log(path);
 }
@@ -5944,6 +5991,15 @@ async function shootInboxUsability(context, label, compact) {
 }
 
 const browser = await chromium.launch();
+{
+  // Every page of every context reports its uncaught errors (the guard in assertNoCrash).
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (...args) => {
+    const context = await newContext(...args);
+    context.on("page", (page) => page.on("pageerror", (error) => crashes.push(`${error.message} (${(error.stack ?? "").split("\n")[1]?.trim() ?? "no stack"})`)));
+    return context;
+  };
+}
 try {
   if (only === "inbox-usability") {
     for (const label of sizes) {
@@ -6207,6 +6263,7 @@ try {
     }
     if (only === "pr" || only === "pr-actions" || only === "pr-list") {
       await { pr: shootPr, "pr-actions": shootPrActions, "pr-list": shootPrList }[only](page, label, compact);
+      if (only === "pr") await shootPrNastyText(page, label, compact);
       await context.close();
       continue;
     }
@@ -6360,3 +6417,4 @@ try {
 } finally {
   await browser.close();
 }
+if (crashes.length) throw new Error(`uncaught page errors during the run:\n${crashes.join("\n")}`);

@@ -27,7 +27,7 @@ export function timeline(page: PrPage) {
   return [
     ...page.reviews.filter((r) => r.body || r.state !== "COMMENTED").map((r) => ({ id: r.id, author: r.author, body: r.body, at: r.at, review: r.state })),
     ...page.comments.map((c) => ({ id: c.id, author: c.author, body: c.body, at: c.at, review: null as string | null })),
-  ].sort((a, b) => a.at.localeCompare(b.at));
+  ].sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
 }
 
 // Comments that go to the ticket (so they reach its agent) go through the device's outbox

@@ -115,3 +115,26 @@ test("a ticket URL's #comment- anchor is kept, to scroll to that comment", () =>
   assert.equal(parseTicketUrl("https://multica.lumen.test/lumen/issues/LUM-12#comment-71000000-0000-4000-8000-000000000001", SCOPE)?.commentId, "71000000-0000-4000-8000-000000000001");
   assert.equal(parseTicketUrl("https://multica.lumen.test/lumen/issues/LUM-12#other", SCOPE)?.commentId, undefined);
 });
+
+// A text from outside can hold a fragment with a broken percent escape ("#50%", "#r%E0%A4%A"). Reading
+// it threw "URI malformed" out of a render and took the pull request's Conversation tab down.
+test("a link whose fragment has a broken percent escape is still a link, and never throws", () => {
+  for (const hash of ["#50%", "#discussion_r%E0%A4%A", "#%zz", "#issuecomment-1%"]) {
+    const url = `https://github.com/lumen-demo/status-page/pull/7${hash}`;
+    const ref = parsePrUrl(url);
+    assert.equal(ref?.number, 7, hash);
+    assert.deepEqual(labels(`See ${url} and [it](${url}).`), ["lumen-demo/status-page#7"], hash);
+  }
+  assert.equal(parsePrUrl("https://github.com/lumen-demo/status-page/pull/7#discussion_r12%")?.tab, "files");
+});
+
+test("no mix of link-ish pieces throws", () => {
+  const pieces = ["https://github.com/a/b/pull/", "https://multica.lumen.test/lumen/", "issues/", "chat?session=", "#", "%", "%E0", "1", "LUM-", "[", "](", ")", "<", ">", "!", "`", "mention://issue/", " ", "\n", "#discussion_r", ":99999999"];
+  let seed = 7;
+  const next = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) >>> 8;
+  for (let i = 0; i < 20000; i++) {
+    let text = "";
+    for (let j = 0; j < 1 + (next() % 9); j++) text += pieces[next() % pieces.length];
+    assert.doesNotThrow(() => findReferences(text, SCOPE), JSON.stringify(text));
+  }
+});
