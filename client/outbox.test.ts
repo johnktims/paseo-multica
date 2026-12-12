@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  editedDraft,
   enqueue,
   entriesFor,
   failureText,
@@ -197,4 +198,18 @@ test("a local agent that is still working holds the comment, with the reason, an
   assert.equal(statusLine(held, null, true), "Waiting: Fake agent is still working; this goes once it finishes");
   // Still first in line: the next comment waits behind it.
   assert.deepEqual(readyToSend(entries, new Set()).map((item) => item.id), ["a"]);
+});
+
+// Issue #157: Edit on a chat message sent with the page behind the chat puts back what was typed, with
+// the page as the composer's chip, not the mention it was sent as; a comment gets its text back.
+test("Edit gives back the typed text and the page a chat message went with, after anything typed since", () => {
+  const page = { kind: "issue" as const, id: "issue-1", label: "LUM-1", title: "Retry timeouts", source: "host-a:" };
+  const [sent] = queue(entry("c1", "chat:chat-1", { content: "[LUM-1](mention://issue/issue-1)\n\nIs this done?", context: { text: "Is this done?", page } }));
+  assert.deepEqual(sent!.context, { text: "Is this done?", page });
+  assert.deepEqual(editedDraft(sent!, ""), { text: "Is this done?", page });
+  assert.deepEqual(editedDraft(sent!, "And then  \n"), { text: "And then\n\nIs this done?", page });
+  const [comment] = queue(entry("c2"));
+  assert.deepEqual(editedDraft(comment!, ""), { text: "text c2", page: null });
+  const saved = outboxSettings.schema.parse({ entries: [sent] });
+  assert.deepEqual(saved.entries[0]!.context, { text: "Is this done?", page });
 });

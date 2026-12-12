@@ -40,6 +40,36 @@ export function watchDraft(key: string, listener: (value: unknown) => void): () 
   };
 }
 
+const FOCUS_KEY = Symbol.for("paseo-plugin-multica.draft-focus");
+
+function focusWatchers(): Map<string, Set<() => void>> {
+  const scope = globalThis as unknown as Record<symbol, Map<string, Set<() => void>> | undefined>;
+  return (scope[FOCUS_KEY] ??= new Map());
+}
+
+// Asks the box that keeps the draft under `key` to take the focus (issue #157: the outbox's Edit puts
+// a comment back and the box must be ready for Enter, and a phone's keyboard must come up).
+export function requestDraftFocus(key: string) {
+  for (const listener of [...(focusWatchers().get(key) ?? [])]) listener();
+}
+
+export function watchDraftFocus(key: string, listener: () => void): () => void {
+  const all = focusWatchers();
+  const set = all.get(key) ?? new Set();
+  set.add(listener);
+  all.set(key, set);
+  return () => {
+    set.delete(listener);
+    if (set.size === 0) all.delete(key);
+  };
+}
+
+// The page a chat message went with (issue #157), kept beside its draft when Edit puts the message
+// back, so the composer shows it as the chip again rather than as text in the box.
+export function draftPageKey(key: string): string {
+  return `${key}#page`;
+}
+
 // Whether any draft is kept under a record's key prefix (a ticket's comment and its replies).
 export function hasDraft(prefix: string): boolean {
   for (const key of drafts().keys()) if (key.startsWith(prefix)) return true;

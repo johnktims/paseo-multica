@@ -1363,6 +1363,19 @@ async function toLatest(page) {
   await settle(page, 200);
 }
 
+// Edit on an unsent comment or message (issue #157): the text is back in the box, which has the focus
+// with the caret at the end, so Enter (or a phone's keyboard) works at once.
+async function expectEditFocused(box, text, where) {
+  const deadline = Date.now() + 3_000;
+  let seen = null;
+  while (Date.now() < deadline) {
+    seen = await box.evaluate((el) => ({ focused: el === document.activeElement, value: el.value, caret: el.selectionStart, end: el.selectionEnd, active: document.activeElement?.tagName ?? null }));
+    if (seen.focused && seen.value === text && seen.caret === text.length && seen.end === text.length) return;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  throw new Error(`${where}: after Edit the box is ${JSON.stringify(seen)}, not focused with ${JSON.stringify(text)} and the caret at its end`);
+}
+
 async function shootOutbox(page, label, compact) {
   const box = page.getByRole("textbox", { name: "Comment", exact: true });
   const send = page.getByRole("button", { name: "Send comment", exact: true });
@@ -1400,6 +1413,17 @@ async function shootOutbox(page, label, compact) {
     await page.getByRole("button", { name: "Retry sending" }).click();
     await waitForComments("LUM-1", failing);
     console.log(`${label}: a failed comment kept its text, held the next, and Retry sent both in order`);
+
+    // Edit puts the text back in the box, focused with the caret at the end: Enter sends it again.
+    commentControl({ fail: "before", times: 1 });
+    const edited = `Outbox edit and send again (${label})`;
+    await say(edited);
+    await page.getByRole("button", { name: "Edit unsent comment" }).filter({ visible: true }).first().click({ timeout: 15_000 });
+    await expectEditFocused(box, edited, "a comment");
+    if (compact) await send.click();
+    else await page.keyboard.press("Enter");
+    await waitForComments("LUM-1", [edited]);
+    console.log(`${label}: Edit focused the box with the caret at the end and ${compact ? "Send" : "Enter"} sent it`);
 
     // Posted, but the answer is lost: Retry gets the same comment back instead of a second one.
     commentControl({ fail: "after", times: 1 });
@@ -1622,6 +1646,17 @@ async function shootChat(page, label, compact) {
     await waitForChat(first, sentOnce([first, second, slow, ...failing]), "Retry sends both in order");
     console.log(`${label}: a failed message kept its text, held the next, and Retry sent both once, in order`);
 
+    // Edit puts the message back in the box, focused with the caret at the end: Enter sends it again.
+    chatControl({ fail: "before", times: 1, replyMs: 1500 });
+    const edited = `Chat check: edit and send again (${label})`;
+    await say(edited);
+    await page.getByRole("button", { name: "Edit unsent message" }).filter({ visible: true }).first().click({ timeout: 15_000 });
+    await expectEditFocused(box, edited, "a chat message");
+    if (compact) await send.click();
+    else await page.keyboard.press("Enter");
+    await waitForChat(first, sentOnce([first, second, slow, ...failing, edited]), "Edit sends it again");
+    console.log(`${label}: Edit focused the message box with the caret at the end and ${compact ? "Send" : "Enter"} sent it`);
+
     // Posted, but the answer is lost: Retry finds it instead of sending it again.
     chatControl({ fail: "after", times: 1, replyMs: 1500 });
     const lost = `Chat check: answer lost (${label})`;
@@ -1629,7 +1664,7 @@ async function shootChat(page, label, compact) {
     await retry.waitFor({ timeout: 15_000 });
     await retry.click();
     await retry.waitFor({ state: "hidden", timeout: 15_000 });
-    await waitForChat(first, sentOnce([first, second, slow, ...failing, lost]), "a lost answer retried");
+    await waitForChat(first, sentOnce([first, second, slow, ...failing, edited, lost]), "a lost answer retried");
     console.log(`${label}: a send whose answer was lost was retried without a second message`);
 
     // A reload mid-send: the outbox finishes it once, and the chat (the panel's last one) comes back.
@@ -1639,7 +1674,7 @@ async function shootChat(page, label, compact) {
     await page.waitForTimeout(800);
     await page.reload();
     await passOnboarding(page, compact);
-    await waitForChat(first, sentOnce([first, second, slow, ...failing, lost, reload]), "a reload mid-send", 40_000);
+    await waitForChat(first, sentOnce([first, second, slow, ...failing, edited, lost, reload]), "a reload mid-send", 40_000);
     chatControl(null);
     // A phone reloads onto the Chat screen, which reopens the chat shown last.
     if (compact && !(await page.getByText(reload, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15_000 }).then(() => true, () => false))) {
@@ -1763,6 +1798,22 @@ async function chatContextChecks(page, label, compact) {
   await waitForChat(withPage, (messages) => messages.some((line) => line === `user: ${mention}\n\n${withPage}`), "a message with the mention");
   // It went with that message only: off for the next.
   await addChip.waitFor({ timeout: 5_000 });
+  // Edit on a failed message that went with the page (issue #157): the text comes back without the
+  // mention, focused, the page as the chip again, and it goes out with the mention once more.
+  chatControl({ fail: "before", times: 1, replyMs: 1500 });
+  await addChip.click();
+  await chip.waitFor({ timeout: 5_000 });
+  const again = `Context check: Edit keeps the page (${label})`;
+  await box.fill(again);
+  await send.click();
+  await page.getByRole("button", { name: "Edit unsent message" }).filter({ visible: true }).first().click({ timeout: 15_000 });
+  await expectEditFocused(box, again, "a message with the page");
+  await chip.waitFor({ timeout: 5_000 });
+  if (compact) await send.click();
+  else await page.keyboard.press("Enter");
+  await waitForChat(again, (messages) => messages.some((line) => line === `user: ${mention}\n\n${again}`), "the edited message with the mention");
+  await addChip.waitFor({ timeout: 5_000 });
+  console.log(`${label}: Edit on a message sent with the page gave back the text and the chip, and it went with the mention again`);
   const rendered = await page.getByRole("button", { name: /LUM-1/ }).filter({ visible: true }).count();
   console.log(`${label}: the page chip rode with one message as ${mention.slice(0, 16)}… and stayed off after removal and use (${rendered} LUM-1 controls shown)`);
   await shoot(page, `${label}-chat-context-sent`);

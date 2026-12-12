@@ -4,6 +4,7 @@
 // retried, edited or discarded. Each entry's id is its idempotency key on Multica
 // (server/comment-add.ts), so sending it again after an unknown outcome never posts it twice.
 // Pure, so it is tested; client/outbox-store.ts keeps the list, saves it and sends.
+import type { ChatPage } from "../shared/chat-page";
 
 export type OutboxStatus = "queued" | "sending" | "failed" | "sent";
 
@@ -39,9 +40,18 @@ export interface OutboxEntry {
   pr: OutboxPrStep | null;
   // Its failure was dismissed from the alert shown on other screens (still shown on its ticket).
   dismissed: boolean;
+  // A chat message sent with the page behind the chat (issue #156): what was typed and the page,
+  // so Edit puts the text back with the page as the composer's chip (issue #157). Missing from
+  // entries saved by an older version.
+  context?: OutboxContext | null;
 }
 
-export type NewEntry = Pick<OutboxEntry, "id" | "source" | "issueId" | "identifier" | "parentId" | "content" | "draftKey"> & { pr?: Omit<OutboxPrStep, "done"> | null };
+export interface OutboxContext {
+  text: string;
+  page: ChatPage;
+}
+
+export type NewEntry = Pick<OutboxEntry, "id" | "source" | "issueId" | "identifier" | "parentId" | "content" | "draftKey"> & { pr?: Omit<OutboxPrStep, "done"> | null; context?: OutboxContext | null };
 
 // A sent entry is shown until the ticket's comments include it; one nobody looks at goes after this.
 export const SENT_KEEP_MS = 120_000;
@@ -89,8 +99,16 @@ export function enqueue(entries: OutboxEntry[], entry: NewEntry, now = new Date(
       sentAt: null,
       pr: entry.pr ? { ...entry.pr, done: false } : null,
       dismissed: false,
+      context: entry.context ?? null,
     },
   ];
+}
+
+// What Edit puts back in the box an entry came from: its text after anything typed there since, and
+// the page it went with (shown as the chip again, not as the mention or Context line it was sent as).
+export function editedDraft(entry: Pick<OutboxEntry, "content" | "pr" | "context">, typed: string): { text: string; page: ChatPage | null } {
+  const text = entry.pr ? entry.pr.body : entry.context ? entry.context.text : entry.content;
+  return { text: typed.trim() ? `${typed.replace(/\s+$/, "")}\n\n${text}` : text, page: entry.context?.page ?? null };
 }
 
 function change(entries: OutboxEntry[], id: string, edit: (entry: OutboxEntry) => OutboxEntry): OutboxEntry[] {

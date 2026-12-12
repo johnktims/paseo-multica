@@ -9,7 +9,7 @@ import { useSettings } from "@getpaseo/plugin/client";
 import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
 import { addCommentRpc, chatSendRpc, outboxSettings, prOpRunRpc, prPageRpc } from "../shared/contracts";
-import { readDraft, writeDraft } from "./drafts";
+import { draftPageKey, readDraft, requestDraftFocus, writeDraft } from "./drafts";
 import { subscribeLinks, transportFor } from "./host-links";
 import { callOn, HostUnavailableError, keyFor } from "./source";
 import { parseSourceKey } from "./source-key";
@@ -17,6 +17,7 @@ import {
   chatIdOf,
   chatSendInput,
   dismiss,
+  editedDraft,
   enqueue,
   markFailed,
   markPrDone,
@@ -246,14 +247,16 @@ export function discardEntry(id: string) {
   pump();
 }
 
-// Takes the entry out and puts its text back in the box it came from (after anything typed there).
+// Takes the entry out and puts its text back in the box it came from (after anything typed there),
+// its page back as the chip, and the focus in the box with the caret at the end (issue #157).
 export function editEntry(id: string) {
   const entry = shared().entries.find((item) => item.id === id);
   if (!entry || entry.status === "sending") return;
-  const text = entry.pr ? entry.pr.body : entry.content;
-  const typed = readDraft<string>(entry.draftKey) ?? "";
-  writeDraft(entry.draftKey, typed.trim() ? `${typed.replace(/\s+$/, "")}\n\n${text}` : text);
+  const { text, page } = editedDraft(entry, readDraft<string>(entry.draftKey) ?? "");
+  if (page) writeDraft(draftPageKey(entry.draftKey), page);
+  writeDraft(entry.draftKey, text);
   discardEntry(id);
+  requestDraftFocus(entry.draftKey);
 }
 
 export function dismissEntry(id: string) {

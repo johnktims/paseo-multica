@@ -4,7 +4,7 @@ import { useCommentsLoader } from "./issues-query";
 import { ticketDraftPrefix } from "./drafts";
 import { Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useDraft } from "./use-draft";
+import { useDraft, useDraftFocus } from "./use-draft";
 import { entriesFor } from "./outbox";
 import { queueComment, useOutboxEntries } from "./outbox-store";
 import { PendingComment } from "./outbox-view";
@@ -57,6 +57,8 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
   const [replyTarget, setReplyTarget] = useState<{ id: string; authorName: string } | null>(null);
   const outbox = useOutboxEntries();
   const inputRef = useRef<NativeTextInput>(null);
+  // The outbox's Edit put a comment back here: focused, caret at the end (issue #157).
+  useDraftFocus(draftKey, inputRef, () => box.value.length);
   const keyboardShown = useRef<EmitterSubscription | null>(null);
   const newestRef = useRef<View>(null);
   const scrolledToNewest = useRef(false);
