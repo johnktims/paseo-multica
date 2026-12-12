@@ -146,7 +146,7 @@ async function openMultica(page, compact) {
     if (await menu.isVisible().catch(() => false)) await menu.click();
   }
   await page.getByTestId("plugin-sidebar-multica-board").click();
-  // The sidebar reopens the last ticket viewed on this device; go back to the board.
+  // An older build reopened the last ticket from the sidebar; go back to the board if so.
   const comment = page.getByRole("textbox", { name: "Comment", exact: true });
   if (await comment.isVisible({ timeout: 3000 }).catch(() => false)) await closeTicket(page, compact);
 }
@@ -2154,7 +2154,7 @@ async function shootChatEverywhere(page, label, compact) {
   // Paseo's sidebar has no Chat item (issue #120): the Chat button beside New issue in the Multica
   // navigation (the rail, or the phone's home) opens it, and Paseo's sidebar lists only Multica.
   await openMultica(page, compact);
-  // Paseo's sidebar reopens the last ticket, which may still be loading: step back to the board.
+  // An older build reopened the last ticket from the sidebar: step back to the board if so.
   const newIssueButton = page.getByRole("button", { name: "New issue", exact: true }).first();
   if (!(await newIssueButton.waitFor({ timeout: 8000 }).then(() => true, () => false))) {
     if (!compact) await page.getByRole("button", { name: "Back to board" }).first().waitFor({ timeout: 8000 }).catch(() => {});

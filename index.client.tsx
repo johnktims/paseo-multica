@@ -15,10 +15,7 @@ import { RapidSettings, toggleJumpToNext, useJumpToNext } from "./client/rapid-v
 import { registerShortcuts } from "./client/shortcut-runtime";
 import { MulticaScreen } from "./client/screen";
 import { MulticaSidebarView } from "./client/sidebar-view";
-import { lastTicketSource } from "./client/view-prefs-model";
-import { updateViewSettings, useViewSettings } from "./client/view-prefs";
-import { sourceParams, parseSourceKey } from "./client/source";
-import { openOn } from "./client/open-on";
+import { updateViewSettings } from "./client/view-prefs";
 import { movedByPicker } from "./client/routing";
 import { ownHostId } from "./client/host-links";
 import { boardScreenTitle, issueScreenTitle } from "./client/screen-title";
@@ -41,21 +38,11 @@ function themed<P extends { theme: PluginTheme }>(Component: ComponentType<P>): 
 
 // Opens Multica. The first open of a session returns to the last ticket, opened by its own host's
 // copy of the plugin (routing.ts) so Paseo's header names that host.
-function MulticaItem({ currentScreen, openScreen, host }: PluginSidebarItemProps) {
-  const { settings } = useViewSettings();
+function MulticaItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
   // Keeps Jump to next readable for the Command Center's toggle while no Multica screen is open.
   useJumpToNext();
-  function open() {
-    openScreen({ screenId: "board" });
-    const ticket = settings.lastTicket;
-    const ticketSource = lastTicketSource(settings, host.id);
-    // A moment later, so the board is on the stack first and back from the ticket returns to it.
-    if (!currentScreen && ticket && ticketSource) {
-      const source = parseSourceKey(ticketSource);
-      const input = { screenId: "issue", params: { issueId: ticket.issueId, scope: ticket.scope, ...sourceParams(source), ...(ticket.identifier ? { identifier: ticket.identifier } : {}) } };
-      setTimeout(() => openOn(source.hostId, input, { host: host.id, openScreen }), 50);
-    }
-  }
+  // Always the Multica home: reopening the last ticket landed on stale ones (issue #174).
+  const open = () => openScreen({ screenId: "board" });
   return <SidebarRow icon="LayoutDashboard" active={currentScreen !== null} onPress={open} />;
 }
 
