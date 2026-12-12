@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WORKSPACES } from "./fixtures.mjs";
 import { createIssue, findIssue, issueView, load, mutate, nextId, selectWorkspace } from "./store.mjs";
+import { chatTaskRows } from "./chat.mjs";
 
 const BOOLEAN_FLAGS = new Set([
   "active", "unread", "include-closed", "no-start", "unassign", "content-stdin", "description-stdin", "archived", "snoozed", "activity-only", "all", "read", "completed", "yes",
@@ -224,6 +225,11 @@ function searchIssues(state, query, includeClosed, limit) {
     .map((entry) => entry.issue);
 }
 
+// Reading or archiving one notification applies to its whole ticket; one on no ticket is on its own.
+function sameTicket(item, target) {
+  return target.issue_id ? item.issue_id === target.issue_id : item.id === target.id;
+}
+
 function activeNotifications(state) {
   const now = new Date().toISOString();
   return state.notifications.filter((item) => !item.archived && !(item.snoozed_until && item.snoozed_until > now));
@@ -283,7 +289,8 @@ function run(argv) {
       return state.agents;
     case "agent tasks": {
       const limit = Number(flags.limit ?? 20);
-      return state.runs
+      // Chat turns are this agent's tasks too: kind "chat", issue_id "" (issue #157).
+      return [...state.runs, ...chatTaskRows(state)]
         .filter((item) => item.agent_id === b)
         .sort((x, y) => y.created_at.localeCompare(x.created_at))
         .slice(0, limit);
@@ -514,8 +521,11 @@ function run(argv) {
       if (flags.unread) items = items.filter((item) => !item.read);
       if (flags.type) items = items.filter((item) => item.type === flags.type);
       return items.sort((x, y) => y.created_at.localeCompare(x.created_at)).map(({ severity: _severity, ...item }) => {
+        // Like the real CLI: each row has its ticket's title; one on no ticket (issue #157) keeps its own
+        // title and has no issue_identifier at all.
+        if (!item.issue_id) return { ...item, issue_project_id: null };
         const issue = state.issues.find((candidate) => candidate.id === item.issue_id);
-        return { ...item, issue_identifier: issue?.identifier ?? "", issue_project_id: issue?.project_id ?? null };
+        return { ...item, title: issue?.title ?? "", issue_identifier: issue?.identifier ?? "", issue_project_id: issue?.project_id ?? null };
       });
     }
     case "inbox count":
@@ -529,13 +539,14 @@ function run(argv) {
           return { ok: true };
         }
         // Ids (issue #138's scoped bulk): reading one notification reads its whole ticket, as the real CLI does.
-        const targets = flags.issue ? [findIssue(draft, flags.issue).id] : positional.slice(2).map((id) => {
+        if (flags.issue === "") throw new Error("issue id is required");
+        const targets = flags.issue ? [{ issue_id: findIssue(draft, flags.issue).id }] : positional.slice(2).map((id) => {
           const target = draft.notifications.find((item) => item.id === id);
           if (!target) throw new Error(`notification "${id}" not found`);
-          return target.issue_id;
+          return target;
         });
         if (targets.length === 0) throw new Error("inbox read needs notification ids, --issue or --all");
-        for (const item of draft.notifications) if (targets.includes(item.issue_id)) item.read = true;
+        for (const item of draft.notifications) if (targets.some((target) => sameTicket(item, target))) item.read = true;
         return { ok: true };
       });
     case "inbox archive":
@@ -546,10 +557,10 @@ function run(argv) {
           const snoozed = (item) => item.snoozed_until && item.snoozed_until > now;
           const closed = (item) => ["done", "cancelled"].includes(draft.issues.find((issue) => issue.id === item.issue_id)?.status);
           const latestRead = new Map();
-          for (const item of draft.notifications.filter((n) => !n.archived).sort((x, y) => x.created_at.localeCompare(y.created_at))) latestRead.set(item.issue_id, item.read);
+          for (const item of draft.notifications.filter((n) => !n.archived).sort((x, y) => x.created_at.localeCompare(y.created_at))) latestRead.set(item.issue_id ?? item.id, item.read);
           for (const item of draft.notifications) {
             if (item.archived) continue;
-            const hit = flags.completed ? closed(item) : !snoozed(item) && (flags.all || latestRead.get(item.issue_id));
+            const hit = flags.completed ? closed(item) : !snoozed(item) && (flags.all || latestRead.get(item.issue_id ?? item.id));
             if (hit) {
               item.archived = true;
               item.snoozed_until = null;
@@ -563,7 +574,7 @@ function run(argv) {
         for (const id of ids) {
           const target = draft.notifications.find((item) => item.id === id);
           if (!target) throw new Error(`notification "${id}" not found`);
-          for (const item of draft.notifications) if (item.issue_id === target.issue_id) item.archived = true;
+          for (const item of draft.notifications) if (sameTicket(item, target)) item.archived = true;
         }
         return { ok: true };
       });
@@ -578,14 +589,15 @@ function run(argv) {
       return mutate((draft) => {
         const target = draft.notifications.find((item) => item.id === b);
         if (!target) throw new Error(`notification "${b}" not found`);
-        for (const item of draft.notifications) if (item.issue_id === target.issue_id) item.archived = false;
+        for (const item of draft.notifications) if (sameTicket(item, target)) item.archived = false;
         return { ok: true };
       });
     case "inbox unsnooze":
       return mutate((draft) => {
         const target = draft.notifications.find((item) => item.id === b);
         if (!target) throw new Error(`notification "${b}" not found`);
-        for (const item of draft.notifications) if (item.issue_id === target.issue_id) {
+        if (!target.issue_id) throw new Error(`Failed ${target.id}: only notifications on an issue can be snoozed`);
+        for (const item of draft.notifications) if (sameTicket(item, target)) {
           item.snoozed_until = null;
           item.read = false;
         }
@@ -596,6 +608,8 @@ function run(argv) {
         const target = draft.notifications.find((item) => item.id === b);
         if (!target) throw new Error(`notification "${b}" not found`);
         if (!flags.until) throw new Error("--until is required");
+        // Like the real CLI (it says "Snoozed 0 notifications" and exits 1).
+        if (!target.issue_id) throw new Error(`Failed ${target.id}: only notifications on an issue can be snoozed`);
         const until = snoozeUntil(flags.until);
         const now = new Date().toISOString();
         for (const item of draft.notifications) if (item.issue_id === target.issue_id) Object.assign(item, { snoozed_until: until, snoozed_at: now });

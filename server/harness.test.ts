@@ -100,7 +100,8 @@ test("the task snapshot route has every active task and each agent's latest fini
   const active = tasks.filter((task) => ["queued", "dispatched", "running", "waiting_local_directory"].includes(task.status));
   // Four ticket runs and Docs Bot's chat reply in flight (issue #128: the watcher reads chats on a turn's change).
   assert.equal(active.filter((task) => task.issue_id).length, 4);
-  assert.equal(active.filter((task) => task.chat_session_id && task.issue_id === null).length, 1);
+  // Multica's chat turns: kind "chat", issue_id "" (issue #157).
+  assert.equal(active.filter((task) => task.chat_session_id && task.issue_id === "" && (task as { kind?: string }).kind === "chat").length, 1);
   const finished = tasks.filter((task) => !active.includes(task));
   assert.equal(new Set(finished.map((task) => task.agent_id)).size, finished.length);
   assert.ok(tasks.every((task) => (typeof task.issue_id === "string" || task.chat_session_id) && "started_at" in task));
@@ -257,7 +258,7 @@ test("a row has the actor, text, ticket status and no severity", async () => {
   assert.equal(list.find((entry) => entry.identifier === "LUM-17")?.project, null);
   // Every filter group is in the fixtures.
   for (const kind of ["new_comment", "mentioned", "issue_assigned", "review_requested", "status_changed", "task_failed", "agent_blocked", "quick_create_done"]) assert.ok(list.some((entry) => entry.kind === kind), kind);
-  assert.ok(list.every((entry) => entry.title.length > 0 && entry.status !== null && !("actionRequired" in entry)));
+  assert.ok(list.every((entry) => entry.title.length > 0 && (entry.status !== null || entry.issueId.startsWith("notice-")) && !("actionRequired" in entry)));
   assert.equal(list.find((entry) => entry.kind === "mentioned")?.preview, "Mentioned");
   assert.equal(list.find((entry) => entry.kind === "issue_assigned")?.preview, "Assigned to you");
   assert.equal(list.find((entry) => entry.kind === "status_changed")?.preview, "Set status to In Review");
@@ -300,7 +301,8 @@ test("inbox list shows read items and the snoozed and archived filters", async (
   const snoozed = await handlers.getInboxList({ filter: "snoozed" });
   assert.ok(snoozed.length >= 1);
   assert.ok(snoozed.every((entry) => entry.status !== null));
-  const [target] = all.filter((entry) => !entry.read);
+  // A ticket's row (a notification on no ticket can't be snoozed; issue #157 tests it on its own).
+  const [target] = all.filter((entry) => !entry.read && !entry.issueId.startsWith("notice-"));
   const id = target!.issueId;
   const act = (action: "read" | "unread" | "done" | "unarchive" | "snooze" | "unsnooze", until: "3h" | null = null) =>
     handlers.runInboxAction({ issueId: id, notificationId: target!.notificationId, action, until });
@@ -337,6 +339,49 @@ test("inbox list shows read items and the snoozed and archived filters", async (
   await assert.rejects(handlers.runInboxAction({ issueId: id, notificationId: target!.notificationId, action: "snooze", until: "1h", at: new Date(Date.now() - 60_000).toISOString() }), /in the future/);
   await assert.rejects(handlers.runInboxAction({ issueId: id, notificationId: target!.notificationId, action: "snooze", until: "1w", at: new Date(Date.now() + 400 * 86_400_000).toISOString() }), /within a year/);
   assert.equal(await has("inbox"), true);
+});
+
+// Issue #157: a notification on no ticket (Multica's "Quick create failed", issue_id null) is a row of
+// its own that reads and archives by its own id and can't be snoozed; chat turns and Quick Creates on
+// the Agents page say what they are.
+test("a notification on no ticket is a row; chat turns and Quick Creates are named on the Agents page", async () => {
+  const inbox = await handlers.getInboxList({ filter: "inbox" });
+  const notice = inbox.find((entry) => entry.kind === "quick_create_failed");
+  assert.ok(notice, "the Quick create failed notification is in the inbox");
+  assert.match(notice!.issueId, /^notice-/);
+  assert.equal(notice!.title, "Quick create failed");
+  assert.equal(notice!.identifier, "");
+  assert.equal(notice!.status, null);
+  assert.equal(notice!.read, false);
+  assert.match(notice!.preview, /token budget/);
+  assert.equal(notice!.actor.name, "Sam's Helper");
+  const act = (action: "read" | "unread" | "done" | "unarchive" | "snooze") => handlers.runInboxAction({ issueId: notice!.issueId, notificationId: notice!.notificationId, action, until: action === "snooze" ? "1h" : null });
+  const row = async (filter: "inbox" | "archived") => (await handlers.getInboxList({ filter })).find((entry) => entry.issueId === notice!.issueId);
+  const before = (await handlers.getInboxList({ filter: "inbox" })).filter((entry) => entry.read).length;
+  await act("read");
+  assert.equal((await row("inbox"))?.read, true);
+  // Only that notification: no other row was read with it.
+  assert.equal((await handlers.getInboxList({ filter: "inbox" })).filter((entry) => entry.read).length, before + 1);
+  await act("unread");
+  assert.equal((await row("inbox"))?.read, false);
+  await assert.rejects(act("snooze"), /on a ticket can be snoozed/);
+  await act("done");
+  assert.ok(await row("archived"));
+  assert.equal(await row("inbox"), undefined);
+  await act("unarchive");
+  assert.ok(await row("inbox"));
+  const calls = readFileSync(process.env.FAKE_MULTICA_LOG!, "utf8");
+  assert.ok(calls.includes(`inbox read ${notice!.notificationId}`), "read by the notification's id");
+
+  const agents = await handlers.getAgents({});
+  const docs = agents.find((agent) => agent.name === "Docs Bot");
+  const chatRun = docs?.activeRuns.find((run) => run.chat);
+  assert.ok(chatRun, "Docs Bot's chat reply is a chat run");
+  assert.equal(chatRun!.issueId, null);
+  assert.equal(chatRun!.chat?.title, "Changelog wording for the next release");
+  const helper = agents.find((agent) => agent.name === "Sam's Helper");
+  assert.equal(helper?.lastRun?.quickCreate, true);
+  assert.equal(helper?.lastRun?.issueId, null);
 });
 
 test("watcher snapshot sees run, inbox and field changes; mutations publish topics", async () => {

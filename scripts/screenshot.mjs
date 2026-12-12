@@ -4564,7 +4564,11 @@ async function shootLocalChat(context, label, compact) {
       const fresh = page.getByRole("button", { name: /^Show \d+ new notification/ }).filter({ visible: true }).first();
       if (await fresh.isVisible().catch(() => false)) await fresh.click();
       await row.click();
-      await visible("A chat's agent is waiting for you.").waitFor({ timeout: 10_000 });
+      // Two panes: the pane says the chat is waiting. Too narrow for two beside the chat panel (issue
+      // #157: the Paseo sidebar open), the list stays alone and the chat itself is the detail.
+      await settle(page, 600);
+      if (await page.getByTestId("inbox-ticket-pane").isVisible()) await visible("A chat's agent is waiting for you.").waitFor({ timeout: 10_000 });
+      else await allow.waitFor({ timeout: 10_000 });
       await settle(page, 800);
       await shoot(page, `${label}-local-chat-inbox`);
       console.log(`${label}: the permission request is in the inbox as the chat's`);
@@ -5834,6 +5838,95 @@ async function shootInboxFilters(context, label, compact) {
   return page;
 }
 
+// --only notices (issue #157; a fresh daemon per size): a notification on no ticket (Multica's "Quick
+// create failed", `issue_id: null`) is an inbox row that opens a detail (the pane on wide layouts, a
+// sheet on a phone), reads and archives by its own id, offers no Snooze; and a chat turn shows on the
+// Agents page as "Chat: <title>" (never "No issue") and in Working's Chats section, both opening it.
+async function shootNotices(context, label, compact) {
+  const page = await context.newPage();
+  const visible = (locator) => locator.filter({ visible: true }).first();
+  const calls = () => readFileSync(join(home, "fake-multica", "calls.log"), "utf8");
+  const until = async (what, test, ms = 5000) => {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      if (await test()) return;
+      await page.waitForTimeout(150);
+    }
+    throw new Error(`${label}: ${what}`);
+  };
+  const row = (state) => visible(page.getByRole("button", { name: state ? `Quick create failed, ${state}` : /^Quick create failed, (un)?read$/ }));
+  const noticeId = JSON.parse(readFileSync(join(home, "fake-multica", "state.json"), "utf8")).notifications.find((item) => item.type === "quick_create_failed").id;
+  await openApp(page, compact);
+  await openMultica(page, compact);
+  if (compact) await page.getByRole("button", { name: "New issue", exact: true }).waitFor({ timeout: 30_000 });
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await row("unread").waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  if (!compact) {
+    // Archiving the ticket above it moves on to the notice, with the ticket's Undo row beside it.
+    await visible(page.getByRole("button", { name: /^Push notifications arrive twice.*, (un)?read$/ })).click();
+    await visible(page.getByRole("button", { name: "Archive this ticket", exact: true })).click();
+    await visible(page.getByText(/Quick create didn't make a ticket/)).waitFor({ timeout: 10_000 });
+    await visible(page.getByTestId("undo-row")).waitFor({ timeout: 5000 });
+    await visible(page.getByRole("button", { name: "Undo", exact: true })).click();
+    await visible(page.getByRole("button", { name: /^Push notifications arrive twice.*, (un)?read$/ })).waitFor({ timeout: 10_000 });
+    await until("Undo didn't bring the ticket back", async () => calls().includes("inbox unarchive"));
+    await settle(page, 600);
+    // Its row menu has no Snooze: Multica refuses to snooze a notification on no ticket.
+    await visible(page.getByRole("button", { name: /^Actions for Quick create failed/ })).click();
+    await visible(page.getByRole("button", { name: "Archive", exact: true })).waitFor({ timeout: 5000 });
+    if (await page.getByRole("button", { name: "Snooze", exact: true }).filter({ visible: true }).count()) throw new Error(`${label}: the notice's menu offers Snooze`);
+    await page.keyboard.press("Escape");
+    await settle(page, 300);
+  }
+  // (On wide layouts the step above already showed it, which read it.)
+  await row(compact ? "unread" : null).click();
+  await visible(page.getByText(/daily token budget/)).waitFor({ timeout: 10_000 });
+  await visible(page.getByText(/Quick create didn't make a ticket/)).waitFor({ timeout: 5000 });
+  if (!compact) await visible(page.getByText("Notification", { exact: true })).waitFor({ timeout: 5000 });
+  await until("opening the notice didn't read it by its id", async () => calls().includes(`inbox read ${noticeId}`));
+  if (calls().includes("inbox read --issue \n") || /inbox read --issue\s*$/m.test(calls())) throw new Error(`${label}: read with an empty --issue`);
+  await settle(page, 600);
+  await shoot(page, `${label}-inbox-notice`);
+  await visible(page.getByRole("button", { name: "Mark this notification unread", exact: true })).click();
+  await until("Mark unread didn't reach Multica", async () => calls().includes(`inbox unread ${noticeId}`));
+  if (compact) await row("unread").waitFor({ timeout: 5000 });
+  if (compact) {
+    await row("unread").click();
+    await visible(page.getByText(/daily token budget/)).waitFor({ timeout: 10_000 });
+  }
+  await visible(page.getByRole("button", { name: "Archive this notification", exact: true })).click();
+  await until("Archive didn't reach Multica", async () => calls().includes(`inbox archive ${noticeId}`));
+  await row().waitFor({ state: "hidden", timeout: 5000 });
+  if (/inbox (read|archive) --all|mark-all/.test(calls())) throw new Error(`${label}: a notice action touched every row`);
+  console.log(`${label}: the notice opened, read, unread and archived by its id`);
+
+  await navTo(page, compact, /^Agents/);
+  const chatRun = visible(page.getByRole("button", { name: /^Chat: Changelog wording for the next release, / }));
+  await chatRun.waitFor({ timeout: 30_000 });
+  await visible(page.getByRole("button", { name: /^Quick create, failed/ })).waitFor({ timeout: 5000 });
+  if (await page.getByText(/^No issue/).filter({ visible: true }).count()) throw new Error(`${label}: the Agents page says "No issue"`);
+  await settle(page, 600);
+  await shoot(page, `${label}-agents-chat-run`);
+  await chatRun.click();
+  await visible(page.getByText("Changelog wording for the next release", { exact: true })).waitFor({ timeout: 10_000 });
+  await until("the chat run didn't open its chat", async () => (await page.getByRole("textbox").filter({ visible: true }).count()) > 0);
+  await page.keyboard.press("Escape");
+  await settle(page, 600);
+  if (compact) {
+    const close = page.getByRole("button", { name: /^Close/ }).filter({ visible: true });
+    if (await close.count()) await close.first().click();
+    await settle(page, 400);
+  }
+  await navTo(page, compact, /^Working, /);
+  const chatRow = visible(page.getByRole("button", { name: "Chat: Changelog wording for the next release, Docs Bot is replying", exact: true }));
+  await chatRow.waitFor({ timeout: 30_000 });
+  await settle(page, 600);
+  await shoot(page, `${label}-working-chats`);
+  console.log(`${label}: the chat turn shows on Agents and in Working`);
+  await page.close();
+}
+
 // --only inbox-usability (issue #151; a fresh daemon per size): Undo after archiving returns to the
 // archived ticket with its row in place (phone: in place of the next ticket; desktop: selected, in view,
 // never counted "new"); the snooze choices work from the keyboard (desktop: H focuses the first, arrows
@@ -6069,6 +6162,17 @@ const browser = await chromium.launch();
   };
 }
 try {
+  if (only === "notices") {
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, ...(compact ? { hasTouch: true } : {}) });
+      await shootNotices(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `notices-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
+      await context.close();
+    }
+  }
   if (only === "inbox-usability") {
     for (const label of sizes) {
       const compact = label === "phone";
@@ -6235,7 +6339,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" ? [] : sizes) {
+  for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" || only === "notices" ? [] : sizes) {
     if (only === "theme") {
       await shootTheme(label);
       continue;

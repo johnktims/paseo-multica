@@ -15,9 +15,11 @@ import type { TicketRef } from "./inbox-data";
 import { timeAgo } from "./format";
 import { StatusIcon } from "./status-icon";
 import { useWorking } from "./working";
-import { font, space, weight } from "./tokens";
+import { font, iconSize, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
-import { useFabInset } from "./chat-panel";
+import { useFabInset, useOpenChat } from "./chat-panel";
+import { useChatLists } from "./chat-data";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { ScreenBar } from "./screen-bar";
 
 // Off screen the browser skips drawing a row and its shimmer (client/offscreen.ts).
@@ -37,6 +39,11 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
     "start",
     "working",
   );
+  // Chats whose agent is replying (issue #157): a chat turn is agent work too, shown under the
+  // tickets and opened in the chat panel or sheet. The chat button's own lists, so no extra request.
+  const chatLists = useChatLists(hosts.shown);
+  const replying = chatLists.rows.filter((row) => row.chat.replying && !row.chat.archived);
+  const openChat = useOpenChat();
   const pull = usePullRefresh(working.refetch);
   const fabInset = useFabInset();
   return (
@@ -52,7 +59,7 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
         <ListError key={error.hostId} theme={theme} where={hosts.multi ? hosts.label(error.hostId) : null} host={hosts.label(error.hostId)} message={error.message} onRetry={working.refetch} />
       ))}
       {working.loading && working.tickets.length === 0 && <ListSkeleton theme={theme} />}
-      {!working.loading && working.tickets.length === 0 && working.errors.length < Math.max(1, hosts.shown.length) && (
+      {!working.loading && working.tickets.length === 0 && replying.length === 0 && working.errors.length < Math.max(1, hosts.shown.length) && (
         <ListEmpty theme={theme} title="No agent is working" hint="Tickets show here while an agent is queued or running on them." />
       )}
       {working.tickets.slice(shown.first, shown.last + 1).map(({ hostId, connection, item }, index) => {
@@ -97,6 +104,35 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
           </View>
         );
       })}
+      {replying.length ? (
+        <Text accessibilityRole="header" style={{ color: colors.textMuted, ...font.caption, fontWeight: weight.medium, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[3], paddingBottom: space[1] }}>
+          Chats
+        </Text>
+      ) : null}
+      {replying.map(({ hostId, connection, chat }) => (
+        <StaleRow key={`${hostId}/${connection ?? ""}:chat:${chat.id}`} stale={hosts.isStale(hostId)}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Chat: ${chat.title}, ${chat.agentName} is replying`}
+            onPress={() => openChat({ hostId, connection }, chat.id)}
+            style={{ gap: space[0.5], paddingHorizontal: compact ? space[3] : space[4], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+              <Icon name="MessageCircle" size={iconSize.sm} color={colors.textMuted} />
+              <Text numberOfLines={1} style={{ flex: 1, color: colors.text, ...font.body }}>
+                {chat.title}
+              </Text>
+              <ActivityBadge theme={theme} activity={{ state: "running", agentName: chat.agentName }} />
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+              <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.textMuted, ...font.caption }}>{`Chat with ${chat.agentName}`}</Text>
+              <View style={{ flex: 1 }} />
+              {hosts.multi ? <HostTag theme={theme} label={hosts.label(hostId)} hostId={hostId} /> : null}
+              <Text style={{ color: colors.textMuted, ...font.caption }}>{timeAgo(chat.updatedAt)}</Text>
+            </View>
+          </Pressable>
+        </StaleRow>
+      ))}
     </ScrollView>
     </View>
   );

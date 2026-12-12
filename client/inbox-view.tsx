@@ -1,19 +1,19 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
-import { useContext, useState } from "react";
+import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { CHAT_INBOX_PREFIX, CHAT_PANEL_DEFAULTS } from "../shared/contracts";
-import { rememberChat } from "./chat-dock-model";
-import { ChatHostContext } from "./chat-panel";
-import { updateViewSettings } from "./view-prefs";
+import { CHAT_INBOX_PREFIX, isNoticeId } from "../shared/contracts";
+import { NoticePane, NoticeSheet } from "./inbox-notice";
+import { nextAfter } from "./inbox-list";
+import { useOpenChat } from "./chat-panel";
 import { useFilteredInboxRows, useInboxActions, type InboxTab, type TicketRef } from "./inbox-data";
 import { useShownHosts } from "./hosts";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { rowKey } from "./inbox-list";
 import { InboxList } from "./inbox-list-view";
-import { InboxTicket } from "./inbox-ticket";
+import { InboxTicket, UndoToastRow } from "./inbox-ticket";
 import { inboxPanes } from "./pane-layout";
-import { sourceKey, sourceOf, sourceParams, type Source } from "./source";
+import { sourceOf, sourceParams } from "./source";
 import { useOpener } from "./open-on";
 import { INBOX_TICKET_SCOPE } from "./ticket-queue";
 import { font, radii, space, weight } from "./tokens";
@@ -36,6 +36,8 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
   const colors = paletteOf(theme);
   const [tab, setTabState] = useState<InboxTab>(rememberedTab);
   const [selected, setSelected] = useState<TicketRef | null>(null);
+  // A phone: the notification on no ticket shown in a sheet (issue #157).
+  const [noticeKey, setNoticeKey] = useState<string | null>(null);
   // Its own width (less the chat panel beside it): two panes, or one (pane-layout.ts, issue #157).
   const [width, setWidth] = useState(0);
   const setTab = (next: InboxTab) => {
@@ -58,10 +60,14 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
   const listAlone = !compact && panes.mode === "list";
   // A local chat's row (its agent asks a permission, issue #106) opens that chat in the panel or the
   // sheet, where the permission is answered.
-  const chatHost = useContext(ChatHostContext);
-  const openChat = (source: Source, chatId: string) => {
-    updateViewSettings((current) => ({ ...current, chat: rememberChat(current.chat ?? CHAT_PANEL_DEFAULTS, { source: sourceKey(source), chatId }, null) }));
-    chatHost?.openChat();
+  const openChat = useOpenChat();
+  // A notification on no ticket (issue #157): read, archived (the next row shown) or marked unread.
+  const noticeRow = (key: string | null) => (key ? rows.find((row) => row.key === key) ?? null : null);
+  const archiveNotice = (row: (typeof rows)[number]) => {
+    const next = nextAfter(rows, row.key, (candidate) => candidate.key);
+    act(row, "archive");
+    setNoticeKey(null);
+    setSelected(!compact && next ? { ...sourceOf(next), issueId: next.issueId, identifier: next.identifier, title: next.title } : null);
   };
   const move = (by: number) => {
     if (rows.length === 0) return false;
@@ -93,7 +99,11 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
       selectedKey={compact || !selected ? null : rowKey(selected.hostId, selected.issueId, selected.connection)}
       chatButton={listAlone}
       onOpen={(row) =>
-        row.chatId
+        isNoticeId(row.issueId)
+          ? compact
+            ? setNoticeKey(row.key)
+            : setSelected({ ...sourceOf(row), issueId: row.issueId })
+          : row.chatId
           ? (openChat(sourceOf(row), row.chatId), !compact && setSelected({ ...sourceOf(row), issueId: row.issueId }))
           : compact
           ? opener.open(row.hostId, { screenId: "issue", params: { issueId: row.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(row), ...(row.identifier ? { identifier: row.identifier } : {}), ...(row.title ? { title: row.title } : {}) } })
@@ -101,7 +111,16 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
       }
     />
   );
-  if (compact) return <View style={{ flex: 1 }}>{list}</View>;
+  if (compact) {
+    const notice = noticeRow(noticeKey);
+    return (
+      <View style={{ flex: 1 }}>
+        {list}
+        <NoticeSheet theme={theme} row={notice} open={Boolean(notice)} onClose={() => setNoticeKey(null)} onArchive={() => notice && archiveNotice(notice)} onUnread={() => (notice && act(notice, "unread"), setNoticeKey(null))} onRead={() => notice && act(notice, "read")} />
+      </View>
+    );
+  }
+  const shownNotice = shown && isNoticeId(shown.issueId) ? noticeRow(selectedRowKey) : null;
   return (
     <View style={{ flex: 1, flexDirection: "row", borderTopWidth: 1, borderTopColor: colors.divider }} onLayout={(event) => setWidth(Math.round(event.nativeEvent.layout.width))}>
       {/* The list keeps its place (hidden, not unmounted) while the ticket has the inbox to itself. */}
@@ -122,7 +141,9 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
               </Pressable>
             </View>
           </View>
-        ) : shown ? (
+        ) : shownNotice ? (
+          <NoticePane theme={theme} row={shownNotice} onArchive={() => archiveNotice(shownNotice)} onUnread={() => act(shownNotice, "unread")} onRead={() => act(shownNotice, "read")} footer={<UndoToastRow theme={theme} compact={false} onReopen={setSelected} />} {...(panes.mode === "ticket" ? { onBack: () => setSelected(null) } : {})} />
+        ) : shown && !isNoticeId(shown.issueId) ? (
           <InboxTicket
             key={rowKey(shown.hostId, shown.issueId, shown.connection)}
             theme={theme}

@@ -340,3 +340,19 @@ export function sendMessage(state, session, { content, submissionId }, nextId, r
   if (key) state.chatSubmissions[key] = { content, response };
   return { status: 201, body: response, replayed: false };
 }
+
+// The chat turns as Multica lists them among an agent's tasks (the task snapshot, `agent tasks`):
+// kind "chat", `issue_id: ""` and the chat's id (issue #157 checked the real shape).
+export function chatTaskRows(state) {
+  return (state.chatTasks ?? []).map((task) => ({
+    id: task.id,
+    agent_id: (state.chatSessions ?? []).find((session) => session.id === task.chat_session_id)?.agent_id ?? null,
+    issue_id: "",
+    kind: "chat",
+    chat_session_id: task.chat_session_id,
+    status: task.status,
+    created_at: task.created_at,
+    started_at: task.status === "queued" ? null : task.starts_at,
+    completed_at: task.status === "completed" || task.status === "failed" ? task.ends_at : null,
+  }));
+}

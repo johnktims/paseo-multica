@@ -11,7 +11,7 @@ import { createServer } from "node:http";
 import { parseArgs } from "node:util";
 import { createIssue, issueView, load, mutate, nextId, notify, selectWorkspace } from "./store.mjs";
 import { attachStream } from "./stream.mjs";
-import { advance, allPending, DEFAULT_REPLY_MS, bareSession, listSessions, pendingTask, readChatControl, sendMessage, takeSendControl, visibleMessages } from "./chat.mjs";
+import { advance, allPending, chatTaskRows, DEFAULT_REPLY_MS, bareSession, listSessions, pendingTask, readChatControl, sendMessage, takeSendControl, visibleMessages } from "./chat.mjs";
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -74,16 +74,7 @@ async function route(request) {
         return current;
       });
     }
-    const chatTasks = (state.chatTasks ?? []).map((task) => ({
-      id: task.id,
-      agent_id: state.chatSessions.find((session) => session.id === task.chat_session_id)?.agent_id ?? null,
-      issue_id: null,
-      chat_session_id: task.chat_session_id,
-      status: task.status,
-      created_at: task.created_at,
-      started_at: task.status === "queued" ? null : task.starts_at,
-      completed_at: task.status === "completed" || task.status === "failed" ? task.ends_at : null,
-    }));
+    const chatTasks = chatTaskRows(state);
     const newestFirst = [...state.runs, ...chatTasks].sort((x, y) => y.created_at.localeCompare(x.created_at));
     const latestFinished = new Map();
     for (const task of newestFirst) if (!active.has(task.status) && !latestFinished.has(task.agent_id)) latestFinished.set(task.agent_id, task);

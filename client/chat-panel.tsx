@@ -11,6 +11,10 @@ import { period } from "./motion";
 import type { ChatPage } from "../shared/chat-page";
 import { FAB_GAP, FAB_SIZE, type ChatButtonState } from "./chat-dock-model";
 import { KeyHint } from "./shortcut-runtime";
+import { rememberChat } from "./chat-dock-model";
+import { updateViewSettings } from "./view-prefs";
+import { sourceKey } from "./source";
+import { CHAT_PANEL_DEFAULTS } from "../shared/contracts";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 
@@ -50,6 +54,16 @@ const NO_CHAT: ChatHostControl = { available: false, header: false, reserve: fal
 
 export function useChatHost(): ChatHostControl {
   return useContext(ChatHostContext) ?? NO_CHAT;
+}
+
+// Opens one chat in the panel (wide) or the sheet (phone): an inbox row of a local chat, a chat turn
+// on the Agents page or in Working (issue #157).
+export function useOpenChat(): (source: Source, chatId: string) => void {
+  const host = useContext(ChatHostContext);
+  return (source, chatId) => {
+    updateViewSettings((current) => ({ ...current, chat: rememberChat(current.chat ?? CHAT_PANEL_DEFAULTS, { source: sourceKey(source), chatId }, null) }));
+    host?.openChat();
+  };
 }
 
 // A screen tells the chat which ticket or pull request it shows (null: none), for as long as it shows it.

@@ -8,6 +8,10 @@ export interface RawRun {
   created_at: string;
   agent_id?: string;
   issue_id?: string | null;
+  // Multica's task kind: "direct" (a ticket), "chat" (with chat_session_id), "quick_create"; the
+  // issue_id of the last two is "".
+  kind?: string | null;
+  chat_session_id?: string | null;
   started_at?: string | null;
   trigger_summary?: string | null;
   attribution?: {
@@ -68,21 +72,26 @@ export function summarizeRuns<T extends RawRun>(runs: T[]): { working: boolean; 
   return { working: activeRuns.length > 0, activeRuns, lastRun };
 }
 
+// `chats`: the workspace's chat titles by id, for chat turns (issue #157).
 export function toRun(
   run: RawRun,
   agentName: string,
   issues: Map<string, { identifier: string; title: string }>,
+  chats: ReadonlyMap<string, string> = new Map(),
 ): Run {
   const issue = run.issue_id ? issues.get(run.issue_id) : undefined;
+  const chatId = run.chat_session_id || null;
   return {
     id: run.id,
     agentName,
     status: run.status,
-    issueId: run.issue_id ?? null,
+    issueId: run.issue_id || null,
     issueIdentifier: issue?.identifier ?? null,
     issueTitle: issue?.title ?? null,
     startedAt: run.started_at ?? null,
     summary: triggerText(run),
+    ...(chatId ? { chat: { id: chatId, title: chats.get(chatId) || null } } : {}),
+    ...(!chatId && !run.issue_id && run.kind === "quick_create" ? { quickCreate: true } : {}),
   };
 }
 

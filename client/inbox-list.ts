@@ -171,10 +171,11 @@ export function nextAfter<Row>(rows: Row[], id: string, idOf: (row: Row) => stri
 export type RowAction = "read" | "unread" | "snooze" | "archive" | "unsnooze" | "unarchive";
 
 // What a row's menu offers on each tab.
-export function menuActions(tab: keyof typeof TAB_LABELS, unread: boolean): RowAction[] {
+// `snoozable`: false for a notification on no ticket (issue #157), which Multica can't snooze.
+export function menuActions(tab: keyof typeof TAB_LABELS, unread: boolean, snoozable = true): RowAction[] {
   if (tab === "snoozed") return ["unsnooze"];
   if (tab === "archived") return ["unarchive"];
-  return [unread ? "read" : "unread", "snooze", "archive"];
+  return snoozable ? [unread ? "read" : "unread", "snooze", "archive"] : [unread ? "read" : "unread", "archive"];
 }
 
 export const ROW_ACTION_LABELS: Record<RowAction, string> = {

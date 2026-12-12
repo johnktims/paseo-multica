@@ -8,7 +8,7 @@ import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native"
 import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
 import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
-import { INBOX_BULK_ACTIONS, INBOX_TABS } from "../shared/contracts";
+import { INBOX_BULK_ACTIONS, INBOX_TABS, isNoticeId } from "../shared/contracts";
 import { SnoozeMenu } from "./snooze-menu";
 import { inboxListId, resetKept, useFilteredInboxRows, useInboxActions, useUnreadCounts, type InboxTab, type Until } from "./inbox-data";
 import { isPlacedBack, resetOrder } from "./inbox-order";
@@ -175,7 +175,7 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen, cha
       }
       return (
         <View>
-          {menuActions(tab, row.unread).map((action) =>
+          {menuActions(tab, row.unread, !isNoticeId(row.issueId)).map((action) =>
             action === "snooze"
               ? choice("Snooze ▸", () => setMenu({ ...menu, stage: "snooze" }), "Snooze", false, "inbox.snooze")
               : choice(ROW_ACTION_LABELS[action], () => runRowAction(row, action), ROW_ACTION_LABELS[action], false, ROW_SHORTCUTS[action]),

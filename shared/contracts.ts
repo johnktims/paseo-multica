@@ -144,6 +144,10 @@ const run = z.object({
   issueTitle: z.string().nullable(),
   startedAt: z.string().nullable(),
   summary: z.string().nullable(),
+  // A run on no ticket (issue #157): a chat turn (Multica's `kind: "chat"`, with its chat and the
+  // chat's title when known) or a Quick Create. Missing on older hosts and for ticket runs.
+  chat: z.object({ id: z.string(), title: z.string().nullable() }).nullable().optional(),
+  quickCreate: z.boolean().optional(),
 });
 
 const agentSummary = z.object({
@@ -1411,6 +1415,13 @@ export const chatSinceRpc = defineRpc({
 // under: a chat isn't a ticket, so it has an id of its own beside the tickets'.
 export const CHAT_INBOX_PREFIX = "chat-";
 export const chatInboxId = (chatId: string) => `${CHAT_INBOX_PREFIX}${chatId}`;
+
+// A notification on no ticket (issue #157: Multica's "Quick create failed" has `issue_id: null`) is
+// an inbox row of its own, under this id: it opens a small detail, not a ticket, and can be read or
+// archived but not snoozed (Multica snoozes tickets).
+export const NOTICE_INBOX_PREFIX = "notice-";
+export const noticeInboxId = (notificationId: string) => `${NOTICE_INBOX_PREFIX}${notificationId}`;
+export const isNoticeId = (issueId: string) => issueId.startsWith(NOTICE_INBOX_PREFIX);
 
 // `agentId` on a local connection is an assignee choice ("provider/model", issue #106) and
 // `projectId` the project it runs in (none: the plugin's scratch folder); Multica ignores it.

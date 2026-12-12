@@ -34,12 +34,17 @@ test("groups the inbox to one entry per ticket, newest notification first", () =
     { id: "n1", issue_id: "a", created_at: "2026-12-04T01:00:00Z", actor_type: "agent", actor: "agent:Bot", summary: "old" },
     { id: "n2", issue_id: "b", created_at: "2026-12-04T03:00:00Z", actor_type: "agent", actor: "agent:Bot", summary: "newest" },
     { id: "n3", issue_id: "a", created_at: "2026-12-04T02:00:00Z", actor_type: "member", actor: "member:Sam", summary: "newer on a" },
-    { id: "n4", issue_id: null, created_at: "2026-12-04T04:00:00Z", actor_type: "agent", actor: null, summary: "no ticket" },
+    { id: "n4", issue_id: null, created_at: "2026-12-04T04:00:00Z", actor_type: "agent", actor: null, summary: "no ticket", title: "Quick create failed" },
+    { id: "n5", issue_id: null, created_at: "2026-12-04T00:00:00Z", actor_type: "agent", actor: null, summary: "another" },
   ]);
+  // A notification on no ticket (issue #157) is a row of its own, keyed by its own id.
   assert.deepEqual(inbox.map((entry) => [entry.issueId, entry.notificationId, entry.actorName, entry.summary]), [
+    ["notice-n4", "n4", "Agent", "no ticket"],
     ["b", "n2", "Bot", "newest"],
     ["a", "n3", "Sam", "newer on a"],
+    ["notice-n5", "n5", "Agent", "another"],
   ]);
+  assert.equal(inbox[0]!.ticketless?.title, "Quick create failed");
 });
 
 test("inbox actions map to Multica's own read, archive, and snooze", () => {
@@ -51,6 +56,10 @@ test("inbox actions map to Multica's own read, archive, and snooze", () => {
   assert.deepEqual(inboxActionArgs("issue-1", "n1", "snooze", "2026-12-13T09:00:00-07:00"), ["inbox", "snooze", "n1", "--until", "2026-12-13T16:00:00Z"]);
   assert.deepEqual(inboxActionArgs("issue-1", "n1", "snooze", "2026-12-13T16:00:00.000Z"), ["inbox", "snooze", "n1", "--until", "2026-12-13T16:00:00Z"]);
   assert.throws(() => inboxActionArgs("issue-1", "n1", "snooze", "--all"), /Can't snooze until/);
+  // A notification on no ticket reads by its own id and can't be snoozed, as in Multica.
+  assert.deepEqual(inboxActionArgs("notice-n4", "n4", "read", null), ["inbox", "read", "n4"]);
+  assert.deepEqual(inboxActionArgs("notice-n4", "n4", "done", null), ["inbox", "archive", "n4"]);
+  assert.throws(() => inboxActionArgs("notice-n4", "n4", "snooze", "1d"), /on a ticket can be snoozed/);
 });
 
 test("field edits never start an agent run, and an empty value clears the field", () => {

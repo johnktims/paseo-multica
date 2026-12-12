@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { issueActivity, summarizeRuns, usableAgents } from "./agents.ts";
+import { issueActivity, summarizeRuns, toRun, usableAgents } from "./agents.ts";
+import { runLabel } from "../client/run-label.ts";
 
 const run = (id: string, status: string, createdAt: string) => ({ id, status, created_at: createdAt });
 
@@ -90,4 +91,23 @@ test("activity per ticket: running wins over queued, and names the agent", () =>
 test("activity carries the agent's emoji when it has one", () => {
   const activity = issueActivity([{ id: "a", issue_id: "i1", status: "running", agent_id: "ag1", created_at: "2026-12-03T01:00:00Z", started_at: "2026-12-03T01:00:00Z" }], new Map([["ag1", "Builder"]]), new Map([["ag1", "🛠️"]]));
   assert.deepEqual(activity.get("i1"), { state: "running", agentId: "ag1", agentName: "Builder", agentEmoji: "🛠️" });
+});
+
+// Issue #157: Multica's chat turns and Quick Creates carry `issue_id: ""`; they once read "No issue".
+test("a chat turn names its chat and a Quick Create says so", () => {
+  const issues = new Map([["i1", { identifier: "LUM-1", title: "Retry timeouts" }]]);
+  const chats = new Map([["c1", "Release wording"]]);
+  const chat = toRun({ ...run("r1", "running", "2026-12-03T03:00:00Z"), issue_id: "", kind: "chat", chat_session_id: "c1" }, "Docs Bot", issues, chats);
+  assert.equal(chat.issueId, null);
+  assert.deepEqual(chat.chat, { id: "c1", title: "Release wording" });
+  assert.equal(runLabel(chat), "Chat: Release wording");
+  const untitled = toRun({ ...run("r2", "running", "2026-12-03T03:00:00Z"), issue_id: "", kind: "chat", chat_session_id: "c2" }, "Docs Bot", issues, chats);
+  assert.equal(runLabel(untitled), "Chat: with Docs Bot");
+  const quick = toRun({ ...run("r3", "failed", "2026-12-03T03:00:00Z"), issue_id: "", kind: "quick_create" }, "Helper", issues);
+  assert.equal(quick.quickCreate, true);
+  assert.equal(runLabel(quick), "Quick create");
+  const ticket = toRun({ ...run("r4", "running", "2026-12-03T03:00:00Z"), issue_id: "i1", kind: "direct" }, "Builder", issues);
+  assert.equal(runLabel(ticket), "LUM-1 Retry timeouts");
+  assert.equal(ticket.chat, undefined);
+  assert.equal(ticket.quickCreate, undefined);
 });

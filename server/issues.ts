@@ -1,4 +1,6 @@
 import type { IssueCard, IssueChange } from "../shared/contracts.ts";
+import { isNoticeId, noticeInboxId } from "../shared/contracts.ts";
+import { previewText } from "../shared/inbox-text.ts";
 
 export type RunMultica = (args: string[]) => Promise<unknown>;
 
@@ -157,6 +159,8 @@ export function searchArgs(query: string, options: { includeClosed?: boolean; li
 export interface RawNotification {
   id: string;
   issue_id: string | null;
+  // The ticket's title, or the notification's own for one on no ticket ("Quick create failed").
+  title?: string | null;
   issue_identifier?: string | null;
   comment_id?: string | null;
   // The ticket's project, as `inbox list --output json` gives it.
@@ -223,6 +227,8 @@ export interface InboxEntry {
   kind: string;
   read: boolean;
   projectId: string | null;
+  // A notification on no ticket (its issueId is noticeInboxId): its own title.
+  ticketless?: { title: string };
 }
 
 export function actorName(notification: RawNotification): string {
@@ -231,20 +237,21 @@ export function actorName(notification: RawNotification): string {
 }
 
 // One entry per ticket, from its newest notification. The ticket is unread while any of its
-// notifications is.
+// notifications is. A notification on no ticket (issue #157) is an entry of its own.
 export function groupInbox(notifications: RawNotification[]): InboxEntry[] {
   const newest = new Map<string, RawNotification>();
   const unread = new Set<string>();
+  const keyOf = (notification: RawNotification) => notification.issue_id || noticeInboxId(notification.id);
   for (const notification of notifications) {
-    if (!notification.issue_id) continue;
-    if (notification.read === false) unread.add(notification.issue_id);
-    const current = newest.get(notification.issue_id);
-    if (!current || (notification.created_at ?? "") > (current.created_at ?? "")) newest.set(notification.issue_id, notification);
+    const key = keyOf(notification);
+    if (notification.read === false) unread.add(key);
+    const current = newest.get(key);
+    if (!current || (notification.created_at ?? "") > (current.created_at ?? "")) newest.set(key, notification);
   }
   return [...newest.values()]
     .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))
     .map((notification) => ({
-      issueId: notification.issue_id!,
+      issueId: keyOf(notification),
       identifier: notification.issue_identifier ?? "",
       notificationId: notification.id,
       commentId: notification.comment_id ?? null,
@@ -254,8 +261,9 @@ export function groupInbox(notifications: RawNotification[]): InboxEntry[] {
       actorId: notification.actor_id ?? null,
       summary: notification.summary ?? "",
       kind: notification.type ?? "",
-      read: !unread.has(notification.issue_id!),
+      read: !unread.has(keyOf(notification)),
       projectId: notification.issue_project_id ?? null,
+      ...(notification.issue_id ? {} : { ticketless: { title: notification.title?.trim() || previewText(notification.type ?? "", "") } }),
     }));
 }
 
@@ -297,9 +305,11 @@ export function snoozeUntilArg(until: string): string {
 }
 
 export function inboxActionArgs(issueId: string, notificationId: string, action: InboxAction, until: string | null): string[] {
+  // A notification on no ticket: read by its own id; Multica snoozes only tickets.
+  if (isNoticeId(issueId) && (action === "snooze" || action === "unsnooze")) throw new Error("Only a notification on a ticket can be snoozed");
   switch (action) {
     case "read":
-      return ["inbox", "read", "--issue", issueId];
+      return isNoticeId(issueId) ? ["inbox", "read", notificationId] : ["inbox", "read", "--issue", issueId];
     case "unread":
       return ["inbox", "unread", notificationId];
     case "done":
