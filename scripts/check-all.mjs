@@ -41,6 +41,7 @@ const { values } = parseArgs({
 // (the same with a 20 s snooze), seeded (a Multica host and seed-local), old (a second host running the
 // plugin from before #141), scaled (one fake daemon with FAKE_MULTICA_SCALE=500).
 const SETS = {
+  default: "plain",
   ticket: "plain", latest: "plain", links: "plain", rapid: "plain", outbox: "plain", send: "plain",
   scroll: "plain", pr: "plain", "pr-actions": "plain", "pr-list": "plain", push: "plain", keys: "plain",
   connections: "plain", theme: "plain", motion: "plain", chat: "plain", loading: "plain", back: "plain",
@@ -114,7 +115,8 @@ async function attempt(set, size) {
     if (result.status !== 0) throw new Error(`${what} failed: ${(result.stderr || result.stdout || "").trim().split("\n").slice(-2).join(" ")}`);
   };
   const env = { ...process.env, PASEO_DEV_HOME: homeA };
-  const args = ["scripts/screenshot.mjs", "--only", set, "--size", size, "--out", shots];
+  // `default` is the run with no --only (the board, create, ticket and inbox walk-through).
+  const args = ["scripts/screenshot.mjs", ...(set === "default" ? [] : ["--only", set]), "--size", size, "--out", shots];
   try {
     const noMultica = kind === "local" || kind === "local-bare" || kind === "local+snooze";
     const snooze = kind === "local+snooze" ? { PASEO_DEV_SNOOZE_SECONDS: "20" } : {};

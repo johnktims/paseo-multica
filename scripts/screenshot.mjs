@@ -6470,7 +6470,9 @@ try {
     await page.getByRole("button", { name: "Choose priority" }).click();
     await page.getByRole("button", { name: "High", exact: true }).click();
     await page.getByLabel("Create another").check();
-    await page.getByLabel("Title", { exact: true }).fill("Retry the webhook on a 502");
+    // Each size its own title: Multica refuses a second open ticket with the same title, and a full
+    // run shares one daemon between the sizes (issue #157).
+    await page.getByLabel("Title", { exact: true }).fill(compact ? "Retry the webhook on a 503" : "Retry the webhook on a 502");
     await settle(page, 300);
     await shoot(page, `${label}-create-another`);
     await page.getByRole("button", { name: /^Create(?! another)/ }).click();
@@ -6509,9 +6511,14 @@ try {
       await settle(page, 800);
     };
     // Each size works through its own run of rows, because the desktop pass archives and snoozes for real.
-    const [first, second, third] = compact
-      ? ["Add a latency chart to the status page", "Dark mode for the settings screen", "Index comment text for search"]
-      : ["Rank exact title matches", "Split the checkout form into three steps", "Push notifications arrive twice"];
+    // The next two are read from the list (issue #157: a row added to the fixtures since, #141's
+    // "Migrate saved cards", made the phone wait for a row that was no longer next). A notification on
+    // no ticket opens in a sheet on a phone, so the ticket's own navigation passes over it there.
+    const first = compact ? "Add a latency chart to the status page" : "Rank exact title matches";
+    const listed = (await page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label").replace(/, (un)?read$/, "")))).filter((name) => !(compact && name === "Quick create failed"));
+    const at = listed.findIndex((name) => name.startsWith(first));
+    if (at < 0 || at + 2 >= listed.length) throw new Error(`${label}: "${first}" and the two rows after it aren't in the inbox: ${JSON.stringify(listed)}`);
+    const [second, third] = [listed[at + 1], listed[at + 2]];
     await openFromInbox(first, first);
     if (compact) await shoot(page, `${label}-inbox-ticket`);
     await page.getByRole("button", { name: "Archive this ticket" }).click();
