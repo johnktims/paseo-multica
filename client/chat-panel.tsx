@@ -14,8 +14,8 @@ import { KeyHint } from "./shortcut-runtime";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 
-// The side panel's width on wide layouts: wider than the ticket's properties (300).
-export const CHAT_PANEL_WIDTH = 400;
+// The side panel's width on wide layouts (pane-layout.ts).
+export { CHAT_PANEL_WIDTH } from "./pane-layout";
 
 type Source = { hostId: string; connection: string | null };
 

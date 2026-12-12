@@ -215,6 +215,97 @@ function checkPlacement(size, where, placed, reference) {
   return button;
 }
 
+// Issue #157: the inbox, a ticket open in it and the chat panel at 1440, 1280 and 1024 wide (Paseo's
+// sidebar open). No pane is squeezed past use: the chat panel is whole (beside, or over the screen
+// when there is no room), a ticket pane beside it keeps 440, the list 280 when shown, every button
+// of the ticket's header is inside its pane, Archive is reachable (a button, or in the "…" menu),
+// and the run row's Stop button is inside its card.
+const PANE_WIDTHS = [1440, 1280, 1024];
+async function checkPanes(browser) {
+  for (const width of PANE_WIDTHS) {
+    const size = `w${width}`;
+    const context = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1, colorScheme: scheme });
+    const page = await context.newPage();
+    await page.addInitScript(helpers);
+    try {
+      await openApp(page, false);
+      await navTo(page, false, /^Inbox, \d+ unread$/);
+      const row = page.getByRole("button", { name: /^Push notifications arrive twice after reinstall, (un)?read$/ }).filter({ visible: true }).first();
+      await row.waitFor({ timeout: 30_000 });
+      await row.click();
+      await page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+      await settle(page, 800);
+      const alone = await panes(page);
+      // The header's Chat button: the rightmost (the rail has a Chat row too).
+      const chats = page.getByRole("button", { name: "Chat", exact: true }).filter({ visible: true });
+      const xs = await chats.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().x));
+      await chats.nth(xs.indexOf(Math.max(...xs))).click();
+      await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+      await settle(page, 1000);
+      await shot(page, size, "inbox-chat");
+      const withChat = await panes(page);
+      for (const [when, p] of [["", alone], [" with the chat open", withChat]]) {
+        const ticketShown = p.ticket && !p.ticket.covered;
+        check(size, `inbox${when}: ticket pane >= 440 or covered by the chat`, !p.ticket || p.ticket.covered || p.ticket.w >= 440, p);
+        check(size, `inbox${when}: list >= 280 when shown`, !p.list || p.list.w >= 280, p.list);
+        check(size, `inbox${when}: ticket header buttons inside the pane`, !ticketShown || p.header.outside.length === 0, p.header);
+        check(size, `inbox${when}: Stop inside the run card`, !ticketShown || !p.stop || p.stop.inside, p.stop);
+        if (when) check(size, "chat panel whole, >= 360", Boolean(p.chat) && p.chat.w >= 360 && p.chat.x >= 0 && p.chat.right <= width, p.chat);
+      }
+      // Archive: a button in the header, or an item of its "…" menu.
+      let archive = withChat.header.archive;
+      if (!archive && withChat.ticket && !withChat.ticket.covered) {
+        await page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true }).first().click();
+        await settle(page, 400);
+        archive = await page.getByRole("button", { name: "Archive this ticket", exact: true }).filter({ visible: true }).count() > 0 ? "in the menu" : null;
+      }
+      check(size, "Archive reachable with the chat open (or the chat over the ticket)", Boolean(archive) || Boolean(withChat.ticket?.covered), { archive, mode: withChat.mode });
+      console.log(`${size}: alone ${JSON.stringify({ list: alone.list?.w ?? null, ticket: alone.ticket?.w ?? null })}, with the chat ${JSON.stringify({ mode: withChat.mode, list: withChat.list?.w ?? null, ticket: withChat.ticket?.w ?? null, chat: withChat.chat?.w ?? null })}`);
+    } finally {
+      await context.close();
+    }
+  }
+}
+
+// The panes' boxes in the page; the ticket counts as covered when the chat panel sits over most of it.
+async function panes(page) {
+  return page.evaluate(() => {
+    const box = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 ? { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right) } : null;
+    };
+    const list = box(document.querySelector('[data-testid="inbox-list-pane"]'));
+    let ticket = box(document.querySelector('[data-testid="inbox-ticket-pane"]'));
+    const chatEl = document.querySelector('[data-testid="chat-panel"]');
+    const chat = chatEl && getComputedStyle(chatEl).opacity !== "0" ? box(chatEl) : null;
+    if (ticket && chat) ticket = { ...ticket, covered: Math.min(ticket.right, chat.right) - Math.max(ticket.x, chat.x) > ticket.w / 2 };
+    const header = { outside: [], archive: null };
+    if (ticket) {
+      const buttons = [...document.querySelectorAll('[data-testid="inbox-ticket-pane"] [role=button][aria-label]')].filter((b) => {
+        const r = b.getBoundingClientRect();
+        return r.width > 0 && r.top >= ticket.y && r.bottom <= ticket.y + 52;
+      });
+      for (const b of buttons) {
+        const r = b.getBoundingClientRect();
+        if (r.left < ticket.x - 1 || r.right > ticket.right + 1 || (chat && !ticket.covered && r.right > chat.x + 1)) header.outside.push(`${b.getAttribute("aria-label")} ${Math.round(r.left)}..${Math.round(r.right)}`);
+        if (b.getAttribute("aria-label") === "Archive this ticket") header.archive = "button";
+      }
+    }
+    const stopEl = [...document.querySelectorAll('[data-testid="inbox-ticket-pane"] [role=button][aria-label^="Stop run"]')].find((b) => b.getBoundingClientRect().width > 0);
+    let stop = null;
+    if (stopEl) {
+      let card = stopEl.parentElement;
+      while (card && parseFloat(getComputedStyle(card).borderTopWidth) === 0) card = card.parentElement;
+      const s = stopEl.getBoundingClientRect();
+      const c = card?.getBoundingClientRect();
+      stop = { inside: Boolean(c && s.right <= c.right + 1 && s.left >= c.left - 1), stop: Math.round(s.right), card: c ? Math.round(c.right) : null };
+    }
+    const mode = !ticket ? "list" : !list ? "ticket" : "two";
+    return { mode, list, ticket, chat, header, stop };
+  });
+}
+
 const median = (xs) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : null);
 
 async function measureBoard(page) {
@@ -525,6 +616,7 @@ try {
     }
     await context.close();
   }
+  if (sizes.includes("desktop")) await checkPanes(browser);
 } finally {
   await browser.close();
 }

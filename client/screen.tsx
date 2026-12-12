@@ -42,7 +42,7 @@ import { font, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 import { perfMark } from "./perf";
 
-const RAIL_WIDTH = 240;
+import { RAIL_WIDTH } from "./pane-layout";
 
 type OpenScreen = (input: PluginOpenScreenInput) => void;
 

@@ -28,6 +28,8 @@ interface InboxTicketProps {
   openScreen(input: PluginOpenScreenInput): void;
   // The ticket key the host shows in its title (a phone); see TicketPage.
   hostKey?: string;
+  // Wide, with the inbox showing one pane (issue #157): back to the list.
+  onBack?(): void;
 }
 
 // An open inbox ticket: the ticket itself with Snooze, Archive and a menu above it. Archiving or
@@ -41,7 +43,7 @@ export function InboxTicket(props: InboxTicketProps) {
   );
 }
 
-function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey }: InboxTicketProps) {
+function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey, onBack }: InboxTicketProps) {
   const source = sourceOf(ticket);
   const { issueId } = ticket;
   const colors = paletteOf(theme);
@@ -154,6 +156,19 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
       </>
     )
   ) : null;
+  // A narrow pane (the chat panel beside it, issue #157): the same two as icons, then in the "…" menu.
+  const actionIcons = row && !compact ? (
+    <>
+      <HeaderButton theme={theme} icon="Clock" label="Snooze this ticket" active={panel === "snooze"} onPress={() => setPanel(panel === "snooze" ? null : "snooze")} />
+      <HeaderButton theme={theme} icon="Archive" label="Archive this ticket" onPress={() => leave("archive")} />
+    </>
+  ) : undefined;
+  const actionItems = row && !compact
+    ? [
+        { label: "Snooze", accessibilityLabel: "Snooze this ticket", onPress: () => setPanel(panel === "snooze" ? null : "snooze") },
+        { label: "Archive", accessibilityLabel: "Archive this ticket", onPress: () => leave("archive") },
+      ]
+    : undefined;
   const menu = [
     ...(row ? [{ label: "Mark unread", accessibilityLabel: "Mark this ticket unread", onPress: () => act(row, "unread") }] : []),
     ...(compact ? [{ label: "Jump to next", checked: rapid.on, onPress: () => rapid.setOn(!rapid.on) }] : []),
@@ -184,7 +199,10 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
         // Marks the ticket handled; no toast (the comment's own "Queued · …", then a brief "Sent", says it went). With Jump to next on and a next ticket, the banner.
         onCommentSent={() => rapid.handedBack("Sent to the agent.", undefined, { quiet: true })}
         actions={actions}
+        actionIcons={actionIcons}
+        actionItems={actionItems}
         actionsPanel={actionsPanel}
+        {...(onBack ? { onBack, backLabel: "Back to the inbox" } : {})}
       />
     </View>
   );

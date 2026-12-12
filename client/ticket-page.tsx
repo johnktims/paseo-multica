@@ -43,6 +43,7 @@ import { TicketSkeleton } from "./skeleton";
 import { ticketHint } from "./ticket-hint";
 import { Beam, Fade, Spinner, useWebHover } from "./motion-views";
 import { avatarSize, font, heights, iconSize, panels, radii, space, weight } from "./tokens";
+import { headerActionsForm } from "./pane-layout";
 import { paletteOf } from "./palette";
 
 // Without the live stream: poll, faster while an agent works on the ticket.
@@ -106,6 +107,10 @@ export interface TicketPageProps {
   // under it.
   actions?: ReactNode;
   actionsPanel?: ReactNode;
+  // The same actions where the page is narrow (issue #157, pane-layout.ts headerActionsForm): as
+  // icons, then as items at the start of the "…" menu, rather than cut off.
+  actionIcons?: ReactNode;
+  actionItems?: TicketMenuItem[];
 }
 
 export interface TicketMenuItem {
@@ -175,7 +180,7 @@ function JumpToLatest({ theme, compact, unseen, onPress }: { theme: PluginTheme;
 // The ticket as one page, like Multica's own: title and description first, then the Activity timeline
 // with a live row for each run in flight, a composer docked at the bottom, and the properties in a side
 // panel (wide) or a collapsible section (phone). Hosts: the ticket screen and the inbox's detail pane.
-export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, onBack, backLabel = "Back to board", navigation, menu: givenMenu, footer, onOpenPr, onOpenIssue, rapid, onCommentSent, actions, actionsPanel }: TicketPageProps) {
+export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, onBack, backLabel = "Back to board", navigation, menu: givenMenu, footer, onOpenPr, onOpenIssue, rapid, onCommentSent, actions: givenActions, actionsPanel, actionIcons, actionItems }: TicketPageProps) {
   countRender("TicketPage");
   const qk = useKey();
   const source = useSource();
@@ -251,7 +256,11 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     ...(compact && webUrl && ticketKey && canShare ? [{ label: "Share…", onPress: () => {}, run: async () => ((await share(`${ticketKey} ${ticketTitle ?? ""}`.trim(), webUrl)) ? null : "Couldn't share") }] : []),
     ...(webUrl ? [{ label: "Open in browser", onPress: () => void openExternalUrl(webUrl) }] : []),
   ];
-  const menu = linkItems.length ? [...(givenMenu ?? []), ...linkItems] : givenMenu;
+  // Wide and narrow: the header's own actions as buttons, icons or menu items (pane-layout.ts).
+  const actionsForm = compact ? "buttons" : headerActionsForm(pageWidth);
+  const actions = actionsForm === "icons" && actionIcons ? actionIcons : actionsForm === "menu" && actionItems ? null : givenActions;
+  const overflow = actionsForm === "menu" && actionItems ? actionItems : [];
+  const menu = linkItems.length || overflow.length ? [...overflow, ...(givenMenu ?? []), ...linkItems] : givenMenu;
   // A copy's confirmation shows in place of the item pressed, in the menu row under the header (it
   // covers nothing), then the row closes.
   const [confirmed, setConfirmed] = useState<{ label: string; text: string } | null>(null);
