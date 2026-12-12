@@ -26,6 +26,7 @@ import { duration } from "./motion";
 import { Arrive, Collapse, Fade, useArrivals, useLeaving, useWebHover } from "./motion-views";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { HeaderChatButton } from "./chat-panel";
 import { useFabInset } from "./chat-panel";
 
 interface InboxListProps {
@@ -36,6 +37,9 @@ interface InboxListProps {
   // The open row's key (host and ticket), on wide layouts.
   selectedKey: string | null;
   onOpen(row: HostRow): void;
+  // Wide, with the list alone (no room for the ticket pane, issue #157): the Chat button ends its top
+  // row, as the empty pane's row has it otherwise (issue #111).
+  chatButton?: boolean;
 }
 
 // The keys that do a row action on the open ticket, shown beside it in the row's menu.
@@ -43,7 +47,7 @@ const ROW_SHORTCUTS: Partial<Record<string, string>> = { archive: "inbox.archive
 
 type Menu = { kind: "row"; row: HostRow; stage: "main" | "snooze" } | { kind: "header"; stage: "main" | "confirm" } | null;
 
-export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: InboxListProps) {
+export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen, chatButton = false }: InboxListProps) {
   const colors = paletteOf(theme);
   const [menu, setMenu] = useState<Menu>(null);
   const [swiped, setSwiped] = useState<string | null>(null);
@@ -269,11 +273,19 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen }: I
             );
           })}
         </View>
-        {tab === "inbox" && (
-          <Pressable accessibilityRole="button" accessibilityLabel="Inbox actions" onPress={() => setMenu({ kind: "header", stage: "main" })} style={{ padding: compact ? (heights.tap - iconSize.md) / 2 : space[1.5], borderRadius: radii.md }}>
-            <Icon name="Ellipsis" size={iconSize.md} color={colors.textMuted} />
-          </Pressable>
-        )}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+          {tab === "inbox" && (
+            <Pressable accessibilityRole="button" accessibilityLabel="Inbox actions" onPress={() => setMenu({ kind: "header", stage: "main" })} style={{ padding: compact ? (heights.tap - iconSize.md) / 2 : space[1.5], borderRadius: radii.md }}>
+              <Icon name="Ellipsis" size={iconSize.md} color={colors.textMuted} />
+            </Pressable>
+          )}
+          {/* 16 from the edge, as ScreenBar puts it (the row's own padding is 4). */}
+          {chatButton ? (
+            <View style={{ marginRight: space[3] }}>
+              <HeaderChatButton theme={theme} />
+            </View>
+          ) : null}
+        </View>
       </View>
       <InboxFilterBar theme={theme} compact={compact} tab={tab} prefs={list.prefs} filters={list.filters} presets={presets} rows={list.all} context={filterContext} page={filterPage} setPage={setFilterPage} />
       <View style={{ flex: 1 }}>

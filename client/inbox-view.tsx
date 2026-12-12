@@ -12,6 +12,7 @@ import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { rowKey } from "./inbox-list";
 import { InboxList } from "./inbox-list-view";
 import { InboxTicket } from "./inbox-ticket";
+import { inboxPanes } from "./pane-layout";
 import { sourceKey, sourceOf, sourceParams, type Source } from "./source";
 import { useOpener } from "./open-on";
 import { INBOX_TICKET_SCOPE } from "./ticket-queue";
@@ -19,8 +20,6 @@ import { font, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 import { ScreenBar } from "./screen-bar";
 import { dismissUndoToast } from "./undo-toast";
-
-export const LIST_WIDTH = 360;
 
 // Kept while the app runs, so coming back from a ticket screen lands on the same tab.
 let rememberedTab: InboxTab = "inbox";
@@ -37,6 +36,8 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
   const colors = paletteOf(theme);
   const [tab, setTabState] = useState<InboxTab>(rememberedTab);
   const [selected, setSelected] = useState<TicketRef | null>(null);
+  // Its own width (less the chat panel beside it): two panes, or one (pane-layout.ts, issue #157).
+  const [width, setWidth] = useState(0);
   const setTab = (next: InboxTab) => {
     rememberedTab = next;
     setTabState(next);
@@ -52,6 +53,9 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
   const selectedRowKey = selected ? rowKey(selected.hostId, selected.issueId, selected.connection) : null;
   // A chat's row goes once its request is answered (issue #106); its pane goes with it.
   const shown = selected?.issueId.startsWith(CHAT_INBOX_PREFIX) && !rows.some((row) => row.key === selectedRowKey) ? null : selected;
+  // A chat's row has no ticket to give the inbox to: the list stays.
+  const panes = inboxPanes(width, Boolean(shown) && !shown!.issueId.startsWith(CHAT_INBOX_PREFIX));
+  const listAlone = !compact && panes.mode === "list";
   // A local chat's row (its agent asks a permission, issue #106) opens that chat in the panel or the
   // sheet, where the permission is answered.
   const chatHost = useContext(ChatHostContext);
@@ -87,6 +91,7 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
       tab={tab}
       onTab={setTab}
       selectedKey={compact || !selected ? null : rowKey(selected.hostId, selected.issueId, selected.connection)}
+      chatButton={listAlone}
       onOpen={(row) =>
         row.chatId
           ? (openChat(sourceOf(row), row.chatId), !compact && setSelected({ ...sourceOf(row), issueId: row.issueId }))
@@ -98,10 +103,10 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
   );
   if (compact) return <View style={{ flex: 1 }}>{list}</View>;
   return (
-    <View style={{ flex: 1, flexDirection: "row", borderTopWidth: 1, borderTopColor: colors.divider }}>
-      {/* At most half the width, so the ticket keeps room beside it when the chat panel is open. */}
-      <View style={{ width: selected ? LIST_WIDTH : "45%", maxWidth: "50%", borderRightWidth: 1, borderRightColor: colors.divider }}>{list}</View>
-      <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, flexDirection: "row", borderTopWidth: 1, borderTopColor: colors.divider }} onLayout={(event) => setWidth(Math.round(event.nativeEvent.layout.width))}>
+      {/* The list keeps its place (hidden, not unmounted) while the ticket has the inbox to itself. */}
+      <View testID="inbox-list-pane" style={panes.mode === "two" ? { width: panes.listWidth, borderRightWidth: 1, borderRightColor: colors.divider } : panes.mode === "list" ? { flex: 1 } : { display: "none" }}>{list}</View>
+      <View testID="inbox-ticket-pane" style={panes.mode === "list" ? { display: "none" } : { flex: 1, minWidth: 0 }}>
         {shown?.issueId.startsWith(CHAT_INBOX_PREFIX) ? (
           <View style={{ flex: 1, backgroundColor: colors.page }}>
             <ScreenBar theme={theme} />
@@ -125,6 +130,7 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
             ticket={shown}
             onSelect={setSelected}
             openScreen={openScreen}
+            {...(panes.mode === "ticket" ? { onBack: () => setSelected(null) } : {})}
           />
         ) : (
           <View style={{ flex: 1, backgroundColor: colors.page }}>

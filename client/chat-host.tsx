@@ -13,6 +13,7 @@ import { BackHandler, View } from "react-native";
 import type { ChatPage } from "../shared/chat-page";
 import { useChatLists, useChatPrefs } from "./chat-data";
 import { chatAvailability, chatButtonState, fabBottom, panelAfter, type PanelAction } from "./chat-dock-model";
+import { chatPanelPlacement } from "./pane-layout";
 import { ChatButton, ChatHostContext, CHAT_PANEL_WIDTH, FAB_INSET, FabClearanceContext, FabInsetContext, type ChatHostControl } from "./chat-panel";
 import { ChatHome } from "./chat-view";
 import { useShownHosts } from "./hosts";
@@ -65,6 +66,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
   const [newRequest, setNewRequest] = useState(0);
   const [focusRequest, setFocusRequest] = useState(0);
   const [clearances, setClearances] = useState<Record<string, number>>({});
+  const [hostWidth, setHostWidth] = useState(0);
   const ticketOpener = useRef<((source: Source, issueId: string) => void) | null>(null);
 
   const open = available && (compact ? sheetOpen : prefs.open);
@@ -183,14 +185,31 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
     );
   }
 
+  // Beside the screen while it keeps the rail and a usable ticket pane, else over its right side
+  // (issue #157, pane-layout.ts), so nothing is squeezed past use.
+  const over = !expanded && chatPanelPlacement(hostWidth) === "over";
   return (
     <ChatHostContext.Provider value={control}>
-      <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.page }}>
+      <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.page }} onLayout={(event) => setHostWidth(Math.round(event.nativeEvent.layout.width))}>
         {/* Hidden, not unmounted, while the chat is expanded: the screen keeps its place. */}
         <View style={{ flex: 1, minWidth: 0, display: expanded ? "none" : "flex" }}>{children}</View>
         {/* The column takes its width at once (the screen beside it reflows once, not every frame);
             the panel in it slides in from the right and fades (150 ms), and fades out (100 ms). */}
-        <Presence testID="chat-panel" show={open} appear from="right" by={distance.panel} enterMs={duration.base} style={expanded ? { flex: 1, minWidth: 0 } : { width: CHAT_PANEL_WIDTH, borderLeftWidth: 1, borderLeftColor: colors.divider }}>
+        <Presence
+          testID="chat-panel"
+          show={open}
+          appear
+          from="right"
+          by={distance.panel}
+          enterMs={duration.base}
+          style={
+            expanded
+              ? { flex: 1, minWidth: 0 }
+              : over
+                ? { position: "absolute", top: 0, right: 0, bottom: 0, width: Math.min(CHAT_PANEL_WIDTH, hostWidth), borderLeftWidth: 1, borderLeftColor: colors.divider, backgroundColor: colors.page, zIndex: 10, ...colors.popoverShadow }
+                : { width: CHAT_PANEL_WIDTH, borderLeftWidth: 1, borderLeftColor: colors.divider }
+          }
+        >
           {home(expanded ? "full" : "panel")}
         </Presence>
       </View>

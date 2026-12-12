@@ -481,7 +481,8 @@ function LiveRunRow({ theme, compact, issueId, run, now, settled }: { theme: Plu
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Avatar theme={theme} name={run.agentName} agent size={24} />
-        <Text style={{ ...font.body, color: colors.text, fontWeight: weight.semibold }}>{run.agentName}</Text>
+        {/* The name gives way first, so the row's buttons stay inside its card however narrow. */}
+        <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, ...font.body, color: colors.text, fontWeight: weight.semibold }}>{run.agentName}</Text>
         {model.state === "queued" ? (
           <Icon name="Clock" size={iconSize.sm} color={colors.textMuted} />
         ) : model.state === "waiting" && !settled ? (
