@@ -4564,7 +4564,11 @@ async function shootLocalChat(context, label, compact) {
       const fresh = page.getByRole("button", { name: /^Show \d+ new notification/ }).filter({ visible: true }).first();
       if (await fresh.isVisible().catch(() => false)) await fresh.click();
       await row.click();
-      await visible("A chat's agent is waiting for you.").waitFor({ timeout: 10_000 });
+      // Two panes: the pane says the chat is waiting. Too narrow for two beside the chat panel (issue
+      // #157: the Paseo sidebar open), the list stays alone and the chat itself is the detail.
+      await settle(page, 600);
+      if (await page.getByTestId("inbox-ticket-pane").isVisible()) await visible("A chat's agent is waiting for you.").waitFor({ timeout: 10_000 });
+      else await allow.waitFor({ timeout: 10_000 });
       await settle(page, 800);
       await shoot(page, `${label}-local-chat-inbox`);
       console.log(`${label}: the permission request is in the inbox as the chat's`);
@@ -5859,14 +5863,24 @@ async function shootNotices(context, label, compact) {
   await row("unread").waitFor({ timeout: 30_000 });
   await settle(page, 800);
   if (!compact) {
+    // Archiving the ticket above it moves on to the notice, with the ticket's Undo row beside it.
+    await visible(page.getByRole("button", { name: /^Push notifications arrive twice.*, (un)?read$/ })).click();
+    await visible(page.getByRole("button", { name: "Archive this ticket", exact: true })).click();
+    await visible(page.getByText(/Quick create didn't make a ticket/)).waitFor({ timeout: 10_000 });
+    await visible(page.getByTestId("undo-row")).waitFor({ timeout: 5000 });
+    await visible(page.getByRole("button", { name: "Undo", exact: true })).click();
+    await visible(page.getByRole("button", { name: /^Push notifications arrive twice.*, (un)?read$/ })).waitFor({ timeout: 10_000 });
+    await until("Undo didn't bring the ticket back", async () => calls().includes("inbox unarchive"));
+    await settle(page, 600);
     // Its row menu has no Snooze: Multica refuses to snooze a notification on no ticket.
     await visible(page.getByRole("button", { name: /^Actions for Quick create failed/ })).click();
     await visible(page.getByRole("button", { name: "Archive", exact: true })).waitFor({ timeout: 5000 });
-    if (await page.getByRole("button", { name: /^Snooze/ }).filter({ visible: true }).count()) throw new Error(`${label}: the notice's menu offers Snooze`);
+    if (await page.getByRole("button", { name: "Snooze", exact: true }).filter({ visible: true }).count()) throw new Error(`${label}: the notice's menu offers Snooze`);
     await page.keyboard.press("Escape");
     await settle(page, 300);
   }
-  await row("unread").click();
+  // (On wide layouts the step above already showed it, which read it.)
+  await row(compact ? "unread" : null).click();
   await visible(page.getByText(/daily token budget/)).waitFor({ timeout: 10_000 });
   await visible(page.getByText(/Quick create didn't make a ticket/)).waitFor({ timeout: 5000 });
   if (!compact) await visible(page.getByText("Notification", { exact: true })).waitFor({ timeout: 5000 });

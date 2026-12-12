@@ -11,7 +11,7 @@ import { useShownHosts } from "./hosts";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { rowKey } from "./inbox-list";
 import { InboxList } from "./inbox-list-view";
-import { InboxTicket } from "./inbox-ticket";
+import { InboxTicket, UndoToastRow } from "./inbox-ticket";
 import { inboxPanes } from "./pane-layout";
 import { sourceOf, sourceParams } from "./source";
 import { useOpener } from "./open-on";
@@ -142,7 +142,7 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
             </View>
           </View>
         ) : shownNotice ? (
-          <NoticePane theme={theme} row={shownNotice} onArchive={() => archiveNotice(shownNotice)} onUnread={() => act(shownNotice, "unread")} onRead={() => act(shownNotice, "read")} {...(panes.mode === "ticket" ? { onBack: () => setSelected(null) } : {})} />
+          <NoticePane theme={theme} row={shownNotice} onArchive={() => archiveNotice(shownNotice)} onUnread={() => act(shownNotice, "unread")} onRead={() => act(shownNotice, "read")} footer={<UndoToastRow theme={theme} compact={false} onReopen={setSelected} />} {...(panes.mode === "ticket" ? { onBack: () => setSelected(null) } : {})} />
         ) : shown && !isNoticeId(shown.issueId) ? (
           <InboxTicket
             key={rowKey(shown.hostId, shown.issueId, shown.connection)}

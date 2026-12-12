@@ -3,7 +3,7 @@
 // from, when, its title and text, with Archive and Mark unread (Multica can't snooze it). Wide layouts
 // show it in the inbox's pane; a phone in a sheet.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Avatar } from "./avatar";
 import type { HostRow } from "./inbox-list";
@@ -67,7 +67,8 @@ function NoticeBody({ theme, row, onArchive, onUnread, onRead, compact }: Notice
 }
 
 // Wide: the inbox's right-hand pane.
-export function NoticePane(props: NoticeProps & { onBack?: () => void }) {
+// `footer`: the Undo row of a ticket just archived or snoozed, whose next row this notice was.
+export function NoticePane({ footer, ...props }: NoticeProps & { onBack?: () => void; footer?: ReactNode }) {
   const colors = paletteOf(props.theme);
   return (
     <View style={{ flex: 1, backgroundColor: colors.page }}>
@@ -84,6 +85,7 @@ export function NoticePane(props: NoticeProps & { onBack?: () => void }) {
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: space[8], maxWidth: 756, gap: space[3] }}>
         <NoticeBody {...props} compact={false} />
       </ScrollView>
+      {footer}
     </View>
   );
 }
