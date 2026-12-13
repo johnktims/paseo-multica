@@ -3232,6 +3232,21 @@ async function shootPickerKeys(page, label) {
   console.log("S, A and P: focus on the current value, arrows, Enter and Esc work");
 }
 
+// A burst notification links to the standalone Inbox, outside the navigation screen.
+async function checkPushInboxCreate(page, compact) {
+  const serverId = readFileSync(join(home, "server-id"), "utf8").trim();
+  await page.goto(`${url}h/${serverId}/plugin/multica/surface/issue?param.issueId=&param.scope=inbox-list&param.connection=default`);
+  await passOnboarding(page, compact);
+  await page.getByRole("button", { name: "Create ticket", exact: true }).click();
+  await page.getByRole("radio", { name: "Write it myself" }).click();
+  const title = "Check the order confirmation email";
+  await page.getByRole("textbox", { name: "Title", exact: true }).fill(title);
+  await page.getByText("Create", { exact: true }).click();
+  await page.getByText(title, { exact: true }).filter({ visible: true }).first().waitFor();
+  const created = fakeState().issues.find((issue) => issue.title === title);
+  if (!created || new URL(page.url()).searchParams.get("param.issueId") !== created.id) throw new Error("The standalone Inbox didn't open the created ticket");
+}
+
 async function shootPushSettings(page, label) {
   await page.goto(`${url}settings`);
   await page.getByText("Plugins", { exact: true }).first().click();
@@ -3761,6 +3776,16 @@ async function shootHosts(context, label, compact) {
   await settle(page, 1500);
   await shoot(page, `${label}-hosts-all-inbox`);
   await checkRowHostText(page, "Build box", `${label} merged inbox`);
+  const create = page.getByRole("button", { name: "Create ticket", exact: true });
+  await create.click();
+  await page.getByText("New issue on which host?", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "New issue on Build box", exact: true }).click();
+  const form = page.getByText("New ticket on Build box", { exact: true });
+  await form.waitFor();
+  await page.getByRole("button", { name: "Close", exact: true }).filter({ visible: true }).last().click();
+  await form.waitFor({ state: "hidden" });
+  await create.click({ trial: true });
+  await page.getByLabel("On Build box", { exact: true }).filter({ visible: true }).first().waitFor();
   if (compact) {
     await page.goBack();
     await settle(page, 500);
@@ -6287,6 +6312,17 @@ async function shootNotices(context, label, compact) {
   await page.close();
 }
 
+async function checkInboxCreateTarget(page, compact) {
+  const create = page.getByRole("button", { name: "Create ticket", exact: true });
+  const box = await create.boundingBox();
+  const actions = await page.getByLabel("Inbox actions", { exact: true }).first().boundingBox();
+  const { width, height } = page.viewportSize();
+  if (!box || !actions || box.x < 0 || box.y < 0 || box.x + box.width > actions.x || actions.x + actions.width > width || box.y + box.height > height || (compact && (box.width < 44 || box.height < 44))) {
+    throw new Error(`Inbox create target is clipped or too small at ${width}: ${JSON.stringify({ box, actions })}`);
+  }
+  return box;
+}
+
 // --only inbox-usability (issue #151; a fresh daemon per size): Undo after archiving returns to the
 // archived ticket with its row in place (phone: in place of the next ticket; desktop: selected, in view,
 // never counted "new"); the snooze choices work from the keyboard (desktop: H focuses the first, arrows
@@ -6323,8 +6359,7 @@ async function shootInboxUsability(context, label, compact) {
 
   // Create from the header. Closing keeps the Inbox and its unsent draft.
   const create = button("Create ticket");
-  const box = await create.boundingBox();
-  if (!box || box.x + box.width > page.viewportSize().width || (compact && (box.width < 44 || box.height < 44))) throw new Error("Inbox create target is clipped or too small");
+  await checkInboxCreateTarget(page, compact);
   await shoot(page, `${label}-inbox-create`);
   await create.click();
   await page.getByRole("radio", { name: "Write it myself" }).click();
@@ -6714,6 +6749,7 @@ async function shootNeedsMe(context, label, compact) {
   const needs = await count("Needs me");
   const updates = await count("Updates");
   if (needs !== badge || needs !== await rows(true).count() || updates !== homes.length * 3) throw new Error(`Unread: nav ${badge}, needs ${needs}, rows ${await rows(true).count()}, updates ${updates}`);
+  await checkInboxCreateTarget(page, compact);
   await shoot(page, `${label}-needs-me`);
   const reads = lists();
   await tab("Updates").click();
@@ -6727,8 +6763,8 @@ async function shootNeedsMe(context, label, compact) {
       await tab(name).click();
       await settle(page, 300);
       const a = await tab(name).boundingBox();
-      const b = await page.getByLabel("Inbox actions", { exact: true }).first().boundingBox();
-      if (a.x < 0 || a.x + a.width > b.x || b.x + b.width > 360) throw new Error(`${name} or actions clipped at 360`);
+      const create = await checkInboxCreateTarget(page, compact);
+      if (a.x < 0 || a.x + a.width > create.x) throw new Error(`${name} or actions clipped at 360`);
     }
     await page.setViewportSize(SIZES.phone);
   }
@@ -7018,6 +7054,7 @@ try {
     }
     if (only === "push") {
       await shootPushSettings(page, label);
+      await checkPushInboxCreate(page, compact);
       await context.close();
       continue;
     }
