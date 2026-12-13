@@ -716,8 +716,10 @@ function run(argv) {
 const argv = process.argv.slice(2);
 if (process.env.FAKE_MULTICA_LOG) appendFileSync(process.env.FAKE_MULTICA_LOG, `${new Date().toISOString()} multica ${argv.join(" ")}\n`);
 try {
-  const result = run(argv);
-  // A command without --output (`issue comment delete`) answers with a line of text.
+  // Both config show and issue comment delete answer with plain text.
+  const result = argv.join(" ") === "config show"
+    ? { text: `server_url:    ${process.env.FAKE_MULTICA_SERVER_URL || "(not set)"}` }
+    : run(argv);
   process.stdout.write(result && typeof result === "object" && Object.keys(result).length === 1 && typeof result.text === "string" ? `${result.text}\n` : `${JSON.stringify(result)}\n`);
 } catch (error) {
   process.stderr.write(`${error.message}\n`);

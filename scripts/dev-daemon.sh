@@ -7,7 +7,7 @@
 #   scripts/dev-daemon.sh stop
 #
 # Everything lives in $PASEO_DEV_HOME (default: $TMPDIR/paseo-multica-dev). It never touches
-# ~/.paseo, the daemon on 6767, ~/.multica, a real Multica server or GitHub.
+# ~/.paseo or the daemon on 6767. Real services require explicit opt-in.
 # Env: PASEO_DEV_PORT (default: first free port from 6800), KEEP_STATE=1 to keep fixture edits,
 # PASEO_DEV_BIN (default: `paseo` on PATH) to run another Paseo release's CLI, daemon and web UI,
 # PASEO_DEV_NO_MULTICA=1 for a host without Multica (the plugin's default connection is then local).
@@ -18,8 +18,8 @@
 #   PASEO_DEV_REAL_GH=1       the plugin runs your logged-in `gh`, so its review and merge actions
 #                             really change GitHub. Use it only with PRs in a throwaway repo.
 #   PASEO_DEV_REAL_MULTICA=1  the plugin runs your real `multica` CLI and its config, instead of the
-#                             fake CLI and fake API server. Check `multica config show` points at a
-#                             local instance first.
+#                             fake CLI and fake API server. Requires localhost and the testbed workspace.
+#   PASEO_DEV_REAL_WORKSPACE  workspace slug override for a deliberate read-only walk.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -54,8 +54,9 @@ no_multica=${PASEO_DEV_NO_MULTICA:-}
 # PASEO_DEV_PERF=1: the plugin logs each RPC's and watcher tick's cost to <home>/perf.jsonl (scripts/perf.mjs).
 if [ "${PASEO_DEV_PERF:-}" = 1 ]; then export PASEO_MULTICA_PERF="$home/perf.jsonl"; else unset PASEO_MULTICA_PERF; fi
 if [ -n "${PASEO_DEV_SNOOZE_SECONDS:-}" ]; then export PASEO_MULTICA_SNOOZE_SECONDS="$PASEO_DEV_SNOOZE_SECONDS"; else unset PASEO_MULTICA_SNOOZE_SECONDS; fi
+unset PASEO_MULTICA_WORKSPACE_ID
 if [ "$real_multica" = 1 ]; then
-  unset PASEO_MULTICA_BIN PASEO_MULTICA_CONFIG
+  unset PASEO_MULTICA_CONFIG
 elif [ "$no_multica" = 1 ]; then
   # A host without Multica: the plugin's CLI and config point at paths that don't exist, so its
   # default connection is the local (Paseo) one. No fake API server either.
@@ -98,15 +99,25 @@ install_plugin() {
 }
 
 start() {
+  mkdir -p "$home/fake-multica" "$home/fake-gh" "$home/fake-agent"
+  if [ "$real_multica" = 1 ]; then
+    # Use the same executable for discovery and for the plugin, even on a host with several CLIs.
+    PASEO_MULTICA_BIN=${MULTICA_CLI_PATH:-$(command -v multica)} || { echo "multica CLI not found" >&2; exit 1; }
+    PASEO_MULTICA_WORKSPACE_ID=$(node "$repo/scripts/real-multica.mjs")
+    [ -n "$PASEO_MULTICA_WORKSPACE_ID" ] || { echo "Refusing real Multica mode without a workspace id." >&2; exit 1; }
+    export PASEO_MULTICA_BIN PASEO_MULTICA_WORKSPACE_ID
+    echo "Real Multica on localhost, workspace ${PASEO_DEV_REAL_WORKSPACE:-testbed}" >&2
+  fi
   if alive "$home/daemon.pid"; then
+    if [ "${PASEO_MULTICA_WORKSPACE_ID:-}" != "$(cat "$home/real-workspace" 2>/dev/null || true)" ]; then
+      echo "A daemon is already running with a different Multica workspace. Stop it first." >&2
+      exit 1
+    fi
     echo "already running: $(url)"
     exit 0
   fi
-  mkdir -p "$home/fake-multica" "$home/fake-gh" "$home/fake-agent"
   if [ "${KEEP_STATE:-}" != 1 ]; then rm -rf "$home/perf.jsonl" "$FAKE_AGENT_CONTROL" "$FAKE_MULTICA_STATE" "${FAKE_MULTICA_STATE%.json}"-*.json "$FAKE_MULTICA_LOG" "$FAKE_GH_STATE" "$FAKE_GH_LOG" "$FAKE_MULTICA_WORKDIRS" "$home/code" "$home/plugin-data/multica/inbox-presets.json"; fi
   [ "$real_gh" = 1 ] && echo "PASEO_DEV_REAL_GH=1: the plugin will run your real gh; its actions change GitHub" >&2
-  [ "$real_multica" = 1 ] && echo "PASEO_DEV_REAL_MULTICA=1: the plugin will use your real multica CLI and its server" >&2
-
   port=${PASEO_DEV_PORT:-$(free_port 6800)}
   if [ "$port" = 6767 ]; then
     echo "refusing port 6767 (the default daemon port)" >&2
@@ -155,6 +166,13 @@ JSON
   curl -fsS "http://127.0.0.1:$port/api/health" >/dev/null || { echo "daemon did not become healthy, see $home/daemon.out" >&2; exit 1; }
 
   install_plugin
+  # perf.mjs runs separately and must never write to a different workspace from the page.
+  if [ "$real_multica" = 1 ]; then
+    echo "$PASEO_MULTICA_WORKSPACE_ID" >"$home/real-workspace"
+  else
+    rm -f "$home/real-workspace"
+  fi
+
   echo "dev home: $home"
   [ "$real_multica" = 1 ] || echo "fake multica calls: $FAKE_MULTICA_LOG"
   [ "$real_gh" = 1 ] || echo "fake gh calls: $FAKE_GH_LOG"
@@ -168,7 +186,7 @@ stop() {
     alive "$home/daemon.pid" && kill "$(cat "$home/daemon.pid")" 2>/dev/null || true
   fi
   if alive "$home/api.pid"; then kill "$(cat "$home/api.pid")" 2>/dev/null || true; fi
-  rm -f "$home/daemon.pid" "$home/api.pid"
+  rm -f "$home/daemon.pid" "$home/api.pid" "$home/real-workspace"
   # Anything still holding this home (plugin workers, terminal workers) goes too.
   pkill -f -- "--paseo-home $home( |$)" 2>/dev/null || true
   echo "stopped"

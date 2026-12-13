@@ -6349,6 +6349,154 @@ async function shootInboxUsability(context, label, compact) {
   await page.emulateMedia({ colorScheme: SCHEME });
 }
 
+
+// --only rotate (issue #186): turning a phone (or splitting an iPad) can flip `layout.compact`, and
+// Paseo then draws the other layout's tree, so every plugin component mounts afresh. Nothing typed or
+// open may be lost: the New issue form, a half-typed comment, a thread reply, a chat message, a PR line
+// comment, the inbox filter's name. Each step fills its input at the starting size, then moves the
+// viewport through sizes that cross the compact boundary (Paseo draws the wide layout from 600 px) and
+// back, checking after each that the same screen shows with the same text. Sizes: an iPhone in
+// landscape (844x390), an iPhone Pro Max in landscape (932x430), an iPad's two thirds and one third
+// Split View (678 and 438 wide).
+const ROTATIONS = {
+  phone: [
+    ["landscape 844x390", 844, 390],
+    ["portrait 390x844", 390, 844],
+    ["Pro Max landscape 932x430", 932, 430],
+    ["portrait 390x844", 390, 844],
+    ["iPad two thirds 678x1024", 678, 1024],
+    ["iPad one third 438x1024", 438, 1024],
+    ["portrait 390x844", 390, 844],
+  ],
+  desktop: [
+    ["narrow 390x844", 390, 844],
+    ["desktop 1440x900", 1440, 900],
+    ["landscape 844x390", 844, 390],
+    ["desktop 1440x900", 1440, 900],
+  ],
+};
+
+async function rotateThrough(page, label, what, check, { shots = null } = {}) {
+  let n = 0;
+  for (const [name, width, height] of ROTATIONS[label]) {
+    await page.setViewportSize({ width, height });
+    await settle(page, 1000);
+    const deadline = Date.now() + 15_000;
+    let failure = null;
+    for (;;) {
+      try {
+        await check(name);
+        failure = null;
+        break;
+      } catch (error) {
+        failure = error;
+        if (Date.now() > deadline) break;
+        await page.waitForTimeout(400);
+      }
+    }
+    if (failure) {
+      await page.screenshot({ path: join(tmpdir(), `rotate-failed-${label}.png`) }).catch(() => {});
+      throw new Error(`${label}: ${what}: after ${name}: ${failure.message}`);
+    }
+    if (shots && n < 2) await shoot(page, `${label}-rotate-${shots}-${n === 0 ? "a" : "b"}`);
+    n++;
+  }
+  console.log(`${label}: ${what} intact through ${ROTATIONS[label].map(([name]) => name).join(", ")}`);
+}
+
+function visibleOf(page, locator) {
+  return locator.filter({ visible: true }).first();
+}
+
+async function expectValue(box, text, where) {
+  const value = await box.inputValue({ timeout: 2000 });
+  if (value !== text) throw new Error(`${where} is ${JSON.stringify(value)}, not ${JSON.stringify(text)}`);
+}
+
+async function expectText(locator, text, where) {
+  const value = ((await locator.textContent({ timeout: 2000 })) ?? "").trim();
+  if (value !== text) throw new Error(`${where} shows ${JSON.stringify(value)}, not ${JSON.stringify(text)}`);
+}
+
+// New issue: every field, in both modes, from the phone home's button and from a board column's +.
+async function rotateNewIssue(page, label, compact) {
+  const v = (locator) => visibleOf(page, locator);
+  const button = (name) => v(page.getByRole("button", { name, exact: true }));
+  const box = (name) => v(page.getByRole("textbox", { name, exact: true }));
+  const radio = (name) => v(page.getByRole("radio", { name, exact: true }));
+  const open = async () => {
+    if (compact) await navTo(page, compact, "New issue");
+    else await page.getByRole("button", { name: "New issue", exact: true }).filter({ visible: true }).first().click();
+    await radio("Write it myself").waitFor({ timeout: 15_000 });
+  };
+  // Agent writes it: the agent, the project and the prompt.
+  await open();
+  await radio("Docs Bot").click();
+  await box("What the ticket is about").fill("Half a request for the agent to write up");
+  await button("Choose project").click();
+  await button("Checkout revamp").click();
+  await settle(page, 300);
+  const agentFields = async () => {
+    await box("What the ticket is about").waitFor({ timeout: 1000 });
+    await expectValue(box("What the ticket is about"), "Half a request for the agent to write up", "the prompt");
+    if ((await radio("Docs Bot").getAttribute("aria-checked")) !== "true") throw new Error("Docs Bot isn't the picked agent");
+    await expectText(button("Choose project"), "Checkout revamp", "the project");
+    if (await box("Title").isVisible().catch(() => false)) throw new Error("the Title box shows in Agent writes it");
+    const focused = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
+    if (focused !== "What the ticket is about") throw new Error(`the cursor isn't back in the prompt (it is in ${JSON.stringify(focused)})`);
+  };
+  await shoot(page, `${label}-rotate-new-agent-before`);
+  await rotateThrough(page, label, "New issue (Agent writes it)", agentFields, { shots: "new-agent" });
+
+  // Write it myself: every field.
+  await radio("Write it myself").click();
+  await box("Title").fill("Half a title that stays");
+  await box("Description").fill("A description\nover two lines");
+  await button("Choose assignee").click();
+  await button("Builder").click();
+  await button("Choose priority").click();
+  await button("High").click();
+  await v(page.getByRole("switch", { name: "Create another", exact: true })).click();
+  await box("Title").focus();
+  await settle(page, 300);
+  const manualFields = async () => {
+    await expectValue(box("Title"), "Half a title that stays", "the title");
+    await expectValue(box("Description"), "A description\nover two lines", "the description");
+    await expectText(button("Choose assignee"), "Builder", "the assignee");
+    await expectText(button("Choose priority"), "High", "the priority");
+    await expectText(button("Choose project"), "Checkout revamp", "the project");
+    if (!(await v(page.getByRole("switch", { name: "Create another", exact: true })).isChecked())) throw new Error("Create another isn't on");
+    if ((await radio("Write it myself").getAttribute("aria-checked")) !== "true") throw new Error("Write it myself isn't picked");
+    const focused = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
+    if (focused !== "Title") throw new Error(`the cursor isn't back in the title (it is in ${JSON.stringify(focused)})`);
+    // The pickers are closed.
+    for (const name of ["Choose assignee", "Choose priority", "Choose project"]) {
+      if ((await button(name).getAttribute("aria-expanded")) === "true") throw new Error(`${name} is open`);
+    }
+  };
+  await shoot(page, `${label}-rotate-new-manual-before`);
+  await rotateThrough(page, label, "New issue (Write it myself)", manualFields, { shots: "new-manual" });
+
+  // Closing keeps the draft; New issue offers it back, with Discard.
+  await button("Close").click().catch(async () => page.keyboard.press("Escape"));
+  await box("Title").waitFor({ state: "hidden", timeout: 10_000 });
+  await open();
+  await manualFields();
+  await v(page.getByLabel("Restored draft", { exact: true })).waitFor({ timeout: 5000 });
+  await button("Discard draft").click();
+  await box("Title").waitFor({ state: "hidden", timeout: 10_000 });
+  await open();
+  await radio("Write it myself").waitFor({ timeout: 10_000 });
+  if (await page.getByLabel("Restored draft", { exact: true }).filter({ visible: true }).count()) throw new Error("Discard left the draft to be offered again");
+  await expectValue(box("What the ticket is about"), "", "the prompt after Discard");
+  await page.keyboard.press("Escape");
+  await box("What the ticket is about").waitFor({ state: "hidden", timeout: 10_000 });
+}
+
+async function shootRotate(context, page, label, compact) {
+  await rotateNewIssue(page, label, compact);
+}
+
 const browser = await chromium.launch();
 {
   // Every page of every context reports its uncaught errors (the guard in assertNoCrash).
@@ -6548,6 +6696,11 @@ try {
     const page = await context.newPage();
     await openApp(page, compact);
     await openBoard(page, compact);
+    if (only === "rotate") {
+      await shootRotate(context, page, label, compact);
+      await context.close();
+      continue;
+    }
     if (only === "motion") {
       await shootMotion(context, page, label, compact);
       await context.close();

@@ -68,6 +68,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
+import { multicaBin, realWorkspaceId } from "./real-multica.mjs";
 import { HEAVY_BUDGETS, heavyInPage, heavySteps, HEAVY_STEPS } from "./perf-heavy.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -99,6 +100,18 @@ const perfLog = join(home, "perf.jsonl");
 const CARD = /^[A-Z]+-\d+: /;
 const INBOX_ROW = /, (un)?read$/;
 const real = process.env.PASEO_DEV_REAL_MULTICA === "1";
+const workspaceId = real ? realWorkspaceId() : null;
+const workspaceFile = join(home, "real-workspace");
+if (workspaceId !== (existsSync(workspaceFile) ? readFileSync(workspaceFile, "utf8").trim() : null)) {
+  throw new Error("Multica workspace mismatch. Use the same PASEO_DEV_REAL_MULTICA and PASEO_DEV_REAL_WORKSPACE as the dev daemon.");
+}
+// The live step imports server/api.ts below for the event stream and chat writes.
+if (workspaceId) {
+  delete process.env.PASEO_MULTICA_CONFIG;
+  process.env.PASEO_MULTICA_WORKSPACE_ID = workspaceId;
+} else {
+  delete process.env.PASEO_MULTICA_WORKSPACE_ID;
+}
 // What the search step types: a word many invented titles share (PERF_SEARCH to change it).
 const SEARCH = process.env.PERF_SEARCH || (real ? "testbed" : "cache");
 
@@ -677,24 +690,21 @@ async function scrollFps(page, steps = 60, delta = 120) {
   };
 }
 
-function multicaBin() {
-  if (real) return "multica";
-  return join(repo, "scripts", "fake-multica", "multica");
-}
-
 function multicaEnv() {
   if (real) return process.env;
   return { ...process.env, FAKE_MULTICA_STATE: join(home, "fake-multica", "state.json"), FAKE_MULTICA_LOG: join(home, "fake-multica", "calls.log"), FAKE_MULTICA_WORKDIRS: join(home, "multica-runs") };
 }
 
 function retitle(key, title) {
-  execFileSync(multicaBin(), ["issue", "update", key, "--no-start", `--title=${title}`, "--output", "json"], { env: multicaEnv(), stdio: "ignore" });
+  cli(["issue", "update", key, "--no-start", `--title=${title}`, "--output", "json"]);
 }
 
 // ---- live (issue #134) --------------------------------------------------------------------------
 
 function cli(args) {
-  return execFileSync(multicaBin(), args, { env: multicaEnv(), encoding: "utf8" });
+  const bin = real ? multicaBin : join(repo, "scripts", "fake-multica", "multica");
+  const flags = workspaceId ? ["--workspace-id", workspaceId] : [];
+  return execFileSync(bin, [...flags, ...args], { env: multicaEnv(), encoding: "utf8" });
 }
 
 function cliJson(args) {
@@ -1039,6 +1049,12 @@ async function profiled(cdp, file, work) {
 // ---- the run ----------------------------------------------------------------------------------
 
 async function main() {
+  // Every step warms up on a board card, even live, which creates its own ticket later.
+  if (real && cliJson(["issue", "list", "--limit", "1", "--fields", "id"]).total === 0) {
+    console.error('perf: The selected Multica workspace has no tickets. Create a "[testbed] perf seed" ticket in testbed before running perf.');
+    process.exitCode = 1;
+    return;
+  }
   const browser = await chromium.launch();
   try {
     const { context, page, cdp } = await startPage(browser);

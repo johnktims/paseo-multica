@@ -5,7 +5,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { DEFAULT_CONNECTION_ID, type Connection } from "../shared/contracts.ts";
 
-export const DEFAULT_CONNECTION: Connection = { id: DEFAULT_CONNECTION_ID, label: "Default", profile: null, workspaceId: null };
+// The real-mode dev harness pins the default for CLI calls, HTTP and the event stream together.
+export const DEFAULT_CONNECTION: Connection = {
+  id: DEFAULT_CONNECTION_ID, label: "Default", profile: null, workspaceId: process.env.PASEO_MULTICA_WORKSPACE_ID || null,
+};
 // The default connection on a host without Multica: the host's own Paseo (issue #89).
 export const DEFAULT_LOCAL_CONNECTION: Connection = { id: DEFAULT_CONNECTION_ID, label: "Local", profile: null, workspaceId: null, type: "paseo" };
 

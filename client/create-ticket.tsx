@@ -21,6 +21,7 @@ import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 import { failureText } from "./outbox";
 import { buttonBox, font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { EMPTY_FIELDS, readNewIssueFields, writeNewIssueFields, type NewIssueFields, type NewIssueFocus } from "./new-issue-draft";
 
 type Mode = "agent" | "manual";
 
@@ -30,6 +31,11 @@ interface CreateTicketDialogProps {
   // neither. Phone browsers keep the host's scrolling body; the browser keeps inputs in view.
   compact: boolean;
   open: boolean;
+  // Where what is typed is kept (new-issue-draft.ts), so it outlives this component: a rotation that
+  // flips the layout draws the form again from it. One slot per place the form opens from.
+  slot: string;
+  // The form came back with an unsent draft in it: it says so, with Discard.
+  restored?: boolean;
   project: { id: string; label: string } | null;
   // Set when a board column's + opened the form: the ticket starts in that column's first status.
   statusCategory?: string | null;
@@ -39,7 +45,7 @@ interface CreateTicketDialogProps {
   onCreated(issueId: string): void;
 }
 
-export function CreateTicketDialog({ theme, compact: compactLayout, open, project, statusCategory = null, prefill = null, onClose, onCreated }: CreateTicketDialogProps) {
+export function CreateTicketDialog({ theme, compact: compactLayout, open, slot, restored = false, project, statusCategory = null, prefill = null, onClose, onCreated }: CreateTicketDialogProps) {
   // With several hosts on show, the title says where the ticket goes.
   const source = useSource();
   const hosts = useOptionalShownHosts();
@@ -53,7 +59,7 @@ export function CreateTicketDialog({ theme, compact: compactLayout, open, projec
       >
         {open && (
           <KeyboardInHostSheet>
-            <CreateTicketForm theme={theme} compact={compact} project={project} statusCategory={statusCategory} prefill={prefill} onClose={onClose} onCreated={onCreated} />
+            <CreateTicketForm key={slot} theme={theme} compact={compact} slot={slot} restored={restored} project={project} statusCategory={statusCategory} prefill={prefill} onClose={onClose} onCreated={onCreated} />
           </KeyboardInHostSheet>
         )}
       </Modal.Content>
@@ -61,7 +67,21 @@ export function CreateTicketDialog({ theme, compact: compactLayout, open, projec
   );
 }
 
-function CreateTicketForm({ theme, compact, project, statusCategory, prefill, onClose, onCreated }: Omit<CreateTicketDialogProps, "open">) {
+// The form's fields, kept in the store on every change (the state is only for drawing them).
+function useFields(slot: string, initial: NewIssueFields) {
+  const [fields, setFields] = useState<NewIssueFields>(() => ({ ...initial, ...readNewIssueFields(slot) }));
+  const latest = useRef(fields);
+  latest.current = fields;
+  function patch(change: Partial<NewIssueFields>) {
+    const next = { ...latest.current, ...change };
+    latest.current = next;
+    setFields(next);
+    writeNewIssueFields(slot, next);
+  }
+  return [fields, patch, latest] as const;
+}
+
+function CreateTicketForm({ theme, compact, slot, restored, project, statusCategory, prefill, onClose, onCreated }: Omit<CreateTicketDialogProps, "open">) {
   const phone = useCompactKeys();
   const updateViewPrefs = useUpdateViewPrefs();
   const qk = useKey();
@@ -74,12 +94,19 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
   // Quick Create can't take a status, so a column's + starts on "Write it myself". A local
   // connection has no Quick Create: you write the ticket, and picking an agent starts it.
   const local = useIsLocal();
-  const [pickedMode, setMode] = useState<Mode>(statusCategory || prefill ? "manual" : "agent");
+  const [values, patch] = useFields(slot, { ...EMPTY_FIELDS, title: prefill?.title ?? "", description: prefill?.description ?? "" });
+  const { prompt, title, description, priority, another } = values;
+  const pickedMode: Mode = values.mode ?? (statusCategory || prefill ? "manual" : "agent");
+  const setMode = (value: Mode) => patch({ mode: value });
   const mode: Mode = local ? "manual" : pickedMode;
-  const [pickedAgentId, setPickedAgentId] = useState<string | null>(null);
-  const [prompt, setPrompt] = useState("");
-  const [title, setTitle] = useState(prefill?.title ?? "");
-  const [description, setDescription] = useState(prefill?.description ?? "");
+  const pickedAgentId = values.agentId ?? null;
+  const setPickedAgentId = (value: string | null) => patch({ agentId: value });
+  const setPrompt = (value: string) => patch({ prompt: value });
+  const setTitle = (value: string) => patch({ title: value });
+  const setDescription = (value: string) => patch({ description: value });
+  // The box that had the cursor gets it back when the form is drawn again.
+  const focusTarget: NewIssueFocus = mode === "agent" ? "prompt" : values.focus && values.focus !== "prompt" ? values.focus : "title";
+  const focusing = (which: NewIssueFocus) => () => patch({ focus: which });
   const me = useMe();
   const agent =
     agents.find((candidate) => candidate.id === (pickedAgentId ?? savedAgentId)) ??
@@ -87,15 +114,16 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
     agents[0];
   // Write it myself: the ticket's assignee and priority. The assignee starts as the agent last
   // picked under "Agent writes it", if any; picking "Unassigned" (null) is a choice of its own.
-  const [pickedAssignee, setPickedAssignee] = useState<string | null | undefined>(prefill ? prefill.assigneeId : undefined);
+  const pickedAssignee = values.assignee !== undefined ? values.assignee : prefill ? prefill.assigneeId : undefined;
+  const setPickedAssignee = (value: string | null) => patch({ assignee: value });
   const assigneeId = pickedAssignee === undefined ? (agents.find((candidate) => candidate.id === savedAgentId)?.id ?? null) : pickedAssignee;
   const assigneeChoice = agents.find((candidate) => candidate.id === assigneeId);
   const assigneeName = assigneeChoice ? choiceLabel(assigneeChoice) : null;
   // An agent assigned here starts at once unless the ticket starts in Backlog (issue #154).
   const startNote = agentStartNote(assigneeChoice?.name, statusCategory);
-  const [priority, setPriority] = useState<(typeof PRIORITIES)[number]>("none");
+  const setPriority = (value: (typeof PRIORITIES)[number]) => patch({ priority: value });
   const [choosing, setChoosing] = useState<"assignee" | "priority" | null>(null);
-  const [another, setAnother] = useState(false);
+  const setAnother = (value: boolean) => patch({ another: value });
   const [lastCreated, setLastCreated] = useState<{ id: string; identifier: string } | null>(null);
   const titleRef = useRef<{ focus?(): void; setSelection?(start: number, end: number): void; setSelectionRange?(start: number, end: number): void } | null>(null);
   // A title given in advance (Make this a ticket) shows from its start, not scrolled to its end
@@ -105,7 +133,8 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
     const timer = setTimeout(() => (titleRef.current?.setSelection ?? titleRef.current?.setSelectionRange)?.call(titleRef.current, 0, 0), 50);
     return () => clearTimeout(timer);
   }, []);
-  const [projectId, setProjectId] = useState(project?.id ?? null);
+  const projectId = values.projectId !== undefined ? values.projectId : (project?.id ?? null);
+  const setProjectId = (value: string | null) => patch({ projectId: value });
   const [choosingProject, setChoosingProject] = useState(false);
   const projectTitle = useProjects().find((candidate) => candidate.id === projectId)?.title ?? (projectId === project?.id ? project?.label : undefined);
 
@@ -125,7 +154,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
               statusCategory,
             )
           : null;
-        const created = await createIssue({ title, description, projectId, status, assigneeId, priority });
+        const created = await createIssue({ title, description, projectId, status, assigneeId, priority: priority as (typeof PRIORITIES)[number] });
         // On a local connection the agent and model picked here are the next ticket's default.
         if (local && assigneeId) updateViewPrefs({ quickCreateAgentId: assigneeId });
         return created;
@@ -140,11 +169,12 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
         // Stay open for the next one: the project, assignee and priority carry over, the text does not.
         toast.show(`Created ${created.identifier}.`, { variant: "success" });
         setLastCreated(created);
-        setTitle("");
-        setDescription("");
+        patch({ title: "", description: "", focus: "title" });
         setTimeout(() => titleRef.current?.focus?.(), 0);
         return;
       }
+      // Sent: nothing is left to offer back.
+      writeNewIssueFields(slot, null);
       onClose();
       if (created) {
         toast.show(`Created ${created.identifier}.`, { variant: "success" });
@@ -176,6 +206,7 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
       <Pressable
         accessibilityRole="radio"
         accessibilityState={{ checked: selected }}
+        aria-checked={selected}
         onPress={onPress}
         style={{
           height: heights.button,
@@ -244,7 +275,8 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
             onSend={() => send.mutate()}
             canSend={canSubmit}
             multiline
-            autoFocus
+            autoFocus={focusTarget === "prompt"}
+            onFocus={focusing("prompt")}
             style={{ ...inputStyle, minHeight: 96, textAlignVertical: "top" }}
           />
         </>
@@ -259,7 +291,8 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
             onChangeText={setTitle}
             onSend={() => send.mutate()}
             canSend={canSubmit}
-            autoFocus
+            autoFocus={focusTarget === "title"}
+            onFocus={focusing("title")}
             style={inputStyle}
           />
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>
@@ -343,6 +376,8 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
             onSend={() => send.mutate()}
             canSend={canSubmit}
             multiline
+            autoFocus={focusTarget === "description"}
+            onFocus={focusing("description")}
             style={{ ...inputStyle, minHeight: 96, textAlignVertical: "top" }}
           />
         </>
@@ -352,6 +387,22 @@ function CreateTicketForm({ theme, compact, project, statusCategory, prefill, on
 
   const submit = (
     <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap", gap: space[3] }}>
+      {restored && (
+        <View accessibilityLabel="Restored draft" style={{ flexDirection: "row", alignItems: "center", gap: space[2], flexGrow: 1 }}>
+          <Text style={{ ...font.caption, color: colors.textMuted }}>Your unsent draft.</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Discard draft"
+            hitSlop={8}
+            onPress={() => {
+              writeNewIssueFields(slot, null);
+              onClose();
+            }}
+          >
+            <Text style={{ ...font.caption, color: colors.link, fontWeight: weight.semibold }}>Discard</Text>
+          </Pressable>
+        </View>
+      )}
       {mode === "manual" && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
           <Switch accessibilityLabel="Create another" value={another} onValueChange={setAnother} />

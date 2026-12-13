@@ -316,6 +316,7 @@ export function seed(now = Date.now(), variant = process.env.FAKE_MULTICA_FIXTUR
   if (!alt) return state;
   state.workspace_name = alt.workspaceName;
   state.workspace_id = alt.workspaceId;
+  state.issuePrefix = alt.prefix;
   for (const issue of state.issues) {
     issue.identifier = `${alt.prefix}-${issue.number}`;
     issue.title = alt.titles[issue.number] ?? issue.title;
