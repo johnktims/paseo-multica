@@ -1476,6 +1476,195 @@ async function shootOutbox(page, label, compact) {
   }
 }
 
+// Issue #188: Edit, the up arrow and Cancel on a comment of yours waiting behind a run, against the
+// fake's state (which has the real server's shapes: `can_supplement` on running runs, `--steer`,
+// `supplements` for what a turn was handed). LUM-1's Builder run takes added messages; LUM-6's Docs
+// Bot run doesn't. Needs a fresh daemon per size: it ends Builder's run.
+function steerFacts(identifier, ending) {
+  const state = fakeState();
+  const issue = state.issues.find((item) => item.identifier === identifier);
+  const comments = state.comments.filter((comment) => comment.issue_id === issue.id && comment.content.endsWith(ending));
+  const ids = new Set(comments.map((comment) => comment.id));
+  const runs = state.runs.filter((run) => run.issue_id === issue.id && ids.has(run.trigger_comment_id));
+  const handed = (state.supplements ?? []).filter((item) => ids.has(item.comment_id));
+  return { comments, runs, handed, running: state.runs.find((run) => run.issue_id === issue.id && run.status === "running") ?? null };
+}
+
+async function waitForSteer(check, what, ms = 20_000) {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const result = check();
+    if (result === true) return;
+    if (Date.now() > deadline) throw new Error(`${what}: ${result}`);
+    await new Promise((done) => setTimeout(done, 250));
+  }
+}
+
+function streamControl(value) {
+  const path = join(home, "fake-multica", "stream-control.json");
+  if (value) writeFileSync(path, JSON.stringify(value));
+  else rmSync(path, { force: true });
+}
+
+async function shootSteer(page, label, compact) {
+  const box = page.getByRole("textbox", { name: "Comment", exact: true });
+  const send = page.getByRole("button", { name: "Send comment", exact: true });
+  const visible = (name) => page.getByRole("button", { name, exact: true }).filter({ visible: true });
+  const say = async (text, identifier = "LUM-1") => {
+    await box.fill(text);
+    await send.click();
+    await waitForComments(identifier, [text]);
+  };
+  const queuedOnce = (identifier, text) => () => {
+    const facts = steerFacts(identifier, text);
+    if (facts.comments.length !== 1) return `${facts.comments.length} comments`;
+    const waiting = facts.runs.filter((run) => run.status === "queued");
+    return waiting.length === 1 ? true : `${waiting.length} queued runs`;
+  };
+  await openTicket(page, TICKET, "Understood, timeouts only");
+
+  // Sent during Builder's run: it queues as before, and its "Queued · …" line ends in Edit, the up
+  // arrow and Cancel, each a 44 pt tap box on a phone.
+  const first = `Use the staging keys for this (${label})`;
+  await say(first);
+  const arrow = visible("Send to the current run now").last();
+  await arrow.waitFor({ timeout: 20_000 });
+  await visible("Edit queued comment").last().waitFor();
+  await visible("Cancel queued comment").last().waitFor();
+  await toLatest(page);
+  if (compact) {
+    const boxes = [];
+    for (const name of ["Edit queued comment", "Send to the current run now", "Cancel queued comment"]) boxes.push(await visible(name).last().boundingBox());
+    for (const [index, tap] of boxes.entries()) {
+      if (tap.width < 44 || tap.height < 44) throw new Error(`a queued comment's button is ${tap.width}x${tap.height}, under 44 pt`);
+      const next = boxes[index + 1];
+      if (next && next.x < tap.x + tap.width - 0.5) throw new Error("the queued comment's tap boxes overlap");
+    }
+    console.log(`${label}: Edit, the arrow and Cancel are ${boxes.map((tap) => `${Math.round(tap.width)}x${Math.round(tap.height)}`).join(", ")} tap boxes, side by side`);
+  }
+  await shoot(page, `${label}-steer-queued`);
+
+  // The arrow: one comment in the thread, handed to the running turn once, no follow-up run for it.
+  await arrow.click();
+  await page.getByText("Added to the current run", { exact: true }).first().waitFor({ timeout: 15_000 });
+  await waitForSteer(() => {
+    const facts = steerFacts("LUM-1", first);
+    if (facts.comments.length !== 1) return `${facts.comments.length} comments`;
+    if (facts.handed.length !== 1 || facts.handed[0].task_id !== facts.running?.id) return `handed ${JSON.stringify(facts.handed)}`;
+    if (facts.runs.some((run) => ["queued", "dispatched", "running"].includes(run.status))) return "a follow-up run is waiting for it";
+    return true;
+  }, "the arrow");
+  await settle(page, 600);
+  await toLatest(page);
+  await shoot(page, `${label}-steer-added`);
+  console.log(`${label}: the arrow put the comment in Builder's running turn once, one comment in the thread, no follow-up run`);
+
+  // Desktop: the key does the same for the newest comment waiting.
+  if (!compact) {
+    const keyed = `Also check the retry log (${label})`;
+    await say(keyed);
+    await visible("Send to the current run now").last().waitFor({ timeout: 20_000 });
+    await page.getByText("Understood, timeouts only", { exact: false }).first().click();
+    await page.keyboard.press("Control+Shift+U");
+    await waitForSteer(() => (steerFacts("LUM-1", keyed).handed.length === 1 ? true : "not handed"), "Mod+Shift+U");
+    await page.keyboard.press("Shift+?");
+    await page.getByText("Send your queued comment to the current run", { exact: true }).first().waitFor({ timeout: 5_000 });
+    await page.keyboard.press("Escape");
+    console.log(`${label}: Mod+Shift+U sent the newest queued comment into the run; the shortcut help lists it`);
+  }
+
+  // Edit: the comment is taken back (its run cancelled) and its text is in the box; sending it again
+  // queues the edited text once.
+  const draft = `Rotate the keys after the deploy (${label})`;
+  await say(draft);
+  await waitForSteer(queuedOnce("LUM-1", draft), "queued before Edit");
+  await visible("Edit queued comment").last().click();
+  await expectEditFocused(box, draft, "Edit on a queued comment");
+  await waitForSteer(() => {
+    const facts = steerFacts("LUM-1", draft);
+    return facts.comments.length === 0 && facts.runs.every((run) => run.status === "cancelled") ? true : `${facts.comments.length} comments, runs ${facts.runs.map((run) => run.status)}`;
+  }, "Edit took it back");
+  await toLatest(page);
+  await shoot(page, `${label}-steer-edit`);
+  const edited = `Rotate the keys before the deploy (${label})`;
+  await box.fill(edited);
+  await send.click();
+  await waitForComments("LUM-1", [edited]);
+  await waitForSteer(queuedOnce("LUM-1", edited), "the edited text queued once");
+  console.log(`${label}: Edit took the comment back into the box; the edited text was sent and queued once`);
+
+  // Cancel on the newest comment: gone with its run, an Undo row; Undo sends it again, once.
+  await visible("Cancel queued comment").last().click();
+  await page.getByText("Comment withdrawn.", { exact: true }).first().waitFor({ timeout: 15_000 });
+  await waitForSteer(() => {
+    const facts = steerFacts("LUM-1", edited);
+    return facts.comments.length === 0 && facts.runs.every((run) => run.status === "cancelled") ? true : `${facts.comments.length} comments, runs ${facts.runs.map((run) => run.status)}`;
+  }, "Cancel withdrew it");
+  await settle(page, 500);
+  await shoot(page, `${label}-steer-cancelled`);
+  await visible("Undo").first().click();
+  await waitForSteer(queuedOnce("LUM-1", edited), "Undo sent it again once");
+  console.log(`${label}: Cancel withdrew the comment and its run; Undo sent it again, once`);
+
+  // Cancel on one with a comment after it asks first, since sending it again would move it.
+  const older = `Ping me when it is merged (${label})`;
+  const newer = `Thanks (${label})`;
+  await say(older);
+  await say(newer);
+  await waitForSteer(queuedOnce("LUM-1", newer), "both queued");
+  await page.getByText(older, { exact: true }).first().waitFor();
+  const olderCancel = page.locator("div").filter({ has: page.getByText(older, { exact: true }) }).filter({ has: visible("Cancel queued comment") }).last().getByRole("button", { name: "Cancel queued comment", exact: true });
+  await olderCancel.click();
+  await page.getByText("Withdraw this comment?", { exact: true }).waitFor({ timeout: 5_000 });
+  await shoot(page, `${label}-steer-confirm`);
+  await page.getByRole("button", { name: "Confirm withdraw comment" }).click();
+  await waitForSteer(() => (steerFacts("LUM-1", older).comments.length === 0 && steerFacts("LUM-1", newer).comments.length === 1 ? true : "not withdrawn alone"), "Cancel after confirming");
+  console.log(`${label}: Cancel on an earlier comment asked first, then withdrew only that one`);
+
+  // A run that can't take added messages (Docs Bot on LUM-6): Edit and Cancel, no arrow.
+  if (compact) await page.goBack();
+  else await page.getByRole("button", { name: "Back to board" }).click();
+  await settle(page, 500);
+  await openTicket(page, /^LUM-6: /, "Users searching for a ticket number");
+  const docs = `Rank by recency too (${label})`;
+  await say(docs, "LUM-6");
+  await visible("Edit queued comment").last().waitFor({ timeout: 20_000 });
+  await settle(page, 1000);
+  if (await visible("Send to the current run now").count()) throw new Error("an arrow on a comment waiting behind a run that can't take added messages");
+  await toLatest(page);
+  await shoot(page, `${label}-steer-unsupported`);
+  console.log(`${label}: behind Docs Bot's run, which can't take added messages, the comment has Edit and Cancel and no arrow`);
+
+  // The run ended before the tap (the page didn't know yet): nothing changes, and the comment says
+  // the follow-up run handles it.
+  if (compact) await page.goBack();
+  else await page.getByRole("button", { name: "Back to board" }).click();
+  await settle(page, 500);
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  const late = `One more thing before you finish (${label})`;
+  await say(late);
+  const lateArrow = visible("Send to the current run now").last();
+  await lateArrow.waitFor({ timeout: 20_000 });
+  await toLatest(page);
+  streamControl({ stall: true });
+  try {
+    const state = fakeState();
+    const issue = state.issues.find((item) => item.identifier === "LUM-1");
+    const running = state.runs.find((run) => run.issue_id === issue.id && run.status === "running");
+    Object.assign(running, { status: "completed", completed_at: new Date().toISOString() });
+    writeFileSync(join(home, "fake-multica", "state.json"), JSON.stringify(state));
+    await lateArrow.click();
+    await page.getByText("The run ended first; Builder handles this in the follow-up run", { exact: true }).first().waitFor({ timeout: 15_000 });
+  } finally {
+    streamControl(null);
+  }
+  await waitForSteer(queuedOnce("LUM-1", late), "the late comment kept its follow-up run");
+  if (steerFacts("LUM-1", late).handed.length) throw new Error("a comment was handed to a run that had ended");
+  await settle(page, 500);
+  await shoot(page, `${label}-steer-ended`);
+  console.log(`${label}: with the run ended before the tap, nothing changed and the comment says the follow-up run handles it`);
+}
+
 // Chat (issue #100) against the fake's chat switches (chat-control.json beside its state): the list,
 // a conversation, New chat, two messages sent while the agent replies (each its own turn, in order),
 // a slow send, a failed send held with Retry (failing before and after posting: one message each),
@@ -6414,6 +6603,11 @@ try {
     }
     if (only === "outbox") {
       await shootOutbox(page, label, compact);
+      await context.close();
+      continue;
+    }
+    if (only === "steer") {
+      await shootSteer(page, label, compact);
       await context.close();
       continue;
     }

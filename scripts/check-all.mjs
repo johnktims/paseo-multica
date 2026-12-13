@@ -42,7 +42,7 @@ const { values } = parseArgs({
 // plugin from before #141), scaled (one fake daemon with FAKE_MULTICA_SCALE=500).
 const SETS = {
   default: "plain",
-  ticket: "plain", latest: "plain", links: "plain", rapid: "plain", outbox: "plain", send: "plain",
+  ticket: "plain", latest: "plain", links: "plain", rapid: "plain", outbox: "plain", steer: "plain", send: "plain",
   scroll: "plain", pr: "plain", "pr-actions": "plain", "pr-list": "plain", push: "plain", keys: "plain",
   connections: "plain", theme: "plain", motion: "plain", chat: "plain", loading: "plain", back: "plain",
   enter: "plain", measure: "plain", "inbox-filters": "plain", "inbox-usability": "plain",

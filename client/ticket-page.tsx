@@ -30,6 +30,10 @@ import { Composer } from "./ticket-composer";
 import { TicketProperties } from "./ticket-properties";
 import { TicketWorkspaces } from "./ticket-workspaces";
 import { TicketCommand } from "./ticket-command";
+import { useQueuedAction } from "./queued-comment";
+import { queuedActions } from "../shared/queued-comment";
+import { useIsLocal } from "./local";
+import { UndoToastRow } from "./inbox-ticket";
 import type { FieldRequest } from "./ticket-details";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { StatusIcon } from "./status-icon";
@@ -315,6 +319,16 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   useShortcut("ticket.project", () => editField("project"), { scope });
   useShortcut("ticket.reply", () => (data ? setReplyRequest(Date.now()) : false), { scope });
   useShortcut("ticket.command", () => (data ? setCommandRequest(Date.now()) : false), { scope });
+  // The up arrow on your newest comment that can go into the running turn now (issue #188).
+  const queuedAct = useQueuedAction();
+  const local = useIsLocal();
+  useShortcut("ticket.steer", () => {
+    const threads = comments.data?.threads ?? [];
+    const candidates = threads.flatMap((thread) => [thread.root, ...thread.replies].map((comment) => ({ comment, actions: queuedActions(comment, thread, runs, local) })));
+    const newest = candidates.filter((candidate) => candidate.actions?.steer).sort((a, b) => a.comment.createdAt.localeCompare(b.comment.createdAt)).at(-1);
+    if (!newest || !data) return false;
+    void queuedAct({ issueId, identifier: data.identifier, comment: newest.comment, actions: newest.actions!, last: false }, "steer");
+  }, { scope });
   // Copy link (Mod+Shift+,): the menu row opens with its "Link copied" in place.
   useShortcut("ticket.copy-link", () => {
     if (!copyLink) return false;
@@ -912,7 +926,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
             <Fade show={floating.offscreen} appear>
               <JumpToLatest theme={theme} compact={compact} unseen={floating.unseen} onPress={() => scrollOnTap("latest")} />
             </Fade>
-            {footer}
+            {footer ?? <UndoToastRow theme={theme} compact={compact} onReopen={() => {}} />}
             <View style={{ borderTopWidth: compact ? 1 : 0, borderTopColor: colors.divider }}>{composer}</View>
           </ChatFabClearance>
         </View>

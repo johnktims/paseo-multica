@@ -27,6 +27,8 @@ import { LinkedMarkdown } from "./link-chips";
 import { useLinkScope } from "./link-chips";
 import { commentWebUrl } from "../shared/web-links";
 import { canCopy, copy, useFlash } from "./share";
+import { QueuedButtons, QueuedNote, useQueuedState, type QueuedTarget } from "./queued-comment";
+import { queuedActions } from "../shared/queued-comment";
 
 // Off screen the browser skips drawing a thread or a group of lines (client/offscreen.ts).
 const COMMENT_SKIP = offscreenSkip(160, 4);
@@ -125,6 +127,7 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
       node
     );
   const threadIds = new Set(items.flatMap((item) => (item.kind === "thread" ? [item.thread.root.id] : [])));
+  const lastThreadId = items.findLast((item) => item.kind === "thread")?.id ?? null;
   // Replies wait in their thread's card; comments (and replies to a thread not shown) at the end.
   const loose = pending.filter((entry) => !entry.parentId || !threadIds.has(entry.parentId));
   // Your newest waiting comment is the newest thing on the page.
@@ -186,7 +189,8 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
         // What the card shows beyond its thread, as one string: it draws again only when this, the
         // thread or its runs and waiting replies change (performance round 3).
         const signature = [
-          ...comments.map((comment) => `${comment.id}|${commentRunHint(comment.id, runs, local, waiting) ?? ""}|${sent.has(comment.id) ? 1 : 0}|${timeAgo(comment.createdAt, { now, ago: true })}`),
+          ...comments.map((comment) => `${comment.id}|${commentRunHint(comment.id, runs, local, waiting) ?? ""}|${sent.has(comment.id) ? 1 : 0}|${timeAgo(comment.createdAt, { now, ago: true })}|${JSON.stringify(queuedActions(comment, item.thread, runs, local))}`),
+          item.id === lastThreadId && loose.length === 0 ? "last" : "",
           ...item.live.map((run) => `${run.id}|${settling?.get(run.id) ? "settling" : ""}`),
           item.live.length ? String(now) : "",
           threadPending.some((entry) => entry.id === followId) ? `follow:${followId}` : "",
@@ -215,6 +219,7 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
             liveRow={liveRow}
             onQueued={onQueued}
             signature={signature}
+            lastThread={item.id === lastThreadId && loose.length === 0}
           />
         );
   }
@@ -276,7 +281,10 @@ function Line({ theme, issueId, line, now }: { theme: PluginTheme; issueId: stri
   );
 }
 
-type CommentViewProps = { theme: PluginTheme; comment: Comment; now: number; highlighted: boolean; small: boolean; hint: string | null; justSent: boolean; emoji?: string | null; link?: string | null };
+type CommentViewProps = { theme: PluginTheme; comment: Comment; now: number; highlighted: boolean; small: boolean; hint: string | null; justSent: boolean; emoji?: string | null; link?: string | null; queued?: QueuedTarget | null; compact?: boolean };
+
+const sameQueued = (a: QueuedTarget | null | undefined, b: QueuedTarget | null | undefined) =>
+  a === b || (Boolean(a) && Boolean(b) && a!.last === b!.last && a!.issueId === b!.issueId && JSON.stringify(a!.actions) === JSON.stringify(b!.actions));
 
 // A comment draws again only when what it shows changes: its fields, its flags, or the minute its
 // time reads (performance round 3: a thread of hundreds of comments used to draw every one of them
@@ -289,6 +297,8 @@ export const CommentView = memo(CommentViewBody, (a, b) =>
   a.justSent === b.justSent &&
   a.emoji === b.emoji &&
   a.link === b.link &&
+  a.compact === b.compact &&
+  sameQueued(a.queued, b.queued) &&
   sameComment(a.comment, b.comment) &&
   timeAgo(a.comment.createdAt, { now: a.now, ago: true }) === timeAgo(b.comment.createdAt, { now: b.now, ago: true }),
 );
@@ -297,9 +307,11 @@ function sameComment(a: Comment, b: Comment): boolean {
   return a === b || (a.id === b.id && a.authorName === b.authorName && a.authorIsAgent === b.authorIsAgent && a.content === b.content && a.createdAt === b.createdAt);
 }
 
-function CommentViewBody({ theme, comment, now, highlighted, small, hint, justSent, emoji, link }: CommentViewProps) {
+function CommentViewBody({ theme, comment, now, highlighted, small, hint, justSent, emoji, link, queued, compact = false }: CommentViewProps) {
   countRender("Comment");
   const colors = paletteOf(theme);
+  // After the up arrow (issue #188): one quiet line saying what happened, in place of the hint.
+  const { note } = useQueuedState(comment.id);
   // "Copy link to comment" (issue #127): Multica's address for the comment, its ticket's with
   // #comment-<id>. The confirmation takes the place of the time's line end, like "Sent".
   const copied = useFlash();
@@ -323,11 +335,19 @@ function CommentViewBody({ theme, comment, now, highlighted, small, hint, justSe
         ) : null}
         </View>
         <LinkedMarkdown theme={theme}>{comment.content}</LinkedMarkdown>
-        {hint ? (
+        {note ? (
+          <QueuedNote theme={theme} text={note} />
+        ) : hint ? (
           // What Multica did with the comment: the run it queued for an agent, as `issue runs` shows it.
-          <View accessibilityLabel={hint} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], marginTop: space[0.5] }}>
-            <Icon name={hint.startsWith("Queued") ? "Clock" : hint.endsWith(WAITING_HINT) ? "ShieldAlert" : "Bot"} size={iconSize.sm} color={hint.endsWith(WAITING_HINT) ? colors.warning : colors.textMuted} />
-            <Text style={{ flex: 1, color: hint.endsWith(WAITING_HINT) ? colors.warningText : colors.textMuted, ...font.caption }}>{hint}</Text>
+          // A comment of yours still waiting has Edit, the up arrow and Cancel at its end (issue #188).
+          // On a phone the buttons go under the line, from its start: the line stays whole and the
+          // floating chat button at the right edge never covers them.
+          <View style={{ flexDirection: compact && queued ? "column" : "row", alignItems: compact && queued ? "flex-start" : "center", gap: compact && queued ? space[2] : space[1.5], marginTop: space[0.5] }}>
+            <View accessibilityLabel={hint} style={{ flex: compact && queued ? undefined : 1, alignSelf: compact && queued ? "stretch" : undefined, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+              <Icon name={hint.startsWith("Queued") ? "Clock" : hint.endsWith(WAITING_HINT) ? "ShieldAlert" : "Bot"} size={iconSize.sm} color={hint.endsWith(WAITING_HINT) ? colors.warning : colors.textMuted} />
+              <Text style={{ flex: 1, color: hint.endsWith(WAITING_HINT) ? colors.warningText : colors.textMuted, ...font.caption }}>{hint}</Text>
+            </View>
+            {queued ? <QueuedButtons theme={theme} target={queued} compact={compact} /> : null}
           </View>
         ) : null}
       </View>
@@ -358,6 +378,8 @@ interface CommentCardProps {
   arrived?: ReadonlySet<string>;
   // Everything else the card shows, as TicketActivity sums it up (see there).
   signature: string;
+  // The newest thread on the page: a comment waiting there can be withdrawn with Undo (issue #188).
+  lastThread: boolean;
 }
 
 const sameList = <T,>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((item, index) => item === b[index]);
@@ -377,13 +399,21 @@ const CommentCard = memo(CommentCardBody, (a, b) =>
   (a.pending.length === 0 || a.outbox === b.outbox),
 );
 
-function CommentCardBody({ theme, issueId, identifier, thread, live, compact, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, sent, follow, liveRow, onQueued, settling, arrived }: CommentCardProps) {
+function CommentCardBody({ theme, issueId, identifier, thread, live, compact, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, sent, follow, liveRow, onQueued, settling, arrived, lastThread }: CommentCardProps) {
   const colors = paletteOf(theme);
   // Queued comments on a local connection reach the agent together (commentRunHint).
   const local = useIsLocal();
   const waiting = useContext(WaitingRuns);
   const linkScope = useLinkScope(useSource());
   const comments = [thread.root, ...thread.replies];
+  // A comment of yours waiting behind a run (issue #188). It is the last where it stands when it is
+  // its thread's newest reply, or the root of the newest thread with no replies yet.
+  const queuedTarget = (comment: Comment, index: number): QueuedTarget | null => {
+    const actions = queuedActions(comment, thread, runs, local);
+    if (!actions) return null;
+    const last = index > 0 ? index === comments.length - 1 && pending.length === 0 : lastThread && comments.length === 1;
+    return { issueId, identifier, comment, actions, last };
+  };
   return (
     // Multica's comment card: 12 above and below, 16 at the sides, 12 px corners.
     <View style={{ gap: space[3], paddingVertical: space[3], paddingHorizontal: space[4], borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...colors.cardShadow }}>
@@ -396,7 +426,7 @@ function CommentCardBody({ theme, issueId, identifier, thread, live, compact, ru
             style={index > 0 ? { marginLeft: space[3], paddingLeft: space[3], borderLeftWidth: 2, borderLeftColor: colors.divider } : undefined}
           >
             <Arrive animate={index > 0 && Boolean(arrived?.has(comment.id)) && !sent.has(comment.id)}>
-              <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs, local, waiting)} justSent={sent.has(comment.id)} link={canCopy ? commentWebUrl(linkScope, identifier, comment.id) : null} />
+              <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs, local, waiting)} justSent={sent.has(comment.id)} link={canCopy ? commentWebUrl(linkScope, identifier, comment.id) : null} queued={queuedTarget(comment, index)} compact={compact} />
             </Arrive>
             {live
               .filter((run) => run.triggerCommentId === comment.id)

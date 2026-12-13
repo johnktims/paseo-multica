@@ -121,6 +121,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: "ticket.project", title: "Move to project", group: "Issue", combo: "Shift+P", scope: "ticket" },
   { id: "ticket.reply", title: "Comment", group: "Issue", combo: "R", scope: "ticket" },
   { id: "ticket.command", title: "Run a command", group: "Issue", combo: "T", scope: "ticket" },
+  // Issue #188: the up arrow on your newest comment still waiting behind a run that can take it.
+  { id: "ticket.steer", title: "Send your queued comment to the current run", group: "Issue", combo: "Mod+Shift+U", scope: "ticket" },
   // Multica's app has "Copy issue link" with no key; this is Linear's, which Paseo leaves free.
   { id: "ticket.copy-link", title: "Copy link", group: "Issue", combo: "Mod+Shift+,", scope: "ticket" },
   { id: "ticket.next", title: "Next ticket", group: "Issue", combo: "J", scope: "ticket" },
