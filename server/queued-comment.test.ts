@@ -49,7 +49,7 @@ function cli(overrides: Partial<QueuedCli> = {}): QueuedCli & { calls: string[] 
   const calls: string[] = [];
   const base: QueuedCli = {
     runs: async () => [running, queued],
-    thread: async () => [comment("c1")],
+    comments: async () => [comment("c1")],
     me: async () => me,
     cancel: async (_issue, runId) => (calls.push(`cancel ${runId}`), { ...queued, status: "cancelled", dispatched_at: null }),
     rerun: async (_issue, runId) => (calls.push(`rerun ${runId}`), {}),
@@ -90,8 +90,88 @@ test("steer: a post that keeps failing puts the queued run back, so the message 
   assert.equal(tries, 2);
 });
 
+test("a stale arrow cannot move a root past a newer root or a reply past a newer reply", async () => {
+  const root = comment("root", { author_type: "agent" });
+  const reply = comment("c1", { parent_id: "root" });
+  for (const comments of [[comment("c1"), comment("newer")], [root, reply, comment("answer", { author_type: "agent", parent_id: root.id })]]) {
+    const fake = cli({ comments: async () => comments });
+    await assert.rejects(moveQueued(fake, steer), /out of order/);
+    assert.deepEqual(fake.calls, []);
+    assert.equal(checkQueued({ ...steer, action: "withdraw" }, [running, queued], comments, me).ok, true);
+  }
+  assert.equal(checkQueued(steer, [running, queued], [root, reply, comment("newer")], me).ok, true);
+});
+
+test("a failed rerun after a failed post, concurrent dispatch or failed withdrawal never claims the comment is queued", async () => {
+  const fail = async () => { throw new Error("offline"); };
+  const failed = /original run was cancelled.*send the comment again/;
+  await assert.rejects(moveQueued(cli({ post: fail, rerun: fail }), steer), failed);
+  const dispatched = cli({ cancel: async () => ({ ...queued, status: "cancelled", dispatched_at: queued.created_at }), rerun: fail });
+  await assert.rejects(moveQueued(dispatched, steer), failed);
+  assert.deepEqual(dispatched.calls, []);
+  await assert.rejects(moveQueued(cli({ remove: fail, rerun: fail }), { ...steer, action: "withdraw" }), failed);
+});
+
+test("three lost answers: find the copy even after the turn ends, without rerunning the original", async () => {
+  for (const parent_id of [null, "root"]) {
+    const before = [comment("root", { author_type: "agent" }), comment("c1", { parent_id })];
+    const copy = comment("copy", { parent_id, content: "[@Builder](mention://agent/a1) text of c1" });
+    let attempts = 0;
+    const fake = cli({
+      comments: async (_issue, thread) => {
+        assert.equal(thread, attempts ? parent_id ?? undefined : undefined);
+        return attempts ? [...before, copy] : before;
+      },
+      runs: async () => attempts ? [{ ...running, status: "completed", supplement_comment_ids: [copy.id] }] : [running, queued],
+      post: async () => { attempts++; throw new Error("reset"); },
+    });
+    const result = await moveQueued(fake, steer);
+    assert.equal(attempts, 3);
+    assert.equal(result.outcome, "steered");
+    assert.equal(result.commentId, copy.id);
+    assert.deepEqual(fake.calls, ["cancel r-q", "remove c1"]);
+  }
+});
+
+test("lost answers when the run ends mid-post leave just the copy's follow-up", async () => {
+  let posted = false;
+  const fake = cli({
+    post: async () => { posted = true; throw new Error("timeout"); },
+    comments: async () => posted ? [comment("c1"), comment("copy", { content: "text of c1" })] : [comment("c1")],
+    runs: async () => posted ? [{ ...queued, id: "follow-up", trigger_comment_id: "copy" }] : [running, queued],
+  });
+  assert.equal((await moveQueued(fake, steer)).outcome, "queued");
+  assert.deepEqual(fake.calls, ["cancel r-q", "remove c1"]);
+});
+
+test("no blind rerun or deletion if the post cannot be checked", async () => {
+  let attempts = 0;
+  const fake = cli({
+    comments: async () => { if (attempts) throw new Error("offline"); return [comment("c1")]; },
+    post: async () => { attempts++; throw new Error("timeout"); },
+  });
+  await assert.rejects(moveQueued(fake, steer), /Delivery couldn't be verified/);
+  assert.deepEqual(fake.calls, ["cancel r-q"]);
+});
+
+test("a matching sentence without run evidence is not enough to delete or rerun the original", async () => {
+  let posted = false;
+  const fake = cli({
+    post: async () => { posted = true; throw new Error("timeout"); },
+    comments: async () => posted ? [comment("c1"), comment("other", { content: "text of c1" })] : [comment("c1")],
+  });
+  await assert.rejects(moveQueued(fake, steer), /Delivery couldn't be verified/);
+  assert.deepEqual(fake.calls, ["cancel r-q"]);
+});
+
+test("a failed cleanup after delivery warns about the original without rerunning it", async () => {
+  const fake = cli({ remove: async () => { throw new Error("offline"); } });
+  await assert.rejects(moveQueued(fake, steer), /original may still be visible/);
+  assert.deepEqual(fake.calls, ["cancel r-q", "post r-run paseo-steer-c1 null text of c1"]);
+});
+
 test("withdraw: cancel then remove, returning the text; a failed remove puts the run back unless the comment went anyway", async () => {
-  const fake = cli({ thread: async () => [comment("c1", { parent_id: "root" }), comment("root", { created_at: "2026-01-01T09:00:00Z", author_type: "agent", author_id: "a1" })] });
+  const fake = cli({ comments: async () => [comment("c1", { parent_id: "root" }), comment("root", { created_at: "2026-01-01T09:00:00Z", author_type: "agent", author_id: "a1" })] });
   assert.deepEqual(await moveQueued(fake, { ...steer, action: "withdraw" }), { outcome: "withdrawn", agentName: "Builder", commentId: null, content: "text of c1", parentId: "root" });
   assert.deepEqual(fake.calls, ["cancel r-q", "remove c1"]);
   const calls: string[] = [];
@@ -99,6 +179,6 @@ test("withdraw: cancel then remove, returning the text; a failed remove puts the
   await assert.rejects(moveQueued(stuck, { ...steer, action: "withdraw" }), /stays queued/);
   assert.deepEqual(calls, ["rerun r-q"]);
   let reads = 0;
-  const lost = cli({ remove: async () => Promise.reject(new Error("timeout")), thread: async () => (++reads === 1 ? [comment("c1")] : []), rerun: async () => assert.fail("it went") });
+  const lost = cli({ remove: async () => Promise.reject(new Error("timeout")), comments: async () => (++reads === 1 ? [comment("c1")] : []), rerun: async () => assert.fail("it went") });
   assert.equal((await moveQueued(lost, { ...steer, action: "withdraw" })).outcome, "withdrawn");
 });

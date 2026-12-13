@@ -110,6 +110,9 @@ function commentTargets(state, issue, comment) {
 // A running run takes added messages unless its agent is one the fixtures mark otherwise. As on a
 // real server, only running runs carry `can_supplement` (and `supplement_capability`).
 function runView(state, run) {
+  // Multica keeps these ids on the run even after completion. Comment list omits them.
+  const ids = (state.supplements ?? []).filter((item) => item.task_id === run.id).map((item) => item.comment_id);
+  if (ids.length) run = { ...run, supplement_comment_ids: ids };
   if (run.status !== "running") return run;
   const can = !(state.noAddedMessages ?? []).includes(run.agent_id);
   return { ...run, can_supplement: can, ...(can ? { supplement_capability: "task-supplement-v1" } : {}) };

@@ -1103,6 +1103,25 @@ test("a queued comment goes into the running turn once, or is taken back; nothin
   assert.equal((await handlers.moveQueuedComment({ issueId: ticket.id, commentId: posted.id, runId: queued.id, action: "steer" })).outcome, "gone");
   assert.equal(state().comments.filter((comment) => comment.content.endsWith("Use the staging keys, please")).length, 1);
 
+  // Lose one response (idempotent replay), then every response (recover a new root from the
+  // comment list and the run's supplement_comment_ids). Identical earlier copies don't count.
+  for (const times of [1, 3]) {
+    const original = await handlers.addComment({ issueId: ticket.id, content: "Check the totals", parentId: null, clientId: `lost-steer-${times}` });
+    const run = state().runs.find((item) => item.trigger_comment_id === original.id)!;
+    commentControl({ fail: "after", times });
+    try {
+      const moved = await handlers.moveQueuedComment({ issueId: ticket.id, commentId: original.id, runId: run.id, action: "steer" });
+      assert.equal(moved.outcome, "steered");
+      const saved = state();
+      assert.equal(saved.comments.filter((item) => item.id === moved.commentId).length, 1);
+      assert.ok(!saved.comments.some((item) => item.id === original.id));
+      assert.deepEqual(saved.supplements?.filter((item) => item.comment_id === moved.commentId).map((item) => item.task_id), [running.id]);
+      assert.deepEqual(saved.runs.filter((item) => item.trigger_comment_id === original.id || item.trigger_comment_id === moved.commentId).map((item) => item.status), ["cancelled"]);
+    } finally {
+      commentControl(null);
+    }
+  }
+
   // A run that can't take added messages (Docs Bot's): nothing changes.
   const docs = await handlers.getIssue({ id: "LUM-6" });
   const waiting = await handlers.addComment({ issueId: docs.id, content: "Also rank by recency", parentId: null, clientId: "outbox-steer-2" });

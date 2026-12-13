@@ -261,7 +261,7 @@ const moving = new Map<string, Promise<RpcOutput<typeof queuedCommentRpc>>>();
 
 const queuedCli: QueuedCli = {
   runs: async (issueId) => ((await runMultica(["issue", "runs", issueId])) as RawQueuedRun[] | null) ?? [],
-  thread: async (issueId, commentId) => ((await runMultica(["issue", "comment", "list", issueId, "--thread", commentId, "--full"])) as RawThreadComment[] | null) ?? [],
+  comments: async (issueId, threadId) => ((await runMultica(["issue", "comment", "list", issueId, ...(threadId ? ["--thread", threadId] : []), "--full"])) as RawThreadComment[] | null) ?? [],
   me: () => currentUserId(),
   cancel: async (issueId, runId) => (await runMultica(["issue", "cancel-task", runId, "--issue", issueId])) as RawQueuedRun,
   rerun: (issueId, runId) => runMultica(["issue", "rerun-task", runId, "--issue", issueId]),
