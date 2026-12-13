@@ -191,7 +191,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, selectedKe
     if (menu.stage === "confirm") {
       return (
         <View style={{ gap: space[3] }}>
-          <Text style={{ color: colors.text, ...font.body }}>{bulkConfirmText(scope.rows.length, scoped)}</Text>
+          <Text style={{ color: colors.text, ...font.body }}>{bulkConfirmText(scoped ? scope.rows.length : rows.length, scoped)}</Text>
           <ConfirmButtons
             theme={theme}
             compact={compact}

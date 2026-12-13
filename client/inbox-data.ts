@@ -1,14 +1,12 @@
 import { useSettings } from "@getpaseo/plugin/client";
-import { navSettings } from "../shared/contracts";
 import { sortRow } from "../shared/needs-me";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
-import { inboxFilterOptionsRpc, type InboxFilterCatalog } from "../shared/contracts";
-import { inboxActionRpc, inboxBulkRowsRpc, inboxBulkRpc, inboxCountRpc, inboxListRpc, type INBOX_TABS, type InboxListEntry } from "../shared/contracts";
+import { navSettings, inboxFilterOptionsRpc, type InboxFilterCatalog, inboxActionRpc, inboxBulkRowsRpc, inboxBulkRpc, inboxCountRpc, inboxListRpc, type INBOX_TABS, type InboxListEntry } from "../shared/contracts";
 import { mergeNewestFirst } from "./host-selection";
 import { useHostWaves } from "./host-waves";
-import { afterAction, afterBulk, afterRows, rowKey, tagRows, toRows, unreadEntries, type BulkAction, type HostRow, type InboxRow } from "./inbox-list";
+import { keepSide, afterAction, afterBulk, afterRows, rowKey, tagRows, toRows, unreadEntries, type BulkAction, type HostRow, type InboxRow } from "./inbox-list";
 import { forgetPlaceBack, keepOrder, placeBack } from "./inbox-order";
 import { filterSignature, isFilteredOn, keepMatching, meBySource, shownFilters, type InboxFilters } from "./inbox-filter";
 import { useInboxFilters, type InboxFilterState } from "./inbox-filter-prefs";
@@ -16,7 +14,8 @@ import { liveStateOf, useLiveSources } from "./live";
 import type { SnoozeUntil } from "./snooze-menu";
 import { callOn, keyFor, type Source, sourceKey, sourceOf } from "./source";
 
-// The inbox's tabs (Inbox, Snoozed, Archived); the filters (issue #138) narrow any of them.
+// Both active pages use the same "inbox" RPC tab and filter rules. Remember the
+// page while the app runs so a phone ticket and its list walk the same side.
 export type InboxTab = (typeof INBOX_TABS)[number];
 export type InboxPage = InboxTab | "updates";
 let remembered: InboxPage = "inbox";
@@ -168,15 +167,7 @@ export function useFilteredInboxRows(page: InboxPage, sources: readonly Source[]
     if (!split) return list.rows;
     let kept = pinned.get(listId);
     if (!kept) pinned.set(listId, (kept = new Map()));
-    return list.rows.flatMap((row) => {
-      const previous = kept.get(row.key);
-      if (!!row.reason !== (side === "needs")) {
-        if (!previous) return [];
-        return [{ ...previous, unread: row.unread, changedSide: true }];
-      }
-      kept.set(row.key, row);
-      return [row];
-    });
+    return keepSide(list.rows, side === "needs", kept);
   }, [list.rows, side, listId]);
   const olderSources = split ? [...new Set(list.rows.filter((row) => row.olderInbox).map(sourceKey))] : [];
   const prefs = useInboxFilters();

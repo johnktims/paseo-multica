@@ -41,7 +41,7 @@ export function needsMe({ kind, agent, ticket, end, status, assignedToMe }: Even
 
 export type InboxEvent = NonNullable<InboxListEntry["otherUnread"]>[number];
 
-export function sortRow(row: InboxListEntry, assignedToMe = row.assignedToMe) {
+export function sortRow(row: InboxListEntry, assignedToMe = row.assignedToMe): { event: InboxEvent; reason: ReturnType<typeof needsMe>; older: boolean } {
   const older = !row.otherUnread && !local.has(row.kind);
   const reasonFor = (item: InboxEvent) => needsMe({
     kind: item.kind,
@@ -60,7 +60,7 @@ export function sortRow(row: InboxListEntry, assignedToMe = row.assignedToMe) {
     }
   }
   const incomplete = !row.read && !local.has(row.kind) && (older || row.omittedUnread);
-  return { event: row as InboxEvent, reason: newest ?? (incomplete ? "Unsorted" : null), older };
+  return { event: row, reason: newest ?? (incomplete ? "Unsorted" : null), older };
 }
 
 // Reserve space for unread tickets, then restore the incoming (newest first) order.

@@ -6486,7 +6486,9 @@ async function shootInboxUsability(context, label, compact) {
 
   // Dark mode: the snooze choices and the picker.
   await page.emulateMedia({ colorScheme: "dark" });
-  const first = (await rowNames())[0];
+  // After snoozing two tickets the first Needs me row can be a ticketless notice.
+  const first = (await rowNames()).find((title) => title !== "Quick create failed");
+  if (!first) throw new Error("No ticket left for the dark snooze check");
   await visible(page.getByRole("button", { name: rowName(first) })).click();
   await visible(page.getByText(first, { exact: true }).last()).waitFor({ timeout: 30_000 });
   await settle(page, 800);

@@ -7,7 +7,7 @@ import { MovedScreen } from "./moved";
 import { useOpener } from "./open-on";
 import { movedByPicker } from "./routing";
 import { RapidBanner, RapidBar, ticketNavigation, useRapid } from "./rapid-view";
-import { activeInboxPage, useInboxActions, useFilteredInboxRows } from "./inbox-data";
+import { activeInboxPage, useInboxActions, useFilteredInboxRows, useSplitInbox } from "./inbox-data";
 import { INBOX_TICKET_SCOPE } from "./ticket-queue";
 import { HeaderButton } from "./ticket-page";
 import type { TicketNav } from "./rapid";
@@ -230,18 +230,20 @@ export function PrBody({ theme, compact, params, openScreen, onBack, backLabel }
   // order, or the tickets needing you with Jump to next on) or with Jump to next on. Opened from the
   // board or a ticket otherwise, there is no previous / next.
   const fromInbox = params.from === "inbox";
-  const inbox = useFilteredInboxRows(activeInboxPage(), compact && fromInbox && hosts ? hosts.shown : NO_SOURCES);
+  const split = useSplitInbox();
+  const list = useFilteredInboxRows(activeInboxPage(), compact && fromInbox && hosts ? hosts.shown : NO_SOURCES);
+  const inboxRows = split ? list.rows : list.all;
   const { act } = useInboxActions();
-  const inboxAt = inbox.rows.findIndex((row) => row.issueId === issueId && row.hostId === source.hostId);
+  const inboxAt = inboxRows.findIndex((row) => row.issueId === issueId && row.hostId === source.hostId);
   const openRow = (by: number) => {
-    const row = inbox.rows[inboxAt + by];
+    const row = inboxRows[inboxAt + by];
     if (!row) return;
     if (row.unread) act(row, "read");
     opener.open(row.hostId, { screenId: "issue", params: { issueId: row.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(row), identifier: row.identifier, title: row.title } });
   };
   const navigation =
     compact && issueId && (fromInbox || rapid.on)
-      ? ticketNavigation(rapid, fromInbox && inboxAt >= 0 ? { previous: inboxAt > 0 ? () => openRow(-1) : null, next: inboxAt < inbox.rows.length - 1 ? () => openRow(1) : null } : null)
+      ? ticketNavigation(rapid, fromInbox && inboxAt >= 0 ? { previous: inboxAt > 0 ? () => openRow(-1) : null, next: inboxAt < inboxRows.length - 1 ? () => openRow(1) : null } : null)
       : null;
   const navShown = navigation && (navigation.previous || navigation.next || navigation.caughtUp) ? navigation : null;
   // The page the user has looked at. When a reload brings a new head commit (a push, or an op

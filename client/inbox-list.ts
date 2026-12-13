@@ -130,6 +130,20 @@ export function toRows(entries: InboxListEntry[], now = Date.now(), split = fals
   });
 }
 
+// A change of side doesn't pull the row out from under the reader. Keep the
+// comment they opened even after the read mark clears the ticket's unread history.
+// Never send the stale row in a bulk action on its former side.
+export function keepSide(rows: HostRow[], needs: boolean, kept: Map<string, HostRow>): HostRow[] {
+  return rows.flatMap((row) => {
+    if (Boolean(row.reason) === needs) {
+      kept.set(row.key, row);
+      return [row];
+    }
+    const previous = kept.get(row.key);
+    return previous && Boolean(previous.reason) === needs ? [{ ...previous, unread: row.unread, changedSide: true }] : [];
+  });
+}
+
 export function unreadCount(rows: { unread: boolean }[]): number {
   return rows.filter((row) => row.unread).length;
 }
