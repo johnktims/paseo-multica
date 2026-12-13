@@ -2072,7 +2072,8 @@ async function chatContextChecks(page, label, compact) {
   // Archive: Undo on the list.
   await page.getByRole("button", { name: "More actions", exact: true }).filter({ visible: true }).last().click();
   await page.getByRole("button", { name: "Archive chat", exact: true }).filter({ visible: true }).first().click();
-  const undo = page.getByRole("button", { name: "Undo", exact: true }).filter({ visible: true }).first();
+  // The ticket below the phone sheet also renders the shared toast.
+  const undo = (compact ? page.getByTestId("chat-sheet") : page).getByRole("button", { name: "Undo", exact: true }).filter({ visible: true }).first();
   await undo.waitFor({ timeout: 10_000 });
   await settle(page, 300);
   await shoot(page, `${label}-chat-archived-undo`);
