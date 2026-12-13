@@ -427,11 +427,20 @@ function run(argv) {
         if (readControl().failCommentList) throw new Error("comment list unavailable");
         const issue = findIssue(state, c);
         const all = state.comments.filter((comment) => comment.issue_id === issue.id);
-        if (!flags.thread) return all;
-        const target = all.find((comment) => comment.id === flags.thread);
-        if (!target) return [];
-        const root = target.parent_id ?? target.id;
-        return all.filter((comment) => comment.id === root || comment.parent_id === root);
+        if (flags.since) return all.filter((comment) => Date.parse(comment.created_at) > Date.parse(flags.since));
+        let rows = all;
+        if (flags.thread) {
+          const target = all.find((comment) => comment.id === flags.thread);
+          if (!target) return [];
+          const root = target.parent_id ?? target.id;
+          rows = all.filter((comment) => comment.id === root || comment.parent_id === root);
+        }
+        if (flags.full || flags.tail) return rows;
+        // Complete reads fold resolved threads to their root and last reply.
+        const resolved = new Set(rows.filter((row) => row.resolved_at).map((row) => row.id));
+        const last = new Map();
+        for (const row of rows) if (resolved.has(row.parent_id)) last.set(row.parent_id, row.id);
+        return rows.filter((row) => !resolved.has(row.parent_id) || last.get(row.parent_id) === row.id);
       }
       if (b === "delete") {
         // Like the real CLI: no --output flag, a line of text, and the runs the comment started

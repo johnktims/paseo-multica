@@ -70,7 +70,7 @@ test("link scope: the app URL from the config, the workspace slug and the key pr
 test("inbox groups unread evidence, reads each cut reply once and fails safely", async () => {
   const { sortRow } = await import("../shared/needs-me.ts");
   const log = process.env.FAKE_MULTICA_LOG!;
-  const offset = readFileSync(log, "utf8").length;
+  const offset = existsSync(log) ? readFileSync(log, "utf8").length : 0;
   const list = () => handlers.getInboxList({ filter: "inbox" });
   const start = performance.now();
   const rows = await list();
@@ -121,6 +121,45 @@ test("inbox groups unread evidence, reads each cut reply once and fails safely",
     assert.equal(sortRow(crowded).reason, "Unsorted");
   } finally {
     rmSync(control, { force: true });
+    writeFileSync(path, original);
+  }
+});
+
+test("inbox reads through resolved threads once, including a missing cut reply on the same ticket", async () => {
+  const { runMultica } = await import("./cli.ts");
+  const { sortRow } = await import("../shared/needs-me.ts");
+  const path = process.env.FAKE_MULTICA_STATE!;
+  const original = readFileSync(path, "utf8");
+  const log = process.env.FAKE_MULTICA_LOG!;
+  try {
+    const state = JSON.parse(original);
+    const question = state.notifications.find((row: { summary: string }) => row.summary?.endsWith("…"));
+    const id = question.issue_id;
+    const at = (seconds: number) => new Date(Date.parse(question.created_at) + seconds * 1000).toISOString();
+    const reply = state.comments.find((row: { id: string }) => row.id === question.comment_id);
+    question.comment_id = "middle";
+    const content = "Should we enable this for every region?";
+    state.comments.push(
+      { ...reply, id: "root", content: "Rollout", created_at: at(-60), resolved_at: at(20) },
+      { ...reply, id: "middle", parent_id: "root", content, created_at: at(-1) },
+      { ...reply, id: "conclusion", parent_id: "root", content: "Yes.", created_at: at(20) },
+    );
+    state.notifications.push({ ...question, id: "missing", comment_id: "deleted", created_at: at(-30) });
+    writeFileSync(path, JSON.stringify(state));
+    const command = ["issue", "comment", "list", id];
+    const folded = await runMultica(command) as { id: string }[];
+    assert.deepEqual(folded.filter((row) => ["root", "middle", "conclusion"].includes(row.id)).map((row) => row.id), ["root", "conclusion"]);
+    const offset = readFileSync(log, "utf8").length;
+    for (let i = 0; i < 2; i++) {
+      const rows = await handlers.getInboxList({ filter: "inbox" });
+      const row = rows.find((item) => item.issueId === id)!;
+      assert.equal(row.end, content);
+      assert.equal(sortRow(row).reason, "Asked you");
+      assert.equal(row.otherUnread![0].end, undefined);
+    }
+    const calls = readFileSync(log, "utf8").slice(offset).split("\n").map((line) => line.split(" multica ")[1]).filter((line) => line?.startsWith(command.join(" ")));
+    assert.deepEqual(calls, [`issue comment list ${id} --since ${at(-35)} --output json`]);
+  } finally {
     writeFileSync(path, original);
   }
 });

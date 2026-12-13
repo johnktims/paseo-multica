@@ -166,6 +166,7 @@ test("titles read like the inbox for real notification types", () => {
 });
 
 test("Only what needs me defaults on for saved switches and filters before grouping pushes", () => {
+  assert.deepEqual(migratePushSettings({ kinds: "broken" }, 3), DEFAULTS);
   assert.deepEqual(migratePushSettings({ enabled: true, kinds: ["mentioned"] }, 3), { enabled: true, kinds: ["mentioned"], onlyNeedsMe: true });
   const items = [item("asked", "1"), item("finished", "2")];
   const facts = (row: { id: string }) => ({ status: "todo", end: row.id === "asked" ? "Ship it?" : "Shipped." });

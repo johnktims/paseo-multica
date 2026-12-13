@@ -4,7 +4,7 @@ import { runMultica } from "./cli.ts";
 import { perConnection } from "./connection.ts";
 import { actorName, type InboxEntry, type RawNotification } from "./issues.ts";
 
-const cache = perConnection<{ ends: Map<string, string>; reads: Map<string, Promise<void>> }>();
+const cache = perConnection<{ ends: Map<string, string | undefined>; reads: Map<string, Promise<void>> }>();
 function comments() {
   let value = cache.get();
   if (!value) {
@@ -23,19 +23,33 @@ export function rememberEnds(rows: { id?: string; content: string }[] | null) {
 // lookup. A failed/slow read leaves the end unknown until the next list request.
 export async function commentEnds(rows: RawNotification[]) {
   const { ends, reads } = comments();
-  const tickets = new Set<string>();
+  const tickets = new Map<string, { oldest: number; ids: Set<string> }>();
   for (const row of rows) {
-    if (row.issue_id && row.comment_id && row.actor_type === "agent" && !wholeEnd(row.summary) && !ends.has(row.comment_id)) tickets.add(row.issue_id);
+    if (!row.issue_id || !row.comment_id || row.actor_type !== "agent" || wholeEnd(row.summary) || ends.has(row.comment_id)) continue;
+    const at = Date.parse(row.created_at);
+    if (!Number.isFinite(at)) continue;
+    const ticket = tickets.get(row.issue_id) ?? { oldest: at, ids: new Set<string>() };
+    ticket.oldest = Math.min(ticket.oldest, at);
+    ticket.ids.add(row.comment_id);
+    tickets.set(row.issue_id, ticket);
   }
   const queue = [...tickets];
   const deadline = Date.now() + 2_000;
   async function worker() {
     while (queue.length && Date.now() < deadline) {
-      const id = queue.shift()!;
+      const [id, { oldest, ids }] = queue.shift()!;
       let pending = reads.get(id);
       if (!pending) {
-        pending = runMultica(["issue", "comment", "list", id], Math.max(1, Math.min(1_000, deadline - Date.now())))
-          .then((data) => rememberEnds(data as { id: string; content: string }[]))
+        // --since is exclusive and, unlike the default list, includes replies in
+        // resolved threads. Allow a little lag between comment and notification.
+        const since = new Date(oldest - 5_000).toISOString();
+        pending = runMultica(["issue", "comment", "list", id, "--since", since], Math.max(1, Math.min(1_000, deadline - Date.now())))
+          .then((data) => {
+            rememberEnds(data as { id: string; content: string }[]);
+            // A successful lookup may omit a deleted reply. Keep it Unsorted
+            // without polling for it. A later ticket read can still fill it in.
+            for (const key of ids) if (!ends.has(key)) ends.set(key, undefined);
+          })
           .catch(() => {})
           .finally(() => reads.delete(id));
         reads.set(id, pending);

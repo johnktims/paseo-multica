@@ -1019,9 +1019,9 @@ export type PushPrefs = z.infer<typeof pushSchema>;
 // and mentions), "all" or "off". Action required becomes the new defaults, all becomes every kind.
 // Version 2 had no "agent_waiting" (local connections): it is switched on, as it is by default.
 export function migratePushSettings(values: unknown, fromVersion: number): PushPrefs {
-  if (fromVersion === 3) return pushSchema.parse(values);
-  if (fromVersion === 2) {
+  if (fromVersion === 2 || fromVersion === 3) {
     const parsed = pushSchema.safeParse(values);
+    if (parsed.success && fromVersion === 3) return parsed.data;
     if (parsed.success) return { ...parsed.data, kinds: [...new Set([...parsed.data.kinds, ...NEW_IN_3])] };
   }
   const mode = fromVersion < 2 ? (values as { mode?: unknown } | null)?.mode : undefined;
@@ -1463,12 +1463,7 @@ export const chatSinceRpc = defineRpc({
 export const CHAT_INBOX_PREFIX = "chat-";
 export const chatInboxId = (chatId: string) => `${CHAT_INBOX_PREFIX}${chatId}`;
 
-// A notification on no ticket (issue #157: Multica's "Quick create failed" has `issue_id: null`) is
-// an inbox row of its own, under this id: it opens a small detail, not a ticket, and can be read or
-// archived but not snoozed (Multica snoozes tickets).
-export const NOTICE_INBOX_PREFIX = "notice-";
-export const noticeInboxId = (notificationId: string) => `${NOTICE_INBOX_PREFIX}${notificationId}`;
-export const isNoticeId = (issueId: string) => issueId.startsWith(NOTICE_INBOX_PREFIX);
+export { NOTICE_INBOX_PREFIX, noticeInboxId, isNoticeId } from "./notice-id.ts";
 
 // `agentId` on a local connection is an assignee choice ("provider/model", issue #106) and
 // `projectId` the project it runs in (none: the plugin's scratch folder); Multica ignores it.

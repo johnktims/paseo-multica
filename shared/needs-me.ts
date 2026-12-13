@@ -1,3 +1,4 @@
+import { isNoticeId } from "./notice-id.ts";
 import type { InboxListEntry } from "./contracts.ts";
 
 // The rule for "the agent asked a question": its final answer, once trailing Markdown and quotes
@@ -46,7 +47,7 @@ export function sortRow(row: InboxListEntry, assignedToMe = row.assignedToMe): {
   const reasonFor = (item: InboxEvent) => needsMe({
     kind: item.kind,
     agent: item.actor.kind === "agent",
-    ticket: !row.issueId.startsWith("notice-"),
+    ticket: !isNoticeId(row.issueId),
     status: row.status?.category,
     assignedToMe,
     // Old task_completed previews are just "Run completed", never the answer.

@@ -34,7 +34,7 @@ export function multicaInstalled(env: NodeJS.ProcessEnv = process.env): boolean 
 const VALUE_FLAGS = new Set([
   "output", "limit", "offset", "fields", "project", "to-id", "assignee-id", "issue", "until", "parent", "title", "status", "priority",
   "due-date", "start-date", "blocked-by", "remove-blocked-by", "updated-since", "updated-until", "idempotency-key",
-  "steer", "thread",
+  "steer", "thread", "since",
 ]);
 const SWITCHES = new Set([
   "active", "activity-only", "all", "completed", "content-stdin", "description-stdin", "include-closed", "no-start", "read",
