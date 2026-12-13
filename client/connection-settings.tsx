@@ -4,6 +4,7 @@
 import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, SettingsSelect, type SettingsInputHandle } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
+import { useStoredState } from "./use-stored";
 import { Text } from "react-native";
 import { connectionsRpc, connectionsSettings, DEFAULT_CONNECTION_ID, localSupportRpc, workspacesRpc, type Connection } from "../shared/contracts";
 import { connectionsEdited } from "./connection-edits";
@@ -26,12 +27,16 @@ export function ConnectionSettings() {
   const [defaultName, setDefaultName] = useState("Default");
   // Which connection is open for editing ("default" or a saved id), what is typed in its Name box,
   // and which one's Remove is waiting for its confirmation.
-  const [editing, setEditing] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  // What is typed in the forms is kept outside the component (use-stored.ts): turning the phone redraws
+  // the settings in the other layout, and a half-filled connection must still be there (issue #187).
+  const [editingKept, setEditingKept] = useStoredState<string>("connection-form:editing", "");
+  const editing = editingKept || null;
+  const setEditing = (id: string | null) => setEditingKept(id ?? "");
+  const [draft, setDraft] = useStoredState("connection-form:draft", "");
   const [confirming, setConfirming] = useState<string | null>(null);
-  const [label, setLabel] = useState("");
-  const [profile, setProfile] = useState("");
-  const [workspace, setWorkspace] = useState(PROFILE_DEFAULT);
+  const [label, setLabel] = useStoredState("connection-form:label", "");
+  const [profile, setProfile] = useStoredState("connection-form:profile", "");
+  const [workspace, setWorkspace] = useStoredState("connection-form:workspace", PROFILE_DEFAULT);
   const [workspaces, setWorkspaces] = useState<{ id: string; name: string }[] | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const labelInput = useRef<SettingsInputHandle>(null);
@@ -219,8 +224,8 @@ export function ConnectionSettings() {
       {defaultLocal ? null : (
         <SettingsSection title="Add a connection">
           <SettingsCard>
-            <SettingsInput ref={labelInput} testID="multica-connection-label" label="Name" hint="How the switcher labels it." placeholder="e.g. Staging" onChangeText={setLabel} />
-            <SettingsInput ref={profileInput} testID="multica-connection-profile" label="Profile" hint="A multica CLI profile; empty for the default login." placeholder="e.g. staging" onChangeText={setProfile} />
+            <SettingsInput ref={labelInput} testID="multica-connection-label" label="Name" hint="How the switcher labels it." placeholder="e.g. Staging" initialValue={label} onChangeText={setLabel} />
+            <SettingsInput ref={profileInput} testID="multica-connection-profile" label="Profile" hint="A multica CLI profile; empty for the default login." placeholder="e.g. staging" initialValue={profile} onChangeText={setProfile} />
             <SettingsSelect
               testID="multica-connection-workspace"
               label="Workspace"

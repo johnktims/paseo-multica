@@ -24,7 +24,6 @@ import { useSectionOrder } from "./host-sections";
 import { ListSkeleton } from "./skeleton";
 import { ScreenRoot } from "./screen-root";
 import { parseSourceKey } from "./source-key";
-import { recallWhere, rememberWhere } from "./layout-flip";
 import { callOn, keyFor, recordSource, SourceProvider, useKey, useRpc, useSource, type Source, sourceKey, sourceOf, sourceParams } from "./source";
 import { useOpenOn } from "./open-on";
 import { MovedNote } from "./moved-note";
@@ -152,21 +151,6 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
     // After the section, which clears the ticket.
     if (paramTicket) setTicket(paramTicket);
   }, [paramSection, params.boardView, params.projects, params.at, params.ticket]);
-
-  // Where the wide layout is, for the narrow one to open the same place after a flip (layout-flip.ts).
-  useEffect(() => {
-    if (!layout.compact) rememberWhere({ section, ticket, pr });
-  }, [layout.compact, section, ticket, pr]);
-  const flippedFrom = useRef<{ section: Section; ticket: OpenTicket | null; pr: OpenPr | null } | null | undefined>(undefined);
-  if (flippedFrom.current === undefined) flippedFrom.current = layout.compact && !paramSection ? recallWhere() : null;
-  useEffect(() => {
-    const where = flippedFrom.current;
-    if (!where) return;
-    flippedFrom.current = null;
-    if (where.pr) showPr(where.pr.source, { repo: where.pr.repo, number: where.pr.number, issueId: where.pr.issueId ?? undefined }, where.pr.from);
-    else if (where.ticket) showTicket(where.ticket);
-    else navigate({ section: where.section });
-  }, []);
 
   // The chat opens on the host of the ticket shown in place, and a ticket made from a chat opens here.
   useEffect(() => chat.setViewHost(ticket && !layout.compact ? ticket.hostId : null), [ticket?.hostId, layout.compact]);

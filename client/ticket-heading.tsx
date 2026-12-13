@@ -11,7 +11,8 @@ import { archiveIssueRpc, updateIssueRpc } from "../shared/contracts";
 import { TextInput } from "./keyboard";
 import { Modal } from "./modal";
 import { ConfirmButtons } from "./pr-ui";
-import { useKey, useRpc } from "./source";
+import { sourceKey, useKey, useRpc, useSource } from "./source";
+import { useStored } from "./use-stored";
 import { TapTarget } from "./tap-target";
 import { buttonBox, buttonLabel, font, heights, iconSize, radii, space, weight } from "./tokens";
 import { useCompactKeys } from "./shortcut-runtime";
@@ -29,7 +30,11 @@ interface HeadingProps {
 
 export function TicketHeading({ theme, compact, issueId, title, description, onTitleLayout }: HeadingProps) {
   const colors = paletteOf(theme);
-  const [editing, setEditing] = useState(false);
+  // An edit under way is kept outside the component (use-stored.ts): a rotation that redraws the ticket
+  // finds it open, with the text, until Save or Cancel (issue #187).
+  const [edit, setEdit] = useStored<{ title: string; description: string }>(`ticket-edit:${sourceKey(useSource())}:${issueId}`);
+  const editing = edit !== null;
+  const setEditing = (open: boolean) => setEdit(open ? { title, description } : null);
   // Multica's ticket title: 24/32 semibold on a phone as on a desktop.
   const titleStyle = { color: colors.text, ...font.display, fontWeight: weight.semibold };
   if (editing) return <HeadingForm theme={theme} issueId={issueId} title={title} description={description} titleStyle={titleStyle} onDone={() => setEditing(false)} onTitleLayout={onTitleLayout} />;
@@ -55,8 +60,11 @@ function HeadingForm({ theme, issueId, title, description, titleStyle, onDone, o
   const update = useRpc(updateIssueRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [nextTitle, setNextTitle] = useState(title);
-  const [nextDescription, setNextDescription] = useState(description);
+  const [edit, setEdit] = useStored<{ title: string; description: string }>(`ticket-edit:${sourceKey(useSource())}:${issueId}`);
+  const nextTitle = edit?.title ?? title;
+  const nextDescription = edit?.description ?? description;
+  const setNextTitle = (value: string) => setEdit({ title: value, description: nextDescription });
+  const setNextDescription = (value: string) => setEdit({ title: nextTitle, description: value });
   const save = useMutation({
     mutationFn: async () => {
       if (nextTitle.trim() !== title.trim()) await update({ issueId, change: { kind: "title", value: nextTitle.trim() } });

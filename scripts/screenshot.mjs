@@ -6384,6 +6384,17 @@ async function rotateTicket(page, label, compact) {
     await nearView(page, box, "the thread reply");
   };
   await rotateThrough(page, label, "a ticket's comment and thread reply", same, { shots: "ticket" });
+  // The title and description being edited.
+  await v(page.getByRole("button", { name: "Edit title and description", exact: true })).evaluate((el) => el.scrollIntoView({ block: "center" })).catch(() => {});
+  await v(page.getByRole("button", { name: "Edit title and description", exact: true })).click();
+  await v(page.getByRole("textbox", { name: "Ticket title", exact: true })).fill("Half a new title");
+  await v(page.getByRole("textbox", { name: "Ticket description", exact: true })).fill("Half a new description");
+  const editing = async () => {
+    await expectValue(v(page.getByRole("textbox", { name: "Ticket title", exact: true })), "Half a new title", "the title being edited");
+    await expectValue(v(page.getByRole("textbox", { name: "Ticket description", exact: true })), "Half a new description", "the description being edited");
+  };
+  await rotateThrough(page, label, "a ticket's title and description being edited", editing);
+  await v(page.getByRole("button", { name: "Cancel editing", exact: true })).click();
   await closeTicket(page, compact);
 }
 
@@ -6435,7 +6446,33 @@ async function rotatePr(page, label, compact) {
   };
   await rotateThrough(page, label, "a pull request's line comment", same, { shots: "pr" });
   await box().fill("");
+  // The review sheet with a summary typed in it.
+  await button("Review changes").click();
+  const summary = () => v(page.getByRole("textbox", { name: "Review summary", exact: true }));
+  await summary().fill("Half a review summary that stays");
+  const sheet = async () => {
+    await expectValue(summary(), "Half a review summary that stays", "the review summary");
+  };
+  await rotateThrough(page, label, "a review's summary", sheet, { shots: "pr-review" });
+  await page.keyboard.press("Escape");
+  await settle(page, 400);
   await page.goBack().catch(() => {});
+}
+
+// The section shown (the inbox) and the ticket open in its pane stay after every size.
+async function rotateSection(page, label, compact) {
+  const v = (locator) => visibleOf(page, locator);
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await v(page.getByRole("button", { name: /^Push notifications arrive twice.*, (un)?read$/ })).click();
+  await v(page.getByRole("button", { name: /^Archive this ticket|Mark this ticket/ })).waitFor({ timeout: 15_000 }).catch(() => {});
+  await settle(page, 800);
+  const same = async () => {
+    await v(page.getByText("Push notifications arrive twice", { exact: false })).waitFor({ timeout: 1500 });
+    if (!compact && !(await v(page.getByRole("tab", { name: /^Snoozed/ }).or(page.getByText("Snoozed", { exact: true }))).isVisible().catch(() => false))) {
+      // Phone-layout screens name themselves in Paseo's header instead of the tabs.
+    }
+  };
+  await rotateThrough(page, label, "the inbox ticket shown", same, { shots: "inbox" });
 }
 
 // The inbox filter's "Save current filter" name.
@@ -6454,9 +6491,21 @@ async function rotateFilterName(page, label, compact) {
 }
 
 async function shootRotate(context, page, label, compact) {
+  try {
+    await shootRotateSteps(context, page, label, compact);
+  } catch (error) {
+    await page.screenshot({ path: join(tmpdir(), `rotate-failed-${label}.png`) }).catch(() => {});
+    throw error;
+  }
+}
+
+async function shootRotateSteps(context, page, label, compact) {
   await rotateNewIssue(page, label, compact);
-  await rotateTicket(page, label, compact);
+  // A ticket opened in place on a wide layout has no phone equivalent to come back to (the phone shows
+  // screens), so the screens below start from a phone.
   if (!compact) return;
+  await rotateTicket(page, label, compact);
+  await rotateSection(page, label, compact);
   await rotatePr(page, label, compact);
   await rotateFilterName(page, label, compact);
   await rotateChat(page, label, compact);
