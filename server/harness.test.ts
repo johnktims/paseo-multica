@@ -1,7 +1,7 @@
 // Runs the real RPC handlers against the dev harness's fake multica CLI and fake API server,
 // so the fake stays in step with every command and route the plugin uses.
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -753,6 +753,41 @@ test("the ops fixture set is another workspace, with notifications interleaving 
   assert.equal(ops.issues[0]!.identifier, "OPS-1");
   assert.notEqual(ops.issues[0]!.title, base.issues[0]!.title);
   assert.ok(ops.notifications.every((item, index) => item.created_at < base.notifications[index]!.created_at));
+});
+
+test("real-mode startup checks localhost and selects a non-default workspace by slug", async () => {
+  const resolveWorkspace = (slug: string, server = "http://localhost:8080", override = "") =>
+    spawnSync(process.execPath, [resolve(fake, "../real-multica.mjs")], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        MULTICA_CLI_PATH: join(fake, "multica"),
+        MULTICA_SERVER_URL: override,
+        FAKE_MULTICA_SERVER_URL: server,
+        PASEO_DEV_REAL_WORKSPACE: slug,
+      },
+    });
+  for (const server of ["", "https://localhost.example.invalid", "https://localhost@remote.invalid"]) {
+    const result = resolveWorkspace("ops", server);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /localhost server_url/);
+  }
+  assert.equal(resolveWorkspace("ops", "http://localhost", "https://remote.invalid").status, 1);
+  const missing = resolveWorkspace("");
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /No accessible workspace with slug "testbed"/);
+  const selected = resolveWorkspace("ops", "http://127.0.0.1:8080");
+  assert.equal(selected.status, 0, selected.stderr);
+  const { DEFAULT_CONNECTION, withConnection } = await import("./connection.ts");
+  const { streamCredentials } = await import("./api.ts");
+  const workspaceId = selected.stdout.trim();
+  await withConnection({ ...DEFAULT_CONNECTION, workspaceId }, async () => {
+    assert.equal((await streamCredentials()).workspaceId, workspaceId);
+    assert.deepEqual((await handlers.getPins({})).issues?.map((issue) => issue.identifier), ["OPS-3"]);
+    const ticket = await handlers.createIssue({ title: "[testbed] Workspace selection", description: "", projectId: null });
+    assert.match(ticket.identifier, /^OPS-/);
+  });
+  assert.equal((await handlers.searchIssues({ query: "Workspace selection", limit: 5 })).length, 0);
 });
 
 test("connections: a profile or a workspace id reaches another workspace, through the CLI and the API", async () => {
