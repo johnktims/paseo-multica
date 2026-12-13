@@ -36,6 +36,7 @@ interface InboxListProps {
   page: InboxPage;
   split: boolean;
   list: FilteredInboxRows;
+  onNewIssue(): void;
   onTab(tab: InboxPage): void;
   // The open row's key (host and ticket), on wide layouts.
   selectedKey: string | null;
@@ -50,7 +51,7 @@ const ROW_SHORTCUTS: Partial<Record<string, string>> = { archive: "inbox.archive
 
 type Menu = { kind: "row"; row: HostRow; stage: "main" | "snooze" } | { kind: "header"; stage: "main" | "confirm" } | null;
 
-export function InboxList({ theme, compact, page, split, list, onTab, selectedKey, onOpen, chatButton = false }: InboxListProps) {
+export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue, selectedKey, onOpen, chatButton = false }: InboxListProps) {
   const colors = paletteOf(theme);
   const [menu, setMenu] = useState<Menu>(null);
   const [swiped, setSwiped] = useState<string | null>(null);
@@ -292,6 +293,9 @@ export function InboxList({ theme, compact, page, split, list, onTab, selectedKe
           })}
         </ScrollView>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Create ticket" onPress={onNewIssue} style={{ padding: compact ? (heights.tap - iconSize.md) / 2 : space[1.5], borderRadius: radii.md, ...hover }}>
+            <Icon name="Plus" size={iconSize.md} color={colors.textMuted} />
+          </Pressable>
           {tab === "inbox" && (
             <Pressable accessibilityRole="button" accessibilityLabel="Inbox actions" onPress={() => setMenu({ kind: "header", stage: "main" })} style={{ padding: compact ? (heights.tap - iconSize.md) / 2 : space[1.5], borderRadius: radii.md }}>
               <Icon name="Ellipsis" size={iconSize.md} color={colors.textMuted} />

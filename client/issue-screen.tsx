@@ -2,7 +2,8 @@ import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/
 import { useState } from "react";
 import type { TicketRef } from "./inbox-data";
 import { InboxTicket } from "./inbox-ticket";
-import { InboxView } from "./inbox-view";
+import { useScreenCreate } from "./screen-create";
+import { InboxView, type InboxViewProps } from "./inbox-view";
 import { ScreenRoot } from "./screen-root";
 import { recordSource, sourceKey, sourceParams } from "./source";
 import { ticketDraftPrefix } from "./drafts";
@@ -36,7 +37,7 @@ export function IssueScreen(props: PluginScreenProps & { openScreen(input: Plugi
     // A connection's burst push opens that connection's inbox; older pushes the usual merged one.
     return (
       <ScreenRoot screenHost={host.id} pin={params.connection ? source : undefined} keys={{ theme, compact: layout.compact }} paseo={paseo} chat={chat}>
-        <InboxView theme={theme} compact={layout.compact} openScreen={openScreen} />
+        <StandaloneInbox theme={theme} compact={layout.compact} openScreen={openScreen} />
       </ScreenRoot>
     );
   }
@@ -72,5 +73,19 @@ function InboxTicketScreen({ theme, compact, first, hostKey, openScreen }: { the
     } else setCurrent(next);
   };
   if (current) return <InboxTicket theme={theme} compact={compact} ticket={current} onSelect={select} openScreen={openScreen} hostKey={hostKey} />;
-  return <InboxView theme={theme} compact={compact} openScreen={openScreen} />;
+  return <StandaloneInbox theme={theme} compact={compact} openScreen={openScreen} />;
+}
+
+// A push or the end of the ticket queue can show the Inbox outside the navigation screen.
+function StandaloneInbox({ theme, compact, openScreen }: Omit<InboxViewProps, "onNewIssue">) {
+  const opener = useOpener(openScreen);
+  const { newIssue, dialogs } = useScreenCreate(theme, compact, (source, issueId) =>
+    opener.open(source.hostId, { screenId: "issue", params: { issueId, scope: "all", ...sourceParams(source) } }),
+  );
+  return (
+    <>
+      <InboxView theme={theme} compact={compact} openScreen={openScreen} onNewIssue={newIssue} />
+      {dialogs}
+    </>
+  );
 }
