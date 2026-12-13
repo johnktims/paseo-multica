@@ -74,15 +74,15 @@ export async function runMulticaText(args: string[]): Promise<string> {
 }
 
 // Every call carries the current connection's --profile / --workspace-id (none for the default).
-export function runMultica(args: string[]): Promise<unknown> {
-  return execMultica(multicaArgs(args, true), args);
+export function runMultica(args: string[], timeout = 30_000): Promise<unknown> {
+  return execMultica(multicaArgs(args, true), args, timeout);
 }
 
-async function execMultica(full: string[], args: string[]): Promise<unknown> {
+async function execMultica(full: string[], args: string[], timeout: number): Promise<unknown> {
   const started = perfEnabled ? performance.now() : 0;
   try {
     const { stdout } = await execCommand(multicaBinary, full, {
-      timeout: 30_000,
+      timeout,
       maxBuffer: 32 * 1024 * 1024,
     });
     if (perfEnabled) noteSpawn(args, performance.now() - started, Buffer.byteLength(stdout));

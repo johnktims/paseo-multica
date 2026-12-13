@@ -1,12 +1,12 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { CHAT_INBOX_PREFIX, isNoticeId } from "../shared/contracts";
 import { NoticePane, NoticeSheet } from "./inbox-notice";
 import { nextAfter } from "./inbox-list";
 import { useOpenChat } from "./chat-panel";
-import { useFilteredInboxRows, useInboxActions, type InboxTab, type TicketRef } from "./inbox-data";
+import { currentPage, rememberPage, useSplitInbox, inboxListId, resetKept, useFilteredInboxRows, useInboxActions, type InboxPage, type TicketRef } from "./inbox-data";
 import { useShownHosts } from "./hosts";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { rowKey } from "./inbox-list";
@@ -20,9 +20,7 @@ import { font, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 import { ScreenBar } from "./screen-bar";
 import { dismissUndoToast } from "./undo-toast";
-
-// Kept while the app runs, so coming back from a ticket screen lands on the same tab.
-let rememberedTab: InboxTab = "inbox";
+import { resetOrder } from "./inbox-order";
 
 interface InboxViewProps {
   theme: PluginTheme;
@@ -34,14 +32,17 @@ interface InboxViewProps {
 // tap pushes the ticket screen.
 export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
   const colors = paletteOf(theme);
-  const [tab, setTabState] = useState<InboxTab>(rememberedTab);
+  const split = useSplitInbox();
+  const [page, setTabState] = useState<InboxPage>(currentPage);
+  const tab = !split && page === "updates" ? "inbox" : page;
   const [selected, setSelected] = useState<TicketRef | null>(null);
   // A phone: the notification on no ticket shown in a sheet (issue #157).
   const [noticeKey, setNoticeKey] = useState<string | null>(null);
   // Its own width (less the chat panel beside it): two panes, or one (pane-layout.ts, issue #157).
   const [width, setWidth] = useState(0);
-  const setTab = (next: InboxTab) => {
-    rememberedTab = next;
+  const setTab = (next: InboxPage) => {
+    rememberPage(next);
+    if (split && next !== tab) setSelected(null);
     setTabState(next);
   };
   // Keyboard (wide): J / K move the selection and the ticket pane follows; Z undoes the last archive,
@@ -49,7 +50,16 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
   const hosts = useShownHosts();
   const opener = useOpener(openScreen);
   // J / K walk the rows the filters show (issue #138).
-  const { rows } = useFilteredInboxRows(tab, hosts.shown);
+  const listId = inboxListId(tab === "updates" ? "inbox" : tab, hosts.shown);
+  const orderedFor = useRef<string | null>(null);
+  const key = `${listId}:${tab}:${split}`;
+  if (orderedFor.current !== key) {
+    resetOrder(listId);
+    resetKept(listId);
+    orderedFor.current = key;
+  }
+  const listData = useFilteredInboxRows(tab, hosts.shown);
+  const { rows } = listData;
   const { act, undo } = useInboxActions();
   const scope = useShortcutScope("inbox", !compact);
   const selectedRowKey = selected ? rowKey(selected.hostId, selected.issueId, selected.connection) : null;
@@ -94,7 +104,9 @@ export function InboxView({ theme, compact, openScreen }: InboxViewProps) {
     <InboxList
       theme={theme}
       compact={compact}
-      tab={tab}
+      page={tab}
+      list={listData}
+      split={split}
       onTab={setTab}
       selectedKey={compact || !selected ? null : rowKey(selected.hostId, selected.issueId, selected.connection)}
       chatButton={listAlone}

@@ -1,4 +1,5 @@
-import { INBOX_BULK_ACTIONS, type InboxListEntry } from "../shared/contracts.ts";
+import { sortRow } from "../shared/needs-me.ts";
+import { INBOX_BULK_ACTIONS, type InboxFilterCatalog, type InboxListEntry } from "../shared/contracts.ts";
 import { initials } from "./activity.ts";
 import { SNOOZE_FORMAT, timeAgo } from "./format.ts";
 import { whenText } from "./snooze-times.ts";
@@ -15,6 +16,9 @@ export const EMPTY_TEXT = {
 export const FILTERED_EMPTY = { title: "No notifications match these filters", action: "Clear filters" } as const;
 
 export interface InboxRow {
+  reason?: string | null;
+  olderInbox?: boolean;
+  changedSide?: boolean;
   issueId: string;
   notificationId: string;
   commentId: string | null;
@@ -85,34 +89,38 @@ export function sortInbox<T extends { at: string }>(entries: T[]): T[] {
   return [...entries].sort((a, b) => b.at.localeCompare(a.at));
 }
 
-export function toRows(entries: InboxListEntry[], now = Date.now()): InboxRow[] {
+export function toRows(entries: InboxListEntry[], now = Date.now(), split = false, me?: InboxFilterCatalog["me"]): InboxRow[] {
   const seen = new Set<string>();
   return sortInbox(entries).flatMap((entry) => {
     if (seen.has(entry.issueId)) return [];
     seen.add(entry.issueId);
+    const mine = entry.assignedToMe ?? (!!me && me.kind === entry.assignee?.kind && me.id === entry.assignee.id);
+    const sorted = split ? sortRow(entry, mine) : null;
+    const event = sorted?.event ?? entry;
     return [
       {
         issueId: entry.issueId,
-        notificationId: entry.notificationId,
-        commentId: entry.commentId,
+        ...(sorted && { reason: sorted.reason, olderInbox: sorted.older }),
+        notificationId: event.notificationId,
+        commentId: event.commentId,
         identifier: entry.identifier,
         title: entry.title,
         unread: !entry.read,
         activity: entry.activity,
         // "Snoozed until 4:12 PM", "… until tomorrow, 9:00 AM", "… until Sat, 9:00 AM": as the choice said.
-        preview: entry.snoozedUntil ? `Snoozed until ${whenText(new Date(entry.snoozedUntil), new Date(now), SNOOZE_FORMAT).replace(/^Tomorrow/, "tomorrow")}` : entry.preview,
-        kind: entry.kind,
-        actorName: entry.actor.name,
-        actorKind: entry.actor.kind,
-        actorId: entry.actor.id ?? null,
+        preview: entry.snoozedUntil ? `Snoozed until ${whenText(new Date(entry.snoozedUntil), new Date(now), SNOOZE_FORMAT).replace(/^Tomorrow/, "tomorrow")}` : event.preview,
+        kind: event.kind,
+        actorName: event.actor.name,
+        actorKind: event.actor.kind,
+        actorId: event.actor.id ?? null,
         project: entry.project ?? null,
         labels: entry.labels ?? [],
         assignee: entry.assignee ?? null,
         priority: entry.priority ?? "none",
         dueDate: entry.dueDate ?? null,
         legacy: entry.labels === undefined,
-        actorInitials: initials(entry.actor.name),
-        emoji: entry.actor.emoji,
+        actorInitials: initials(event.actor.name),
+        emoji: event.actor.emoji,
         status: entry.status,
         age: timeAgo(entry.at, { now }),
         at: entry.at,

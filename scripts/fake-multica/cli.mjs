@@ -424,6 +424,7 @@ function run(argv) {
     }
     case "issue comment":
       if (b === "list") {
+        if (readControl().failCommentList) throw new Error("comment list unavailable");
         const issue = findIssue(state, c);
         const all = state.comments.filter((comment) => comment.issue_id === issue.id);
         if (!flags.thread) return all;

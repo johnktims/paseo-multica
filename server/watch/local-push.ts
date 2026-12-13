@@ -1,3 +1,4 @@
+import { needsMe } from "../../shared/needs-me.ts";
 // Phone push for a local (Paseo) connection's inbox (issue #90). Multica pushes come from a watcher
 // polling the inbox; a local connection's events are agent events, so Paseo's own lifecycle hooks
 // announce them the moment they happen: `agent.turn.after` (finished, asked a question, failed) and
@@ -30,13 +31,15 @@ const RETRY_MS = 400;
 const REMEMBERED = 500;
 
 // Why an event is not pushed, or null to push it. Pure.
-export function skipReason(view: Pick<TicketEventView, "event" | "read" | "place">, prefs: PushPrefs, pushed: ReadonlySet<string>): string | null {
+export function skipReason(view: Pick<TicketEventView, "event" | "read" | "place"> & Partial<Pick<TicketEventView, "card">>, prefs: PushPrefs, pushed: ReadonlySet<string>): string | null {
   if (!prefs.enabled) return "push is off";
   if (pushed.has(view.event.id)) return "already pushed";
   if (view.read) return "already read";
   if (view.place !== "inbox") return `already ${view.place}`;
   const kind = pushKindOf(view.event.kind);
   if (!prefs.kinds.includes(kind)) return `${kind} is switched off`;
+  const event = view.event;
+  if (prefs.onlyNeedsMe !== false && !needsMe({ kind: event.kind, ticket: true, agent: event.actorKind === "agent", end: event.end, status: view.card?.statusCategory })) return "routine update";
   return null;
 }
 

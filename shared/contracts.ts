@@ -807,6 +807,7 @@ export const navSettings = defineSettings({
   scope: "device",
   version: 1,
   schema: z.object({
+    splitInbox: z.boolean().catch(true).default(true),
     showHostButtons: z.boolean().default(true),
     // Host colour chosen on this device, by host id: a theme colour token (client/host-color.ts).
     // A host not listed, or listed with anything else, gets its automatic colour.
@@ -1007,6 +1008,7 @@ export const DEFAULT_PUSH_KINDS: PushKind[] = PUSH_KINDS.filter((kind) => kind.b
 export const ALL_PUSH_KINDS: PushKind[] = [...PUSH_KIND_VALUES];
 
 const pushSchema = z.object({
+  onlyNeedsMe: z.boolean().default(true),
   enabled: z.boolean().default(true),
   kinds: z.array(z.enum(PUSH_KIND_VALUES)).default(DEFAULT_PUSH_KINDS),
 });
@@ -1017,14 +1019,15 @@ export type PushPrefs = z.infer<typeof pushSchema>;
 // and mentions), "all" or "off". Action required becomes the new defaults, all becomes every kind.
 // Version 2 had no "agent_waiting" (local connections): it is switched on, as it is by default.
 export function migratePushSettings(values: unknown, fromVersion: number): PushPrefs {
+  if (fromVersion === 3) return pushSchema.parse(values);
   if (fromVersion === 2) {
     const parsed = pushSchema.safeParse(values);
     if (parsed.success) return { ...parsed.data, kinds: [...new Set([...parsed.data.kinds, ...NEW_IN_3])] };
   }
   const mode = fromVersion < 2 ? (values as { mode?: unknown } | null)?.mode : undefined;
-  if (mode === "off") return { enabled: false, kinds: DEFAULT_PUSH_KINDS };
-  if (mode === "all") return { enabled: true, kinds: ALL_PUSH_KINDS };
-  return { enabled: true, kinds: DEFAULT_PUSH_KINDS };
+  if (mode === "off") return { onlyNeedsMe: true, enabled: false, kinds: DEFAULT_PUSH_KINDS };
+  if (mode === "all") return { onlyNeedsMe: true, enabled: true, kinds: ALL_PUSH_KINDS };
+  return { onlyNeedsMe: true, enabled: true, kinds: DEFAULT_PUSH_KINDS };
 }
 
 const NEW_IN_3: PushKind[] = ["agent_waiting"];
@@ -1032,7 +1035,7 @@ const NEW_IN_3: PushKind[] = ["agent_waiting"];
 export const pushSettings = defineSettings({
   id: "push",
   scope: "host",
-  version: 3,
+  version: 4,
   schema: pushSchema,
   migrate: migratePushSettings,
 });
@@ -1087,10 +1090,7 @@ export const INBOX_BULK_ACTIONS = [
 ] as const;
 
 // One row per ticket; the ticket's newest notification supplies the actor, text and time.
-const inboxEntry = z.object({
-  issueId: z.string(),
-  identifier: z.string(),
-  title: z.string(),
+const inboxEvent = z.object({
   notificationId: z.string(),
   // The comment the notification points at, for comments and mentions.
   commentId: z.string().nullable(),
@@ -1102,6 +1102,18 @@ const inboxEntry = z.object({
   // `id` (issue #138, for the From filter): the agent's or member's id, null when the notification
   // names none (a local connection's GitHub rows). Optional, so a newer client reads an older host.
   actor: z.object({ name: z.string(), kind: z.enum(["agent", "member"]), emoji: z.string().nullable(), id: z.string().nullable().optional() }),
+  end: z.string().optional(),
+});
+
+const inboxEntry = inboxEvent.extend({
+  issueId: z.string(),
+  identifier: z.string(),
+  title: z.string(),
+  // Absent on older hosts. A ticket can be unread even when its newest event is read.
+  newestRead: z.boolean().optional(),
+  otherUnread: z.array(inboxEvent).optional(),
+  omittedUnread: z.boolean().optional(),
+  assignedToMe: z.boolean().optional(),
   status: z.object({ name: z.string(), category: z.string() }).nullable(),
   // The ticket's fields the filters read (issue #138), from the host's ticket copy: no call per row.
   project: z.object({ id: z.string(), name: z.string() }).nullable().optional(),

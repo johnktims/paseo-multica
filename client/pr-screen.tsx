@@ -7,7 +7,7 @@ import { MovedScreen } from "./moved";
 import { useOpener } from "./open-on";
 import { movedByPicker } from "./routing";
 import { RapidBanner, RapidBar, ticketNavigation, useRapid } from "./rapid-view";
-import { useInboxActions, useInboxRows } from "./inbox-data";
+import { activeInboxPage, useInboxActions, useFilteredInboxRows } from "./inbox-data";
 import { INBOX_TICKET_SCOPE } from "./ticket-queue";
 import { HeaderButton } from "./ticket-page";
 import type { TicketNav } from "./rapid";
@@ -230,7 +230,7 @@ export function PrBody({ theme, compact, params, openScreen, onBack, backLabel }
   // order, or the tickets needing you with Jump to next on) or with Jump to next on. Opened from the
   // board or a ticket otherwise, there is no previous / next.
   const fromInbox = params.from === "inbox";
-  const inbox = useInboxRows("inbox", compact && fromInbox && hosts ? hosts.shown : NO_SOURCES);
+  const inbox = useFilteredInboxRows(activeInboxPage(), compact && fromInbox && hosts ? hosts.shown : NO_SOURCES);
   const { act } = useInboxActions();
   const inboxAt = inbox.rows.findIndex((row) => row.issueId === issueId && row.hostId === source.hostId);
   const openRow = (by: number) => {

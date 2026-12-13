@@ -118,7 +118,7 @@ async function openApp(page, compact) {
   await page.evaluate((on) => {
     const key = "@paseo:plugin-device-settings:multica/navigation";
     const saved = JSON.parse(localStorage.getItem(key) || '{"version":1,"values":{}}');
-    localStorage.setItem(key, JSON.stringify({ version: saved.version, values: { ...saved.values, openAtLatest: false } }));
+    localStorage.setItem(key, JSON.stringify({ version: saved.version, values: { ...saved.values, openAtLatest: false, splitInbox: false } }));
     localStorage.setItem("@paseo:plugin-device-settings:multica/appearance", JSON.stringify({ version: 1, values: { multicaTheme: on } }));
   }, multicaTheme);
   await page.reload();

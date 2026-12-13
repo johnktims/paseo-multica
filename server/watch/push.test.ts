@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { ALL_PUSH_KINDS, DEFAULT_PUSH_KINDS, migratePushSettings } from "../../shared/contracts.ts";
 import { MAX_PUSHES_PER_TICK, newUnread, planPushes, pushKind, pushMessage, summaryMessage, type PushPlan } from "./push.ts";
 
-const DEFAULTS = { enabled: true, kinds: DEFAULT_PUSH_KINDS };
-const EVERYTHING = { enabled: true, kinds: ALL_PUSH_KINDS };
-const OFF = { enabled: false, kinds: ALL_PUSH_KINDS };
+const DEFAULTS = { onlyNeedsMe: true, enabled: true, kinds: DEFAULT_PUSH_KINDS };
+const EVERYTHING = { onlyNeedsMe: true, enabled: true, kinds: ALL_PUSH_KINDS };
+const OFF = { onlyNeedsMe: true, enabled: false, kinds: ALL_PUSH_KINDS };
 
 const ids = (plan: PushPlan) => (plan.kind === "none" ? [] : plan.notifications.map((n) => n.id));
 
@@ -97,7 +97,7 @@ test("defaults push mentions, agent replies, assignments and failed runs, whatev
 
 test("only the kinds switched on are pushed; everything pushes all, off pushes nothing", () => {
   const fresh = [item("a", "1", { type: "status_changed" }), item("b", "2", { type: "reaction_added" })];
-  assert.deepEqual(ids(planPushes(fresh, { enabled: true, kinds: ["status_changed"] })), ["a"]);
+  assert.deepEqual(ids(planPushes(fresh, { onlyNeedsMe: true, enabled: true, kinds: ["status_changed"] })), ["a"]);
   assert.deepEqual(ids(planPushes(fresh, EVERYTHING)), ["a", "b"]);
   assert.deepEqual(planPushes(fresh, OFF), { kind: "none" });
 });
@@ -110,13 +110,13 @@ test("a ticket's push comes from its newest wanted notification", () => {
 test("version 1 settings migrate: action required to the defaults, all to everything, off to off", () => {
   assert.deepEqual(migratePushSettings({ mode: "action_required" }, 1), DEFAULTS);
   assert.deepEqual(migratePushSettings({ mode: "all" }, 1), EVERYTHING);
-  assert.deepEqual(migratePushSettings({ mode: "off" }, 1), { enabled: false, kinds: DEFAULT_PUSH_KINDS });
+  assert.deepEqual(migratePushSettings({ mode: "off" }, 1), { onlyNeedsMe: true, enabled: false, kinds: DEFAULT_PUSH_KINDS });
   assert.deepEqual(migratePushSettings(null, 1), DEFAULTS);
 });
 
 test("version 2 settings keep their choices and gain the local connections' agents waiting on you", () => {
-  assert.deepEqual(migratePushSettings({ enabled: true, kinds: ["mentioned"] }, 2), { enabled: true, kinds: ["mentioned", "agent_waiting"] });
-  assert.deepEqual(migratePushSettings({ enabled: false, kinds: [] }, 2), { enabled: false, kinds: ["agent_waiting"] });
+  assert.deepEqual(migratePushSettings({ enabled: true, kinds: ["mentioned"] }, 2), { onlyNeedsMe: true, enabled: true, kinds: ["mentioned", "agent_waiting"] });
+  assert.deepEqual(migratePushSettings({ enabled: false, kinds: [] }, 2), { onlyNeedsMe: true, enabled: false, kinds: ["agent_waiting"] });
   assert.ok(DEFAULT_PUSH_KINDS.includes("agent_waiting"));
 });
 
@@ -163,4 +163,15 @@ test("titles read like the inbox for real notification types", () => {
   assert.equal(title({ type: "mentioned", actor_type: "member", actor: "member:Sam Okafor" }), "LUM-3 · Sam Okafor mentioned you");
   assert.equal(title({ type: "issue_assigned", actor_type: "member", actor: "member:Sam Okafor" }), "LUM-3 · Sam Okafor assigned it to you");
   assert.equal(title({ type: "task_failed" }), "LUM-3 · Reviewer's run failed");
+});
+
+test("Only what needs me defaults on for saved switches and filters before grouping pushes", () => {
+  assert.deepEqual(migratePushSettings({ enabled: true, kinds: ["mentioned"] }, 3), { enabled: true, kinds: ["mentioned"], onlyNeedsMe: true });
+  const items = [item("asked", "1"), item("finished", "2")];
+  const facts = (row: { id: string }) => ({ status: "todo", end: row.id === "asked" ? "Ship it?" : "Shipped." });
+  assert.deepEqual(ids(planPushes(items, DEFAULTS, facts)), ["asked"]);
+  assert.deepEqual(ids(planPushes(items, { ...DEFAULTS, onlyNeedsMe: false }, facts)), ["asked", "finished"]);
+  assert.deepEqual(ids(planPushes(items, { ...DEFAULTS, kinds: [] }, facts)), []);
+  assert.deepEqual(ids(planPushes(items, DEFAULTS, () => ({ status: "todo" }))), ["asked", "finished"]);
+  assert.deepEqual(ids(planPushes(items, DEFAULTS, () => ({ end: "Done." }))), ["asked", "finished"]);
 });

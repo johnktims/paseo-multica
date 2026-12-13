@@ -86,7 +86,7 @@ function useRapidOrder(currentId: string | null): { order: RapidItem[]; unread: 
   const issues = useQuery({ queryKey: qk("issues", "all"), queryFn: () => getIssues({ projectIds: null }), staleTime: 30_000 });
   const assigned = useAssigneeFilter(issues.data, me, currentId ?? undefined);
   const inboxRows = useInboxRows("inbox", inboxSources);
-  const inbox = inboxRows.rows;
+  const inbox = inboxRows.rows.filter((row) => row.reason !== null);
   const prs = usePrList().data?.rows ?? [];
   const running = (issue: { activity?: { state: string } }) => issue.activity?.state === "running";
   const board = assigned && me ? buildNavigationQueue(assigned, boardView, me, categories, currentId ?? "") : [];

@@ -1,3 +1,4 @@
+import { rememberEnds } from "./inbox-events.ts";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PrSummary, ticketPrsRpc } from "../shared/contracts.ts";
 import { ApiError, multicaApi } from "./api.ts";
@@ -123,6 +124,7 @@ export async function ticketPrRefs(issueId: string, description?: string | null)
     readTicket<{ content: string }[] | null>(`/api/issues/${id}/comments`, ["issue", "comment", "list", issueId]),
     readTicket<{ pull_requests?: { url?: string; html_url?: string }[] }>(`/api/issues/${id}/pull-requests`, ["issue", "pull-requests", issueId]).catch(() => ({ pull_requests: [] })),
   ]);
+  rememberEnds(comments);
   const linkedUrls = (linked.pull_requests ?? []).map((pr) => pr.url ?? pr.html_url ?? null);
   return extractPrRefs([...linkedUrls, text, ...(comments ?? []).map((comment) => comment.content)]);
 }

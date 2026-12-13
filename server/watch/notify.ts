@@ -1,3 +1,6 @@
+import { commentEnds, currentUserId } from "../inbox-events.ts";
+import { issueStore } from "../issue-store.ts";
+import { connectionKey } from "../connection.ts";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { DEFAULT_PUSH_KINDS, pushSettings, type PushPrefs } from "../../shared/contracts.ts";
 import { runMultica } from "../cli.ts";
@@ -24,7 +27,7 @@ export function pushSender(server: Pick<PluginServerContext, "registerSettings" 
   return {
     async prefs() {
       const state = await settings.read().catch(() => null);
-      return state?.status === "ready" ? state.values : { enabled: true, kinds: DEFAULT_PUSH_KINDS };
+      return state?.status === "ready" ? state.values : { enabled: true, onlyNeedsMe: true, kinds: DEFAULT_PUSH_KINDS };
     },
     async send(message) {
       try {
@@ -77,7 +80,15 @@ export function pushHook(server: Pick<PluginServerContext, "registerSettings" | 
     for (const notification of fresh) {
       if (!kinds.has(pushKind(notification))) console.log(`[multica] push skipped ${notification.id}: ${pushKind(notification)} (${notification.type ?? "no type"}) is switched off`);
     }
-    const plan = planPushes(fresh, current);
+    const candidates = current.onlyNeedsMe === false ? [] : fresh.filter((item) => kinds.has(pushKind(item)));
+    const [end, me] = await Promise.all([
+      commentEnds(candidates),
+      candidates.some((item) => item.type === "assignee_changed" || item.type === "reassigned") ? currentUserId().catch(() => null) : null,
+    ]);
+    const plan = planPushes(fresh, current, (item) => {
+      const issue = issueStore.peek(connectionKey(), item.issue_id!);
+      return { status: issue?.status_category, assignedToMe: !!me && issue?.assignee_id === me, end: end(item) };
+    });
     if (plan.kind === "none") return;
     if (plan.kind === "summary") {
       await send(summaryMessage(plan.notifications, from));

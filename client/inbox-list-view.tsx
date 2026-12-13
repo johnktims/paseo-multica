@@ -10,7 +10,7 @@ import { rememberTicketHint } from "./ticket-hint";
 import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
 import { INBOX_BULK_ACTIONS, INBOX_TABS, isNoticeId } from "../shared/contracts";
 import { SnoozeMenu } from "./snooze-menu";
-import { inboxListId, resetKept, useFilteredInboxRows, useInboxActions, useUnreadCounts, type InboxTab, type Until } from "./inbox-data";
+import { inboxListId, resetKept, type FilteredInboxRows, useInboxActions, useUnreadCounts, type InboxPage, type Until } from "./inbox-data";
 import { isPlacedBack, resetOrder } from "./inbox-order";
 import { bulkConfirmText, bulkLabel, bulkRows, bulkScope, countText, quietNotes, type OptionContext } from "./inbox-filter";
 import { InboxFilterBar, type FilterPage } from "./inbox-filter-view";
@@ -33,8 +33,10 @@ import { HostUpdateHint } from "./plugin-update-view";
 interface InboxListProps {
   theme: PluginTheme;
   compact: boolean;
-  tab: InboxTab;
-  onTab(tab: InboxTab): void;
+  page: InboxPage;
+  split: boolean;
+  list: FilteredInboxRows;
+  onTab(tab: InboxPage): void;
   // The open row's key (host and ticket), on wide layouts.
   selectedKey: string | null;
   onOpen(row: HostRow): void;
@@ -48,21 +50,20 @@ const ROW_SHORTCUTS: Partial<Record<string, string>> = { archive: "inbox.archive
 
 type Menu = { kind: "row"; row: HostRow; stage: "main" | "snooze" } | { kind: "header"; stage: "main" | "confirm" } | null;
 
-export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen, chatButton = false }: InboxListProps) {
+export function InboxList({ theme, compact, page, split, list, onTab, selectedKey, onOpen, chatButton = false }: InboxListProps) {
   const colors = paletteOf(theme);
   const [menu, setMenu] = useState<Menu>(null);
   const [swiped, setSwiped] = useState<string | null>(null);
   const hosts = useShownHosts();
-  // Opening the list, or another tab, starts newest first; after that rows keep their places.
+  const tab = page === "updates" ? "inbox" : page;
   const listId = inboxListId(tab, hosts.shown);
-  const orderedFor = useRef<string | null>(null);
-  if (orderedFor.current !== listId) {
-    resetOrder(listId);
-    resetKept(listId);
-    orderedFor.current = listId;
+  const tabs: readonly InboxPage[] = split ? ["inbox", "updates", "snoozed", "archived"] : INBOX_TABS;
+  const strip = useRef<ScrollView>(null);
+  const positions = useRef(new Map<string, number>());
+  function reveal() {
+    if (split) strip.current?.scrollTo({ x: positions.current.get(page) ?? 0, animated: false });
   }
-  // The tab's rows through the filters (issue #138); `list.all` is the tab before them.
-  const list = useFilteredInboxRows(tab, hosts.shown);
+  useEffect(reveal, [page, split]);
   const viewId = list.viewId;
   const presets = usePresets(hosts.shown, list.prefs);
   // The filter menu (wide) or sheet (phone); a long press on the Inbox tab opens it on a phone.
@@ -72,7 +73,7 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen, cha
   const { rows } = list;
   const counts = useUnreadCounts(hosts.shown);
   // The whole inbox's, filters or not.
-  const unread = tab === "inbox" ? unreadCount(list.all) : counts.total;
+  const unread = !split && tab === "inbox" ? unreadCount(list.all) : counts.total;
   const { act, bulk, bulkRows: bulkSome } = useInboxActions();
   // Another filter is another list: its place starts at the top, and "N new" counts matching rows only.
   const keep = useKeptPlace(viewId, rows.map((row) => row.key), list.loading, selectedKey);
@@ -149,10 +150,13 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen, cha
 
   // While filtered, a bulk action changes the rows shown only (issue #138), never on a host whose
   // plugin predates it.
-  const scope = bulkScope(rows, list.catalogs.legacy);
+  // An update that became a question stays in place, but a bulk read must never clear it.
+  const scope = bulkScope(rows.filter((row) => !row.changedSide), list.catalogs.legacy);
+  const scoped = split || list.filtered;
+  const canRead = scope.rows.some((row) => row.unread);
   function runBulk(action: BulkAction) {
     setMenu(null);
-    if (!list.filtered) return bulk(action, hosts.shown);
+    if (!scoped) return bulk(action, hosts.shown);
     const some = bulkRows(scope.rows, action);
     if (some.length) bulkSome(action === "read_all" ? "read" : "archive", some);
   }
@@ -187,21 +191,21 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen, cha
     if (menu.stage === "confirm") {
       return (
         <View style={{ gap: space[3] }}>
-          <Text style={{ color: colors.text, ...font.body }}>{bulkConfirmText(list.filtered ? scope.rows.length : rows.length, list.filtered)}</Text>
+          <Text style={{ color: colors.text, ...font.body }}>{bulkConfirmText(scope.rows.length, scoped)}</Text>
           <ConfirmButtons
             theme={theme}
             compact={compact}
             cancel={{ label: "Cancel", accessibilityLabel: "Cancel archive all", onPress: () => setMenu(null) }}
-            confirm={{ label: list.filtered ? bulkLabel("archive_all", scope.rows.length) : "Archive all", accessibilityLabel: "Confirm archive all", destructive: true, onPress: () => runBulk("archive_all") }}
+            confirm={{ label: scoped ? bulkLabel("archive_all", scope.rows.length) : "Archive all", accessibilityLabel: "Confirm archive all", destructive: true, onPress: () => runBulk("archive_all") }}
           />
         </View>
       );
     }
-    if (list.filtered) {
+    if (scoped) {
       // "Archive 12 matching": what each would change among the rows shown; nothing to change, greyed.
       return (
         <View>
-          <Text style={{ paddingBottom: space[2], color: colors.textMuted, ...font.label }}>Only the {rows.length} {rows.length === 1 ? "notification" : "notifications"} matching the filters.</Text>
+          <Text style={{ paddingBottom: space[2], color: colors.textMuted, ...font.label }}>{list.filtered ? `Only the ${rows.length} matching the filters.` : `Only tickets in ${page === "updates" ? "Updates" : "Needs me"}.`}</Text>
           {scope.skipped.map((source) => (
             <Text key={source} style={{ paddingBottom: space[2], color: colors.textMuted, ...font.label }}>
               {filterContext.hostLabel(source)} needs a plugin update for bulk actions on filtered rows; its rows stay as they are.
@@ -225,14 +229,17 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen, cha
     );
   }
 
-  const empty = EMPTY_TEXT[tab];
+  const empty = !split || tab !== "inbox" ? EMPTY_TEXT[tab] : page === "updates"
+    ? { title: "No updates", hint: "" }
+    : { title: "Nothing needs you", hint: `${counts.updates} unread ${counts.updates === 1 ? "update" : "updates"}` };
   const filteredOut = list.filtered && rows.length === 0 && list.all.length > 0;
   // A host a filter empties because it has no such value, or can't filter (an older plugin): said
   // once, quietly, under the rows.
   const notes = list.filtered && !list.loading ? quietNotes(list.filters, list.all, filterContext, list.catalogs.legacy) : [];
+  for (const key of list.olderSources) notes.push(`${filterContext.hostLabel(key)} needs a plugin update to sort its updates`);
   // Hosts on an older plugin that a note says need an update: the Update button under the notes
   // (issue #189), or how to update by hand.
-  const oldHosts = notes.some((note) => note.includes("needs a plugin update")) ? [...new Set([...[...list.catalogs.legacy].map((key) => parseSourceKey(key).hostId), ...list.all.filter((row) => row.legacy).map((row) => row.hostId)])] : [];
+  const oldHosts = notes.some((note) => note.includes("needs a plugin update")) ? [...new Set([...[...list.catalogs.legacy, ...list.olderSources].map((key) => parseSourceKey(key).hostId), ...list.all.filter((row) => row.legacy).map((row) => row.hostId)])] : [];
   return (
     <View style={{ flex: 1, backgroundColor: colors.page }}>
       <View
@@ -247,26 +254,33 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen, cha
           borderBottomColor: colors.divider,
         }}
       >
-        <View style={{ flexDirection: "row", gap: space[0.5] }}>
-          {INBOX_TABS.map((value) => {
-            const selected = tab === value;
+        <ScrollView ref={strip} horizontal showsHorizontalScrollIndicator={false} style={{ flexShrink: 1, flexGrow: 0 }} onContentSizeChange={reveal} contentContainerStyle={{ gap: space[0.5] }}>
+          {tabs.map((value) => {
+            const selected = page === value;
+            const label = value === "updates" ? "Updates" : value === "inbox" && split ? "Needs me" : TAB_LABELS[value];
+            const count = value === "inbox" ? unread : value === "updates" ? counts.updates : 0;
             return (
               <Pressable
                 key={value}
                 accessibilityRole="tab"
-                accessibilityLabel={`Show ${TAB_LABELS[value]}`}
+                accessibilityLabel={`Show ${label}`}
+                onLayout={({ nativeEvent }) => {
+                  positions.current.set(value, nativeEvent.layout.x);
+                  if (selected) reveal();
+                }}
                 accessibilityState={{ selected }}
+                aria-selected={selected}
                 onPress={() => {
                   onTab(value);
                   setSwiped(null);
                 }}
-                onLongPress={compact && value === "inbox" ? () => setFilterPage("root") : undefined}
+                onLongPress={compact && (value === "inbox" || value === "updates") ? () => setFilterPage("root") : undefined}
                 // Multica's inbox tabs: 28 high, 14/20 semibold; a phone taps a 44 pt band around them.
                 style={{ height: compact ? heights.tap : heights.button, justifyContent: "center" }}
               >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], height: heights.button, paddingHorizontal: space[2], borderRadius: radii.md, backgroundColor: selected ? colors.selected : "transparent", ...hover }}>
-                  <Text style={{ color: selected ? colors.text : colors.textMuted, ...font.body, fontWeight: weight.semibold }}>{TAB_LABELS[value]}</Text>
-                  {value === "inbox" && unread > 0 && <Text style={{ color: colors.unread, ...font.body, fontWeight: weight.semibold }}>{unread}</Text>}
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], height: heights.button, paddingHorizontal: split ? space[1.5] : space[2], borderRadius: radii.md, backgroundColor: selected ? colors.selected : "transparent", ...hover }}>
+                  <Text style={{ color: selected ? colors.text : colors.textMuted, ...font.body, fontWeight: weight.semibold }}>{label}</Text>
+                  {count > 0 && <Text style={{ color: colors.unread, ...font.body, fontWeight: weight.semibold }}>{count}</Text>}
                   {selected && list.filtered && !list.loading ? (
                     <Text accessibilityLabel={`${rows.length} of ${list.all.length} shown`} style={{ color: colors.textMuted, ...font.caption, fontVariant: ["tabular-nums"] }}>
                       {countText(rows.length, list.all.length)}
@@ -276,7 +290,7 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen, cha
               </Pressable>
             );
           })}
-        </View>
+        </ScrollView>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
           {tab === "inbox" && (
             <Pressable accessibilityRole="button" accessibilityLabel="Inbox actions" onPress={() => setMenu({ kind: "header", stage: "main" })} style={{ padding: compact ? (heights.tap - iconSize.md) / 2 : space[1.5], borderRadius: radii.md }}>
@@ -291,6 +305,12 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen, cha
           ) : null}
         </View>
       </View>
+      {page === "updates" && (
+        <Pressable accessibilityRole="button" accessibilityLabel="Mark all updates as read" accessibilityState={{ disabled: !canRead }} disabled={!canRead} onPress={() => runBulk("read_all")}
+          style={{ alignSelf: "flex-end", minHeight: compact ? heights.tap : heights.button, justifyContent: "center", paddingHorizontal: space[3] }}>
+          <Text style={{ ...font.label, color: canRead ? colors.link : colors.textFaint }}>{list.filtered ? "Mark matching as read" : "Mark all read"}</Text>
+        </Pressable>
+      )}
       <InboxFilterBar theme={theme} compact={compact} tab={tab} prefs={list.prefs} filters={list.filters} presets={presets} rows={list.all} context={filterContext} page={filterPage} setPage={setFilterPage} />
       <View style={{ flex: 1 }}>
       <ScrollView

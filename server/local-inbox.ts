@@ -8,6 +8,7 @@
 // ticket shows one row, from its newest event, so a newer event replaces the older row. Read,
 // archived and snoozed are kept per ticket against the event they were set on (`InboxMark`), so a
 // newer event comes in unread and in the Inbox tab, and every action can be taken back exactly.
+import { isQuestion } from "../shared/needs-me.ts";
 import type { PrSummary, PushKind } from "../shared/contracts.ts";
 import type { LocalAgent } from "./paseo-api.ts";
 import { commentId, encodeId, finalMessage, runId, turnStatus, type Turn } from "./paseo-model.ts";
@@ -29,6 +30,7 @@ export interface LocalEvent {
   commentId: string | null;
   // The push's title after the ticket key ("Fake agent finished"), and its detail line.
   headline: string;
+  end?: string;
   detail: string;
 }
 
@@ -56,12 +58,6 @@ function clip(text: string, limit = LINE): string {
 
 function firstLine(text: string): string {
   return clip(text.split("\n").find((line) => line.trim()) ?? "");
-}
-
-// The rule for "the agent asked a question": its final answer, once trailing Markdown and quotes
-// are stripped, ends with a question mark.
-export function isQuestion(text: string): boolean {
-  return /\?$/.test(text.trim().replace(/[\s*_`"')\]]+$/, ""));
 }
 
 // The question itself: the last line with a question mark in it.
@@ -118,10 +114,10 @@ export function turnEvent(agent: InboxAgent, turn: Turn, agentName: string, isLa
   const comment = commentId(agent.id, answer.seqStart);
   if (isQuestion(text)) {
     const question = questionLine(text);
-    return { id, kind: "agent_question", at, actorName: agentName, actorKind: "agent", actorId: agent.id, preview: `${agentName} asked: ${question}`, commentId: comment, headline: `${agentName} asked a question`, detail: question };
+    return { id, kind: "agent_question", end: text.slice(-300), at, actorName: agentName, actorKind: "agent", actorId: agent.id, preview: `${agentName} asked: ${question}`, commentId: comment, headline: `${agentName} asked a question`, detail: question };
   }
   const line = firstLine(text);
-  return { id, kind: "agent_finished", at, actorName: agentName, actorKind: "agent", actorId: agent.id, preview: `${agentName} finished: ${line}`, commentId: comment, headline: `${agentName} finished`, detail: line };
+  return { id, kind: "agent_finished", end: text.slice(-300), at, actorName: agentName, actorKind: "agent", actorId: agent.id, preview: `${agentName} finished: ${line}`, commentId: comment, headline: `${agentName} finished`, detail: line };
 }
 
 // One agent's newest event: a permission it is waiting on, else its newest finished or failed turn

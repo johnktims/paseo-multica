@@ -1,3 +1,4 @@
+import { needsMe } from "../../shared/needs-me.ts";
 // What to push to the phone for a watcher tick. Pure: no Node or Paseo imports.
 import type { PushKind, PushPrefs } from "../../shared/contracts.ts";
 import { actionText } from "../../shared/inbox-text.ts";
@@ -73,10 +74,15 @@ export function pushKind(notification: RawNotification): PushKind {
 
 // `fresh` comes from newUnread. Only the kinds switched on are pushed, one push per ticket, from its
 // newest wanted notification, oldest ticket first.
-export function planPushes(fresh: RawNotification[], prefs: PushPrefs): PushPlan {
+export function planPushes(fresh: RawNotification[], prefs: PushPrefs, facts?: (item: RawNotification) => { status?: string; assignedToMe?: boolean; end?: string }): PushPlan {
   if (!prefs.enabled) return { kind: "none" };
   const kinds = new Set(prefs.kinds);
-  const wanted = fresh.filter((notification) => kinds.has(pushKind(notification)));
+  const wanted = fresh.filter((item) => {
+    if (!kinds.has(pushKind(item))) return false;
+    if (prefs.onlyNeedsMe === false) return true;
+    const known = facts?.(item);
+    return !known?.status || needsMe({ kind: item.type ?? "", agent: item.actor_type === "agent", ticket: !!item.issue_id, ...known }) !== null;
+  });
   const newestPerTicket = new Map<string, RawNotification>();
   for (const notification of wanted) {
     const current = newestPerTicket.get(notification.issue_id!);
