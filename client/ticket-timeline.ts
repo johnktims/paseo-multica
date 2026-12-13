@@ -40,7 +40,9 @@ export function buildTimeline(threads: Thread[], events: ActivityEvent[], runs: 
   for (const run of runs) {
     if (isActive(run) && run.triggerCommentId && threadOf.has(run.triggerCommentId)) continue;
     if (isActive(run)) entries.push({ at: run.createdAt, order: 2, item: { kind: "live", id: run.id, at: run.createdAt, run } });
-    else if (run.status !== "queued") {
+    // A queued run cancelled before it started (a comment taken back or moved into the running turn,
+    // issue #188) did nothing worth a line; the execution log still lists it.
+    else if (run.status !== "queued" && !(run.status === "cancelled" && !run.startedAt)) {
       const at = run.completedAt ?? run.startedAt ?? run.createdAt;
       entries.push({ at, order: 0, item: { kind: "run", id: run.id, at, run } });
     }
@@ -170,5 +172,5 @@ export function commentRunHint(commentId: string, runs: RunEntry[], together = f
   const ahead = runs.filter((other) => other !== run && other.agentName === run.agentName && isActive(other) && earlier(other));
   if (ahead.length === 0) return `Queued · waiting for ${run.agentName}`;
   if (ahead.length === 1 && ahead[0]!.status !== "queued") return `Queued · ${run.agentName} picks this up after the current run`;
-  return `Queued · ${run.agentName} picks this up after ${ahead.length} runs ahead of it`;
+  return `Queued · ${run.agentName} picks this up after ${ahead.length} run${ahead.length === 1 ? "" : "s"} ahead of it`;
 }

@@ -48,7 +48,7 @@ export function notesOf(meta: Record<string, unknown>): NoteRecord[] {
 // Notes as threads: each top-level note is a root, the notes replying to it its replies.
 export function noteThreads(notes: readonly NoteRecord[]): Thread[] {
   const roots = notes.filter((note) => !note.parentId || !notes.some((other) => other.id === note.parentId));
-  const comment = (note: NoteRecord): Comment => ({ id: note.id, authorName: note.author ?? YOU, authorIsAgent: Boolean(note.author), content: note.text, createdAt: note.at });
+  const comment = (note: NoteRecord): Comment => ({ id: note.id, authorName: note.author ?? YOU, authorIsAgent: Boolean(note.author), content: note.text, createdAt: note.at, ...(note.author ? {} : { mine: true }) });
   return roots.map((root) => ({ root: comment(root), replies: notes.filter((note) => note.parentId === root.id).map(comment) }));
 }
 
@@ -441,7 +441,7 @@ export function toThread(agent: LocalAgent, turns: readonly Turn[], agentName: s
   const comments: Comment[] = [];
   for (const turn of turns) {
     for (const prompt of turn.entries.filter((entry) => entry.item.type === "user_message")) {
-      comments.push({ id: userCommentId(agent.id, prompt), authorName: YOU, authorIsAgent: false, content: prompt.item.text ?? "", createdAt: prompt.timestamp });
+      comments.push({ id: userCommentId(agent.id, prompt), authorName: YOU, authorIsAgent: false, content: prompt.item.text ?? "", createdAt: prompt.timestamp, mine: true });
     }
     const answer = finalMessage(turn);
     if (answer) comments.push({ id: commentId(agent.id, answer.seqStart), authorName: agentName, authorIsAgent: true, content: (answer.item.text ?? "").replace(SYSTEM_ERROR, ""), createdAt: answer.timestamp });
@@ -449,10 +449,17 @@ export function toThread(agent: LocalAgent, turns: readonly Turn[], agentName: s
   const seen = new Set(comments.map((comment) => comment.id));
   for (const item of queued) {
     const id = queuedCommentId(agent.id, item);
-    if (!seen.has(id)) comments.push({ id, authorName: YOU, authorIsAgent: false, content: item.text, createdAt: item.enqueuedAt });
+    if (!seen.has(id)) comments.push({ id, authorName: YOU, authorIsAgent: false, content: item.text, createdAt: item.enqueuedAt, mine: true });
   }
   const [root, ...replies] = comments;
   return root ? { root, replies } : null;
+}
+
+// Whether a running turn can take a message (issue #188): Paseo 0.21.1+ says so on the agent
+// (`capabilities.supportsActiveTurnSteering`, what its own composer's Send now reads). An older
+// Paseo doesn't, and promoting a message there replaces a turn that can't be steered, so no.
+export function canSteer(agent: Pick<LocalAgent, "capabilities">): boolean {
+  return agent.capabilities?.supportsActiveTurnSteering === true;
 }
 
 export const queuedCommentId = (agentId: string, item: Pick<QueueItem, "id" | "seq">) => (item.id.startsWith(MESSAGE_PREFIX) ? messageCommentId(agentId, item.id) : `${encodeId(agentId)}-w${item.seq}`);
@@ -495,6 +502,7 @@ function turnEntries(agent: LocalAgent, turns: readonly Turn[], agentName: strin
       tokens: null,
       latestStep: active ? latestStep(turn) : null,
       triggerCommentId: prompt ? userCommentId(agent.id, prompt) : null,
+      ...(status === "running" && canSteer(agent) ? { canSupplement: true } : {}),
     };
   });
 }

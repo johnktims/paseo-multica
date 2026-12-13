@@ -352,6 +352,65 @@ test("a queued comment's run can be taken back before it reaches the agent", asy
   assert.equal(paseo.queueOf(RUNNING_AGENT).items.length, 0);
 });
 
+// Issue #188: a queued comment's up arrow, Edit and Cancel on a local connection.
+const steering = () => stubPaseo({ agents: AGENTS.map((item) => (item.id === RUNNING_AGENT ? { ...item, capabilities: { supportsActiveTurnSteering: true } } : item)) });
+async function queuedOn(paseo: StubPaseo, content: string, clientId: string) {
+  await call("multica.comment.add", { issueId: "LW-2", content, parentId: null, clientId }, paseo);
+  const activity = await call("multica.ticket.activity", { issueId: "LW-2" }, paseo);
+  const run = activity.runs.find((item: { status: string }) => item.status === "queued");
+  const { threads } = await call("multica.comments", { issueId: "LW-2" }, paseo);
+  const comments = threads.flatMap((thread: { root: unknown; replies: unknown[] }) => [thread.root, ...thread.replies]);
+  const comment = comments.find((item: { id: string }) => item.id === run.triggerCommentId);
+  return { activity, run, comment };
+}
+const queuedAction = (paseo: StubPaseo, commentId: string, runId: string, action: "steer" | "withdraw") => call("multica.comment.queued", { issueId: "LW-2", commentId, runId, action }, paseo);
+
+test("queued comment: the up arrow shows only when the running agent takes added messages, and steers it in", async () => {
+  const plain = stubPaseo();
+  const before = await queuedOn(plain, "Also check the footer", "client-steer-0");
+  assert.equal(before.comment.mine, true);
+  const ahead = before.activity.runs.find((item: { status: string }) => item.status === "running");
+  assert.notEqual(ahead.canSupplement, true, "no steering capability, no arrow");
+  assert.equal((await queuedAction(plain, before.comment.id, before.run.id, "steer")).outcome, "unsupported");
+  assert.equal(plain.queueOf(RUNNING_AGENT).items.length, 1, "it stays queued");
+  assert.deepEqual(plain.promotes, []);
+
+  const paseo = steering();
+  const { activity, run, comment } = await queuedOn(paseo, "Also check the footer", "client-steer-1");
+  assert.equal(activity.runs.find((item: { status: string }) => item.status === "running").canSupplement, true);
+  const answer = await queuedAction(paseo, comment.id, run.id, "steer");
+  assert.equal(answer.outcome, "steered");
+  assert.deepEqual(paseo.promotes.map((item) => [item.agentId, item.mode]), [[RUNNING_AGENT, "steer"]]);
+  assert.equal(paseo.queueOf(RUNNING_AGENT).items.length, 0);
+  // A second tap finds nothing waiting and changes nothing.
+  assert.equal((await queuedAction(paseo, comment.id, run.id, "steer")).outcome, "started");
+  assert.equal(paseo.promotes.length, 1);
+  const after = await call("multica.ticket.activity", { issueId: "LW-2" }, paseo);
+  assert.ok(!after.runs.some((item: { status: string }) => item.status === "queued"));
+  assert.equal((await threadTexts(paseo, "LW-2")).filter((text) => text === "Also check the footer").length, 1, "delivered once");
+});
+
+test("queued comment: when the turn ended first, nothing is steered", async () => {
+  const paseo = steering();
+  const { run, comment } = await queuedOn(paseo, "One more thing", "client-steer-2");
+  paseo.agent(RUNNING_AGENT).status = "idle";
+  assert.equal((await queuedAction(paseo, comment.id, run.id, "steer")).outcome, "ended");
+  assert.deepEqual(paseo.promotes, []);
+});
+
+test("queued comment: Cancel and Edit take it back with its text; once taken, it is gone", async () => {
+  const paseo = steering();
+  const { run, comment } = await queuedOn(paseo, "Never mind this", "client-take-1");
+  const answer = await queuedAction(paseo, comment.id, run.id, "withdraw");
+  assert.equal(answer.outcome, "withdrawn");
+  assert.equal(answer.content, "Never mind this");
+  assert.equal(answer.commentId, null);
+  assert.ok(answer.parentId, "the reply box of the agent's thread");
+  assert.equal(paseo.queueOf(RUNNING_AGENT).items.length, 0);
+  assert.equal((await queuedAction(paseo, comment.id, run.id, "withdraw")).outcome, "started");
+  assert.ok(!(await threadTexts(paseo, "LW-2")).includes("Never mind this"));
+});
+
 test("edits: title, description, priority, labels, status by hand and back to automatic", async () => {
   const paseo = stubPaseo();
   const update = (change: Record<string, unknown>) => call("multica.issue.update", { issueId: "LW-3", change }, paseo);

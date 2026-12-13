@@ -8,7 +8,7 @@ import { createIssue, findIssue, issueView, load, mutate, nextId, selectWorkspac
 import { chatTaskRows } from "./chat.mjs";
 
 const BOOLEAN_FLAGS = new Set([
-  "active", "unread", "include-closed", "no-start", "unassign", "content-stdin", "description-stdin", "archived", "snoozed", "activity-only", "all", "read", "completed", "yes",
+  "active", "unread", "include-closed", "no-start", "unassign", "content-stdin", "description-stdin", "archived", "snoozed", "activity-only", "all", "read", "completed", "yes", "full", "steer-active",
 ]);
 const ACTIVE = ["queued", "dispatched", "running", "waiting_local_directory"];
 
@@ -70,7 +70,32 @@ function sleep(ms) {
 // comment is for, each as a new run queued behind whatever that agent is doing. The ticket's agent
 // assignee gets one for any comment; a mentioned agent gets one; so does an agent that already
 // took part in the thread a reply goes to. A comment during a run is not added to that run.
-function triggerAgents(state, issue, comment) {
+function triggerAgents(state, issue, comment, steered = new Set()) {
+  const agents = commentTargets(state, issue, comment);
+  const now = new Date().toISOString();
+  for (const agentId of agents) {
+    if (steered.has(agentId)) continue;
+    state.runs.push({
+      id: nextId(state, "81"),
+      agent_id: agentId,
+      issue_id: issue.id,
+      status: "queued",
+      kind: "comment",
+      trigger_comment_id: comment.id,
+      attribution: { source: "direct_human", precise: true, evidence: { kind: "comment", ref_id: comment.id }, initiator: { id: state.me, name: state.profile?.name ?? "Member" } },
+      usage: [],
+      created_at: now,
+      dispatched_at: null,
+      started_at: null,
+      completed_at: null,
+      runtime_id: null,
+      work_dir: null,
+    });
+  }
+}
+
+// The agents a member's comment is for.
+function commentTargets(state, issue, comment) {
   const agents = new Set();
   if (issue.assignee_type === "agent" && issue.assignee_id) agents.add(issue.assignee_id);
   for (const match of comment.content.matchAll(/mention:\/\/agent\/([\w-]+)/g)) agents.add(match[1]);
@@ -79,24 +104,40 @@ function triggerAgents(state, issue, comment) {
       if ((other.id === comment.parent_id || other.parent_id === comment.parent_id) && other.author_type === "agent") agents.add(other.author_id);
     }
   }
-  const now = new Date().toISOString();
-  for (const agentId of agents) {
-    if (!state.agents.some((agent) => agent.id === agentId)) continue;
-    state.runs.push({
-      id: nextId(state, "81"),
-      agent_id: agentId,
-      issue_id: issue.id,
-      status: "queued",
-      kind: "comment",
-      attribution: { source: "direct_human", precise: true, evidence: { kind: "comment", ref_id: comment.id }, initiator: { id: state.me, name: state.profile?.name ?? "Member" } },
-      usage: [],
-      created_at: now,
-      started_at: null,
-      completed_at: null,
-      runtime_id: null,
-      work_dir: null,
-    });
+  return new Set([...agents].filter((agentId) => state.agents.some((agent) => agent.id === agentId)));
+}
+
+// A running run takes added messages unless its agent is one the fixtures mark otherwise. As on a
+// real server, only running runs carry `can_supplement` (and `supplement_capability`).
+function runView(state, run) {
+  // Multica keeps these ids on the run even after completion. Comment list omits them.
+  const ids = (state.supplements ?? []).filter((item) => item.task_id === run.id).map((item) => item.comment_id);
+  if (ids.length) run = { ...run, supplement_comment_ids: ids };
+  if (run.status !== "running") return run;
+  const can = !(state.noAddedMessages ?? []).includes(run.agent_id);
+  return { ...run, can_supplement: can, ...(can ? { supplement_capability: "task-supplement-v1" } : {}) };
+}
+
+// `issue comment add --steer <run>` (issue #188), as a real 0.14.1 server does it: each agent the
+// comment is for whose named run is running and takes added messages gets the comment in that turn
+// (recorded in `supplements`, read by the turn at its next step) instead of a follow-up run; the
+// others are queued as usual. The steered agents are mentioned in front of the text, and each run
+// is reported on stderr and in `trigger_outcomes`.
+function steerTargets(state, issue, content, steerRefs) {
+  const report = [];
+  const steered = new Set();
+  const runs = steerRefs.map((ref) => findRun(state, ref, issue.id));
+  const mentioned = [];
+  for (const target of runs) {
+    const agent = state.agents.find((item) => item.id === target.agent_id);
+    mentioned.push(agent);
+    if (runView(state, target).can_supplement) {
+      steered.add(target.agent_id);
+      report.push({ run: target, agent, status: "steered" });
+    } else report.push({ run: target, agent, status: "queued" });
   }
+  const prefix = mentioned.filter(Boolean).map((agent) => `[@${agent.name.replace(/[[\]]/g, "")}](mention://agent/${agent.id})`).join(" ");
+  return { steered, report, content: prefix ? `${prefix} ${content}` : content };
 }
 
 function scriptedRuns() {
@@ -336,7 +377,7 @@ function run(argv) {
       return issueView(state, findIssue(state, b));
     case "issue runs": {
       const issue = findIssue(state, b);
-      return state.runs.filter((item) => item.issue_id === issue.id && (!flags.active || ACTIVE.includes(item.status)));
+      return state.runs.filter((item) => item.issue_id === issue.id && (!flags.active || ACTIVE.includes(item.status))).map((item) => runView(state, item));
     }
     case "issue timeline":
       return timeline(state, findIssue(state, b), Boolean(flags["activity-only"]));
@@ -348,10 +389,22 @@ function run(argv) {
     case "issue cancel-task":
       return mutate((draft) => {
         const target = findRun(draft, b, flags.issue);
-        if (!ACTIVE.includes(target.status)) throw new Error(`run ${target.id} is already ${target.status}`);
+        // Like the real CLI: a run that already finished is answered unchanged. A queued one keeps
+        // `dispatched_at` null, which is how a caller tells it was taken back before it started.
+        if (!ACTIVE.includes(target.status)) return target;
         target.status = "cancelled";
         target.completed_at = new Date().toISOString();
         return target;
+      });
+    case "issue rerun-task":
+      // Queues the run again with its trigger, as a real server does (the evidence becomes the
+      // assignment; trigger_comment_id stays).
+      return mutate((draft) => {
+        const source = findRun(draft, b, flags.issue);
+        const now = new Date().toISOString();
+        const copy = { ...source, id: nextId(draft, "81"), status: "queued", attribution: { ...(source.attribution ?? {}), evidence: { kind: "issue_assignment", ref_id: source.issue_id } }, created_at: now, dispatched_at: null, started_at: null, completed_at: null, usage: [] };
+        draft.runs.push(copy);
+        return copy;
       });
     case "issue children": {
       const issue = findIssue(state, b);
@@ -372,7 +425,32 @@ function run(argv) {
     case "issue comment":
       if (b === "list") {
         const issue = findIssue(state, c);
-        return state.comments.filter((comment) => comment.issue_id === issue.id);
+        const all = state.comments.filter((comment) => comment.issue_id === issue.id);
+        if (!flags.thread) return all;
+        const target = all.find((comment) => comment.id === flags.thread);
+        if (!target) return [];
+        const root = target.parent_id ?? target.id;
+        return all.filter((comment) => comment.id === root || comment.parent_id === root);
+      }
+      if (b === "delete") {
+        // Like the real CLI: no --output flag, a line of text, and the runs the comment started
+        // that are still in flight are cancelled. A comment with replies stays as a placeholder.
+        if (flags.output !== undefined) throw new Error("unknown flag: --output");
+        const removed = mutate((draft) => {
+          const target = draft.comments.find((comment) => comment.id === c);
+          if (!target) throw new Error(`comment "${c}" not found`);
+          const now = new Date().toISOString();
+          for (const run of draft.runs) {
+            if (run.trigger_comment_id === target.id && ACTIVE.includes(run.status)) {
+              run.status = "cancelled";
+              run.completed_at = now;
+            }
+          }
+          if (draft.comments.some((comment) => comment.parent_id === target.id)) Object.assign(target, { content: "", deleted_at: now });
+          else draft.comments = draft.comments.filter((comment) => comment.id !== target.id);
+          return target.id;
+        });
+        return { text: `Comment ${removed} deleted.` };
       }
       if (b === "add") {
         const content = flags["content-stdin"] ? readStdin() : String(flags.content ?? "");
@@ -391,12 +469,28 @@ function run(argv) {
             return earlier;
           }
           const now = new Date().toISOString();
-          const comment = { id: nextId(draft, "71"), issue_id: issue.id, parent_id: flags.parent ?? null, author_type: "member", author_id: draft.me, content, type: "comment", attachments: [], reactions: [], created_at: now, updated_at: now };
+          const steer = flags.steer ? steerTargets(draft, issue, content, [].concat(flags.steer)) : null;
+          const comment = { id: nextId(draft, "71"), issue_id: issue.id, parent_id: flags.parent ?? null, author_type: "member", author_id: draft.me, content: steer ? steer.content : content, type: "comment", attachments: [], reactions: [], created_at: now, updated_at: now };
           draft.comments.push(comment);
           if (key) draft.commentKeys[`${issue.id}:${key}`] = comment.id;
-          triggerAgents(draft, issue, comment);
+          triggerAgents(draft, issue, comment, steer?.steered);
           touch(issue);
-          return comment;
+          if (!steer) return comment;
+          draft.supplements ??= [];
+          for (const entry of steer.report) {
+            if (entry.status === "steered") draft.supplements.push({ comment_id: comment.id, task_id: entry.run.id, agent_id: entry.run.agent_id, status: "delivered", content, created_at: now });
+            process.stderr.write(
+              entry.status === "steered"
+                ? `Steered run ${entry.run.id} (${entry.agent?.name ?? "agent"}): added to the running turn, which reads it at its next step; the comment shows whether it was read, and offers a retry if it was not.\n`
+                : `Not steered run ${entry.run.id} (${entry.agent?.name ?? "agent"}): queued; the agent handles this comment in a follow-up run.\n`,
+            );
+          }
+          const supplements = steer.report.filter((entry) => entry.status === "steered").map((entry) => ({ agent_id: entry.run.agent_id, status: "pending", task_id: entry.run.id }));
+          return {
+            ...comment,
+            ...(supplements.length ? { supplement_status: "pending", supplement_task_id: supplements[0].task_id, supplements } : {}),
+            trigger_outcomes: steer.report.map((entry) => ({ reason_code: entry.status, status: entry.status, target_id: entry.run.agent_id, target_type: "agent" })),
+          };
         });
         // Posted, but the caller never hears so: the outcome is unknown to it.
         if (control.fail === "after") throw new Error("connection reset after the request was sent (fake multica: comment-control fail after)");
@@ -622,9 +716,11 @@ function run(argv) {
 const argv = process.argv.slice(2);
 if (process.env.FAKE_MULTICA_LOG) appendFileSync(process.env.FAKE_MULTICA_LOG, `${new Date().toISOString()} multica ${argv.join(" ")}\n`);
 try {
-  // Unlike the data commands, config show only supports text output.
-  if (argv.join(" ") === "config show") console.log(`server_url:    ${process.env.FAKE_MULTICA_SERVER_URL || "(not set)"}`);
-  else process.stdout.write(`${JSON.stringify(run(argv))}\n`);
+  // Both config show and issue comment delete answer with plain text.
+  const result = argv.join(" ") === "config show"
+    ? { text: `server_url:    ${process.env.FAKE_MULTICA_SERVER_URL || "(not set)"}` }
+    : run(argv);
+  process.stdout.write(result && typeof result === "object" && Object.keys(result).length === 1 && typeof result.text === "string" ? `${result.text}\n` : `${JSON.stringify(result)}\n`);
 } catch (error) {
   process.stderr.write(`${error.message}\n`);
   process.exitCode = 1;

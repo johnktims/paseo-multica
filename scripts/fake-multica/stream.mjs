@@ -163,7 +163,7 @@ export function advanceRuns(state, runMs, since = 0, now = Date.now()) {
     if (Date.parse(run.created_at) < since) continue;
     if (run.status === "queued" && now - Date.parse(run.created_at) >= RUN_START_MS) {
       run.status = "running";
-      run.started_at = new Date(now).toISOString();
+      run.started_at = run.dispatched_at = new Date(now).toISOString();
       changed = true;
     } else if (run.status === "running" && run.started_at && now - Date.parse(run.started_at) >= runMs) {
       run.status = "completed";

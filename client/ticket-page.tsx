@@ -30,6 +30,10 @@ import { Composer } from "./ticket-composer";
 import { TicketProperties } from "./ticket-properties";
 import { TicketWorkspaces } from "./ticket-workspaces";
 import { TicketCommand } from "./ticket-command";
+import { useQueuedAction } from "./queued-comment";
+import { queuedTargets } from "../shared/queued-comment";
+import { useIsLocal } from "./local";
+import { UndoToastRow } from "./inbox-ticket";
 import type { FieldRequest } from "./ticket-details";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { StatusIcon } from "./status-icon";
@@ -341,6 +345,14 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   useShownTicket(lane);
   const knownIds = new Set((comments.data?.threads ?? []).flatMap((thread) => [thread.root.id, ...thread.replies.map((reply) => reply.id)]));
   const pending = entriesFor(outbox, sourceKey(source), issueId).filter((entry) => !knownIds.has(entry.commentId ?? ""));
+  // The shortcut can only send a comment that has an arrow on the card.
+  const queuedAct = useQueuedAction();
+  const targets = queuedTargets(comments.data?.threads ?? [], runs, useIsLocal(), pending);
+  useShortcut("ticket.steer", () => {
+    const newest = [...targets.values()].filter((target) => target.actions.steer).sort((a, b) => a.comment.createdAt.localeCompare(b.comment.createdAt)).at(-1);
+    if (!newest || !data) return false;
+    void queuedAct({ issueId, identifier: data.identifier, ...newest }, "steer");
+  }, { scope });
   const shownSent = entriesFor(outbox, sourceKey(source), issueId).some((entry) => entry.status === "sent" && knownIds.has(entry.commentId ?? ""));
   useEffect(() => {
     if (shownSent) forgetShown(knownIds);
@@ -818,6 +830,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           issueId={data.id}
           identifier={data.identifier}
           items={items}
+          targets={targets}
           runs={runs}
           pending={pending}
           outbox={outbox}
@@ -912,7 +925,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
             <Fade show={floating.offscreen} appear>
               <JumpToLatest theme={theme} compact={compact} unseen={floating.unseen} onPress={() => scrollOnTap("latest")} />
             </Fade>
-            {footer}
+            {footer ?? <UndoToastRow theme={theme} compact={compact} onReopen={() => {}} />}
             <View style={{ borderTopWidth: compact ? 1 : 0, borderTopColor: colors.divider }}>{composer}</View>
           </ChatFabClearance>
         </View>

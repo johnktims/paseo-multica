@@ -34,10 +34,11 @@ export function multicaInstalled(env: NodeJS.ProcessEnv = process.env): boolean 
 const VALUE_FLAGS = new Set([
   "output", "limit", "offset", "fields", "project", "to-id", "assignee-id", "issue", "until", "parent", "title", "status", "priority",
   "due-date", "start-date", "blocked-by", "remove-blocked-by", "updated-since", "updated-until", "idempotency-key",
+  "steer", "thread",
 ]);
 const SWITCHES = new Set([
   "active", "activity-only", "all", "completed", "content-stdin", "description-stdin", "include-closed", "no-start", "read",
-  "unassign", "unread", "archived", "snoozed", "yes",
+  "unassign", "unread", "archived", "snoozed", "yes", "full",
 ]);
 
 export function checkArgs(args: string[]): void {
@@ -61,6 +62,15 @@ export function multicaArgs(args: string[], json: boolean): string[] {
   const command = [...head, ...(json ? ["--output", "json"] : []), ...tail];
   checkArgs(command);
   return [...connectionArgs(), ...command];
+}
+
+// A command that has no --output flag (`issue comment delete`), whose answer is a line of text.
+export async function runMulticaText(args: string[]): Promise<string> {
+  const { stdout } = await execCommand(multicaBinary, multicaArgs(args, false), { timeout: 30_000, maxBuffer: 1024 * 1024 }).catch((error: unknown) => {
+    const stderr = (error as { stderr?: string }).stderr?.trim();
+    throw new Error(`multica ${args.slice(0, 3).join(" ")} failed: ${stderr || (error as Error).message}`);
+  });
+  return stdout;
 }
 
 // Every call carries the current connection's --profile / --workspace-id (none for the default).

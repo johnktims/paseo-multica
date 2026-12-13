@@ -443,7 +443,9 @@ test("ticket activity: events, runs with the live step, transcript and stop", as
   await handlers.cancelRun({ issueId: lum1.id, runId: running!.id });
   const after = await handlers.getTicketActivity({ issueId: lum1.id });
   assert.equal(after.runs.find((run) => run.id === running!.id)?.status, "cancelled");
-  await assert.rejects(handlers.cancelRun({ issueId: lum1.id, runId: running!.id }));
+  // As on a real server: cancelling a run that already ended answers with it unchanged.
+  await handlers.cancelRun({ issueId: lum1.id, runId: running!.id });
+  assert.equal((await handlers.getTicketActivity({ issueId: lum1.id })).runs.find((run) => run.id === running!.id)?.status, "cancelled");
 
   const lum9 = await handlers.getIssue({ id: "LUM-9" });
   await handlers.setStatus({ issueId: lum9.id, status: "blocked" });
@@ -1122,6 +1124,96 @@ test("a comment for the ticket's agent queues a run behind its current one, link
   const created = await handlers.createIssue({ title: "Unassigned", description: "", projectId: null });
   const plain = await handlers.addComment({ issueId: created.id, content: "Just a note", parentId: null });
   assert.ok(!(await handlers.getTicketActivity({ issueId: created.id })).runs.some((run) => run.triggerCommentId === plain.id));
+});
+
+// Issue #188, as a real 0.14.1 server did it: the up arrow posts the same text with --steer into the
+// running turn and removes the original and its queued run; withdraw cancels the queued run and
+// removes the comment. Each is safe to repeat.
+test("a queued comment goes into the running turn once, or is taken back; nothing changes when it can't", async () => {
+  const state = () => JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as { comments: { id: string; content: string; parent_id: string | null }[]; runs: { id: string; status: string; agent_id: string; trigger_comment_id?: string; dispatched_at?: string | null }[]; supplements?: { comment_id: string; task_id: string }[] };
+  const ticket = await handlers.getIssue({ id: "LUM-12" });
+  const posted = await handlers.addComment({ issueId: ticket.id, content: "Use the staging keys, please", parentId: null, clientId: "outbox-steer-1" });
+  const activity = await handlers.getTicketActivity({ issueId: ticket.id });
+  const queued = activity.runs.find((run) => run.triggerCommentId === posted.id)!;
+  assert.equal(queued.status, "queued");
+  const running = activity.runs.find((run) => run.status === "running" && run.agentName === "Builder")!;
+  assert.equal(running.canSupplement, true);
+  const comments = await handlers.getComments({ issueId: ticket.id });
+  const mine = comments.threads.find((thread) => thread.root.id === posted.id)!.root;
+  assert.equal(mine.mine, true);
+  assert.equal(mine.attachments, 0);
+  // A double tap: both calls get the one move.
+  const [first, second] = await Promise.all([
+    handlers.moveQueuedComment({ issueId: ticket.id, commentId: posted.id, runId: queued.id, action: "steer" }),
+    handlers.moveQueuedComment({ issueId: ticket.id, commentId: posted.id, runId: queued.id, action: "steer" }),
+  ]);
+  assert.equal(first.outcome, "steered");
+  assert.equal(first.agentName, "Builder");
+  assert.deepEqual(second, first);
+  const after = state();
+  assert.ok(!after.comments.some((comment) => comment.id === posted.id), "the original is gone");
+  const copies = after.comments.filter((comment) => comment.content.endsWith("Use the staging keys, please"));
+  assert.equal(copies.length, 1, "one comment in the thread");
+  assert.equal(copies[0]!.id, first.commentId);
+  assert.match(copies[0]!.content, /^\[@Builder\]\(mention:\/\/agent\//);
+  assert.deepEqual(after.supplements?.filter((item) => item.comment_id === first.commentId).map((item) => item.task_id), [running.id], "in the running turn once");
+  assert.equal(after.runs.find((run) => run.id === queued.id)?.status, "cancelled");
+  assert.ok(!after.runs.some((run) => run.status === "queued" && (run.trigger_comment_id === first.commentId || run.trigger_comment_id === posted.id)), "no follow-up run for it");
+  // Again later: the comment isn't there any more, and nothing is posted twice.
+  assert.equal((await handlers.moveQueuedComment({ issueId: ticket.id, commentId: posted.id, runId: queued.id, action: "steer" })).outcome, "gone");
+  assert.equal(state().comments.filter((comment) => comment.content.endsWith("Use the staging keys, please")).length, 1);
+
+  // Lose one response (idempotent replay), then every response (recover a new root from the
+  // comment list and the run's supplement_comment_ids). Identical earlier copies don't count.
+  for (const times of [1, 3]) {
+    const original = await handlers.addComment({ issueId: ticket.id, content: "Check the totals", parentId: null, clientId: `lost-steer-${times}` });
+    const run = state().runs.find((item) => item.trigger_comment_id === original.id)!;
+    commentControl({ fail: "after", times });
+    try {
+      const moved = await handlers.moveQueuedComment({ issueId: ticket.id, commentId: original.id, runId: run.id, action: "steer" });
+      assert.equal(moved.outcome, "steered");
+      const saved = state();
+      assert.equal(saved.comments.filter((item) => item.id === moved.commentId).length, 1);
+      assert.ok(!saved.comments.some((item) => item.id === original.id));
+      assert.deepEqual(saved.supplements?.filter((item) => item.comment_id === moved.commentId).map((item) => item.task_id), [running.id]);
+      assert.deepEqual(saved.runs.filter((item) => item.trigger_comment_id === original.id || item.trigger_comment_id === moved.commentId).map((item) => item.status), ["cancelled"]);
+    } finally {
+      commentControl(null);
+    }
+  }
+
+  // A run that can't take added messages (Docs Bot's): nothing changes.
+  const docs = await handlers.getIssue({ id: "LUM-6" });
+  const waiting = await handlers.addComment({ issueId: docs.id, content: "Also rank by recency", parentId: null, clientId: "outbox-steer-2" });
+  const docsRuns = (await handlers.getTicketActivity({ issueId: docs.id })).runs;
+  assert.equal(docsRuns.find((run) => run.status === "running")?.canSupplement, undefined);
+  const docsQueued = docsRuns.find((run) => run.triggerCommentId === waiting.id)!;
+  assert.equal((await handlers.moveQueuedComment({ issueId: docs.id, commentId: waiting.id, runId: docsQueued.id, action: "steer" })).outcome, "unsupported");
+  assert.equal(state().runs.find((run) => run.id === docsQueued.id)?.status, "queued");
+
+  // Withdrawn: the queued run cancelled, the comment gone, its text and place returned for Edit and Undo.
+  const withdrawn = await handlers.moveQueuedComment({ issueId: docs.id, commentId: waiting.id, runId: docsQueued.id, action: "withdraw" });
+  assert.deepEqual(withdrawn, { outcome: "withdrawn", agentName: "Docs Bot", commentId: null, content: "Also rank by recency", parentId: null });
+  assert.ok(!state().comments.some((comment) => comment.id === waiting.id));
+  assert.equal(state().runs.find((run) => run.id === docsQueued.id)?.status, "cancelled");
+
+  // The run ahead ended before the tap: nothing changes, the follow-up run takes it.
+  const later = await handlers.addComment({ issueId: ticket.id, content: "And log the retries", parentId: null, clientId: "outbox-steer-3" });
+  const laterRun = (await handlers.getTicketActivity({ issueId: ticket.id })).runs.find((run) => run.triggerCommentId === later.id)!;
+  const raw = state();
+  raw.runs.find((run) => run.id === running.id)!.status = "completed";
+  writeFileSync(join(dir, "state.json"), JSON.stringify(raw));
+  assert.equal((await handlers.moveQueuedComment({ issueId: ticket.id, commentId: later.id, runId: laterRun.id, action: "steer" })).outcome, "ended");
+  assert.equal(state().runs.find((run) => run.id === laterRun.id)?.status, "queued");
+  // Its run started meanwhile: the comment stays.
+  const started = state();
+  Object.assign(started.runs.find((run) => run.id === laterRun.id)!, { status: "running", dispatched_at: new Date().toISOString() });
+  writeFileSync(join(dir, "state.json"), JSON.stringify(started));
+  assert.equal((await handlers.moveQueuedComment({ issueId: ticket.id, commentId: later.id, runId: laterRun.id, action: "withdraw" })).outcome, "started");
+  assert.ok(state().comments.some((comment) => comment.id === later.id));
+  const log = readFileSync(join(dir, "calls.log"), "utf8");
+  assert.match(log, /issue comment add \S+ --content-stdin --steer \S+ --idempotency-key paseo-steer-\S+ --output json\n/);
+  assert.match(log, /issue comment delete \S+\n/);
 });
 
 // The fake agent provider (scripts/fake-agent) calls the plugin's agent tools the way a real agent

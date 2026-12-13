@@ -49,6 +49,8 @@ export interface LocalAgent {
   // background agent (hidden from Paseo's default lists, tabs and notifications).
   metadata?: Record<string, unknown> | null;
   background?: boolean;
+  // What the agent's session can do (the fields read). `supportsActiveTurnSteering`: Paseo 0.21.1+.
+  capabilities?: { supportsActiveTurnSteering?: boolean } | null;
 }
 
 export interface LocalProject {

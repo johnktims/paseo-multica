@@ -105,6 +105,8 @@ export interface StubPaseo extends LocalPaseo {
   created: { workspaces: { id: string; options: unknown }[]; agents: { id: string; workspaceId: string; options: AgentCreateOptions | AgentStartOptions }[] };
   archived: string[];
   stops: string[];
+  // Queued messages promoted, with the mode asked for ("steer" joins the running turn).
+  promotes: { agentId: string; messageId: string; mode?: string }[];
   permissionAnswers: { agentId: string; requestId: string; behavior: string }[];
   // Live updates: listeners on agents.subscribe and workspaces.subscribe, and the streams asked for.
   listeners: Set<() => void>;
@@ -175,6 +177,7 @@ export function stubPaseo(options: StubOptions = {}): StubPaseo {
     created: { workspaces: [], agents: [] },
     archived: [],
     stops: [],
+    promotes: [],
     permissionAnswers: [],
     listeners: new Set(),
     streams: 0,
@@ -351,9 +354,17 @@ export function stubPaseo(options: StubOptions = {}): StubPaseo {
                     queue.items = queue.items.filter((item) => item.id !== messageId);
                     return {};
                   },
-                  async promote(messageId: string) {
+                  async promote(messageId: string, mode?: string) {
                     const queue = queueFor(id);
                     const item = queue.items.find((entry) => entry.id === messageId);
+                    stub.promotes.push({ agentId: id, messageId, ...(mode ? { mode } : {}) });
+                    const turn = target().activeTurn;
+                    // Steering hands the message to the turn that is running, as one more user message in it.
+                    if (item && turn && mode === "steer" && target().capabilities?.supportsActiveTurnSteering) {
+                      queue.items = queue.items.filter((entry) => entry !== item);
+                      (timelines[id] ??= []).push(entry(lastSeq(id) + 1, now(), turn.turnId, { type: "user_message", text: item.text, messageId: item.id }));
+                      return {};
+                    }
                     queue.held = false;
                     if (item && !target().activeTurn) {
                       queue.items = queue.items.filter((entry) => entry !== item);
