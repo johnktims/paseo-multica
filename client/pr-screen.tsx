@@ -30,6 +30,8 @@ import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { DraftNotes, LineComposer, PendingBar } from "./pr-composer";
 import { PrConversation, PrOutbox, QuickSend } from "./pr-conversation";
 import { useDraft } from "./use-draft";
+import { useStoredState } from "./use-stored";
+import { justFlipped } from "./layout-flip";
 import { PrOverview } from "./pr-overview-view";
 import { SafeSection } from "./safe-render";
 import { PrFiles } from "./pr-files";
@@ -205,15 +207,17 @@ export function PrBody({ theme, compact, params, openScreen, onBack, backLabel }
   // A link can name the tab (issue #126: /files, /checks, a comment's anchor). Otherwise the
   // Conversation tab, which opens on what needs you (issue #152, PrOverview). The last tab isn't
   // remembered: opening the next PR on Files would hide its failing checks and conflicts again.
-  const [tab, setTab] = useState<Tab>(() => (params.tab === "files" || params.tab === "checks" ? params.tab : "conversation"));
-  // An unsent line comment or reply survives leaving the pull request (drafts.ts).
+  // Kept outside the component with the sheets, so a rotation shows the same tab and sheet (issue #187).
   const draftKey = prDraftKey(sourceKey(useSource()), repo, number);
-  const [review, dispatch] = useReducer(reviewReducer, undefined, () => ({ ...INITIAL_REVIEW, ...readDraft<Pick<ReviewState, "selection" | "composer" | "body">>(draftKey) }));
+  const [tab, setTab] = useStoredState<Tab>(`${draftKey}:tab`, params.tab === "files" || params.tab === "checks" ? params.tab : "conversation", { afterFlip: true });
+  // An unsent line comment or reply survives leaving the pull request (drafts.ts).
+  const [review, dispatch] = useReducer(reviewReducer, undefined, () => ({ ...INITIAL_REVIEW, ...readDraft<Pick<ReviewState, "selection" | "composer" | "body">>(draftKey), sheet: justFlipped() && readDraft<boolean>(`${draftKey}:sheet`) === true }));
+  useEffect(() => writeDraft(`${draftKey}:sheet`, review.sheet ? true : null), [draftKey, review.sheet]);
   useEffect(() => writeDraft(draftKey, review.composer && review.body.trim() ? { selection: review.selection, composer: review.composer, body: review.body } : null), [draftKey, review.composer, review.selection, review.body]);
   const opener = useOpener(openScreen);
   const back = compact ? null : onBack ? { go: onBack, label: backLabel ?? "Back" } : backTarget(params, source, opener);
   const threadOp = usePrOp(repo, number);
-  const [manage, setManage] = useState<{ open: boolean; view: ManageView }>({ open: false, view: "menu" });
+  const [manage, setManage] = useStoredState<{ open: boolean; view: ManageView }>(`${draftKey}:manage`, { open: false, view: "menu" }, { afterFlip: true });
   const [quick, setQuick] = useState(false);
   // A quick comment put back by the outbox's Edit reopens the box.
   const quickDraft = useDraft(`${prDraftKey(sourceKey(source), repo, number)}:quick`);

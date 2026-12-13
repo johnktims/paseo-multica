@@ -192,11 +192,16 @@ export function LabelsEditor({ theme, issue }: EditorProps) {
   );
 }
 
-export function useProjects() {
+export function useProjectsState() {
   const qk = useKey();
   const getTree = useRpc(treeRpc);
   const tree = useQuery({ queryKey: qk("tree"), queryFn: () => getTree({}), staleTime: 60_000 });
-  return tree.data ? [...tree.data.folders.flatMap((folder) => folder.projects), ...tree.data.unfiled] : [];
+  const projects = tree.data ? [...tree.data.folders.flatMap((folder) => folder.projects), ...tree.data.unfiled] : [];
+  return { projects, loaded: tree.isSuccess || tree.isError };
+}
+
+export function useProjects() {
+  return useProjectsState().projects;
 }
 
 export function ProjectOptions({

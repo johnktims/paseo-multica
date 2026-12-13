@@ -25,6 +25,13 @@ export interface NewIssueFields {
   another: boolean;
   // The box that last had the cursor, so a remounted form puts it back there.
   focus?: NewIssueFocus;
+  // Where the ticket goes (a source key: host and connection), once picked in the form (issue #190).
+  target?: string;
+  // Right after the target changed: the names of the project, assignee and agent of the workspace the
+  // form left, and its label, for the new one to look up by name (client/create-target.ts).
+  carry?: { from: string; project: string | null; assignee: string | null; agent: string | null };
+  // What didn't come along, as a quiet note under the host field.
+  note?: string;
 }
 
 export const EMPTY_FIELDS: NewIssueFields = { prompt: "", title: "", description: "", priority: "none", another: false };
@@ -116,4 +123,13 @@ export function useNewIssueOpen<Meta>(site: string): NewIssueOpen<Meta> | null {
     if (claim === "takes" && open) writeDraft(openKey(site), { ...open, owner: id.current });
   }, [claim, open, site]);
   return claim === "owns" ? open : null;
+}
+
+// The target picked in the form under `slot`, for the part of the form that draws it.
+export function useNewIssueTarget(slot: string): string | undefined {
+  return useSyncExternalStore(
+    (listener) => watchDraft(fieldsKey(slot), listener),
+    () => readNewIssueFields(slot)?.target,
+    () => undefined,
+  );
 }

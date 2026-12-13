@@ -28,6 +28,7 @@ import { Presence } from "./motion-views";
 import { distance, duration } from "./motion";
 import { CHAT_PANEL_DEFAULTS } from "../shared/contracts";
 import { paletteOf } from "./palette";
+import { CreatedNoticeRow } from "./created-notice";
 
 export interface ChatHostProps {
   theme: PluginTheme;
@@ -175,6 +176,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
                 <ChatButton theme={theme} variant="fab" open={open} state={state} onPress={() => openChat()} />
               </View>
             ) : null}
+            <CreatedNoticeRow theme={theme} compact onOpen={openTicket} />
             {/* The sheet rises a little and fades in (150 ms), and fades out (100 ms), as Multica's panel does. */}
             <Presence testID="chat-sheet" show={open} appear from="bottom" by={distance.panel} enterMs={duration.base} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
               <View accessibilityViewIsModal style={{ flex: 1, backgroundColor: colors.page }}>
@@ -215,6 +217,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
         >
           {home(expanded ? "full" : "panel")}
         </Presence>
+        <CreatedNoticeRow theme={theme} compact={false} onOpen={openTicket} />
       </View>
     </ChatHostContext.Provider>
   );
