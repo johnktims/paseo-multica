@@ -5174,6 +5174,16 @@ async function shootLocalEmpty(context, label, compact) {
   const page = await context.newPage();
   await openApp(page, compact);
   await openMultica(page, compact);
+  await navTo(page, compact, /^Inbox, /);
+  const caughtUp = page.getByText("You're all caught up", { exact: true });
+  await caughtUp.waitFor({ timeout: 30_000 });
+  await settle(page, 500);
+  await shoot(page, `${label}-inbox-create-empty`);
+  await page.getByRole("button", { name: "Create ticket", exact: true }).click();
+  await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Close", exact: true }).filter({ visible: true }).last().click();
+  await caughtUp.waitFor();
+  if (compact) await page.goBack();
   await navTo(page, compact, /^Issues/);
   await page.getByText("No projects yet", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page, 800);
@@ -6310,6 +6320,28 @@ async function shootInboxUsability(context, label, compact) {
   await navTo(page, compact, /^Inbox, \d+ unread$/);
   await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
   await settle(page, 1200);
+
+  // Create from the header. Closing keeps the Inbox and its unsent draft.
+  const create = button("Create ticket");
+  const box = await create.boundingBox();
+  if (!box || box.x + box.width > page.viewportSize().width || (compact && (box.width < 44 || box.height < 44))) throw new Error("Inbox create target is clipped or too small");
+  await shoot(page, `${label}-inbox-create`);
+  await create.click();
+  await page.getByRole("radio", { name: "Write it myself" }).click();
+  const title = page.getByRole("textbox", { name: "Title", exact: true });
+  const draft = "Check the checkout confirmation";
+  await title.fill(draft);
+  await button("Close").click();
+  await title.waitFor({ state: "hidden" });
+  await button(rowName(LUM2)).waitFor();
+  await create.click();
+  await title.waitFor();
+  if ((await title.inputValue()) !== draft) throw new Error("Inbox lost the new ticket draft");
+  await visible(page.getByRole("switch", { name: "Create another" })).click();
+  await page.getByText("Create", { exact: true }).click();
+  await button(/^Open LUM-\d+$/).waitFor();
+  await button("Close").click();
+  await title.waitFor({ state: "hidden" });
 
   // 1. Undo after archive.
   const before = await rowNames();

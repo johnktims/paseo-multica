@@ -1,15 +1,12 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/client";
-import { Modal } from "./modal";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { useScreenCreate } from "./screen-create";
+import { ScrollView, Text, View } from "react-native";
 import { agentsRpc, prListRpc, type IssueCard, type PrListRow } from "../shared/contracts";
 import { AgentsView } from "./agents-view";
 import { BoardSection, type DialogTarget } from "./board-section";
-import { CreateTicketDialog } from "./create-ticket";
-import { closeNewIssue, openNewIssue, useNewIssueOpen } from "./new-issue-draft";
-import { HostPip } from "./host-tag";
 import { useShownHosts } from "./hosts";
 import type { TicketRef } from "./inbox-data";
 import { InboxView } from "./inbox-view";
@@ -23,7 +20,6 @@ import { ListEmpty, ListError } from "./list-state";
 import { useSectionOrder } from "./host-sections";
 import { ListSkeleton } from "./skeleton";
 import { ScreenRoot } from "./screen-root";
-import { parseSourceKey } from "./source-key";
 import { callOn, keyFor, recordSource, SourceProvider, useKey, useRpc, useSource, type Source, sourceKey, sourceOf, sourceParams } from "./source";
 import { useOpenOn } from "./open-on";
 import { MovedNote } from "./moved-note";
@@ -114,12 +110,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   // A pull request shown in place on wide layouts, over the section or ticket it was opened from
   // (issue #152): the rail stays and Back returns there, as with a ticket.
   const [pr, setPr] = useState<OpenPr | null>(null);
-  // Kept outside the component, so a rotation that redraws this screen in the other layout finds the
-  // form open (new-issue-draft.ts).
-  const creatingOpen = useNewIssueOpen<{ source: string }>("screen");
-  const creating: Source | null = creatingOpen ? parseSourceKey(creatingOpen.meta.source) : null;
-  const setCreating = (next: Source | null) => (next ? openNewIssue("screen", `screen:${sourceKey(next)}`, { source: sourceKey(next) }) : closeNewIssue("screen"));
-  const [choosingHost, setChoosingHost] = useState(false);
+  const { newIssue, dialogs } = useScreenCreate(theme, layout.compact, (source, issueId) => showTicket({ ...source, issueId, scope: "all" }));
   // Bumped by the Search shortcut (focuses Search's input) and the Projects one (the board opens its
   // picker).
   const [searchRequest, setSearchRequest] = useState(0);
@@ -236,51 +227,6 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
     },
   };
 
-  function newIssue() {
-    if (hosts.multi) setChoosingHost(true);
-    else setCreating(hosts.shown[0]);
-  }
-
-  const dialogs = (
-    <>
-      <Modal title="New issue on which host?" open={choosingHost} onOpenChange={(open) => !open && setChoosingHost(false)}>
-        <Modal.Content>
-          {hosts.shown.map((source) => (
-            <Pressable
-              key={source.hostId}
-              accessibilityRole="button"
-              accessibilityLabel={`New issue on ${hosts.label(source.hostId)}`}
-              onPress={() => {
-                setChoosingHost(false);
-                setCreating(source);
-              }}
-              style={{ paddingVertical: space[3], paddingHorizontal: space[1], borderBottomWidth: 1, borderBottomColor: colors.divider }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-                <HostPip color={hosts.tint(source.hostId, theme)} size={8} />
-                <Text style={{ color: colors.text, ...font.body }}>{hosts.label(source.hostId)}</Text>
-              </View>
-            </Pressable>
-          ))}
-        </Modal.Content>
-      </Modal>
-      {creating && (
-        <SourceProvider source={creating}>
-          <CreateTicketDialog
-            theme={theme}
-            compact={layout.compact}
-            open
-            slot={creatingOpen?.slot ?? ""}
-            restored={creatingOpen?.restored ?? false}
-            project={null}
-            onClose={() => setCreating(null)}
-            onCreated={(issueId) => showTicket({ ...creating, issueId, scope: "all" })}
-          />
-        </SourceProvider>
-      )}
-    </>
-  );
-
   const nav = (
     <Nav
       theme={theme}
@@ -337,7 +283,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
     // A phone's Chat screen (the navigation's Chat); elsewhere the chat is the sheet or the panel.
     content = <ChatHome theme={theme} compact mode="screen" newRequest={chatNewRequest} onOpenTicket={(source, issueId) => showTicket({ ...source, issueId, scope: "all" })} />;
   } else if (section === "inbox") {
-    content = <InboxView theme={theme} compact={layout.compact} openScreen={openScreen} />;
+    content = <InboxView onNewIssue={newIssue} theme={theme} compact={layout.compact} openScreen={openScreen} />;
   } else if (section === "working") {
     content = <WorkingView theme={theme} compact={layout.compact} onOpen={(target) => showTicket({ ...target, scope: "all" })} />;
   } else if (section === "prs") {
