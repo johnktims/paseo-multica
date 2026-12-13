@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs every `scripts/screenshot.mjs --only <set>` check at both sizes, each against fresh dev daemons
 // set up the way that set needs (a second host, seed-paseo, a host without Multica plus seed-local, a
-// snooze of 20 s, the plugin from before #141 for inbox-filters-old), takes each set's real exit
+// snooze of 20 s, the plugin from before #141 for inbox-filters-old, three hosts for update), takes each set's real exit
 // status, retries a failed set once on fresh daemons before calling it failed, waits for the machine
 // to be quiet enough for timing checks, and prints a pass/fail table. Exit status 1 if any set failed.
 //
@@ -10,7 +10,8 @@
 //
 // Env: CHECK_ALL_HOME (daemon homes, default $TMPDIR/paseo-multica-check; each run starts clean),
 // CHECK_ALL_PORT (first of three ports, default 6840), CHECK_ALL_OLD (a checkout of the commit before
-// #141 with node_modules, for inbox-filters-old; made under CHECK_ALL_HOME when unset).
+// #141 with node_modules, for inbox-filters-old; made under CHECK_ALL_HOME when unset), CHECK_ALL_OLD_189
+// (the same for the commit before #189, Old box in the update set).
 // PNGs go to <CHECK_ALL_HOME>/shots, not docs/screenshots, so a run never dirties the tree (--shots to
 // keep them elsewhere). It starts only daemons with their own home and port, never ~/.paseo or 6767,
 // and stops each one when its run ends.
@@ -39,7 +40,10 @@ const { values } = parseArgs({
 // fixtures, `--second-home`), two+paseo (the same, both seeded with seed-paseo), paseo (one daemon,
 // seed-paseo), local (a host without Multica, seed-local), local-bare (the same, not seeded), local+snooze
 // (the same with a 20 s snooze), seeded (a Multica host and seed-local), old (a second host running the
-// plugin from before #141), scaled (one fake daemon with FAKE_MULTICA_SCALE=500).
+// plugin from before #141), scaled (one fake daemon with FAKE_MULTICA_SCALE=500), update (issue #189:
+// this host installed from a Git repository one commit behind, `install-git` then `bump`; Build box
+// with the Operations fixtures on a folder install, `--second-home`; Old box on the plugin from before
+// #189, `--third-home`).
 const SETS = {
   default: "plain",
   ticket: "plain", latest: "plain", links: "plain", rapid: "plain", outbox: "plain", steer: "plain", send: "plain",
@@ -55,19 +59,21 @@ const SETS = {
   "local-write": "local", "local-inbox": "local", "local-waiting": "local", "local-chat": "local",
   "local-empty": "local-bare", "local-check": "local+snooze",
   "inbox-filters-old": "old",
+  update: "update",
 };
 // Sets that only make sense at one size: `measure` reads a phone's pinned PR toolbar ("Show the file
 // list" exists only there; a wide layout has the list beside the diff).
 const ONLY_SIZE = { measure: ["phone"] };
 const ports = (() => {
   const first = Number(process.env.CHECK_ALL_PORT ?? 6840);
-  return [first, first + 1];
+  return [first, first + 1, first + 2];
 })();
 const base = process.env.CHECK_ALL_HOME ? resolve(process.env.CHECK_ALL_HOME) : join(process.env.TMPDIR || tmpdir(), "paseo-multica-check");
 if (base === resolve(process.env.HOME ?? "/", ".paseo") || ports.includes(6767)) throw new Error("refusing to use the default Paseo home or port");
 const shots = resolve(values.shots ?? join(base, "shots"));
 const homeA = join(base, "a");
 const homeB = join(base, "b");
+const homeC = join(base, "c");
 const sizes = values.sizes.split(",").map((size) => size.trim()).filter(Boolean);
 const wanted = values.sets ? values.sets.split(",").map((set) => set.trim()) : Object.keys(SETS);
 for (const set of wanted) if (!(set in SETS)) throw new Error(`unknown set ${set}; known: ${Object.keys(SETS).join(", ")}`);
@@ -79,12 +85,17 @@ if (values.list) {
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const log = (text) => process.stderr.write(`${text}\n`);
 
-// A checkout of the commit before the inbox filters (#141) to run Build box's old plugin from.
-function oldPluginDir() {
-  const dir = process.env.CHECK_ALL_OLD ? resolve(process.env.CHECK_ALL_OLD) : join(base, "old-plugin");
+// A checkout of the commit before the inbox filters (#141) to run Build box's old plugin from, or of
+// the commit before plugin updates (#189) for the update set's Old box.
+const OLD_REFS = { 141: { ref: "a593fc8~1", env: "CHECK_ALL_OLD", dir: "old-plugin" }, 189: { ref: "dedd1c6", env: "CHECK_ALL_OLD_189", dir: "old-plugin-189" } };
+function oldPluginDir(issue = 141) {
+  const { ref, env: envName, dir: name } = OLD_REFS[issue];
+  const dir = process.env[envName] ? resolve(process.env[envName]) : join(base, name);
   if (existsSync(join(dir, "scripts/dev-daemon.sh"))) return dir;
-  const added = spawnSync("git", ["worktree", "add", "--detach", dir, "a593fc8~1"], { cwd: repo, encoding: "utf8" });
-  if (added.status !== 0) throw new Error(`could not check out the plugin from before #141: ${added.stderr}`);
+  // A checkout deleted with its home is still registered; forget it first.
+  spawnSync("git", ["worktree", "prune"], { cwd: repo, encoding: "utf8" });
+  const added = spawnSync("git", ["worktree", "add", "--detach", dir, ref], { cwd: repo, encoding: "utf8" });
+  if (added.status !== 0) throw new Error(`could not check out the plugin from before #${issue}: ${added.stderr}`);
   try {
     symlinkSync(join(repo, "node_modules"), join(dir, "node_modules"));
   } catch {
@@ -108,6 +119,7 @@ async function attempt(set, size) {
   const kind = SETS[set];
   rmSync(homeA, { recursive: true, force: true });
   rmSync(homeB, { recursive: true, force: true });
+  rmSync(homeC, { recursive: true, force: true });
   mkdirSync(shots, { recursive: true });
   const started = [];
   const startAt = (dir, home, port, env = {}) => {
@@ -126,7 +138,16 @@ async function attempt(set, size) {
   try {
     const noMultica = kind === "local" || kind === "local-bare" || kind === "local+snooze";
     const snooze = kind === "local+snooze" ? { PASEO_DEV_SNOOZE_SECONDS: "20" } : {};
-    if (kind === "old") {
+    if (kind === "update") {
+      const old = oldPluginDir(189);
+      if (!existsSync(join(old, "node_modules"))) spawnSync("npm", ["ci"], { cwd: old, encoding: "utf8" });
+      startAt(repo, homeA, ports[0]);
+      seed(repo, homeA, ports[0], "install-git");
+      seed(repo, homeA, ports[0], "bump");
+      startAt(repo, homeB, ports[1], { FAKE_MULTICA_FIXTURES: "ops" });
+      startAt(old, homeC, ports[2], { FAKE_MULTICA_FIXTURES: "ops" });
+      args.push("--second-home", homeB, "--third-home", homeC);
+    } else if (kind === "old") {
       const old = oldPluginDir();
       if (!existsSync(join(old, "node_modules"))) spawnSync("npm", ["ci"], { cwd: old, encoding: "utf8" });
       startAt(old, homeB, ports[1], { FAKE_MULTICA_FIXTURES: "ops" });

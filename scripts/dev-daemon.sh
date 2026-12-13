@@ -14,6 +14,11 @@
 # PASEO_DEV_SNOOZE_SECONDS=n makes every local-connection inbox snooze last n seconds (the
 # --only local-check browser check watches a snoozed row come back).
 #
+# Updating the plugin (issue #189): `install-git` installs it from a Git repository under the home
+# ($home/plugin-src.git, one commit of this working tree) instead of the tree itself, so Paseo's
+# updater has a source to pull from; `bump` adds a commit there (a harness-only client change), so an
+# update is available; `break` adds one that needs a newer Paseo than any, so applying it fails.
+#
 # Opt-ins for verifying against real services, both off by default. Only for the throwaway testbed:
 #   PASEO_DEV_REAL_GH=1       the plugin runs your logged-in `gh`, so its review and merge actions
 #                             really change GitHub. Use it only with PRs in a throwaway repo.
@@ -91,11 +96,69 @@ url() { echo "http://127.0.0.1:$(cat "$home/port")/"; }
 
 paseo_dev() { "$paseo_bin" --home "$home" "$@"; }
 
+# The plugin's update runs this home's paseo CLI (server/plugin-update.ts takes PASEO_CLI first), so
+# with PASEO_DEV_BIN it is that release's, never the one a parent Paseo put in the environment.
+if [ -n "${PASEO_DEV_BIN:-}" ]; then
+  case "$paseo_bin" in /*) export PASEO_CLI="$paseo_bin" ;; *) export PASEO_CLI="$(command -v "$paseo_bin")" ;; esac
+else
+  cli_path=$(command -v "$paseo_bin" || true)
+  if [ -n "$cli_path" ]; then export PASEO_CLI="$cli_path"; else unset PASEO_CLI; fi
+fi
+
 install_plugin() {
   # Install refuses an ID that is already configured, so drop this home's copy first (a no-op on start).
   paseo_dev plugin remove multica >/dev/null 2>&1 || true
   paseo_dev plugin install "$repo" >/dev/null
   echo "plugin installed from $repo"
+}
+
+# The plugin's source repository for install-git, bump and break (issue #189), all under this home:
+# invented author and fixed dates so the version line in screenshots stays the same.
+src_repo="$home/plugin-src.git"
+src_work="$home/plugin-src"
+git_dev() { GIT_AUTHOR_NAME=Dev GIT_AUTHOR_EMAIL=dev@example.invalid GIT_COMMITTER_NAME=Dev GIT_COMMITTER_EMAIL=dev@example.invalid git -C "$src_work" "$@"; }
+
+install_git() {
+  alive "$home/daemon.pid" || { echo "daemon not running" >&2; exit 1; }
+  rm -rf "$src_repo" "$src_work"
+  mkdir -p "$src_work"
+  # What Paseo needs to build the plugin (package.json "files"), from the working tree as it is.
+  (cd "$repo" && cp -R paseo-plugin.json package.json OVERVIEW.md tsconfig.json index.client.tsx index.server.ts client server shared "$src_work"/)
+  git init -q -b main "$src_work"
+  git_dev add -A
+  GIT_AUTHOR_DATE=2026-03-10T09:00:00Z GIT_COMMITTER_DATE=2026-03-10T09:00:00Z git_dev commit -qm "Plugin from the working tree"
+  git clone -q --bare "$src_work" "$src_repo"
+  git_dev remote add origin "$src_repo"
+  git_dev fetch -q origin
+  paseo_dev plugin remove multica >/dev/null 2>&1 || true
+  paseo_dev plugin install "file://$src_repo" >/dev/null
+  echo "plugin installed from $src_repo ($(git_dev rev-parse --short HEAD))"
+}
+
+push_src() {
+  [ -d "$src_work/.git" ] || { echo "no plugin source repository; run install-git first" >&2; exit 1; }
+  git_dev push -q origin HEAD:main
+  echo "$1: $(git_dev rev-parse --short HEAD) in $src_repo"
+}
+
+# A commit whose client code differs: it sets globalThis.__multicaHarnessBump, which the screenshot
+# check reads to see that the page runs the new code without a reload.
+bump() {
+  local n
+  n=$(( $(git_dev rev-list --count HEAD 2>/dev/null || echo 1) ))
+  printf 'globalThis.__multicaHarnessBump = "%s";\n' "$n" >"$src_work/shared/harness-bump.ts"
+  grep -q 'harness-bump' "$src_work/index.client.tsx" || printf 'import "./shared/harness-bump";\n%s\n' "$(cat "$src_work/index.client.tsx")" >"$src_work/index.client.tsx"
+  git_dev add -A
+  GIT_AUTHOR_DATE=2026-03-12T09:00:00Z GIT_COMMITTER_DATE=2026-03-12T09:00:00Z git_dev commit -qm "Harness update $n"
+  push_src bumped
+}
+
+# A commit Paseo refuses to apply: it requires a Paseo no daemon is.
+break_src() {
+  node -e 'const f=process.argv[1];const m=JSON.parse(require("fs").readFileSync(f,"utf8"));m.requirements={paseo:">=99.0.0"};require("fs").writeFileSync(f,JSON.stringify(m,null,2)+"\n")' "$src_work/paseo-plugin.json"
+  git_dev add -A
+  GIT_AUTHOR_DATE=2026-03-12T10:00:00Z GIT_COMMITTER_DATE=2026-03-12T10:00:00Z git_dev commit -qm "Needs a newer Paseo"
+  push_src broken
 }
 
 start() {
@@ -116,7 +179,7 @@ start() {
     echo "already running: $(url)"
     exit 0
   fi
-  if [ "${KEEP_STATE:-}" != 1 ]; then rm -rf "$home/perf.jsonl" "$FAKE_AGENT_CONTROL" "$FAKE_MULTICA_STATE" "${FAKE_MULTICA_STATE%.json}"-*.json "$FAKE_MULTICA_LOG" "$FAKE_GH_STATE" "$FAKE_GH_LOG" "$FAKE_MULTICA_WORKDIRS" "$home/code" "$home/plugin-data/multica/inbox-presets.json"; fi
+  if [ "${KEEP_STATE:-}" != 1 ]; then rm -rf "$src_repo" "$src_work" "$home/plugin-data/multica/update.json" "$home/perf.jsonl" "$FAKE_AGENT_CONTROL" "$FAKE_MULTICA_STATE" "${FAKE_MULTICA_STATE%.json}"-*.json "$FAKE_MULTICA_LOG" "$FAKE_GH_STATE" "$FAKE_GH_LOG" "$FAKE_MULTICA_WORKDIRS" "$home/code" "$home/plugin-data/multica/inbox-presets.json"; fi
   [ "$real_gh" = 1 ] && echo "PASEO_DEV_REAL_GH=1: the plugin will run your real gh; its actions change GitHub" >&2
   port=${PASEO_DEV_PORT:-$(free_port 6800)}
   if [ "$port" = 6767 ]; then
@@ -246,5 +309,8 @@ case "${1:-}" in
   url) url ;;
   seed-paseo) seed_paseo ;;
   seed-local) seed_local ;;
-  *) echo "usage: $0 start|stop|status|reinstall|url|seed-paseo|seed-local" >&2; exit 2 ;;
+  install-git) install_git ;;
+  bump) bump ;;
+  break) break_src ;;
+  *) echo "usage: $0 start|stop|status|reinstall|url|seed-paseo|seed-local|install-git|bump|break" >&2; exit 2 ;;
 esac

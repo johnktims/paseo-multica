@@ -17,9 +17,13 @@
 // Later fields, all optional: `openScreen`, the installation's own `client.openScreen`, which opens
 // a screen on its host, so Paseo's header host picker names that host (see routing.ts). Copies
 // that predate it leave it out; callers then open the screen here with `host` in its params.
+// `clientCode` (issue #189): the fingerprint of the client code this installation was loaded with,
+// as its host reported it when the installation registered; after an update, a host serving other
+// code than its installation runs means the page needs a reload (client/plugin-update-model.ts).
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { useSyncExternalStore } from "react";
 import { MIN_LINK_PROTOCOL } from "./host-selection.ts";
+import { pluginVersionRpc } from "../shared/plugin-update.ts";
 
 // 1: the first registry. 2: RPC inputs carry `connection` (a host's several Multica instances).
 export const LINK_PROTOCOL = 2;
@@ -31,6 +35,7 @@ export interface HostLink extends Transport {
   protocol: number;
   serverId: string;
   openScreen?: OpenScreen;
+  clientCode?: string | null;
 }
 
 interface Registry {
@@ -74,9 +79,27 @@ let ownLink: HostLink | null = null;
 // render); listeners hear of it a moment later, never during someone else's render.
 function register(serverId: string) {
   if (!own || ownLink) return;
-  ownLink = { protocol: LINK_PROTOCOL, serverId, rpc: own.rpc, subscribe: own.subscribe, ...(own.openScreen ? { openScreen: own.openScreen } : {}) };
-  registry().links.set(serverId, ownLink);
+  const link: HostLink = { protocol: LINK_PROTOCOL, serverId, rpc: own.rpc, subscribe: own.subscribe, ...(own.openScreen ? { openScreen: own.openScreen } : {}) };
+  ownLink = link;
+  registry().links.set(serverId, link);
   queueMicrotask(changed);
+  noteClientCode(link, 0);
+}
+
+// Which client code this installation runs, as its host says (once, light: no update check). A host
+// whose plugin was just reloaded may not answer at once; two more tries.
+function noteClientCode(link: HostLink, attempt: number) {
+  link
+    .rpc(pluginVersionRpc, {})
+    .then((answer) => {
+      if (ownLink !== link) return;
+      const code = answer && typeof answer === "object" ? answer.clientCode : null;
+      link.clientCode = code ?? null;
+      if (code) changed();
+    })
+    .catch(() => {
+      if (attempt < 2 && ownLink === link) setTimeout(() => noteClientCode(link, attempt + 1), 3000 * (attempt + 1));
+    });
 }
 
 export function ownHostId(): string | null {

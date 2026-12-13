@@ -23,6 +23,7 @@ import { SettingsChatRow } from "./client/chat-sidebar";
 import { PASEO_THEMES, usePaletteTheme } from "./client/palette";
 import { usePaletteSource } from "./client/appearance";
 import { AppearanceSettings } from "./client/appearance-settings";
+import { PluginVersionSettings, UpdateNotice } from "./client/plugin-update-view";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { perfMark } from "./client/perf";
 
@@ -72,12 +73,14 @@ export default function contribute(client: PluginClientContext) {
   if (typeof client.addSidebarView === "function") {
     client.addSidebarView({ id: "navigation", title: "Multica", Component: themed((props) => <MulticaSidebarView {...props} openScreen={client.openScreen} />) });
   }
-  // Each settings tab starts with the Chat button (issue #105; client/chat-sidebar.tsx).
-  const withChat = (Settings: ComponentType<PluginSurfaceProps>) =>
+  // Each settings tab starts with the Chat button (issue #105; client/chat-sidebar.tsx), then, when a
+  // host has a plugin update, one quiet line with the button (issue #189; not on Plugin version itself).
+  const withChat = (Settings: ComponentType<PluginSurfaceProps>, notice = true) =>
     themed(function SettingsWithChat(props: PluginSurfaceProps) {
       return (
         <>
           <SettingsChatRow theme={props.theme} host={props.host} openScreen={client.openScreen} />
+          {notice ? <UpdateNotice theme={props.theme} compact={props.layout.compact} /> : null}
           <Settings {...props} />
         </>
       );
@@ -89,6 +92,7 @@ export default function contribute(client: PluginClientContext) {
   client.addSettingsScreen({ id: "rapid-review", title: "Rapid review", icon: "FastForward", Component: withChat(RapidSettings) });
   client.addSettingsScreen({ id: "keyboard", title: "Keyboard", icon: "Keyboard", Component: withChat(KeyboardSettings) });
   client.addSettingsScreen({ id: "commands", title: "Commands", icon: "SquareTerminal", Component: withChat(CommandSettings) });
+  client.addSettingsScreen({ id: "plugin-version", title: "Plugin version", icon: "Download", Component: withChat(PluginVersionSettings, false) });
   // Keyboard shortcuts (client/shortcuts.ts), on apps that have them. An action run from the
   // Command Center, or with keys on a Multica screen that doesn't take them, opens the Multica
   // screen; that screen shows the hosts the navigation has selected on this device.
