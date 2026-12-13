@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EMPTY_FIELDS, closeNewIssue, hasNewIssueContent, openNewIssue, readNewIssueFields, readNewIssueOpen, writeNewIssueFields } from "./new-issue-draft.ts";
+import { EMPTY_FIELDS, claimsOpen, closeNewIssue, hasNewIssueContent, openNewIssue, readNewIssueFields, readNewIssueOpen, writeNewIssueFields } from "./new-issue-draft.ts";
 
 test("an open form is kept outside its component, with what it was opened for", () => {
   assert.equal(readNewIssueOpen("t1"), undefined);
@@ -40,4 +40,13 @@ test("sites and slots are independent", () => {
   assert.notEqual(readNewIssueOpen("t4b"), undefined);
   assert.equal(hasNewIssueContent(readNewIssueFields("t4:a")), true);
   closeNewIssue("t4b");
+});
+
+test("one mounted instance draws the form; a new one takes over when the owner is gone", () => {
+  const open = { slot: "s", meta: null, restored: false };
+  assert.equal(claimsOpen(null, 1, new Set([1])), "no");
+  assert.equal(claimsOpen(open, 1, new Set([1])), "takes");
+  assert.equal(claimsOpen({ ...open, owner: 1 }, 1, new Set([1, 2])), "owns");
+  assert.equal(claimsOpen({ ...open, owner: 1 }, 2, new Set([1, 2])), "no");
+  assert.equal(claimsOpen({ ...open, owner: 1 }, 2, new Set([2])), "takes");
 });

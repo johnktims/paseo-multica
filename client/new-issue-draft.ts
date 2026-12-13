@@ -5,7 +5,7 @@
 // chat's Make this a ticket) and what is typed in it (per slot: the site plus what it was opened
 // for). Closing the form keeps its fields, so New issue offers the unsent draft back; Create and
 // Discard clear them. Kept for the app session only, like the comment drafts.
-import { useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { readDraft, watchDraft, writeDraft } from "./drafts.ts";
 
 export type NewIssueMode = "agent" | "manual";
@@ -35,6 +35,17 @@ export interface NewIssueOpen<Meta = unknown> {
   slot: string;
   restored: boolean;
   meta: Meta;
+  // The instance of the site that draws the form. A site can be mounted twice at once (the chat panel
+  // and its expanded copy), and two forms would stack; after a layout flip the owner is gone and the
+  // new instance takes over.
+  owner?: number;
+}
+
+// Whether `id` should draw the form: it owns it, or the owner is no longer mounted and `id` takes over.
+export function claimsOpen(open: NewIssueOpen | null | undefined, id: number, alive: ReadonlySet<number>): "owns" | "takes" | "no" {
+  if (!open) return "no";
+  if (open.owner === id) return "owns";
+  return open.owner === undefined || !alive.has(open.owner) ? "takes" : "no";
 }
 
 const fieldsKey = (slot: string) => `new-issue:fields:${slot}`;
@@ -71,10 +82,38 @@ export function closeNewIssue(site: string, options: { discard?: boolean } = {})
   if (options.discard || !hasNewIssueContent(readNewIssueFields(open.slot))) writeNewIssueFields(open.slot, null);
 }
 
+const ALIVE = Symbol.for("paseo-plugin-multica.new-issue-alive");
+let nextId = 1;
+
+function alive(): Set<number> {
+  const scope = globalThis as unknown as Record<symbol, Set<number> | undefined>;
+  return (scope[ALIVE] ??= new Set());
+}
+
+// The open form of `site`, for the one mounted instance that draws it (`mine`).
 export function useNewIssueOpen<Meta>(site: string): NewIssueOpen<Meta> | null {
-  return useSyncExternalStore(
+  const id = useRef(0);
+  if (!id.current) id.current = nextId++;
+  const open = useSyncExternalStore(
     (listener) => watchDraft(openKey(site), listener),
     () => readNewIssueOpen<Meta>(site) ?? null,
     () => null,
   );
+  const note = () => {
+    const current = readNewIssueOpen(site);
+    if (current) writeDraft(openKey(site), { ...current });
+  };
+  useEffect(() => {
+    alive().add(id.current);
+    note();
+    return () => {
+      alive().delete(id.current);
+      note();
+    };
+  }, [site]);
+  const claim = claimsOpen(open, id.current, alive());
+  useEffect(() => {
+    if (claim === "takes" && open) writeDraft(openKey(site), { ...open, owner: id.current });
+  }, [claim, open, site]);
+  return claim === "owns" ? open : null;
 }
