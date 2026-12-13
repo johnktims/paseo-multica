@@ -10,13 +10,11 @@ interface Flip {
   // Where each page was scrolled to, as a fraction of its content (the other layout wraps text
   // differently, so the same offset in pixels would land somewhere else).
   scrolls: Map<string, { fraction: number; before: number; at: number }>;
-  // What the wide layout showed last (a section, a ticket, a pull request).
-  where: unknown;
 }
 
 function flip(): Flip {
   const scope = globalThis as unknown as Record<symbol, Flip | undefined>;
-  return (scope[KEY] ??= { compact: null, flippedAt: 0, scrolls: new Map(), where: null });
+  return (scope[KEY] ??= { compact: null, flippedAt: 0, scrolls: new Map() });
 }
 
 // Called by every screen as it draws, with its layout.
@@ -49,15 +47,4 @@ export function recallScroll(key: string, now = Date.now()): number | null {
   const fromFlip = saved.fraction === 0 && Math.abs(saved.at - flip().flippedAt) < 3000;
   const fraction = fromFlip ? saved.before : saved.fraction;
   return fraction > 0 ? fraction : null;
-}
-
-// The wide layout keeps what it shows (a ticket opened in place, a section) in component state, and
-// a phone's layout shows it as screens: turning the window narrow would drop to the phone's home. The
-// wide screen notes where it is; the narrow one, mounting right after a flip, opens the same place.
-export function rememberWhere(where: unknown) {
-  flip().where = where;
-}
-
-export function recallWhere<T>(now = Date.now()): T | null {
-  return justFlipped(now) ? ((flip().where as T | null) ?? null) : null;
 }
