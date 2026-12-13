@@ -19,6 +19,7 @@ import { agentEmojiFor, applyView, busiestAgent, waitingCount, workingCount } fr
 import { BoardView, type BoardViewProps } from "./board-view";
 import { createPager, usePagerLimit, type Pager } from "./board-pager";
 import { CreateTicketDialog } from "./create-ticket";
+import { closeNewIssue, openNewIssue, useNewIssueOpen } from "./new-issue-draft";
 import { formatTime } from "./format";
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { useLiveUpdates } from "./live";
@@ -101,7 +102,14 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
   const toast = useToast();
   const scrollRef = useRef<ScrollView>(null);
   // null: closed. category: the board column whose + opened it (null for the header +).
-  const [creating, setCreating] = useState<{ category: string | null } | null>(null);
+  // Kept outside the component (new-issue-draft.ts) so a rotation that redraws the screen in the
+  // other layout finds the form still open, with what was typed.
+  const creatingOpen = useNewIssueOpen<{ category: string | null }>(`board:${sourceKey(source)}`);
+  const creating = creatingOpen?.meta ?? null;
+  const setCreating = (next: { category: string | null } | null) => {
+    if (!next) return closeNewIssue(`board:${sourceKey(source)}`);
+    openNewIssue(`board:${sourceKey(source)}`, `board:${sourceKey(source)}:${next.category ?? ""}:${selection.kind === "project" ? selection.id : ""}`, next);
+  };
   const showTicket = onShowTicket;
   // Paging and scroll memory (issue #128).
   const memoryKey = `${sourceKey(source)}|${prefs.prefs.selection}|${prefs.prefs.boardView}`;
@@ -466,6 +474,8 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
         theme={theme}
         compact={layout.compact}
         open={creating !== null}
+        slot={creatingOpen?.slot ?? ""}
+        restored={creatingOpen?.restored ?? false}
         statusCategory={creating?.category ?? null}
         project={selection.kind === "project" && tree.data ? { id: selection.id, label: selectionLabel(tree.data, selection) } : null}
         onClose={() => setCreating(null)}

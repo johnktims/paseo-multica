@@ -30,6 +30,7 @@ import { UndoToastRow } from "./inbox-ticket";
 import { UnreadBadge, useFabInset } from "./chat-panel";
 import { chatGone, messageHint, pendingFor, queuePositions, rowPreview, ticketFromChat, turnLine, type ChatRow } from "./chat-model";
 import { CreateTicketDialog } from "./create-ticket";
+import { closeNewIssue, openNewIssue, useNewIssueOpen } from "./new-issue-draft";
 import { Option, Options, useProjects } from "./field-editors";
 import { useIsLocal } from "./local";
 import { timeAgo } from "./format";
@@ -539,7 +540,12 @@ function ChatConversation({ theme, compact, mode, chatId, page, focusRequest, on
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmText, setConfirmText] = useState("");
   const linkScope = useLinkScope(source);
-  const [ticketing, setTicketing] = useState(false);
+  // Make this a ticket: open or not is kept outside the component (new-issue-draft.ts), so a layout
+  // flip that redraws the chat finds the form where it was.
+  const ticketSite = `chat:${sourceKey(source)}:${chatId}`;
+  const ticketOpen = useNewIssueOpen<null>(ticketSite);
+  const ticketing = ticketOpen !== null;
+  const setTicketing = (next: boolean) => (next ? openNewIssue(ticketSite, ticketSite, null) : closeNewIssue(ticketSite));
 
   // Follows the newest message, unless you scrolled up to read.
   const scrollRef = useRef<ScrollView>(null);
@@ -749,6 +755,8 @@ function ChatConversation({ theme, compact, mode, chatId, page, focusRequest, on
           theme={theme}
           compact={compact}
           open
+          slot={ticketSite}
+          restored={ticketOpen?.restored ?? false}
           project={chat.projectId ? { id: chat.projectId, label: chat.projectName ?? "Project" } : null}
           prefill={ticketFromChat(chat, data.messages)}
           onClose={() => setTicketing(false)}

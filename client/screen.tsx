@@ -8,6 +8,7 @@ import { agentsRpc, prListRpc, type IssueCard, type PrListRow } from "../shared/
 import { AgentsView } from "./agents-view";
 import { BoardSection, type DialogTarget } from "./board-section";
 import { CreateTicketDialog } from "./create-ticket";
+import { closeNewIssue, openNewIssue, useNewIssueOpen } from "./new-issue-draft";
 import { HostPip } from "./host-tag";
 import { useShownHosts } from "./hosts";
 import type { TicketRef } from "./inbox-data";
@@ -22,6 +23,7 @@ import { ListEmpty, ListError } from "./list-state";
 import { useSectionOrder } from "./host-sections";
 import { ListSkeleton } from "./skeleton";
 import { ScreenRoot } from "./screen-root";
+import { parseSourceKey } from "./source-key";
 import { callOn, keyFor, recordSource, SourceProvider, useKey, useRpc, useSource, type Source, sourceKey, sourceOf, sourceParams } from "./source";
 import { useOpenOn } from "./open-on";
 import { MovedNote } from "./moved-note";
@@ -112,7 +114,11 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   // A pull request shown in place on wide layouts, over the section or ticket it was opened from
   // (issue #152): the rail stays and Back returns there, as with a ticket.
   const [pr, setPr] = useState<OpenPr | null>(null);
-  const [creating, setCreating] = useState<Source | null>(null);
+  // Kept outside the component, so a rotation that redraws this screen in the other layout finds the
+  // form open (new-issue-draft.ts).
+  const creatingOpen = useNewIssueOpen<{ source: string }>("screen");
+  const creating: Source | null = creatingOpen ? parseSourceKey(creatingOpen.meta.source) : null;
+  const setCreating = (next: Source | null) => (next ? openNewIssue("screen", `screen:${sourceKey(next)}`, { source: sourceKey(next) }) : closeNewIssue("screen"));
   const [choosingHost, setChoosingHost] = useState(false);
   // Bumped by the Search shortcut (focuses Search's input) and the Projects one (the board opens its
   // picker).
@@ -264,6 +270,8 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
             theme={theme}
             compact={layout.compact}
             open
+            slot={creatingOpen?.slot ?? ""}
+            restored={creatingOpen?.restored ?? false}
             project={null}
             onClose={() => setCreating(null)}
             onCreated={(issueId) => showTicket({ ...creating, issueId, scope: "all" })}
