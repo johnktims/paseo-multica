@@ -790,6 +790,31 @@ test("real-mode startup checks localhost and selects a non-default workspace by 
   assert.equal((await handlers.searchIssues({ query: "Workspace selection", limit: 5 })).length, 0);
 });
 
+test("real-mode perf reports an empty selected workspace before opening the browser", async () => {
+  const ops = (await handlers.listWorkspaces({ profile: null })).find((workspace) => workspace.name === "Operations")!;
+  writeFileSync(join(dir, "real-workspace"), ops.id);
+  // Leave the default workspace populated. Only the selected workspace is empty.
+  const empty = join(dir, "perf-ops.json");
+  writeFileSync(empty, JSON.stringify({ issues: [] }));
+  const result = spawnSync(process.execPath, [resolve(fake, "../perf.mjs"), "--steps", "live", "--url", "http://127.0.0.1:1/"], {
+    encoding: "utf8",
+    timeout: 10_000,
+    env: {
+      ...process.env,
+      MULTICA_CLI_PATH: join(fake, "multica"),
+      MULTICA_SERVER_URL: "",
+      FAKE_MULTICA_SERVER_URL: "http://localhost:8080",
+      FAKE_MULTICA_STATE: join(dir, "perf.json"),
+      PASEO_DEV_HOME: dir,
+      PASEO_DEV_REAL_MULTICA: "1",
+      PASEO_DEV_REAL_WORKSPACE: "ops",
+    },
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /workspace has no tickets/);
+  assert.deepEqual(JSON.parse(readFileSync(empty, "utf8")).issues, []);
+});
+
 test("connections: a profile or a workspace id reaches another workspace, through the CLI and the API", async () => {
   const { withConnection, connectionKey, DEFAULT_CONNECTION } = await import("./connection.ts");
   const hub = await import("./watch/hub.ts");

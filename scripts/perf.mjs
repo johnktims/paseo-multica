@@ -1049,6 +1049,12 @@ async function profiled(cdp, file, work) {
 // ---- the run ----------------------------------------------------------------------------------
 
 async function main() {
+  // Every step warms up on a board card, even live, which creates its own ticket later.
+  if (real && cliJson(["issue", "list", "--limit", "1", "--fields", "id"]).total === 0) {
+    console.error('perf: The selected Multica workspace has no tickets. Create a "[testbed] perf seed" ticket in testbed before running perf.');
+    process.exitCode = 1;
+    return;
+  }
   const browser = await chromium.launch();
   try {
     const { context, page, cdp } = await startPage(browser);
