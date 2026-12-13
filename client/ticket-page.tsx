@@ -366,8 +366,11 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   // comment is out of view, so the page never jumps again (not when the send completes either).
   const [following, setFollowing] = useState<string | null>(null);
   const followRef = useRef<View>(null);
-  // Wait for the settings: opening at the top and then jumping would be the jarring part.
-  const start = nav.status === "loading" ? null : initialScroll({ highlightCommentId, openAtLatest, hasLatest: latest !== null });
+  // Keep the opening jump pending while the settings or the first timeline are still loading.
+  const timelineReady = Boolean(comments.data && activity.data);
+  const start = nav.status === "loading" || (openAtLatest && !highlightCommentId && !timelineReady)
+    ? null
+    : initialScroll({ highlightCommentId, openAtLatest, hasLatest: latestKey !== null });
 
   function updateLive() {
     const g = geometry.current;
@@ -434,10 +437,12 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     const target = latestRef.current;
     if (!target || !contentRef.current) return;
     target.measureLayout(contentRef.current, (_x, y) => {
-      geometry.current.latestTop = y + padTop;
+      if (target !== latestRef.current) return;
+      const g = geometry.current;
+      g.latestTop = y + padTop;
       // While the page is still laying out (comments, the run row, Markdown) the first scroll follows
       // the newest activity for a moment, unless the user scrolls.
-      if (!initialDone.current && start === "latest") {
+      if (!initialDone.current && start === "latest" && g.viewport > 0 && g.content >= g.latestTop) {
         initialDone.current = true;
         auto.current = settle(begin(auto.current, "initial", Date.now(), SETTLE_MS), Date.now(), SETTLE_MS);
       }
@@ -513,9 +518,9 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     if (anchorTimer.current) clearTimeout(anchorTimer.current);
   }, []);
 
-  // Data that arrives later (a comment, a run) only moves the dot, never the page.
   useEffect(() => {
-    if (start !== null && start !== "latest" && latest) initialDone.current = true;
+    if (start === "top" || start === "highlight") initialDone.current = true;
+    geometry.current.latestTop = null;
     measureLatest();
   }, [latestKey, start]);
   // An agent waiting on you (a pending permission, issue #96) says so even beside the live run row,
@@ -838,7 +843,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           now={now}
           highlightCommentId={highlightCommentId}
           onHighlightLayout={scrollToHighlight}
-          latestId={latest?.id ?? null}
+          latestItem={latest}
           latestRef={latestRef}
           onLatestLayout={measureLatest}
           followId={following}
@@ -884,13 +889,14 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
               scrollEventThrottle={32}
               onScroll={(event) => {
                 const y = event.nativeEvent.contentOffset.y;
+                const previousY = geometry.current.y;
                 geometry.current.y = y;
                 const now = Date.now();
                 const result = scrollEvent(auto.current, now);
                 // A scroll of the user's (wheel, drag, keys, the browser keeping the caret in view)
-                // ends anything the page was finishing, at once. A scroll event at the very top while
-                // the page opens at the newest activity is the page laying out, not the user.
-                if (result.user && !(auto.current.intent === "initial" && y <= 4)) {
+                // ends anything the page was finishing. A layout event that leaves the viewport at
+                // the top must not cancel a jump that is still waiting for activity.
+                if (result.user && !(y === 0 && previousY === 0)) {
                   auto.current = result.state;
                   initialDone.current = true;
                   userScrollAt.current = now;
@@ -906,6 +912,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
               onLayout={(event) => {
                 geometry.current.viewport = event.nativeEvent.layout.height;
                 update();
+                measureLatest();
                 measureFollow();
               }}
               onContentSizeChange={(_width, height) => {

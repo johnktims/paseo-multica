@@ -38,6 +38,7 @@ function parse(argv) {
 //   { "fail": "after" }   post, then fail anyway (the caller can't tell it was posted)
 //   { "times": 2 }        apply to the next two calls only, then remove the file
 //   { "readDelayMs": 2000 } every other command waits that long (slow reads beside a write)
+//   { "listDelayMs": 2000 } only comment lists wait (activity after the ticket first renders)
 function controlPath() {
   return join(dirname(process.env.FAKE_MULTICA_STATE || join(tmpdir(), "fake-multica-state.json")), "comment-control.json");
 }
@@ -310,8 +311,9 @@ function run(argv) {
   const [group, a, b, c] = positional;
   const command = [group, a].join(" ");
   if (!(command === "issue comment" && b === "add")) {
-    const { readDelayMs } = readControl();
-    if (readDelayMs) sleep(readDelayMs);
+    const { readDelayMs, listDelayMs } = readControl();
+    const delay = command === "issue comment" && b === "list" ? listDelayMs ?? readDelayMs : readDelayMs;
+    if (delay) sleep(delay);
   }
   // Global flags, like the real CLI: --profile picks a profile (and its default workspace),
   // --workspace-id a workspace.
