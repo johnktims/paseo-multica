@@ -224,11 +224,59 @@ async function shootLoading(page, label, compact) {
   }
 }
 
+async function expectInViewport(locator, description) {
+  await locator.waitFor({ timeout: 15_000 });
+  const visible = await locator.evaluate((node) => new Promise((resolve) => {
+    const finish = (result) => {
+      clearTimeout(timer);
+      observer.disconnect();
+      resolve(result);
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.intersectionRatio >= 0.5) finish(true);
+    }, { threshold: 0.5 });
+    const timer = setTimeout(() => finish(false), 4000);
+    observer.observe(node);
+  }));
+  if (!visible) throw new Error(`${description} did not scroll into view`);
+}
+
+// Make the opening target far enough down its own thread that jumping to the card fails.
+function seedLatestTargets() {
+  const path = join(home, "fake-multica", "state.json");
+  const state = JSON.parse(readFileSync(path, "utf8"));
+  const comment = (prefix) => state.comments.find((row) => row.content.startsWith(prefix));
+  const runRoot = comment("Only timeouts please.");
+  const runTrigger = comment("Understood, timeouts only");
+  const olderComment = comment("@Builder please pick this up.");
+  const reviewRoot = comment("Review notes:");
+  for (const row of [runRoot, reviewRoot]) {
+    row.content += Array.from({ length: 27 }, (_, i) => `\n\nTest note ${i + 1}. Follow up on the cases listed above before the next pass.`).join("");
+  }
+  state.runs.find((run) => run.issue_id === runRoot.issue_id && run.status === "running").trigger_comment_id = runTrigger.id;
+  state.notifications.find((notice) => notice.comment_id === runTrigger.id).comment_id = olderComment.id;
+  writeFileSync(path, JSON.stringify(state));
+}
+
 // Opening at the latest update (issue #57), on by default: LUM-1 opens at its live run with the
 // context bar in the header; scrolled up, Jump to latest floats over the page; and the setting.
 async function shootLatest(page, label, compact) {
-  await page.getByRole("button", { name: TICKET }).first().click();
-  await page.getByText("Understood, timeouts only", { exact: false }).first().waitFor({ timeout: 30_000 });
+  const visibleText = (text) => page.getByText(text, { exact: false }).filter({ visible: true }).first();
+  const openDelayed = async (ticket, description) => {
+    commentControl({ listDelayMs: 2000 });
+    try {
+      await page.getByRole("button", { name: ticket }).first().click();
+      await visibleText(description).waitFor({ timeout: 15_000 });
+      await page.getByLabel("Loading ticket", { exact: true }).first().waitFor({ timeout: 1000 });
+      await page.getByLabel("Loading ticket", { exact: true }).first().waitFor({ state: "hidden", timeout: 15_000 });
+    } finally {
+      commentControl(null);
+    }
+  };
+  const runRow = page.getByLabel("Builder is working", { exact: true })
+    .filter({ has: page.getByRole("button", { name: "Show transcript", exact: true }) });
+  await openDelayed(TICKET, "Card declines caused by network blips");
+  await expectInViewport(runRow, "The delayed live run row");
   const bar = page.getByRole("button", { name: /Scroll to the top$/ }).filter({ visible: true }).first();
   await bar.waitFor({ timeout: 15_000 });
   await settle(page, 1500);
@@ -239,6 +287,7 @@ async function shootLatest(page, label, compact) {
   await settle(page, 800);
   await shoot(page, `${label}-ticket-jump-latest`);
   await page.getByRole("button", { name: /^Jump to latest/ }).click();
+  await expectInViewport(runRow, "The live run row after tapping Jump to latest");
   await page.getByRole("button", { name: /^Jump to latest/ }).waitFor({ state: "hidden", timeout: 10_000 });
   await bar.click();
   if (compact) {
@@ -248,16 +297,40 @@ async function shootLatest(page, label, compact) {
   } else {
     await page.getByRole("button", { name: /Scroll to the top$/ }).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 10_000 });
   }
-  console.log(`${label}: opened at the latest update; Jump to latest and the context bar work`);
-  await page.goto(`${url}settings`);
-  await page.getByText("Plugins", { exact: true }).first().click();
-  await page.getByText("multica", { exact: true }).first().click();
-  await page.getByTestId("plugin-settings-tab-navigation").click();
+  await closeTicket(page, compact);
+  if (compact) await page.getByRole("tab", { name: /^In Review, /i }).first().click();
+  await openDelayed(/^LUM-3: /, "Shipping, payment, review.");
+  await expectInViewport(visibleText("Yes, pushing a fix for the coupon."), "The delayed newest reply");
+  await closeTicket(page, compact);
+
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await page.getByRole("button", { name: /^Retry failed card payments.*?, (un)?read$/ }).first().click();
+  await expectInViewport(visibleText("please pick this up. The retry should reuse"), "The older comment targeted by the inbox");
+  console.log(`${label}: board opened at the delayed live row and newest reply, Jump to latest reached the row, and Inbox reached the older comment`);
+
+  const openNavigationSettings = async () => {
+    await page.goto(`${url}settings`);
+    await page.getByText("Plugins", { exact: true }).first().click();
+    await page.getByText("multica", { exact: true }).first().click();
+    await page.getByTestId("plugin-settings-tab-navigation").click();
+  };
+  await openNavigationSettings();
   const setting = page.getByTestId("multica-open-at-latest").first();
   await setting.waitFor({ timeout: 30_000 });
   await setting.scrollIntoViewIfNeeded();
   await settle(page, 1000);
   await shoot(page, `${label}-ticket-latest-setting`);
+  const openAtLatest = (checked) => page.getByRole("switch", { name: "Open tickets at the latest update", checked }).first();
+  await openAtLatest(true).click();
+  await openAtLatest(false).waitFor({ timeout: 10_000 });
+  await openNavigationSettings();
+  await openAtLatest(false).waitFor({ timeout: 10_000 });
+  await page.goto(url);
+  await passOnboarding(page, compact);
+  await openBoard(page, compact);
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  await expectInViewport(visibleText("Card declines caused by network blips"), "The description with opening at the latest switched off");
+  console.log(`${label}: the off setting persisted after reload and a board open stayed at the top`);
 }
 
 // The ticket page: LUM-1 has a running agent, LUM-3 older activities and a review thread.
@@ -6999,6 +7072,7 @@ try {
       await context.close();
     }
   }
+  if (only === "latest") seedLatestTargets();
   for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" || only === "needs-me" || only === "notices" || only === "update" ? [] : sizes) {
     if (only === "theme") {
       await shootTheme(label);

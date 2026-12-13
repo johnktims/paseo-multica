@@ -77,9 +77,8 @@ interface ActivityProps {
   now: number;
   highlightCommentId?: string;
   onHighlightLayout?(target: View): void;
-  // The newest activity (client/ticket-scroll.ts): its item is wrapped in `latestRef`, and
-  // `onLatestLayout` runs when it is laid out, so the page can tell where it is.
-  latestId?: string | null;
+  // Measure the newest comment or run itself, even when it sits inside a long thread card.
+  latestItem?: { id: string; key: string } | null;
   latestRef?: RefObject<View | null>;
   onLatestLayout?(): void;
   // Your comment the page scrolls to after you send it (client/ticket-scroll.ts `followOffset`): its
@@ -105,7 +104,7 @@ interface ActivityProps {
 
 // The Activity section: event lines (grouped, older groups collapsed), comment cards with their own
 // reply box, and a live row for each run in flight.
-export function TicketActivity({ theme, compact, issueId, identifier, items, targets, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, latestId, latestRef, onLatestLayout, followId, followRef, onFollowLayout, onQueued, itemRef, onItemLayout, liveRowRef, onLiveLayout, settling, windowFrom = "all" }: ActivityProps) {
+export function TicketActivity({ theme, compact, issueId, identifier, items, targets, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, latestItem, latestRef, onLatestLayout, followId, followRef, onFollowLayout, onQueued, itemRef, onItemLayout, liveRowRef, onLiveLayout, settling, windowFrom = "all" }: ActivityProps) {
   countRender("TicketActivity");
   const colors = paletteOf(theme);
   const local = useIsLocal();
@@ -114,11 +113,26 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, tar
   // Comments and activity that come in while the page is open fade and rise into place (issue #104);
   // what was there when it opened, and your own comment replacing its pending card, just show.
   const arrived = useArrivals(items.flatMap((item) => (item.kind === "thread" ? [item.id, ...item.thread.replies.map((reply) => reply.id)] : [item.id])));
-  const liveRow = (run: RunEntry, node: ReactNode, key?: string, style?: { marginTop: number }) => (
-    <View key={key} ref={(view) => liveRowRef?.(run.id, view)} collapsable={false} onLayout={onLiveLayout} style={style}>
-      {node}
-    </View>
-  );
+  const liveRow = (run: RunEntry, node: ReactNode, key?: string, style?: { marginTop: number }) => {
+    const newest = latest?.key === `live:${run.id}`;
+    return (
+      <View
+        key={key}
+        ref={(view) => {
+          liveRowRef?.(run.id, view);
+          if (newest && latestRef) latestRef.current = view;
+        }}
+        collapsable={false}
+        onLayout={() => {
+          onLiveLayout?.();
+          if (newest) onLatestLayout?.();
+        }}
+        style={style}
+      >
+        {node}
+      </View>
+    );
+  };
   const follow = (entry: OutboxEntry, node: ReactNode) =>
     entry.id === followId && followRef ? (
       <View ref={followRef} collapsable={false} onLayout={onFollowLayout}>
@@ -131,7 +145,8 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, tar
   // Replies wait in their thread's card; comments (and replies to a thread not shown) at the end.
   const loose = pending.filter((entry) => !entry.parentId || !threadIds.has(entry.parentId));
   // Your newest waiting comment is the newest thing on the page.
-  const latest = loose.length ? loose[loose.length - 1]!.id : latestId;
+  const latestPending = loose.at(-1);
+  const latest = latestPending ? null : latestItem;
   // A long timeline draws the end the page opens on first and the rest while idle (performance
   // round 3); a link to one comment draws it all.
   const shown = useProgressiveWindow(
@@ -147,19 +162,22 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, tar
       {items.slice(shown.first, shown.last + 1).map((item) => {
         // Every item has the same wrapper, newest or not: one that becomes (or stops being) the
         // newest keeps its view, so an open reply box in it keeps its text, its focus and its place.
-        const newest = item.id === latest;
+        const newest = item.id === latest?.id;
+        const measureHere = newest && item.kind === "lines";
+        const hasHighlight = item.kind === "thread" && highlightCommentId &&
+          (item.thread.root.id === highlightCommentId || item.thread.replies.some((reply) => reply.id === highlightCommentId));
         return (
           <View
             key={item.id}
             ref={(view) => {
               itemRef?.(item.id, view);
               // Detaching runs before attaching within a render, so the newest item's view wins.
-              if (latestRef && newest) latestRef.current = view;
+              if (latestRef && measureHere) latestRef.current = view;
             }}
             collapsable={false}
-            // Off screen the browser skips drawing a thread or a group of lines (client/offscreen.ts), with 4 px
-            // around for the card's shadow; a live run keeps drawing.
-            style={item.kind === "thread" ? COMMENT_SKIP : item.kind === "lines" ? LINES_SKIP : undefined}
+            // The browser can skip laying out off-screen cards, except when we need to measure
+            // a scroll target within one.
+            style={newest || hasHighlight ? undefined : item.kind === "thread" ? COMMENT_SKIP : item.kind === "lines" ? LINES_SKIP : undefined}
             onLayout={() => {
               onItemLayout?.(item.id);
               if (newest) onLatestLayout?.();
@@ -170,7 +188,7 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, tar
         );
       })}
       {loose.map((entry) =>
-        entry.id === latest && latestRef ? (
+        entry.id === latestPending?.id && latestRef ? (
           <View key={entry.id} ref={latestRef} collapsable={false} onLayout={onLatestLayout}>
             {follow(entry, <PendingCard theme={theme} entry={entry} all={outbox} />)}
           </View>
@@ -213,6 +231,9 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, tar
             now={now}
             highlightCommentId={highlightCommentId}
             onHighlightLayout={onHighlightLayout}
+            latestKey={item.id === latest?.id ? latest.key : undefined}
+            latestRef={latestRef}
+            onLatestLayout={onLatestLayout}
             sent={sent}
             follow={follow}
             liveRow={liveRow}
@@ -368,6 +389,9 @@ interface CommentCardProps {
   now: number;
   highlightCommentId?: string;
   onHighlightLayout?(target: View): void;
+  latestKey?: string;
+  latestRef?: RefObject<View | null>;
+  onLatestLayout?(): void;
   // Comment ids sent from this device a moment ago.
   sent: ReadonlySet<string>;
   follow(entry: OutboxEntry, node: ReactNode): ReactNode;
@@ -391,13 +415,14 @@ const CommentCard = memo(CommentCardBody, (a, b) =>
   a.compact === b.compact &&
   a.thread === b.thread &&
   a.highlightCommentId === b.highlightCommentId &&
+  a.latestKey === b.latestKey &&
   a.signature === b.signature &&
   sameList(a.live, b.live) &&
   sameList(a.pending, b.pending) &&
   (a.pending.length === 0 || a.outbox === b.outbox),
 );
 
-function CommentCardBody({ theme, issueId, identifier, thread, live, compact, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, sent, follow, liveRow, onQueued, settling, arrived, targets }: CommentCardProps) {
+function CommentCardBody({ theme, issueId, identifier, thread, live, compact, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, latestKey, latestRef, onLatestLayout, sent, follow, liveRow, onQueued, settling, arrived, targets }: CommentCardProps) {
   const colors = paletteOf(theme);
   // Queued comments on a local connection reach the agent together (commentRunHint).
   const local = useIsLocal();
@@ -410,10 +435,16 @@ function CommentCardBody({ theme, issueId, identifier, thread, live, compact, ru
       {comments.map((comment, index) => {
         const target = targets.get(comment.id);
         const highlighted = comment.id === highlightCommentId;
+        const newest = latestKey === `comment:${comment.id}`;
         return (
           <View
             key={comment.id}
-            ref={highlighted ? (view) => void (view && onHighlightLayout?.(view)) : undefined}
+            ref={highlighted || newest ? (view) => {
+              if (newest && latestRef) latestRef.current = view;
+              if (highlighted && view) onHighlightLayout?.(view);
+            } : undefined}
+            collapsable={highlighted || newest ? false : undefined}
+            onLayout={newest ? onLatestLayout : undefined}
             style={index > 0 ? { marginLeft: space[3], paddingLeft: space[3], borderLeftWidth: 2, borderLeftColor: colors.divider } : undefined}
           >
             <Arrive animate={index > 0 && Boolean(arrived?.has(comment.id)) && !sent.has(comment.id)}>
