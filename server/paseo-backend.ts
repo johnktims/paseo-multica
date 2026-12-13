@@ -1,3 +1,4 @@
+import { inboxPage } from "../shared/needs-me.ts";
 // The local backend (issues #88, #89): the host's own Paseo as the ticket store, through the SDK the
 // plugin server is handed (`context.paseo`). Tickets are workspaces, threads are agents'
 // conversations, runs are agent turns; see paseo-model.ts for the mapping. Tickets with no
@@ -442,6 +443,8 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       read: isRead(event.id, mark),
       kind: event.kind,
       preview: event.preview,
+      end: event.end ?? event.detail,
+      otherUnread: [],
       actor: { name: event.actorName, kind: event.actorKind, emoji: null, id: event.actorId },
       status: { name: card.statusName, category: card.statusCategory },
       project: card.projectId ? { id: card.projectId, name: card.projectName ?? "Project" } : null,
@@ -931,10 +934,8 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
     async inboxList({ filter }) {
       learnPrs();
       const { items, marks } = await inboxItems();
-      return items
-        .filter(itemIn(filter, marks))
-        .slice(0, INBOX_LIST_LIMIT)
-        .map((item) => item.entry(marks[item.key]));
+      const rows = items.filter(itemIn(filter, marks)).map((item) => item.entry(marks[item.key]));
+      return filter === "inbox" ? inboxPage(rows, INBOX_LIST_LIMIT) : rows.slice(0, INBOX_LIST_LIMIT);
     },
 
     async inboxCount() {

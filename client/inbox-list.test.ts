@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { InboxListEntry } from "../shared/contracts.ts";
 import { emojiAvatar, previewText } from "../shared/inbox-text.ts";
 import {
+  keepSide,
   afterAction,
   afterBulk,
   bulkNeedsConfirm,
@@ -191,4 +192,24 @@ test("sameRow: a refetch's copy of an unchanged row is the same, a changed field
   assert.equal(sameRow(a!, toRows([{ ...entry, read: true }], now)[0]!), false);
   assert.equal(sameRow(a!, toRows([{ ...entry, labels: [] }], now)[0]!), false);
   assert.equal(sameRow(a!, toRows([{ ...entry, activity: null }], now)[0]!), false);
+});
+
+test("split rows retain time and place when opening a buried question marks it read", () => {
+  const question = entry("one", "2026-12-04T09:00:00Z", {
+    actor: { name: "Reviewer", kind: "agent", emoji: null }, preview: "Ship?", end: "Ship?", commentId: "ask", notificationId: "older",
+  });
+  const latest = entry("one", "2026-12-04T10:00:00Z", {
+    actor: { name: "Builder", kind: "agent", emoji: null }, preview: "Done.", end: "Done.", commentId: "done", otherUnread: [question],
+  });
+  const active = tagRows("host", toRows([latest], NOW, true));
+  const kept = new Map();
+  const [row] = keepSide(active, true, kept);
+  assert.deepEqual([row.reason, row.actorName, row.preview, row.commentId, row.notificationId, row.at], ["Asked you", "Reviewer", "Ship?", "ask", "older", latest.at]);
+  const read = tagRows("host", toRows(afterAction([latest], "one", "read"), NOW, true));
+  assert.equal(keepSide(read, true, kept)[0].commentId, "ask");
+  assert.equal(keepSide(read, true, new Map()).length, 0);
+  const updates = new Map();
+  assert.equal(keepSide(read, false, updates)[0].commentId, "done");
+  assert.equal(keepSide(active, false, updates)[0].changedSide, true);
+  assert.equal(toRows([latest], NOW)[0].commentId, "done");
 });

@@ -106,7 +106,7 @@ async function settle(page, ms = 800) {
 async function openApp(page, compact) {
   await page.goto(url);
   await passOnboarding(page, compact);
-  const relabelled = await page.evaluate((atLatest) => {
+  const relabelled = await page.evaluate(({ atLatest, splitInbox }) => {
     let changed = false;
     const registry = JSON.parse(localStorage.getItem("@paseo:daemon-registry") || "[]");
     if (registry[0] && registry[0].label !== "Laptop") {
@@ -116,12 +116,12 @@ async function openApp(page, compact) {
     }
     const key = "@paseo:plugin-device-settings:multica/navigation";
     const saved = JSON.parse(localStorage.getItem(key) || '{"version":1,"values":{}}');
-    if ((saved.values.openAtLatest ?? true) !== atLatest) {
-      localStorage.setItem(key, JSON.stringify({ version: saved.version, values: { ...saved.values, openAtLatest: atLatest } }));
+    if ((saved.values.openAtLatest ?? true) !== atLatest || (saved.values.splitInbox ?? true) !== splitInbox) {
+      localStorage.setItem(key, JSON.stringify({ version: saved.version, values: { ...saved.values, openAtLatest: atLatest, splitInbox: splitInbox ? undefined : false } }));
       changed = true;
     }
     return changed;
-  }, only === "latest");
+  }, { atLatest: only === "latest", splitInbox: ["needs-me", "inbox-filters", "inbox-usability"].includes(only) });
   if (relabelled) {
     await page.reload();
     await passOnboarding(page, compact);
@@ -5988,7 +5988,7 @@ async function shootInboxFilters(context, label, compact) {
   // The phone's navigation is another screen: the Inbox tab's count (the same whole-inbox number) there.
   const navUnread = async () =>
     compact
-      ? Number(/Inbox\s*(\d+)/.exec(await page.getByRole("tab", { name: "Show Inbox" }).filter({ visible: true }).first().innerText())[1])
+      ? Number(/Needs me\s*(\d+)/.exec(await page.getByRole("tab", { name: "Show Needs me" }).filter({ visible: true }).first().innerText())[1])
       : Number(/(\d+) unread/.exec(await page.getByRole("button", { name: /^Inbox, \d+ unread$/ }).first().getAttribute("aria-label"))[1]);
   const filteredUnread = await page.getByRole("button", { name: /, unread$/ }).filter({ visible: true }).count();
   if ((await navUnread()) <= filteredUnread) throw new Error(`${label}: the navigation's unread count follows the filter`);
@@ -5997,8 +5997,8 @@ async function shootInboxFilters(context, label, compact) {
   // The filter never resets by itself: other tabs, a ticket, another screen, a reload.
   const same = async (where) => {
     await expectSwitcher("1 filter", where);
-    await page.getByRole("tab", { name: "Show Inbox" }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
-    const tabSelected = await page.getByRole("tab", { name: "Show Inbox" }).filter({ visible: true }).first().getAttribute("aria-selected");
+    await page.getByRole("tab", { name: "Show Needs me" }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+    const tabSelected = await page.getByRole("tab", { name: "Show Needs me" }).filter({ visible: true }).first().getAttribute("aria-selected");
     if (tabSelected === "true") {
       await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
       await settle(page, 600);
@@ -6010,7 +6010,7 @@ async function shootInboxFilters(context, label, compact) {
   await page.getByRole("tab", { name: "Show Archived" }).filter({ visible: true }).first().click();
   await settle(page, 800);
   await expectSwitcher("1 filter", "on the Archived tab");
-  await page.getByRole("tab", { name: "Show Inbox" }).filter({ visible: true }).first().click();
+  await page.getByRole("tab", { name: "Show Needs me" }).filter({ visible: true }).first().click();
   await settle(page, 800);
   await same("after Archived and back");
   await page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).first().click();
@@ -6068,7 +6068,7 @@ async function shootInboxFilters(context, label, compact) {
 
   // Phone: a long press on the Inbox tab opens the presets.
   if (compact) {
-    const tab = page.getByRole("tab", { name: "Show Inbox" }).filter({ visible: true }).first();
+    const tab = page.getByRole("tab", { name: "Show Needs me" }).filter({ visible: true }).first();
     const box = await tab.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
@@ -6469,7 +6469,7 @@ async function shootInboxUsability(context, label, compact) {
   if ((await unreadSwitch().getAttribute("aria-checked")) === "true") throw new Error(`${label}: Unread turned on on the Snoozed tab`);
   if (await ofShown()) throw new Error(`${label}: the Snoozed tab says "n of m shown" for a filter it doesn't use`);
   await shoot(page, `${label}-inbox-snoozed-unread`);
-  await visible(page.getByRole("tab", { name: "Show Inbox", exact: true })).click();
+  await visible(page.getByRole("tab", { name: "Show Needs me", exact: true })).click();
   await settle(page, 800);
   if (await ofShown()) throw new Error(`${label}: the Inbox tab is filtered after touching Unread on Snoozed`);
   if ((await unreadSwitch().getAttribute("aria-disabled")) === "true") throw new Error(`${label}: the Unread switch is disabled on the Inbox tab`);
@@ -6479,14 +6479,16 @@ async function shootInboxUsability(context, label, compact) {
   await visible(page.getByRole("tab", { name: "Show Snoozed", exact: true })).click();
   await settle(page, 800);
   if (await ofShown()) throw new Error(`${label}: Unread counts as a filter on the Snoozed tab`);
-  await visible(page.getByRole("tab", { name: "Show Inbox", exact: true })).click();
+  await visible(page.getByRole("tab", { name: "Show Needs me", exact: true })).click();
   await settle(page, 500);
   await unreadSwitch().click();
   console.log(`${label}: Unread is disabled on Snoozed and leaves the Inbox tab as it was`);
 
   // Dark mode: the snooze choices and the picker.
   await page.emulateMedia({ colorScheme: "dark" });
-  const first = (await rowNames())[0];
+  // After snoozing two tickets the first Needs me row can be a ticketless notice.
+  const first = (await rowNames()).find((title) => title !== "Quick create failed");
+  if (!first) throw new Error("No ticket left for the dark snooze check");
   await visible(page.getByRole("button", { name: rowName(first) })).click();
   await visible(page.getByText(first, { exact: true }).last()).waitFor({ timeout: 30_000 });
   await settle(page, 800);
@@ -6649,6 +6651,87 @@ async function shootRotate(context, page, label, compact) {
   await rotateNewIssue(page, label, compact);
 }
 
+// One fresh pair per size. Check the device counts against the rows, then check
+// both hosts' actual writes and the entire still-unread side.
+async function shootNeedsMe(context, label, compact) {
+  const page = await context.newPage();
+  const tab = (name) => page.getByRole("tab", { name: `Show ${name}`, exact: true }).filter({ visible: true }).first();
+  const rows = (unread = false) => page.getByRole("button", { name: unread ? /, unread$/ : /, (un)?read$/ }).filter({ visible: true });
+  const count = async (name) => Number((await tab(name).innerText()).match(/\d+/)?.[0] ?? 0);
+  const nav = page.getByRole("button", { name: /^Inbox, \d+ unread$/ }).filter({ visible: true }).first();
+  const mark = page.getByLabel("Mark all updates as read", { exact: true }).filter({ visible: true }).first();
+  const homes = secondHome ? [home, secondHome] : [home];
+  const calls = (dir) => readFileSync(join(dir, "fake-multica", "calls.log"), "utf8");
+  const lists = () => homes.map((dir) => calls(dir).match(/inbox list/g)?.length).join();
+  await openApp(page, compact);
+  if (secondHome) await addSecondHost(page, compact);
+  await openMultica(page, compact);
+  await nav.waitFor({ timeout: 30_000 });
+  await settle(page, 1500);
+  const badge = Number((await nav.getAttribute("aria-label")).match(/\d+/)[0]);
+  await nav.click();
+  await rows().first().waitFor({ timeout: 30_000 });
+  await settle(page, 1000);
+  if (await mark.count()) throw new Error("Needs me must open first");
+  for (const reason of ["Asked you", "Blocked", "Failed", "Mentioned you", "Assigned to you", "Replied"]) {
+    await page.getByLabel(`Reason: ${reason}`, { exact: true }).first().waitFor({ timeout: 5000 });
+  }
+  if (secondHome) await page.getByLabel("On Build box", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 5000 });
+  const names = () => rows(true).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")).sort().join("|"));
+  const before = await names();
+  const needs = await count("Needs me");
+  const updates = await count("Updates");
+  if (needs !== badge || needs !== await rows(true).count() || updates !== homes.length * 3) throw new Error(`Unread: nav ${badge}, needs ${needs}, rows ${await rows(true).count()}, updates ${updates}`);
+  await shoot(page, `${label}-needs-me`);
+  const reads = lists();
+  await tab("Updates").click();
+  await settle(page, 600);
+  if (updates !== await rows(true).count() || await page.getByLabel(/^Reason: /).count()) throw new Error("Unexpected Updates rows");
+  if (lists() !== reads) throw new Error("Switching sides fetched another inbox list");
+  await shoot(page, `${label}-updates`);
+  if (compact) {
+    await page.setViewportSize({ width: 360, height: 844 });
+    for (const name of ["Needs me", "Updates"]) {
+      await tab(name).click();
+      await settle(page, 300);
+      const a = await tab(name).boundingBox();
+      const b = await page.getByLabel("Inbox actions", { exact: true }).first().boundingBox();
+      if (a.x < 0 || a.x + a.width > b.x || b.x + b.width > 360) throw new Error(`${name} or actions clipped at 360`);
+    }
+    await page.setViewportSize(SIZES.phone);
+  }
+  await mark.click();
+  for (const dir of homes) {
+    await waitUntil(() => /inbox read [a-f0-9-]+/.test(calls(dir)), "read specific updates");
+    if (/inbox read .*--all/.test(calls(dir))) throw new Error("Read the entire inbox");
+  }
+  await settle(page, 1200);
+  if (await count("Updates") || await rows(true).count() || !(await mark.isDisabled())) throw new Error("Mark all read didn't clear Updates");
+  await tab("Needs me").click();
+  await settle(page, 600);
+  if (await names() !== before || await count("Needs me") !== needs) throw new Error("Mark all read touched Needs me");
+  await shootPushSettings(page, `${label}-needs-me`);
+  const push = page.getByTestId("multica-push-needs-me").first();
+  await push.waitFor();
+  const checked = (control) => control.evaluate((el) => (el.closest("[aria-checked]") ?? el.querySelector("[aria-checked]"))?.getAttribute("aria-checked"));
+  if (await checked(push) !== "true") throw new Error("Only what needs me isn't on by default");
+  await push.getByRole("switch").first().click();
+  await settle(page, 500);
+  if (await checked(push) !== "false") throw new Error("Couldn't change push preference");
+  await page.getByTestId("plugin-settings-tab-navigation").click();
+  const split = page.getByTestId("multica-split-inbox").first();
+  await split.getByRole("switch").first().click();
+  await settle(page, 600);
+  await shoot(page, `${label}-needs-me-setting`);
+  await page.goto(url);
+  await passOnboarding(page, compact);
+  await openMultica(page, compact);
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await tab("Inbox").waitFor({ timeout: 10_000 });
+  if (await tab("Updates").count() || await page.getByLabel(/^Reason: /).count()) throw new Error("Split still visible when switched off");
+  await shoot(page, `${label}-needs-me-off`);
+}
+
 const browser = await chromium.launch();
 {
   // Every page of every context reports its uncaught errors (the guard in assertNoCrash).
@@ -6671,12 +6754,12 @@ try {
       await context.close();
     }
   }
-  if (only === "inbox-usability") {
+  if (only === "inbox-usability" || only === "needs-me") {
     for (const label of sizes) {
       const compact = label === "phone";
       const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, ...(compact ? { hasTouch: true } : {}) });
-      await shootInboxUsability(context, label, compact).catch(async (error) => {
-        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `inbox-usability-failed-${label}.png`) }).catch(() => {});
+      await (only === "needs-me" ? shootNeedsMe : shootInboxUsability)(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(out, `${only}-failed-${label}.png`) }).catch(() => {});
         throw error;
       });
       await context.close();
@@ -6848,7 +6931,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" || only === "notices" || only === "update" ? [] : sizes) {
+  for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" || only === "needs-me" || only === "notices" || only === "update" ? [] : sizes) {
     if (only === "theme") {
       await shootTheme(label);
       continue;

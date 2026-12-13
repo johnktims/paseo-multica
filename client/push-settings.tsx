@@ -13,7 +13,7 @@ export function PushSettings() {
   if (settings.status === "loading") return null;
   if (settings.status === "error") return <Text style={{ ...font.body }}>{settings.error}</Text>;
   const ready = settings.status === "ready" ? settings : null;
-  const values: PushPrefs = ready?.values ?? { enabled: true, kinds: DEFAULT_PUSH_KINDS };
+  const values: PushPrefs = ready?.values ?? { enabled: true, onlyNeedsMe: true, kinds: DEFAULT_PUSH_KINDS };
   const busy = !ready || settings.saving;
   const save = (next: PushPrefs) => {
     if (ready) void ready.save(next, ready.revision);
@@ -31,6 +31,14 @@ export function PushSettings() {
           disabled={busy}
           error={settings.saveError ?? (settings.status === "invalid" ? settings.error : undefined)}
           onValueChange={(enabled) => save({ ...values, enabled })}
+        />
+        <SettingsSwitch
+          testID="multica-push-needs-me"
+          label="Only what needs me"
+          hint="Skip routine finished runs and agent updates on every device this host pushes to. Questions and failures still follow the switches below."
+          value={values.onlyNeedsMe ?? true}
+          disabled={busy || !values.enabled}
+          onValueChange={(onlyNeedsMe) => save({ ...values, onlyNeedsMe })}
         />
       </SettingsCard>
       <SettingsCard>
@@ -51,15 +59,15 @@ export function PushSettings() {
           hint="Switch every kind on."
           actionLabel="Everything"
           disabled={busy || (values.enabled && sameKinds(values.kinds, ALL_PUSH_KINDS))}
-          onPress={() => save({ enabled: true, kinds: ALL_PUSH_KINDS })}
+          onPress={() => save({ ...values, enabled: true, kinds: ALL_PUSH_KINDS })}
         />
         <SettingsAction
           testID="multica-push-defaults"
           label="Defaults"
           hint="Mentions, comments from agents, assignments to you, failed runs and agents waiting on you."
           actionLabel="Reset"
-          disabled={busy || (values.enabled && sameKinds(values.kinds, DEFAULT_PUSH_KINDS))}
-          onPress={() => save({ enabled: true, kinds: DEFAULT_PUSH_KINDS })}
+          disabled={busy || (values.enabled && values.onlyNeedsMe && sameKinds(values.kinds, DEFAULT_PUSH_KINDS))}
+          onPress={() => save({ enabled: true, onlyNeedsMe: true, kinds: DEFAULT_PUSH_KINDS })}
         />
       </SettingsCard>
     </SettingsSection>

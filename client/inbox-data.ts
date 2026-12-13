@@ -1,11 +1,12 @@
+import { useSettings } from "@getpaseo/plugin/client";
+import { sortRow } from "../shared/needs-me";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
-import { inboxFilterOptionsRpc, type InboxFilterCatalog } from "../shared/contracts";
-import { inboxActionRpc, inboxBulkRowsRpc, inboxBulkRpc, inboxCountRpc, inboxListRpc, type INBOX_TABS, type InboxListEntry } from "../shared/contracts";
+import { navSettings, inboxFilterOptionsRpc, type InboxFilterCatalog, inboxActionRpc, inboxBulkRowsRpc, inboxBulkRpc, inboxCountRpc, inboxListRpc, type INBOX_TABS, type InboxListEntry } from "../shared/contracts";
 import { mergeNewestFirst } from "./host-selection";
 import { useHostWaves } from "./host-waves";
-import { afterAction, afterBulk, afterRows, rowKey, tagRows, toRows, unreadEntries, type BulkAction, type HostRow, type InboxRow } from "./inbox-list";
+import { keepSide, afterAction, afterBulk, afterRows, rowKey, tagRows, toRows, unreadEntries, type BulkAction, type HostRow, type InboxRow } from "./inbox-list";
 import { forgetPlaceBack, keepOrder, placeBack } from "./inbox-order";
 import { filterSignature, isFilteredOn, keepMatching, meBySource, shownFilters, type InboxFilters } from "./inbox-filter";
 import { useInboxFilters, type InboxFilterState } from "./inbox-filter-prefs";
@@ -13,8 +14,20 @@ import { liveStateOf, useLiveSources } from "./live";
 import type { SnoozeUntil } from "./snooze-menu";
 import { callOn, keyFor, type Source, sourceKey, sourceOf } from "./source";
 
-// The inbox's tabs (Inbox, Snoozed, Archived); the filters (issue #138) narrow any of them.
+// Both active pages use the same "inbox" RPC tab and filter rules. Remember the
+// page while the app runs so a phone ticket and its list walk the same side.
 export type InboxTab = (typeof INBOX_TABS)[number];
+export type InboxPage = InboxTab | "updates";
+let remembered: InboxPage = "inbox";
+export const currentPage = () => remembered;
+export const activeInboxPage = () => remembered === "updates" ? "updates" : "inbox";
+export function rememberPage(page: InboxPage) {
+  remembered = page;
+}
+export function useSplitInbox() {
+  const settings = useSettings(navSettings);
+  return settings.status !== "ready" || settings.values.splitInbox;
+}
 // A snooze's end (issue #151): the time, and the nearest preset for a host on an older plugin.
 export type Until = SnoozeUntil;
 
@@ -57,8 +70,9 @@ function useMemoBy<T>(compute: () => T, deps: readonly unknown[]): T {
 
 // One `inbox list` per shown host, merged. The rows are worked out again when a list's data changes
 // (or the minute does, for "5m"), not on every render.
-export function useInboxRows(tab: InboxTab, sources: readonly Source[]): InboxRows {
+export function useInboxRows(tab: InboxTab, sources: readonly Source[], catalogs?: Catalogs): InboxRows {
   useLiveSources(sources);
+  const split = useSplitInbox() && tab === "inbox";
   const queries = useQueries({
     queries: sources.map((source) => ({
       queryKey: listKey(source, tab),
@@ -73,10 +87,10 @@ export function useInboxRows(tab: InboxTab, sources: readonly Source[]): InboxRo
   const minute = Math.floor(Date.now() / 60_000);
   const rows = useMemoBy(() => {
     const now = Date.now();
-    const lists = sources.map((source, index) => ({ ...source, wave: waves[index], items: queries[index]?.data ? toRows(queries[index].data, now) : [] }));
+    const lists = sources.map((source, index) => ({ ...source, wave: waves[index], items: queries[index]?.data ? toRows(queries[index].data, now, split, catalogs?.bySource.get(sourceKey(source))?.me) : [] }));
     const newest = mergeNewestFirst(lists, (row: InboxRow) => row.at).flatMap(({ hostId, connection, item }) => tagRows(hostId, [item], connection));
     return keepOrder(id, newest, !loading);
-  }, [id, loading, minute, waves.join(), ...queries.map((query) => query.data)]);
+  }, [id, split, catalogs, loading, minute, waves.join(), ...queries.map((query) => query.data)]);
   return {
     rows,
     loading,
@@ -88,6 +102,7 @@ export function useInboxRows(tab: InboxTab, sources: readonly Source[]): InboxRo
 export interface FilteredInboxRows extends InboxRows {
   // The tab's rows before the filters (for "n of m", the menu's counts and bulk actions' scope).
   all: HostRow[];
+  olderSources: string[];
   // The device's filter as saved, and as it applies to the shown sources (what the rows went through).
   prefs: InboxFilterState;
   filters: InboxFilters;
@@ -103,7 +118,11 @@ export interface FilteredInboxRows extends InboxRows {
 // so both walk the same rows; forgotten when the list is opened again.
 const keptRows = new Map<string, Set<string>>();
 
+// Preserve the winning comment when opening it clears all unread events. Shared
+// with the phone ticket screen until the list reopens or changes tab.
+const pinned = new Map<string, Map<string, HostRow>>();
 export function resetKept(listId: string): void {
+  pinned.delete(listId);
   for (const key of [...keptRows.keys()]) if (key === listId || key.startsWith(`${listId}#`)) keptRows.delete(key);
 }
 
@@ -137,20 +156,30 @@ export function useFilterCatalogs(sources: readonly Source[]): Catalogs {
 }
 
 // The tab's rows through the device's inbox filter.
-export function useFilteredInboxRows(tab: InboxTab, sources: readonly Source[]): FilteredInboxRows {
-  const list = useInboxRows(tab, sources);
-  const prefs = useInboxFilters();
+export function useFilteredInboxRows(page: InboxPage, sources: readonly Source[]): FilteredInboxRows {
+  const tab = page === "updates" ? "inbox" : page;
+  const split = useSplitInbox() && tab === "inbox";
   const catalogs = useFilterCatalogs(sources);
-  const filters = shownFilters(prefs.filters, { sources: sources.map(sourceKey), catalogs: catalogs.bySource }, list.rows);
-  const me = meBySource(catalogs.bySource);
+  const list = useInboxRows(tab, sources, catalogs);
   const listId = inboxListId(tab, sources);
-  const viewId = `${listId}#${filterSignature(filters)}`;
+  const side = split ? page === "updates" ? "updates" : "needs" : "all";
+  const all = useMemoBy(() => {
+    if (!split) return list.rows;
+    let kept = pinned.get(listId);
+    if (!kept) pinned.set(listId, (kept = new Map()));
+    return keepSide(list.rows, side === "needs", kept);
+  }, [list.rows, side, listId]);
+  const olderSources = split ? [...new Set(list.rows.filter((row) => row.olderInbox).map(sourceKey))] : [];
+  const prefs = useInboxFilters();
+  const filters = shownFilters(prefs.filters, { sources: sources.map(sourceKey), catalogs: catalogs.bySource }, all);
+  const me = meBySource(catalogs.bySource);
+  const viewId = `${listId}#${side}#${filterSignature(filters)}`;
   const rows = useMemoBy(() => {
     let kept = keptRows.get(viewId);
     if (!kept) keptRows.set(viewId, (kept = new Set()));
-    return keepMatching(list.rows, filters, tab, kept, Date.now(), me);
-  }, [list.rows, viewId, tab, catalogs]);
-  return { ...list, loading: list.loading || !prefs.ready, rows, all: list.rows, prefs, filters, filtered: isFilteredOn(filters, tab), catalogs, viewId };
+    return keepMatching(all, filters, tab, kept, Date.now(), me);
+  }, [all, viewId, tab, catalogs]);
+  return { ...list, loading: list.loading || !prefs.ready, rows, all, olderSources, prefs, filters, filtered: isFilteredOn(filters, tab), catalogs, viewId };
 }
 
 type Change = "read" | "unread" | "archive" | "snooze" | "unsnooze" | "unarchive";
@@ -280,7 +309,7 @@ export function useInboxActions() {
 }
 
 // Unread tickets per shown host, and in all.
-export function useUnreadCounts(sources: readonly Source[]): { total: number; byHost: Map<string, number> } {
+export function useUnreadCounts(sources: readonly Source[]): { total: number; updates: number; byHost: Map<string, number> } {
   useLiveSources(sources);
   const queries = useQueries({
     queries: sources.map((source) => ({
@@ -289,6 +318,28 @@ export function useUnreadCounts(sources: readonly Source[]): { total: number; by
       refetchInterval: liveStateOf(source).live ? (false as const) : 60_000,
     })),
   });
-  const byHost = new Map(sources.map((source, index) => [source.hostId, queries[index]?.data?.unread ?? 0]));
-  return { total: [...byHost.values()].reduce((sum, count) => sum + count, 0), byHost };
+  const split = useSplitInbox();
+  const lists = useQueries({
+    queries: (split ? sources : []).map((source) => ({
+      queryKey: listKey(source, "inbox"),
+      queryFn: () => callOn(source, inboxListRpc, { filter: "inbox" }),
+      staleTime: 60_000,
+      refetchInterval: liveStateOf(source).live ? (false as const) : 60_000,
+    })),
+  });
+  let updates = 0;
+  const byHost = new Map<string, number>();
+  for (const [index, source] of sources.entries()) {
+    const entries = lists[index]?.data;
+    let count = queries[index]?.data?.unread ?? 0;
+    if (entries) {
+      count = 0;
+      for (const entry of entries) if (!entry.read) {
+        if (sortRow(entry).reason) count++;
+        else updates++;
+      }
+    }
+    byHost.set(source.hostId, count);
+  }
+  return { total: [...byHost.values()].reduce((sum, count) => sum + count, 0), updates, byHost };
 }

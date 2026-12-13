@@ -126,6 +126,9 @@ const PEOPLE = {
 };
 
 // [issue, key, parentKey, author, minutesAgo, content]
+const longQuestion = "I reproduced the offline state after an order submission and added a banner above the receipt. The order stays visible while the app reconnects, and the banner goes away when the order syncs again. Should the banner offer a manual retry?";
+const longReply = "The staging bucket has its new name. I updated the environment settings and the upload task, then checked the preview deployment and verified that all of the old references have been removed. The migration is complete.";
+const blockedReply = "The vault export is still pending.";
 const COMMENTS = [
   [1, "c1", null, "me", 120, "@Builder please pick this up. The retry should reuse the idempotency key."],
   [1, "c2", "c1", "builder", 110, "On it. I found the payment client in the checkout service and will add the retry there."],
@@ -146,6 +149,9 @@ const COMMENTS = [
   [18, "c16", null, "docsBot", 11980, "I checked every term against the product copy. Three entries changed:\n\n- *Idempotency key*: now says the key is reused on a retry.\n- *Summary card*: matches the wording in https://app.multica.test/lumen/issues/LUM-2.\n- *Vault*: links to the migration plan in LUM-4.\n\nThe sources I compared against are listed at https://example.com/glossary-sources."],
   [18, "c17", "c16", "me", 11970, "Thanks. Leave LUM-99 out of it, that one was never filed."],
   [18, "c18", null, "priya", 11960, "Support asked for a printable version. Not urgent; the web page covers what they need for now, and the search box finds every term by its first letters."],
+  [20, "c19", null, "builder", 98, longQuestion],
+  [21, "c20", null, "builder", 115, longReply],
+  [4, "c21", null, "builder", 375, blockedReply],
 ];
 
 // [issue, agent, status, startedMinutesAgo, completedMinutesAgo, trigger, tokens]
@@ -246,7 +252,7 @@ const ACTIVITIES = [
 // CLI, archived, snoozedMinutes (snoozed until then from now)
 const NOTIFICATIONS = [
   [1, "builder", 4, "Understood, timeouts only. Updating the tests now.", false, "new_comment"],
-  [1, "builder", 20, "First pass is done. One question: should a retry also happen on a 502?", false, "new_comment"],
+  [1, "builder", 20, "First pass is done. One question: should a retry also happen on a 502 from the gateway, or only on timeouts?", false, "new_comment"],
   [3, "reviewer", 30, "Yes, pushing a fix for the coupon. Leaving the accessibility note for you.", false, "new_comment"],
   [3, "reviewer", 85, "The run stopped: the test command timed out.", false, "task_failed", { severity: "action_required" }],
   [6, "docsBot", 12, "Exact identifier matches now rank first.", false, "new_comment"],
@@ -261,11 +267,15 @@ const NOTIFICATIONS = [
   // Inbox filters (issue #138): every type group (assignments, reviews, issue changes, agent runs,
   // a kind no group knows), a ticket in no project, and more actors, statuses and projects.
   [2, "sam", 140, "Assigned to you", false, "issue_assigned"],
-  [4, "builder", 380, "Waiting on the vault export before it can go on.", false, "agent_blocked", { severity: "action_required" }],
+  [11, "builder", 380, "Waiting on the vault export before it can go on.", true, "agent_blocked", { severity: "action_required" }],
   [7, "priya", 2000, "Asked for your review", false, "review_requested"],
   [14, "samsHelper", 6500, "Changed the priority", true, "priority_changed"],
   [19, "docsBot", 7900, "Diagrams added to the guide.", true, "task_completed"],
   [17, "docsBot", 2950, "Created the ticket from your prompt", true, "quick_create_done"],
+  [20, "builder", 98, longQuestion, false, "new_comment"],
+  [21, "builder", 115, longReply, false, "new_comment"],
+  [22, "docsBot", 120, "", false, "issue_created"],
+  [4, "builder", 375, blockedReply, false, "new_comment"],
 ];
 
 // FAKE_MULTICA_FIXTURES picks a fixture set, so two dev hosts (or two connections) look different:
@@ -460,7 +470,7 @@ function seedDefault(now) {
     actor_type: PEOPLE[actor][0],
     actor_id: PEOPLE[actor][1],
     actor: `${PEOPLE[actor][0]}:${nameOf(actor)}`,
-    summary,
+    ...(summary ? { summary: summary.length > 200 ? summary.slice(0, 199) + "…" : summary } : {}),
     // Multica links a comment notification to its comment; other kinds have no comment_id.
     ...(type === "new_comment" && comments.some((comment) => comment.issue_id === issueId(issue) && comment.content === summary)
       ? { comment_id: comments.find((comment) => comment.issue_id === issueId(issue) && comment.content === summary).id }

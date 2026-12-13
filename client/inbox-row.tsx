@@ -117,7 +117,8 @@ function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen,
             <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
               <ActivityBadge theme={theme} activity={row.activity} compact />
               <Text numberOfLines={1} style={{ flex: 1, color: colors.textMuted, ...font.caption }}>
-                {row.preview}
+                {row.reason && <Text accessibilityLabel={`Reason: ${row.reason}`} style={{ color: colors.text, fontWeight: weight.semibold }}>{row.reason}{row.preview === row.reason ? "" : " · "}</Text>}
+                {row.preview !== row.reason && row.preview}
               </Text>
               {!compact && <PrChips theme={theme} issueId={row.issueId} max={1} />}
               {hostTag && !compact ? <HostTag theme={theme} label={hostTag} hostId={hostTagId} /> : null}

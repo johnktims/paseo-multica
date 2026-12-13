@@ -1,3 +1,5 @@
+import { currentUserId, inboxEvidence, rememberEnds } from "./inbox-events.ts";
+import { inboxPage } from "../shared/needs-me.ts";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { queuedCommentRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { issueActivity, summarizeRuns, toRun, usableAgents, type InvocableAgent, type IssueActivity, type RawRun } from "./agents.ts";
@@ -5,7 +7,7 @@ import { fetchFolders, listPins, multicaApi, setProjectPin } from "./api.ts";
 import { CliTimeoutError, runMultica, runMulticaText, runMulticaWithStdin } from "./cli.ts";
 import { moveQueued, type QueuedCli, type RawQueuedRun, type RawThreadComment } from "./queued-comment.ts";
 import { COMMENT_LIMIT, COMMENT_TIMEOUT_MS, failureMessage, findEarlier, idempotencyKey, keyUnsupported, replayed } from "./comment-add.ts";
-import { DEFAULT_CONNECTION, perConnection, withConnection } from "./connection.ts";
+import { DEFAULT_CONNECTION, withConnection } from "./connection.ts";
 import { emojiAvatar, previewText } from "../shared/inbox-text.ts";
 import { buildThreads } from "./comments.ts";
 import { buildDetails, type RawDetailsIssue } from "./details.ts";
@@ -54,19 +56,6 @@ async function knownAgents(): Promise<RawAgent[]> {
 
 async function knownPeople(): Promise<Map<string, string>> {
   return (await names()).people;
-}
-
-// Per connection: each profile is its own user.
-const myUserId = perConnection<Promise<string>>();
-
-function currentUserId(): Promise<string> {
-  let pending = myUserId.get();
-  if (!pending) {
-    pending = (runMultica(["user", "profile", "get"]) as Promise<{ id: string }>).then((profile) => profile.id);
-    myUserId.set(pending);
-    pending.catch(() => myUserId.clear());
-  }
-  return pending;
 }
 
 async function mentionableAgents(agentList: Promise<RawAgent[]>): Promise<{ id: string; name: string }[]> {
@@ -194,6 +183,7 @@ export async function getComments({ issueId }: RpcInput<typeof commentsRpc>): Pr
     runMultica(["issue", "runs", issueId, "--active"]) as Promise<RawRun[] | null>,
     currentUserId().catch(() => null),
   ]);
+  rememberEnds(comments);
   const toComment = (raw: RawComment) => ({
     id: raw.id,
     authorName: people.get(raw.author_id) ?? (raw.author_type === "agent" ? "Agent" : "Member"),
@@ -414,10 +404,15 @@ export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): P
     filter === "inbox" ? loadActivity() : Promise.resolve(new Map<string, IssueActivity>()),
   ]);
   const raw = rawNotifications ?? [];
-  const entries = groupInbox(filter === "snoozed" ? fromSnoozed(raw) : raw).slice(0, INBOX_LIST_LIMIT);
+  const grouped = groupInbox(filter === "snoozed" ? fromSnoozed(raw) : raw);
+  const entries = filter === "inbox" ? inboxPage(grouped, INBOX_LIST_LIMIT) : grouped.slice(0, INBOX_LIST_LIMIT);
   const snoozedUntil = new Map(filter === "snoozed" ? raw.flatMap((row) => (row.issue_id && row.snoozed_until ? [[row.issue_id, row.snoozed_until] as const] : [])) : []);
-  const facts = await loadTicketFacts(entries.flatMap((entry) => (entry.ticketless ? [] : [entry.issueId])));
   const avatars = new Map(agents.map((agent) => [agent.id, emojiAvatar(agent.avatar_url)]));
+  const [facts, evidence, me] = await Promise.all([
+    loadTicketFacts(entries.flatMap((entry) => (entry.ticketless ? [] : [entry.issueId]))),
+    filter === "inbox" ? inboxEvidence(entries, raw, avatars) : null,
+    filter === "inbox" ? currentUserId().catch(() => null) : null,
+  ]);
   const actorOf = (entry: (typeof entries)[number]) => ({ name: entry.actorName, kind: entry.actorKind, emoji: entry.actorKind === "agent" && entry.actorId ? (avatars.get(entry.actorId) ?? null) : null, id: entry.actorId });
   return entries.flatMap((entry): RpcOutput<typeof inboxListRpc> => {
     // A notification on no ticket (issue #157): its own title and text, and none of a ticket's fields.
@@ -433,6 +428,7 @@ export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): P
           read: entry.read,
           kind: entry.kind,
           preview: previewText(entry.kind, entry.summary),
+          ...evidence?.(entry.issueId),
           actor: actorOf(entry),
           status: null,
           project: null,
@@ -459,6 +455,8 @@ export async function getInboxList({ filter }: RpcInput<typeof inboxListRpc>): P
         read: entry.read,
         kind: entry.kind,
         preview: previewText(entry.kind, entry.summary),
+        ...evidence?.(entry.issueId),
+        ...(me ? { assignedToMe: ticket.issue.assignee_type !== "agent" && ticket.issue.assignee_id === me } : {}),
         actor: actorOf(entry),
         status: ticket.status,
         project: projectId ? { id: projectId, name: projectName ?? "Project" } : null,

@@ -379,6 +379,8 @@ export function localChats(context: ChatContext) {
               read: isRead(event.id, marks[key]),
               kind: event.kind,
               preview: event.preview,
+              end: event.detail,
+              otherUnread: [],
               actor: { name, kind: "agent" as const, emoji: null },
               status: null,
               activity: { state: "waiting" as const, agentId: agent.provider, agentName: name },

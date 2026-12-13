@@ -67,6 +67,103 @@ test("link scope: the app URL from the config, the workspace slug and the key pr
   assert.ok(!(await handlers.searchIssues({ query: "LUM-99", includeClosed: true, limit: 5 })).some((hit) => hit.identifier === "LUM-99"));
 });
 
+test("inbox groups unread evidence, reads each cut reply once and fails safely", async () => {
+  const { sortRow } = await import("../shared/needs-me.ts");
+  const log = process.env.FAKE_MULTICA_LOG!;
+  const offset = existsSync(log) ? readFileSync(log, "utf8").length : 0;
+  const list = () => handlers.getInboxList({ filter: "inbox" });
+  const start = performance.now();
+  const rows = await list();
+  const first = performance.now();
+  await list();
+  console.log(`Inbox with two cut replies: ${Math.round(first - start)} ms first, ${Math.round(performance.now() - first)} ms cached`);
+  const ticket = (key: string) => rows.find((row) => row.identifier === key)!;
+  for (const key of ["LUM-20", "LUM-21"]) {
+    const row = ticket(key);
+    assert.equal(row.preview.length, 200);
+    assert.ok(row.preview.endsWith("…") && row.end && row.end.length > 200);
+    assert.deepEqual(row.otherUnread, []);
+    assert.equal(readFileSync(log, "utf8").slice(offset).split(`issue comment list ${row.issueId}`).length - 1, 1);
+  }
+  assert.equal(sortRow(ticket("LUM-20")).reason, "Asked you");
+  assert.equal(sortRow(ticket("LUM-21")).reason, null);
+  assert.equal(sortRow(ticket("LUM-4")).reason, "Blocked");
+  const earlier = ticket("LUM-1").otherUnread![0]!;
+  assert.ok(earlier.commentId && earlier.preview.endsWith("?") && earlier.actor.kind === "agent");
+  assert.equal(sortRow(ticket("LUM-1")).event.commentId, earlier.commentId);
+  assert.equal(sortRow(ticket("LUM-3")).reason, "Failed");
+
+  const path = process.env.FAKE_MULTICA_STATE!;
+  const original = readFileSync(path, "utf8");
+  const state = JSON.parse(original);
+  const control = join(dir, "comment-control.json");
+  try {
+    const notification = state.notifications.find((n: { id: string }) => n.id === ticket("LUM-21").notificationId);
+    const comment = state.comments.find((c: { id: string }) => c.id === notification.comment_id);
+    notification.comment_id = comment.id = "retry-reply";
+    writeFileSync(path, JSON.stringify(state));
+    writeFileSync(control, JSON.stringify({ failCommentList: true }));
+    const retry = async () => (await list()).find((row) => row.identifier === "LUM-21")!;
+    assert.equal(sortRow(await retry()).reason, "Unsorted");
+    rmSync(control);
+    assert.equal(sortRow(await retry()).reason, null);
+
+    for (let i = 0; i < 22; i++) state.notifications.push({ ...notification, id: `extra-${i}`, created_at: new Date(i * 1000).toISOString() });
+    for (let i = 0; i < 65; i++) state.notifications.push({ ...notification, issue_id: null, comment_id: null, id: `notice-${i}`, read: true, created_at: new Date().toISOString() });
+    writeFileSync(path, JSON.stringify(state));
+    const capped = await list();
+    assert.equal(capped.length, 60);
+    assert.deepEqual(capped.filter((row) => !row.read).map((row) => row.issueId), rows.filter((row) => !row.read).map((row) => row.issueId));
+    const crowded = capped.find((row) => row.identifier === "LUM-21")!;
+    assert.equal(crowded.otherUnread?.length, 20);
+    assert.equal(crowded.otherUnread?.[0].notificationId, "extra-21");
+    assert.equal(crowded.omittedUnread, true);
+    assert.equal(sortRow(crowded).reason, "Unsorted");
+  } finally {
+    rmSync(control, { force: true });
+    writeFileSync(path, original);
+  }
+});
+
+test("inbox reads through resolved threads once, including a missing cut reply on the same ticket", async () => {
+  const { runMultica } = await import("./cli.ts");
+  const { sortRow } = await import("../shared/needs-me.ts");
+  const path = process.env.FAKE_MULTICA_STATE!;
+  const original = readFileSync(path, "utf8");
+  const log = process.env.FAKE_MULTICA_LOG!;
+  try {
+    const state = JSON.parse(original);
+    const question = state.notifications.find((row: { summary: string }) => row.summary?.endsWith("…"));
+    const id = question.issue_id;
+    const at = (seconds: number) => new Date(Date.parse(question.created_at) + seconds * 1000).toISOString();
+    const reply = state.comments.find((row: { id: string }) => row.id === question.comment_id);
+    question.comment_id = "middle";
+    const content = "Should we enable this for every region?";
+    state.comments.push(
+      { ...reply, id: "root", content: "Rollout", created_at: at(-60), resolved_at: at(20) },
+      { ...reply, id: "middle", parent_id: "root", content, created_at: at(-1) },
+      { ...reply, id: "conclusion", parent_id: "root", content: "Yes.", created_at: at(20) },
+    );
+    state.notifications.push({ ...question, id: "missing", comment_id: "deleted", created_at: at(-30) });
+    writeFileSync(path, JSON.stringify(state));
+    const command = ["issue", "comment", "list", id];
+    const folded = await runMultica(command) as { id: string }[];
+    assert.deepEqual(folded.filter((row) => ["root", "middle", "conclusion"].includes(row.id)).map((row) => row.id), ["root", "conclusion"]);
+    const offset = readFileSync(log, "utf8").length;
+    for (let i = 0; i < 2; i++) {
+      const rows = await handlers.getInboxList({ filter: "inbox" });
+      const row = rows.find((item) => item.issueId === id)!;
+      assert.equal(row.end, content);
+      assert.equal(sortRow(row).reason, "Asked you");
+      assert.equal(row.otherUnread![0].end, undefined);
+    }
+    const calls = readFileSync(log, "utf8").slice(offset).split("\n").map((line) => line.split(" multica ")[1]).filter((line) => line?.startsWith(command.join(" ")));
+    assert.deepEqual(calls, [`issue comment list ${id} --since ${at(-35)} --output json`]);
+  } finally {
+    writeFileSync(path, original);
+  }
+});
+
 test("board covers every status", async () => {
   const issues = await handlers.getIssues({ projectIds: null });
   const categories = new Set(issues.map((issue) => issue.statusCategory));
@@ -416,7 +513,7 @@ test("fixture inbox items map to push kinds, and the defaults pick the ones that
   const kinds = new Set(items.map(pushKind));
   for (const kind of ["agent_comment", "member_comment", "mentioned", "task_failed"]) assert.ok(kinds.has(kind as never), kind);
   const unread = items.filter((item) => item.read === false);
-  const plan = planPushes(unread, { enabled: true, kinds: DEFAULT_PUSH_KINDS });
+  const plan = planPushes(unread, { onlyNeedsMe: true, enabled: true, kinds: DEFAULT_PUSH_KINDS });
   assert.ok(plan.kind !== "none" && plan.notifications.every((item) => DEFAULT_PUSH_KINDS.includes(pushKind(item))));
 });
 
@@ -1622,7 +1719,7 @@ test("live stream: outside changes reach the ticket copy and the subscribers at 
   const streamState = () => [...events].reverse().find((event) => event.stream !== undefined)?.stream;
   const pushes: string[] = [];
   const pushServer = {
-    registerSettings: () => ({ read: async () => ({ status: "ready", values: { enabled: true, kinds: DEFAULT_PUSH_KINDS } }) }),
+    registerSettings: () => ({ read: async () => ({ status: "ready", values: { enabled: true, onlyNeedsMe: false, kinds: DEFAULT_PUSH_KINDS } }) }),
     notifications: { send: async (message: { key: string }) => (pushes.push(message.key), { status: "sent" }) },
   } as unknown as Parameters<typeof pushHook>[0];
   const server = { handle() {} } as unknown as Parameters<typeof startLive>[0];

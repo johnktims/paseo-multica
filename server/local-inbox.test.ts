@@ -1,3 +1,4 @@
+import { isQuestion } from "../shared/needs-me.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { recordId, type PrSummary } from "../shared/contracts.ts";
@@ -7,7 +8,6 @@ import {
   agentEvent,
   applyAction,
   bulkMarks,
-  isQuestion,
   isRead,
   newestEvent,
   permissionEvent,
@@ -188,14 +188,18 @@ test("push: event kinds map onto the existing switches, plus agents waiting on y
 
 test("push: once per event, never for one already read, archived or snoozed, or a kind switched off", () => {
   const event = agentEvent(finished, turnsOf(TIMELINES[finished.id]!), "Fake agent")!;
-  const prefs = { enabled: true, kinds: ["agent_comment" as const] };
+  const prefs = { enabled: true, onlyNeedsMe: false, kinds: ["agent_comment" as const] };
   const view = { event, read: false, place: "inbox" as const };
   assert.equal(skipReason(view, prefs, new Set()), null);
+  assert.equal(skipReason(view, { ...prefs, onlyNeedsMe: true }, new Set()), "routine update");
+  for (const kind of ["agent_question", "agent_failed", "permission_requested"] as const) {
+    assert.equal(skipReason({ ...view, event: { ...event, kind } }, { enabled: true, onlyNeedsMe: true, kinds: [pushKindOf(kind)] }, new Set()), null);
+  }
   assert.equal(skipReason(view, prefs, new Set([event.id])), "already pushed");
   assert.equal(skipReason({ ...view, read: true }, prefs, new Set()), "already read");
   assert.equal(skipReason({ ...view, place: "archived" }, prefs, new Set()), "already archived");
-  assert.equal(skipReason(view, { enabled: true, kinds: [] }, new Set()), "agent_comment is switched off");
-  assert.equal(skipReason(view, { enabled: false, kinds: ["agent_comment"] }, new Set()), "push is off");
+  assert.equal(skipReason(view, { onlyNeedsMe: true, enabled: true, kinds: [] }, new Set()), "agent_comment is switched off");
+  assert.equal(skipReason(view, { onlyNeedsMe: true, enabled: false, kinds: ["agent_comment"] }, new Set()), "push is off");
   // After a turn ends, only that agent's fresh event is its own.
   assert.equal(fromThisTurn(event, finished.id, Date.parse(event.at) + 1000), true);
   assert.equal(fromThisTurn(event, finished.id, Date.parse(event.at) + 10 * 60_000), false);

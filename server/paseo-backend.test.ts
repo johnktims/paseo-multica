@@ -705,7 +705,7 @@ test("push: a finished turn and a permission are pushed once each, through the e
   const paseo = inboxPaseo();
   const hooks = new Map<string, (payload: unknown, context: unknown) => Promise<unknown>>();
   const sent: any[] = [];
-  const sender = { prefs: async () => ({ enabled: true, kinds: contracts.DEFAULT_PUSH_KINDS }), send: async (message: unknown) => (sent.push(message), true), rateLimited: () => false };
+  const sender = { prefs: async () => ({ enabled: true, onlyNeedsMe: false, kinds: contracts.DEFAULT_PUSH_KINDS }), send: async (message: unknown) => (sent.push(message), true), rateLimited: () => false };
   const log = console.log;
   console.log = () => {};
   const { listen } = await import("./watch/hub.ts");
