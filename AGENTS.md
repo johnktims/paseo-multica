@@ -6,7 +6,7 @@ A Paseo plugin (id `multica`) that shows a Multica workspace inside Paseo. The s
 
 - The only remote is `github.com/johnktims/paseo-multica`. Never push to any other remote.
 - Never touch a live Paseo daemon: don't install into, reload, restart or reconfigure the default home (`~/.paseo`, port 6767), and don't modify the copy of this plugin it has installed. All daemon work goes through `scripts/dev-daemon.sh`, which uses its own home and port. Stop every dev daemon you start.
-- The Multica server on localhost (`http://localhost:8080`, app on `:3000`) is a test instance. New features must be verified against it with real writes before a PR is called done: run `multica config show` first and check `server_url` is localhost, start the dev daemon with `PASEO_DEV_REAL_MULTICA=1` (its own home and port, as below), prefix everything you create with "[testbed]", and archive or close what the API lets you afterwards. Fakes and tests still have to match what the real server did.
+- The Multica server on localhost (`http://localhost:8080`, app on `:3000`) is a test instance. New features must be verified against it with real writes before a PR is called done: run `multica config show` first and check `server_url` is localhost, start the dev daemon with `PASEO_DEV_REAL_MULTICA=1` (its own home and port, as below), prefix everything you create with "[testbed]", and archive or close what the API lets you afterwards. Its main workspace also holds real projects and this plugin's own tickets (the "Paseo Multica" project, the one place that prefix doesn't apply): leave everything else there alone, and never restart or reconfigure the server. Fakes and tests still have to match what the real server did.
 - Never run a mutating `multica` command against a Multica that isn't on localhost (another profile or server is real company data; read-only `list`/`get` there only to learn output shapes).
 - Never read or print the Multica or Paseo config files (`~/.multica/config.json`, `~/.paseo/config.json`); they hold tokens. Never copy anything from the test instance (titles, messages, ids, URLs, names) into the repo, fixtures, tests, screenshots or PR text; screenshots of it stay outside the repo.
 - Fixtures are invented. Never copy real tickets, names, comments or URLs into fixtures, tests, screenshots or docs.
@@ -16,8 +16,10 @@ A Paseo plugin (id `multica`) that shows a Multica workspace inside Paseo. The s
 
 ## Workflow
 
-- One GitHub issue per branch, named `issue-<n>-<slug>` and branched from `origin/main`.
-- Push over HTTPS. Open a PR whose body says `Closes #<n>`.
+- Tickets live in Multica, in the "Paseo Multica" project of the localhost instance's main workspace; GitHub holds the code and pull requests only, and no new GitHub issues. (Work started under a GitHub issue finishes under it: `issue-<n>-<slug>`, `Closes #<n>`.)
+- One ticket per branch, named `<key lowercased>-<slug>` (`swe-1500-inbox-count`) and branched from `origin/main`.
+- Push over HTTPS. Open a PR whose title starts with the key (`SWE-1500: ...`) and whose body has a line `Multica: SWE-1500`. The ticket's own text stays in Multica: describe the change in the PR, don't paste the ticket.
+- The builder never merges its own PR: set the ticket In review and assign the reviewer agent, who merges and sets it Done.
 - Before merging: `npm run typecheck` and `npm test` pass locally and in CI.
 - Squash-merge (`gh pr merge --squash --delete-branch`).
 - A PR that changes the UI includes desktop (1440x900) and phone (390x844) screenshots from `scripts/screenshot.mjs`, committed under `docs/screenshots/` and embedded in the PR description. The repo is private, so embed them as `https://github.com/johnktims/paseo-multica/blob/<branch>/docs/screenshots/<file>.png?raw=true`.
