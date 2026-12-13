@@ -783,6 +783,8 @@ export const viewSettings = defineSettings({
     // Whether the navigation's Paseo section (issue #63) is expanded. Absent means open.
     paseoOpen: z.boolean().catch(true).default(true),
     lastTicket: lastTicket.nullable().catch(null).default(null),
+    // The host and connection (a source key) New issue created on last, offered first next time.
+    lastCreateTarget: z.string().nullable().catch(null).default(null),
     sources: z.record(z.string(), sourcePrefs).default({}),
     // Chat (issue #100): whether the side panel is open on wide layouts, and the chat it showed last
     // (its source and id). Absent means closed.

@@ -13,6 +13,7 @@ import { SnoozeMenu } from "./snooze-menu";
 import { inboxListId, resetKept, useFilteredInboxRows, useInboxActions, useUnreadCounts, type InboxTab, type Until } from "./inbox-data";
 import { isPlacedBack, resetOrder } from "./inbox-order";
 import { bulkConfirmText, bulkLabel, bulkRows, bulkScope, countText, quietNotes, type OptionContext } from "./inbox-filter";
+import { useStoredState } from "./use-stored";
 import { InboxFilterBar, type FilterPage } from "./inbox-filter-view";
 import { usePresets } from "./inbox-preset-data";
 import { EMPTY_FILTERS } from "../shared/inbox-presets";
@@ -65,7 +66,8 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen, cha
   const viewId = list.viewId;
   const presets = usePresets(hosts.shown, list.prefs);
   // The filter menu (wide) or sheet (phone); a long press on the Inbox tab opens it on a phone.
-  const [filterPage, setFilterPage] = useState<FilterPage>(null);
+  // Kept across a rotation that redraws the list, so a filter menu under way stays open (issue #187).
+  const [filterPage, setFilterPage] = useStoredState<FilterPage>("inbox-filter:page", null, { afterFlip: true });
   const pull = usePullRefresh(list.refetch);
   const fabInset = useFabInset();
   const { rows } = list;

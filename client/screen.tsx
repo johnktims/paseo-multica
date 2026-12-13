@@ -24,6 +24,7 @@ import { useSectionOrder } from "./host-sections";
 import { ListSkeleton } from "./skeleton";
 import { ScreenRoot } from "./screen-root";
 import { parseSourceKey } from "./source-key";
+import { recallWhere, rememberWhere } from "./layout-flip";
 import { callOn, keyFor, recordSource, SourceProvider, useKey, useRpc, useSource, type Source, sourceKey, sourceOf, sourceParams } from "./source";
 import { useOpenOn } from "./open-on";
 import { MovedNote } from "./moved-note";
@@ -118,8 +119,8 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   // form open (new-issue-draft.ts).
   const creatingOpen = useNewIssueOpen<{ source: string }>("screen");
   const creating: Source | null = creatingOpen ? parseSourceKey(creatingOpen.meta.source) : null;
-  const setCreating = (next: Source | null) => (next ? openNewIssue("screen", `screen:${sourceKey(next)}`, { source: sourceKey(next) }) : closeNewIssue("screen"));
-  const [choosingHost, setChoosingHost] = useState(false);
+  // The form picks the host itself (issue #190); it starts on the board's host or the last one used.
+  const setCreating = (next: Source | null) => (next ? openNewIssue("screen", "screen", { source: sourceKey(next) }) : closeNewIssue("screen"));
   // Bumped by the Search shortcut (focuses Search's input) and the Projects one (the board opens its
   // picker).
   const [searchRequest, setSearchRequest] = useState(0);
@@ -151,6 +152,21 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
     // After the section, which clears the ticket.
     if (paramTicket) setTicket(paramTicket);
   }, [paramSection, params.boardView, params.projects, params.at, params.ticket]);
+
+  // Where the wide layout is, for the narrow one to open the same place after a flip (layout-flip.ts).
+  useEffect(() => {
+    if (!layout.compact) rememberWhere({ section, ticket, pr });
+  }, [layout.compact, section, ticket, pr]);
+  const flippedFrom = useRef<{ section: Section; ticket: OpenTicket | null; pr: OpenPr | null } | null | undefined>(undefined);
+  if (flippedFrom.current === undefined) flippedFrom.current = layout.compact && !paramSection ? recallWhere() : null;
+  useEffect(() => {
+    const where = flippedFrom.current;
+    if (!where) return;
+    flippedFrom.current = null;
+    if (where.pr) showPr(where.pr.source, { repo: where.pr.repo, number: where.pr.number, issueId: where.pr.issueId ?? undefined }, where.pr.from);
+    else if (where.ticket) showTicket(where.ticket);
+    else navigate({ section: where.section });
+  }, []);
 
   // The chat opens on the host of the ticket shown in place, and a ticket made from a chat opens here.
   useEffect(() => chat.setViewHost(ticket && !layout.compact ? ticket.hostId : null), [ticket?.hostId, layout.compact]);
@@ -237,33 +253,11 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   };
 
   function newIssue() {
-    if (hosts.multi) setChoosingHost(true);
-    else setCreating(hosts.shown[0]);
+    setCreating(hosts.board);
   }
 
   const dialogs = (
     <>
-      <Modal title="New issue on which host?" open={choosingHost} onOpenChange={(open) => !open && setChoosingHost(false)}>
-        <Modal.Content>
-          {hosts.shown.map((source) => (
-            <Pressable
-              key={source.hostId}
-              accessibilityRole="button"
-              accessibilityLabel={`New issue on ${hosts.label(source.hostId)}`}
-              onPress={() => {
-                setChoosingHost(false);
-                setCreating(source);
-              }}
-              style={{ paddingVertical: space[3], paddingHorizontal: space[1], borderBottomWidth: 1, borderBottomColor: colors.divider }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-                <HostPip color={hosts.tint(source.hostId, theme)} size={8} />
-                <Text style={{ color: colors.text, ...font.body }}>{hosts.label(source.hostId)}</Text>
-              </View>
-            </Pressable>
-          ))}
-        </Modal.Content>
-      </Modal>
       {creating && (
         <SourceProvider source={creating}>
           <CreateTicketDialog
@@ -273,8 +267,9 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
             slot={creatingOpen?.slot ?? ""}
             restored={creatingOpen?.restored ?? false}
             project={null}
+            origin={null}
             onClose={() => setCreating(null)}
-            onCreated={(issueId) => showTicket({ ...creating, issueId, scope: "all" })}
+            onCreated={(issueId, source) => showTicket({ ...source, issueId, scope: "all" })}
           />
         </SourceProvider>
       )}

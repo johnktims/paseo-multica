@@ -21,6 +21,7 @@ import { contextBarShown, followOffset, initialScroll, latestItem, latestOffscre
 import { KeyboardAwareScrollView, KeyboardAwareView } from "./keyboard";
 import { ChatFabClearance, HeaderChatButton, useChatPage, useFabInset } from "./chat-panel";
 import { useLiveUpdates } from "./live";
+import { recallScroll, rememberScroll } from "./layout-flip";
 import { anchorOffset, begin, cancel, IDLE, mayScroll, pickAnchor, scrolled, scrollEvent, settle, type AutoScroll } from "./auto-scroll";
 import { StopUnavailable, TicketActivity, WaitingRuns } from "./ticket-activity";
 import { activityPhrase } from "./activity";
@@ -355,7 +356,17 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const [following, setFollowing] = useState<string | null>(null);
   const followRef = useRef<View>(null);
   // Wait for the settings: opening at the top and then jumping would be the jarring part.
-  const start = nav.status === "loading" ? null : initialScroll({ highlightCommentId, openAtLatest, hasLatest: latest !== null });
+  // After a layout flip (a rotation) the page comes back to where it was scrolled (issue #187), for a
+  // few seconds while it lays out, until the user scrolls.
+  const scrollKey = `ticket:${sourceKey(source)}:${issueId}`;
+  const restore = useRef<{ fraction: number; until: number } | null>(null);
+  const restoreAsked = useRef(false);
+  if (!restoreAsked.current) {
+    restoreAsked.current = true;
+    const fraction = recallScroll(scrollKey);
+    if (fraction !== null) restore.current = { fraction, until: Date.now() + 6000 };
+  }
+  const start = nav.status === "loading" ? null : restore.current ? "top" : initialScroll({ highlightCommentId, openAtLatest, hasLatest: latest !== null });
 
   function updateLive() {
     const g = geometry.current;
@@ -874,6 +885,8 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
                 geometry.current.y = y;
                 const now = Date.now();
                 const result = scrollEvent(auto.current, now);
+                if (result.user || (y > 0 && (!restore.current || now > restore.current.until))) rememberScroll(scrollKey, y, geometry.current.content);
+                if (result.user) restore.current = null;
                 // A scroll of the user's (wheel, drag, keys, the browser keeping the caret in view)
                 // ends anything the page was finishing, at once. A scroll event at the very top while
                 // the page opens at the newest activity is the page laying out, not the user.
@@ -897,6 +910,9 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
               }}
               onContentSizeChange={(_width, height) => {
                 geometry.current.content = height;
+                const wanted = restore.current;
+                const target = wanted ? Math.round(wanted.fraction * height) : 0;
+                if (wanted && Date.now() < wanted.until && height >= target + geometry.current.viewport && Math.abs(geometry.current.y - target) > 4) scrollTo(target, false);
                 measureLatest();
                 measureLive();
                 measureFollow();

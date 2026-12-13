@@ -10,6 +10,7 @@ import { SourceProvider, type Source } from "./source";
 import { PaseoNavProvider, type PaseoNavInput } from "./paseo-nav";
 import { ChatHost, type ChatHostProps } from "./chat-host";
 import { LinkOpenProvider } from "./link-chips";
+import { noteLayout } from "./layout-flip";
 
 // Every surface of the plugin renders under this: the hosts the navigation shows, and the source
 // its components read from. A screen that shows one record (a ticket, a PR) passes `source`, from
@@ -24,6 +25,7 @@ import { LinkOpenProvider } from "./link-chips";
 export function ScreenRoot({ screenHost, source, pin, keys, paseo, chat, children }: { screenHost: string; source?: Source; pin?: Source; keys?: { theme: PluginTheme; compact: boolean }; paseo?: PaseoNavInput; chat?: Omit<ChatHostProps, "viewHost">; children: ReactNode }) {
   // Before the children render, so their first calls reach this host (host-links.ts).
   noteOwnHost(screenHost);
+  if (keys) noteLayout(keys.compact);
   // What another host's copy had loaded when it opened this screen (open-on.ts), before anything reads.
   const cache = useQueryClient();
   useState(() => adoptHandoff(screenHost, cache));

@@ -120,11 +120,13 @@ export function notify(state, issueId, actorType, actorName, summary, type = "ne
 export function createIssue(state, { title, description, projectId, creatorId, creatorType = "member" }) {
   const number = state.nextIssueNumber++;
   const now = new Date().toISOString();
+  // The workspace's key prefix, as its other tickets carry it (LUM- for Lumen, OPS- for Operations).
+  const prefix = /^([A-Z]+)-/.exec(state.issues[0]?.identifier ?? "")?.[1] ?? "LUM";
   const issue = {
     id: nextId(state, "e1"),
     workspace_id: state.workspace_id,
     number,
-    identifier: `LUM-${number}`,
+    identifier: `${prefix}-${number}`,
     title,
     description: description ?? "",
     status: "todo",

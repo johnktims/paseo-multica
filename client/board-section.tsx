@@ -478,6 +478,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
         restored={creatingOpen?.restored ?? false}
         statusCategory={creating?.category ?? null}
         project={selection.kind === "project" && tree.data ? { id: selection.id, label: selectionLabel(tree.data, selection) } : null}
+        opensHere={(target) => sourceKey(target) === sourceKey(source)}
         onClose={() => setCreating(null)}
         onCreated={(issueId) => showTicket({ issueId, scope: "all" })}
       />
