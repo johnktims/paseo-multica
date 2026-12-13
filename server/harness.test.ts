@@ -16,6 +16,7 @@ let handlers: typeof import("./handlers.ts");
 
 before(async () => {
   const config = join(dir, "config.json");
+  process.env.FAKE_MULTICA_ATTACHMENTS = "1";
   process.env.FAKE_MULTICA_STATE = join(dir, "state.json");
   process.env.FAKE_MULTICA_LOG = join(dir, "calls.log");
   process.env.FAKE_MULTICA_PARSED_LOG = join(dir, "parsed.log");
@@ -912,6 +913,29 @@ test("real-mode perf reports an empty selected workspace before opening the brow
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /workspace has no tickets/);
   assert.deepEqual(JSON.parse(readFileSync(empty, "utf8")).issues, []);
+});
+
+test("comment and chat files come from their workspace", async () => {
+  const { downloadAttachment } = await import("./api.ts");
+  const { withConnection } = await import("./connection.ts");
+  const { listChats, getChat } = await import("./chat.ts");
+  const ticket = await handlers.getIssue({ id: "LUM-18" });
+  const { threads } = await handlers.getComments({ issueId: ticket.id });
+  const comparison = threads.find(thread => thread.root.content === "Comparison")!.root;
+  assert.equal(comparison.attachments, 3);
+  assert.deepEqual(comparison.files?.map(f => f.name), ["before.png", "after.png", "report.pdf"]);
+  const builder = (await listChats({})).chats.find(c => c.agentName === "Builder")!;
+  const chat = await getChat({ chatId: builder.id });
+  assert.deepEqual(chat.messages.flatMap(m => m.files ?? []).map(f => f.id), ["weekly", "daily"]);
+  assert.equal((await downloadAttachment("weekly")).length, chat.messages[1]!.files![0]!.size);
+  await assert.rejects(downloadAttachment("routing"), /404/);
+  const ops = (await handlers.listWorkspaces({ profile: null }))[1]!.id;
+  for (const flags of [{ profile: "ops", workspaceId: null }, { profile: null, workspaceId: ops }]) {
+    await withConnection({ id: "ops", label: "Operations", ...flags }, async () => {
+      assert.equal((await downloadAttachment("routing"))[0], 137);
+      await assert.rejects(downloadAttachment("weekly"), /404/);
+    });
+  }
 });
 
 test("connections: a profile or a workspace id reaches another workspace, through the CLI and the API", async () => {

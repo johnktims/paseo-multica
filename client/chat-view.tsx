@@ -850,7 +850,7 @@ const MessageView = memo(MessageViewBody, (a, b) =>
 function MessageViewBody({ theme, message, chat, hint, justSent, now }: MessageViewProps) {
   countRender("ChatMessage");
   const colors = paletteOf(theme);
-  const comment = { id: message.id, authorName: message.fromAgent ? chat.agentName : "You", authorIsAgent: message.fromAgent, content: message.content, createdAt: message.at };
+  const comment = { id: message.id, authorName: message.fromAgent ? chat.agentName : "You", authorIsAgent: message.fromAgent, content: message.content, files: message.files, createdAt: message.at };
   return (
     <View accessibilityLabel={message.queued ? "Your message, queued" : undefined} style={{ opacity: message.queued ? 0.75 : 1 }}>
       <CommentView theme={theme} comment={comment} now={now} highlighted={false} small={false} hint={hint} justSent={justSent} emoji={message.fromAgent ? chat.agentEmoji : null} />

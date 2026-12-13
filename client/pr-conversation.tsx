@@ -159,7 +159,7 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
         <Text style={{ color: colors.textMuted, ...font.caption }}>
           <Text style={{ color: colors.text, fontWeight: weight.semibold }}>{page.pr.author}</Text> opened {timeAgo(page.pr.createdAt, { ago: true })}
         </Text>
-        {page.pr.body ? <LinkedMarkdown theme={theme}>{page.pr.body}</LinkedMarkdown> : <Text style={{ ...font.body, color: colors.textMuted }}>No description.</Text>}
+        {page.pr.body ? <LinkedMarkdown plain theme={theme}>{page.pr.body}</LinkedMarkdown> : <Text style={{ ...font.body, color: colors.textMuted }}>No description.</Text>}
       </View>
       {items.map((item) => (
         <View key={item.id} style={{ padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, gap: space[1.5] }}>
@@ -168,7 +168,7 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
             {item.review ? <Pill theme={theme} label={REVIEW_LABEL[item.review] ?? item.review.toLowerCase()} color={pill(item.review)} /> : null}
             <Text style={{ color: colors.textMuted, ...font.caption }}>{timeAgo(item.at)}</Text>
           </View>
-          {item.body ? <LinkedMarkdown theme={theme}>{item.body}</LinkedMarkdown> : null}
+          {item.body ? <LinkedMarkdown plain theme={theme}>{item.body}</LinkedMarkdown> : null}
           {item.review && dismissable.has(item.id) && page.pr.state === "OPEN" ? <DismissReview theme={theme} page={page} reviewId={item.id} author={item.author} /> : null}
         </View>
       ))}

@@ -1,5 +1,6 @@
 import { currentUserId, inboxEvidence, rememberEnds } from "./inbox-events.ts";
 import { inboxPage } from "../shared/needs-me.ts";
+import { messageFiles, type RawAttachment } from "./attachments.ts";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { queuedCommentRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { issueActivity, summarizeRuns, toRun, usableAgents, type InvocableAgent, type IssueActivity, type RawRun } from "./agents.ts";
@@ -31,7 +32,7 @@ interface RawComment {
   author_type: string;
   author_id: string;
   content: string;
-  attachments?: unknown[] | null;
+  attachments?: RawAttachment[] | null;
 }
 
 const RUNS_IN_ISSUE_DETAIL = 5;
@@ -189,6 +190,7 @@ export async function getComments({ issueId }: RpcInput<typeof commentsRpc>): Pr
     authorName: people.get(raw.author_id) ?? (raw.author_type === "agent" ? "Agent" : "Member"),
     authorIsAgent: raw.author_type === "agent",
     content: raw.content,
+    ...messageFiles(raw.attachments, raw.content ?? ""),
     createdAt: raw.created_at,
     mine: raw.author_type === "member" && raw.author_id === me,
     attachments: raw.attachments?.length ?? 0,

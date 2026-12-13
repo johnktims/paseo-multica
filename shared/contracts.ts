@@ -222,7 +222,27 @@ export const agentsRpc = defineRpc({
   output: z.array(agentSummary),
 });
 
+export const ATTACHMENT_LIMIT = 10 * 1024 * 1024;
+export const attachmentRpc = defineRpc({
+  name: "multica.attachment",
+  input: z.object({ attachmentId: recordId }),
+  output: z.instanceof(Uint8Array),
+});
+
+const attachment = z.object({
+  id: recordId,
+  name: z.string(),
+  contentType: z.string(),
+  size: z.number(),
+  width: z.number().optional(),
+  height: z.number().optional(),
+  // Only nonstandard addresses already present in the message are needed for matching.
+  aliases: z.array(z.string()).optional(),
+});
+export type Attachment = z.infer<typeof attachment>;
+
 const comment = z.object({
+  files: z.array(attachment).optional(),
   id: z.string(),
   authorName: z.string(),
   authorIsAgent: z.boolean(),
@@ -1419,6 +1439,7 @@ export const chatsRpc = defineRpc({
 });
 
 const chatMessage = z.object({
+  files: z.array(attachment).optional(),
   id: z.string(),
   fromAgent: z.boolean(),
   content: z.string(),

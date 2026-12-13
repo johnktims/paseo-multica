@@ -284,7 +284,7 @@ export function visibleMessages(state, sessionId) {
   return state.chatMessages
     .filter((message) => message.chat_session_id === sessionId && !hidden.has(message.id))
     .sort((a, b) => a.created_at.localeCompare(b.created_at))
-    .map(({ id, chat_session_id, role, content, task_id, created_at, failure_reason, elapsed_ms, message_kind }) => ({ id, chat_session_id, role, content, task_id, created_at, failure_reason, elapsed_ms, message_kind, quick_actions: [] }));
+    .map(({ id, chat_session_id, role, content, task_id, created_at, failure_reason, elapsed_ms, message_kind, attachments }) => ({ attachments, id, chat_session_id, role, content, task_id, created_at, failure_reason, elapsed_ms, message_kind, quick_actions: [] }));
 }
 
 export function pendingTask(state, sessionId) {

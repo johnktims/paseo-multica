@@ -89,5 +89,6 @@ export function noteHttp(method: string, path: string, ms: number, bytes: number
 
 // Bytes of a value sent to a client, as JSON.
 export function jsonBytes(value: unknown): number {
+  if (value instanceof Uint8Array) return value.byteLength;
   return value === undefined ? 0 : Buffer.byteLength(JSON.stringify(value));
 }

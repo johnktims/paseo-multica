@@ -123,7 +123,7 @@ export function IssueChat({ theme, issueId, onRevealComposer, onScrollToView, ba
           {comment.authorName}
           <Text style={{ color: colors.textMuted, fontWeight: weight.regular }}> · {formatTime(comment.createdAt)}</Text>
         </Text>
-        <LinkedMarkdown theme={theme}>{comment.content}</LinkedMarkdown>
+        <LinkedMarkdown theme={theme} files={comment.files}>{comment.content}</LinkedMarkdown>
       </View>
     );
   }

@@ -1,3 +1,5 @@
+import { downloadAttachment } from "./api.ts";
+import { attachmentRpc } from "../shared/contracts.ts";
 import { listPresets, putInboxPresets } from "./inbox-presets.ts";
 import type { PluginRpcContract } from "@getpaseo/plugin";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -73,6 +75,7 @@ export function contribute(host: PluginServerContext) {
       return { available: false, reason: `This host's Paseo didn't list its workspaces: ${(error as Error).message}` };
     }
   });
+  handle(attachmentRpc, ({ attachmentId }) => downloadAttachment(attachmentId));
   handle(workspacesRpc, listWorkspaces);
   route(treeRpc, (backend, input) => backend.tree(input));
   route(issuesRpc, (backend, input) => backend.issues(input));

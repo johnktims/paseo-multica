@@ -53,7 +53,7 @@ const SETS = {
   notices: "plain", rotate: "plain",
   "chat-everywhere": "paseo",
   board: "scaled",
-  hosts: "two", down: "two", search: "two", hop: "two", "slow-host": "two",
+  attachments: "two", hosts: "two", down: "two", search: "two", hop: "two", "slow-host": "two",
   paseo: "two+paseo", command: "two+paseo",
   local: "seeded",
   "local-write": "local", "local-inbox": "local", "local-waiting": "local", "local-chat": "local",
@@ -125,6 +125,7 @@ async function attempt(set, size) {
   const started = [];
   const startAt = (dir, home, port, env = {}) => {
     const script = join(dir, "scripts/dev-daemon.sh");
+    if (set === "attachments") env.FAKE_MULTICA_ATTACHMENTS = "1";
     const result = spawnSync(script, ["start"], { cwd: dir, env: { ...process.env, PASEO_DEV_HOME: home, PASEO_DEV_PORT: String(port), ...env }, encoding: "utf8", timeout: 300_000 });
     started.push([dir, home, port]);
     if (result.status !== 0) throw new Error(`dev-daemon start failed: ${(result.stderr || result.stdout || "").trim().split("\n").slice(-2).join(" ")}`);
