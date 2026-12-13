@@ -126,6 +126,10 @@ A ticket whose latest run has a working directory on its host gets a "Run a comm
 - Log: each run adds one line to the plugin log (`paseo plugin logs multica`) with the ticket key, the exit status and the duration. The command and its output are never logged.
 - Several hosts: a ticket's command runs on the ticket's host, through that host's own copy of the plugin.
 
+## Attachments
+
+Comments and chat replies show their files below the message or where the author placed a separate Markdown image or file reference. Ticket descriptions can embed Multica images too. PNG, JPEG, GIF and WebP previews use the message’s own host and connection. Tap a preview to switch between fit and actual size in the viewer. Other files, failed previews and files over 10 MiB have a card. Open in browser uses the connection’s web app and may require sign-in. A path on the sender’s machine stays text.
+
 ## Chat
 
 A side conversation with one agent, outside any ticket, backed by Multica's own chat (the Chat page in Multica's web app), so the same chats show in both. `multica chat` in the CLI is the agent's side only (an agent replying to a chat it was started for), so the plugin server calls Multica's HTTP routes with the CLI's token, as it does for pins and the inbox: `GET` and `POST /api/chat/sessions` (list, create with an agent and a title), `GET /api/chat/sessions/{id}`, `GET` and `POST …/{id}/messages`, `GET …/{id}/pending-task` (the turn in flight and the messages queued behind it), `POST …/{id}/read` and `PATCH …/{id}/archive`. The routes and their answers were read from Multica at commit 49e38a0 (CLI 0.14.1) and then checked against a running 0.14.1 test server: only the list fills in a chat's unread count and last message (the single chat, a new one and the archive answer say 0 and null), so an opened chat takes them from the list.

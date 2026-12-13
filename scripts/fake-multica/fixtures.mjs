@@ -1,3 +1,4 @@
+import { seedAttachments } from "./attachments.mjs";
 // Invented data for the fake multica CLI. Nothing here comes from a real Multica workspace.
 // Times are written as minutes before "now" and resolved when the state file is seeded, so
 // relative labels ("5m ago") look the same on every run.
@@ -319,6 +320,7 @@ export function seed(now = Date.now(), variant = process.env.FAKE_MULTICA_FIXTUR
   const state = seedDefault(now);
   const alt = VARIANTS[variant ?? ""];
   Object.assign(state, seedChats(now, ids, ids.me, alt ? "ops" : "default"));
+  if (process.env.FAKE_MULTICA_ATTACHMENTS === "1") seedAttachments(state, !!alt);
   setWorkDirs(state, alt ? "ops" : "lumen");
   const scale = scaleTarget();
   if (scale > state.issues.length) scaleUp(state, scale, now);

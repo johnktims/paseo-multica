@@ -1,3 +1,4 @@
+import { download } from "./attachments.mjs";
 // The few Multica HTTP routes the plugin calls directly, served from the fake state file.
 // Usage: node api-server.mjs --config <path> [--port <n>]
 // Listens on 127.0.0.1, then writes a throwaway multica config ({ server_url, token,
@@ -212,6 +213,18 @@ const server = createServer(async (request, response) => {
   if (process.env.FAKE_MULTICA_LOG) appendFileSync(process.env.FAKE_MULTICA_LOG, `${new Date().toISOString()} api ${request.method} ${request.url}\n`);
   if (request.headers.authorization !== `Bearer ${token}`) return send(response, 401, { error: "bad token" });
   try {
+    const file = /^\/api\/attachments\/([\w-]+)\/download$/.exec(request.url);
+    if (file && request.method === "GET") {
+      const workspace = selectWorkspace({ workspaceId: request.headers["x-workspace-id"] });
+      const bytes = download(workspace.slug, file[1]);
+      if (!bytes) return send(response, 404, { error: "missing file" });
+      const path = join(dirname(values.config), "attachment-control.json");
+      const control = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+      if (control.fail === file[1]) return send(response, 503, { error: "unavailable" });
+      if (control.delayMs) await sleep(control.delayMs);
+      response.writeHead(200, { "Content-Length": bytes.length });
+      return response.end(bytes);
+    }
     const [status, body] = await route(request);
     // Status 0: the request was carried out, but the answer never arrives (a dropped connection).
     if (status === 0) return request.socket.destroy();

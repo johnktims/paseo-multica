@@ -50,7 +50,7 @@ export function CommentBody({ theme, body, before }: { theme: PluginTheme; body:
     <SafeText theme={theme} text={body}>
       <View style={{ gap: space[1.5] }}>
         {splitSuggestions(body).map((part, i) =>
-          part.kind === "text" ? <LinkedMarkdown key={i} theme={theme}>{part.text}</LinkedMarkdown> : <SuggestionDiff key={i} theme={theme} before={before} after={part.lines} />,
+          part.kind === "text" ? <LinkedMarkdown plain key={i} theme={theme}>{part.text}</LinkedMarkdown> : <SuggestionDiff key={i} theme={theme} before={before} after={part.lines} />,
         )}
       </View>
     </SafeText>

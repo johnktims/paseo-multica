@@ -303,7 +303,7 @@ export const CommentView = memo(CommentViewBody, (a, b) =>
 );
 
 function sameComment(a: Comment, b: Comment): boolean {
-  return a === b || (a.id === b.id && a.authorName === b.authorName && a.authorIsAgent === b.authorIsAgent && a.content === b.content && a.createdAt === b.createdAt);
+  return a === b || (a.id === b.id && a.authorName === b.authorName && a.authorIsAgent === b.authorIsAgent && a.content === b.content && a.files === b.files && a.createdAt === b.createdAt);
 }
 
 function CommentViewBody({ theme, comment, now, highlighted, small, hint, justSent, emoji, link, queued, compact = false }: CommentViewProps) {
@@ -333,7 +333,7 @@ function CommentViewBody({ theme, comment, now, highlighted, small, hint, justSe
           </TapTarget>
         ) : null}
         </View>
-        <LinkedMarkdown theme={theme}>{comment.content}</LinkedMarkdown>
+        <LinkedMarkdown theme={theme} files={comment.files}>{comment.content}</LinkedMarkdown>
         {note ? (
           <QueuedNote theme={theme} text={note} />
         ) : hint ? (

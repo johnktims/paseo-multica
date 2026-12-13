@@ -1,3 +1,4 @@
+import { ATTACHMENT_LIMIT, recordId } from "../shared/contracts.ts";
 import { readFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -158,4 +159,50 @@ export async function listPins(): Promise<{ projectIds: string[]; issueIds: stri
 export async function setProjectPin(projectId: string, pinned: boolean): Promise<void> {
   if (pinned) await multicaApi("POST", "/api/pins", { item_type: "project", item_id: projectId });
   else await multicaApi("DELETE", `/api/pins/project/${encodeURIComponent(projectId)}`);
+}
+
+// Only the Multica origin can receive credentials, including on a storage redirect.
+export async function downloadAttachment(attachmentId: string): Promise<Uint8Array<ArrayBuffer>> {
+  const config = await readConfig();
+  const start = new URL(`${config.server_url}/api/attachments/${recordId.parse(attachmentId)}/download`);
+  const started = performance.now();
+  let url = start;
+  for (let hop = 0; hop <= 3; hop++) {
+    if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Invalid attachment redirect");
+    const secure = url.protocol === "https:";
+    const response = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => {
+      const call = (secure ? httpsRequest : httpRequest)(url.href, {
+        ...(secure ? { ca: trustedCertificates } : {}),
+        headers: url.origin === start.origin ? {
+          Authorization: `Bearer ${config.token}`,
+          "X-Workspace-ID": config.workspace_id,
+        } : {},
+        timeout: REQUEST_TIMEOUT_MS,
+      }, resolve);
+      call.on("timeout", () => call.destroy(new Error("Attachment timed out")));
+      call.on("error", () => reject(new Error("Attachment request failed")));
+      call.end();
+    });
+    const status = response.statusCode ?? 0;
+    let size = 0;
+    try {
+      if ([301, 302, 303, 307, 308].includes(status) && response.headers.location) {
+        url = new URL(response.headers.location, url);
+        continue;
+      }
+      if (status < 200 || status >= 300) throw new Error(`Attachment HTTP ${status}`);
+      if (Number(response.headers["content-length"]) > ATTACHMENT_LIMIT) throw new Error("Too large to preview");
+      const chunks: Buffer[] = [];
+      for await (const chunk of response) {
+        size += chunk.length;
+        if (size > ATTACHMENT_LIMIT) throw new Error("Too large to preview");
+        chunks.push(chunk);
+      }
+      return new Uint8Array(Buffer.concat(chunks, size));
+    } finally {
+      response.destroy();
+      if (perfEnabled) noteHttp("GET", "/api/attachments/:id/download", performance.now() - started, size);
+    }
+  }
+  throw new Error("Too many attachment redirects");
 }

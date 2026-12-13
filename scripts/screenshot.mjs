@@ -121,7 +121,7 @@ async function openApp(page, compact) {
       changed = true;
     }
     return changed;
-  }, { atLatest: only === "latest", splitInbox: ["needs-me", "inbox-filters", "inbox-usability"].includes(only) });
+  }, { atLatest: only === "latest" || only === "attachments", splitInbox: ["needs-me", "inbox-filters", "inbox-usability"].includes(only) });
   if (relabelled) {
     await page.reload();
     await passOnboarding(page, compact);
@@ -2928,6 +2928,98 @@ async function shootRapidSettings(page, label) {
   await page.getByTestId("multica-jump-to-next").first().scrollIntoViewIfNeeded();
   await settle(page, 800);
   await shoot(page, `${label}-rapid-settings`);
+}
+
+async function shootAttachments(page, label, compact) {
+  const serverId = readFileSync(join(home, "server-id"), "utf8").trim();
+  const ticket = `${url}h/${serverId}/plugin/multica/surface/issue?param.issueId=e1000000-0000-4000-8000-000000000018&param.scope=all&param.identifier=LUM-18`;
+  const control = settings => writeFileSync(join(home, "fake-multica", "attachment-control.json"), JSON.stringify(settings));
+  const named = name => page.getByLabel(name, { exact: true }).filter({ visible: true }).first();
+  const action = async target => {
+    const box = await target.boundingBox();
+    if (!box || (compact && Math.min(box.width, box.height) < 44)) throw new Error(`Small target ${target}: ${JSON.stringify(box)}`);
+    await target.click();
+  };
+  async function loaded(name) {
+    const target = named("Image: " + name + ".png");
+    await target.waitFor({ timeout: 12000 });
+    await target.scrollIntoViewIfNeeded();
+    await page.waitForFunction(el => [...el.querySelectorAll("img")].some(img => img.naturalWidth > 0 && img.naturalHeight > 0), await target.elementHandle(), { timeout: 5000 });
+    if (await page.getByLabel("Image: " + name + ".png", { exact: true }).count() !== 1) throw new Error("Duplicate " + name);
+    return target;
+  }
+  async function steady(name, text) {
+    const anchor = page.getByText(text, { exact: false }).filter({ visible: true }).first();
+    await named("Loading " + name + ".png").waitFor({ timeout: 15000 });
+    await page.waitForTimeout(750);
+    await installMoveSampler(page);
+    const start = (await anchor.boundingBox()).y;
+    await named("Image: " + name + ".png").waitFor({ timeout: 10000 });
+    await page.waitForTimeout(300);
+    const delta = Math.max(Math.abs((await anchor.boundingBox()).y - start), ...(await readMoves(page)).map(entry => entry.max));
+    console.log(name, "movement", delta);
+    if (delta > 2) throw new Error(name + " moved " + delta);
+  }
+  try {
+    control({ delayMs: 2800, fail: "recover" });
+    await page.goto(ticket);
+    await passOnboarding(page, compact);
+    await steady("volumes", "Request volumes");
+    const image = await loaded("volumes");
+    await shoot(page, label + "-attachments");
+    await action(image);
+    await action(named("Actual size"));
+    await action(named("Fit image"));
+    await action(named("Close image"));
+    await loaded("latency");
+    await page.getByText("shot (/tmp/dashboard.png)", { exact: false }).first().waitFor();
+    await named("File: large.png").waitFor();
+    await named("File: recover.png").waitFor();
+    control({});
+    await action(named("File: recover.png").getByLabel("Retry"));
+    await loaded("recover");
+    await named("File: report.pdf").getByText("Can't preview this type").waitFor({ timeout: 12000 });
+    await named("File: large.png").getByText("Too large to preview").waitFor();
+    const browser = named("File: report.pdf").getByLabel("Open in browser");
+    if (compact && (await browser.boundingBox()).height < 44) throw new Error("Short browser action");
+    await page.context().route("https://app.multica.test/api/attachments/**", route => route.fulfill({ body: "signed-in browser" }));
+    const popup = page.waitForEvent("popup");
+    await browser.click();
+    const opened = await popup;
+    if (opened.url() !== "https://app.multica.test/api/attachments/report/download") throw new Error("Wrong browser URL");
+    await opened.close();
+    for (const name of ["after", "before", "overview"]) await loaded(name);
+    control({ delayMs: 2800 });
+    await openChatHere(page, compact, label, "attachments", false);
+    await page.getByRole("button", { name: /^Chat Why the retry test flakes on Mondays/ }).first().click();
+    await steady("daily", "Only ");
+    await loaded("daily");
+    await shoot(page, label + "-attachments-chat");
+    await loaded("weekly");
+    control({});
+    for (const [scheme, multicaTheme] of [["dark", true], ["light", false], ["dark", false]]) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.evaluate(on => localStorage.setItem("@paseo:plugin-device-settings:multica/appearance", JSON.stringify({ version: 1, values: { multicaTheme: on } })), multicaTheme);
+      await page.goto(ticket);
+      await passOnboarding(page, compact);
+      await loaded("volumes");
+      await shoot(page, label + "-attachments-" + scheme + (multicaTheme ? "" : "-paseo"));
+    }
+    if (secondHome) {
+      await addSecondHost(page, compact);
+      await openInbox(page, compact);
+      await page.getByRole("button", { name: /^Page the on-call.*, (un)?read$/ }).filter({ visible: true }).first().click();
+      await loaded("routing");
+      const downloaded = dir => readFileSync(join(dir, "fake-multica", "calls.log"), "utf8").includes("/attachments/routing/download");
+      if (!downloaded(secondHome) || downloaded(home)) throw new Error("Wrong attachment host");
+    }
+  } catch (error) {
+    console.error((await page.locator("body").innerText()).slice(-1600));
+    await shoot(page, label + "-attachments-error");
+    throw error;
+  } finally {
+    control({});
+  }
 }
 
 // Links in text (issue #126, `--only links`, a fresh daemon per size; phone first): LUM-18's
@@ -6951,6 +7043,11 @@ try {
       await shootMotion(context, page, label, compact);
       await context.close();
       await checkReducedMotion(browser, label, compact);
+      continue;
+    }
+    if (only === "attachments") {
+      await shootAttachments(page, label, compact);
+      await context.close();
       continue;
     }
     if (only === "links") {

@@ -14,7 +14,10 @@ import { Icon, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { createContext, memo, useContext, useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
-import { CHAT_PANEL_DEFAULTS, linkScopeRpc, navSettings, searchRpc, type PrSummary } from "../shared/contracts";
+import { CHAT_PANEL_DEFAULTS, linkScopeRpc, navSettings, searchRpc, type Attachment, type PrSummary } from "../shared/contracts";
+import { FilePreview } from "./file-preview";
+import { splitBody } from "./attachments";
+import { useIsLocal } from "./local";
 import { ChatHostContext } from "./chat-panel";
 import { rememberChat } from "./chat-dock-model";
 import { updateViewSettings } from "./view-prefs";
@@ -67,12 +70,33 @@ export function useOpenLinksInPlugin(): boolean {
 
 // Paseo's Markdown, with the chips for what it names under it. Drawn again only when the text or
 // the theme changes: Paseo's Markdown parses the text each time it draws.
-export const LinkedMarkdown = memo(function LinkedMarkdown({ theme, children }: { theme: PluginTheme; children: string }) {
+type BodyProps = { theme: PluginTheme; children: string; files?: Attachment[]; plain?: boolean };
+
+function MarkdownText({ theme, children }: BodyProps) {
+  return <SafeText theme={theme} text={children}><Markdown>{children}</Markdown></SafeText>;
+}
+
+function FileBody({ theme, children, files }: BodyProps) {
+  const source = useOptionalSource();
+  const local = useIsLocal();
+  const scope = useLinkScope(local ? null : source);
+  if (!source || local) return <MarkdownText theme={theme}>{children}</MarkdownText>;
+  const { parts, row } = splitBody(children, files);
+  return <View style={{ gap: space[2] }}>
+    {parts.map((part, index) => typeof part === "string"
+      ? part.trim() ? <MarkdownText theme={theme} key={index}>{part}</MarkdownText> : null
+      : <FilePreview key={index + ":" + part.id} theme={theme} file={part} appUrl={scope.appUrl} />)}
+    {row.length ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
+      {row.map(file => <FilePreview key={file.id} theme={theme} file={file} appUrl={scope.appUrl} />)}
+    </View> : null}
+  </View>;
+}
+
+export const LinkedMarkdown = memo(function LinkedMarkdown({ theme, children, files, plain }: BodyProps) {
+  const Body = !plain && (files?.length || /!(?:file)?\[/.test(children)) ? FileBody : MarkdownText;
   return (
     <>
-      <SafeText theme={theme} text={children}>
-        <Markdown>{children}</Markdown>
-      </SafeText>
+      <Body theme={theme} files={files}>{children}</Body>
       {/* The chips are an extra: if reading the text's links fails, the text still shows. */}
       <RenderBoundary resetKey={children} fallback={null}>
         <LinkChips theme={theme} text={children} />

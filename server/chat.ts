@@ -1,3 +1,4 @@
+import { messageFiles, type RawAttachment } from "./attachments.ts";
 // Multica's Chat (issue #100): conversations with one agent that aren't attached to a ticket. The
 // `multica chat` CLI is the agent's side only, so a person's chats go through Multica's HTTP routes,
 // with the token and workspace server/api.ts already uses:
@@ -37,6 +38,7 @@ export interface RawChatSession {
 }
 
 export interface RawChatMessage {
+  attachments?: RawAttachment[] | null;
   id: string;
   role: string;
   content?: string | null;
@@ -121,6 +123,7 @@ export function toChatMessage(raw: RawChatMessage): ChatMessage {
     id: raw.id,
     fromAgent: raw.role === "assistant",
     content: raw.content ?? "",
+    ...messageFiles(raw.attachments, raw.content ?? ""),
     at: raw.created_at,
     failure: turnFailure(raw.failure_reason),
     elapsedMs: typeof raw.elapsed_ms === "number" ? raw.elapsed_ms : null,
