@@ -1544,9 +1544,15 @@ async function shootSteer(page, label, compact) {
   }
   await shoot(page, `${label}-steer-queued`);
 
-  // The arrow: one comment in the thread, handed to the running turn once, no follow-up run for it.
-  await arrow.click();
-  await page.getByText("Added to the current run", { exact: true }).first().waitFor({ timeout: 15_000 });
+  // Drop all three post responses. The host must find the new root and confirm it on the run.
+  commentControl({ fail: "after", times: 3 });
+  try {
+    await arrow.click();
+    await page.getByText("Added to the current run", { exact: true }).first().waitFor({ timeout: 15_000 });
+    if (existsSync(join(home, "fake-multica", "comment-control.json"))) throw new Error("expected all three post responses to be dropped");
+  } finally {
+    commentControl(null);
+  }
   await waitForSteer(() => {
     const facts = steerFacts("LUM-1", first);
     if (facts.comments.length !== 1) return `${facts.comments.length} comments`;
@@ -1557,7 +1563,7 @@ async function shootSteer(page, label, compact) {
   await settle(page, 600);
   await toLatest(page);
   await shoot(page, `${label}-steer-added`);
-  console.log(`${label}: the arrow put the comment in Builder's running turn once, one comment in the thread, no follow-up run`);
+  console.log(`${label}: after three lost answers the arrow put the comment in Builder's running turn once, one comment in the thread, no follow-up run`);
 
   // Desktop: the key does the same for the newest comment waiting.
   if (!compact) {
@@ -1613,8 +1619,11 @@ async function shootSteer(page, label, compact) {
   await say(newer);
   await waitForSteer(queuedOnce("LUM-1", newer), "both queued");
   await page.getByText(older, { exact: true }).first().waitFor();
-  const olderCancel = page.locator("div").filter({ has: page.getByText(older, { exact: true }) }).filter({ has: visible("Cancel queued comment") }).last().getByRole("button", { name: "Cancel queued comment", exact: true });
-  await olderCancel.click();
+  await page.getByText(newer, { exact: true }).first().waitFor();
+  const olderRow = page.locator("div").filter({ has: page.getByText(older, { exact: true }) }).filter({ has: visible("Cancel queued comment") }).last();
+  await arrow.waitFor();
+  if (await olderRow.getByRole("button", { name: "Send to the current run now" }).count() || await visible("Send to the current run now").count() !== 1) throw new Error("only the newest queued root should have an arrow");
+  await olderRow.getByRole("button", { name: "Cancel queued comment", exact: true }).click();
   await page.getByText("Withdraw this comment?", { exact: true }).waitFor({ timeout: 5_000 });
   await shoot(page, `${label}-steer-confirm`);
   await page.getByRole("button", { name: "Confirm withdraw comment" }).click();

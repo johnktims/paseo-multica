@@ -28,7 +28,7 @@ import { useLinkScope } from "./link-chips";
 import { commentWebUrl } from "../shared/web-links";
 import { canCopy, copy, useFlash } from "./share";
 import { QueuedButtons, QueuedNote, useQueuedState, type QueuedTarget } from "./queued-comment";
-import { queuedActions } from "../shared/queued-comment";
+import type { queuedTargets } from "../shared/queued-comment";
 
 // Off screen the browser skips drawing a thread or a group of lines (client/offscreen.ts).
 const COMMENT_SKIP = offscreenSkip(160, 4);
@@ -66,6 +66,7 @@ interface ActivityProps {
   issueId: string;
   identifier: string;
   items: TimelineItem[];
+  targets: ReturnType<typeof queuedTargets>;
   // Every run of the ticket, for what each comment started ("Queued · …").
   runs: RunEntry[];
   // Your comments on this ticket not yet among its comments (client/outbox.ts), and the whole outbox
@@ -104,7 +105,7 @@ interface ActivityProps {
 
 // The Activity section: event lines (grouped, older groups collapsed), comment cards with their own
 // reply box, and a live row for each run in flight.
-export function TicketActivity({ theme, compact, issueId, identifier, items, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, latestId, latestRef, onLatestLayout, followId, followRef, onFollowLayout, onQueued, itemRef, onItemLayout, liveRowRef, onLiveLayout, settling, windowFrom = "all" }: ActivityProps) {
+export function TicketActivity({ theme, compact, issueId, identifier, items, targets, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, latestId, latestRef, onLatestLayout, followId, followRef, onFollowLayout, onQueued, itemRef, onItemLayout, liveRowRef, onLiveLayout, settling, windowFrom = "all" }: ActivityProps) {
   countRender("TicketActivity");
   const colors = paletteOf(theme);
   const local = useIsLocal();
@@ -127,7 +128,6 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
       node
     );
   const threadIds = new Set(items.flatMap((item) => (item.kind === "thread" ? [item.thread.root.id] : [])));
-  const lastThreadId = items.findLast((item) => item.kind === "thread")?.id ?? null;
   // Replies wait in their thread's card; comments (and replies to a thread not shown) at the end.
   const loose = pending.filter((entry) => !entry.parentId || !threadIds.has(entry.parentId));
   // Your newest waiting comment is the newest thing on the page.
@@ -189,8 +189,7 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
         // What the card shows beyond its thread, as one string: it draws again only when this, the
         // thread or its runs and waiting replies change (performance round 3).
         const signature = [
-          ...comments.map((comment) => `${comment.id}|${commentRunHint(comment.id, runs, local, waiting) ?? ""}|${sent.has(comment.id) ? 1 : 0}|${timeAgo(comment.createdAt, { now, ago: true })}|${JSON.stringify(queuedActions(comment, item.thread, runs, local))}`),
-          item.id === lastThreadId && loose.length === 0 ? "last" : "",
+          ...comments.map((comment) => `${comment.id}|${commentRunHint(comment.id, runs, local, waiting) ?? ""}|${sent.has(comment.id) ? 1 : 0}|${timeAgo(comment.createdAt, { now, ago: true })}|${JSON.stringify(targets.get(comment.id)?.actions)}|${targets.get(comment.id)?.last ? "last" : ""}`),
           ...item.live.map((run) => `${run.id}|${settling?.get(run.id) ? "settling" : ""}`),
           item.live.length ? String(now) : "",
           threadPending.some((entry) => entry.id === followId) ? `follow:${followId}` : "",
@@ -219,7 +218,7 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, run
             liveRow={liveRow}
             onQueued={onQueued}
             signature={signature}
-            lastThread={item.id === lastThreadId && loose.length === 0}
+            targets={targets}
           />
         );
   }
@@ -378,8 +377,7 @@ interface CommentCardProps {
   arrived?: ReadonlySet<string>;
   // Everything else the card shows, as TicketActivity sums it up (see there).
   signature: string;
-  // The newest thread on the page: a comment waiting there can be withdrawn with Undo (issue #188).
-  lastThread: boolean;
+  targets: ActivityProps["targets"];
 }
 
 const sameList = <T,>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((item, index) => item === b[index]);
@@ -399,25 +397,18 @@ const CommentCard = memo(CommentCardBody, (a, b) =>
   (a.pending.length === 0 || a.outbox === b.outbox),
 );
 
-function CommentCardBody({ theme, issueId, identifier, thread, live, compact, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, sent, follow, liveRow, onQueued, settling, arrived, lastThread }: CommentCardProps) {
+function CommentCardBody({ theme, issueId, identifier, thread, live, compact, runs, pending, outbox, agents, now, highlightCommentId, onHighlightLayout, sent, follow, liveRow, onQueued, settling, arrived, targets }: CommentCardProps) {
   const colors = paletteOf(theme);
   // Queued comments on a local connection reach the agent together (commentRunHint).
   const local = useIsLocal();
   const waiting = useContext(WaitingRuns);
   const linkScope = useLinkScope(useSource());
   const comments = [thread.root, ...thread.replies];
-  // A comment of yours waiting behind a run (issue #188). It is the last where it stands when it is
-  // its thread's newest reply, or the root of the newest thread with no replies yet.
-  const queuedTarget = (comment: Comment, index: number): QueuedTarget | null => {
-    const actions = queuedActions(comment, thread, runs, local);
-    if (!actions) return null;
-    const last = index > 0 ? index === comments.length - 1 && pending.length === 0 : lastThread && comments.length === 1;
-    return { issueId, identifier, comment, actions, last };
-  };
   return (
     // Multica's comment card: 12 above and below, 16 at the sides, 12 px corners.
     <View style={{ gap: space[3], paddingVertical: space[3], paddingHorizontal: space[4], borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...colors.cardShadow }}>
       {comments.map((comment, index) => {
+        const target = targets.get(comment.id);
         const highlighted = comment.id === highlightCommentId;
         return (
           <View
@@ -426,7 +417,7 @@ function CommentCardBody({ theme, issueId, identifier, thread, live, compact, ru
             style={index > 0 ? { marginLeft: space[3], paddingLeft: space[3], borderLeftWidth: 2, borderLeftColor: colors.divider } : undefined}
           >
             <Arrive animate={index > 0 && Boolean(arrived?.has(comment.id)) && !sent.has(comment.id)}>
-              <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs, local, waiting)} justSent={sent.has(comment.id)} link={canCopy ? commentWebUrl(linkScope, identifier, comment.id) : null} queued={queuedTarget(comment, index)} compact={compact} />
+              <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs, local, waiting)} justSent={sent.has(comment.id)} link={canCopy ? commentWebUrl(linkScope, identifier, comment.id) : null} queued={target ? { issueId, identifier, ...target } : null} compact={compact} />
             </Arrive>
             {live
               .filter((run) => run.triggerCommentId === comment.id)

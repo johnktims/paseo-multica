@@ -35,6 +35,27 @@ export function queuedActions(comment: Comment, thread: Thread, runs: RunEntry[]
   return { runId: run.id, agentName: run.agentName, steer: Boolean(ahead?.canSupplement) && !files, edit: !files, cancel: true };
 }
 
+// A Multica repost lands after every other root, or at the end of its own replies. Account
+// for comments still in the outbox too. The buttons, Undo and the shortcut share this decision.
+export function queuedTargets(threads: Thread[], runs: RunEntry[], local: boolean, pending: { parentId: string | null }[]) {
+  const targets = new Map<string, { comment: Comment; actions: QueuedActions; last: boolean }>();
+  if (!runs.some((run) => run.status === "queued")) return targets;
+  const waiting = new Set(pending.map((entry) => entry.parentId));
+  for (const thread of threads) {
+    for (const comment of [thread.root, ...thread.replies]) {
+      const actions = queuedActions(comment, thread, runs, local);
+      if (!actions) continue;
+      const last = comment === thread.root
+        ? thread === threads.at(-1) && !waiting.has(null)
+        : comment === thread.replies.at(-1) && !waiting.has(thread.root.id);
+      // Paseo promotes the existing queue entry in place.
+      if (!local && !last) actions.steer = false;
+      targets.set(comment.id, { comment, actions, last });
+    }
+  }
+  return targets;
+}
+
 // The line under the comment after the up arrow, from what the host reported. Null: nothing to say
 // (withdrawn has its Undo row instead).
 export function queuedNote(outcome: QueuedOutcome, agentName: string): string | null {

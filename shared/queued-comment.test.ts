@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Comment, RunEntry, Thread } from "./contracts.ts";
-import { queuedActions, queuedNote } from "./queued-comment.ts";
+import { queuedActions, queuedNote, queuedTargets } from "./queued-comment.ts";
 
 const at = (seconds: number) => `2026-01-01T10:00:${String(seconds).padStart(2, "0")}Z`;
 const comment = (id: string, extra: Partial<Comment> = {}): Comment => ({ id, authorName: "You", authorIsAgent: false, content: id, createdAt: at(10), mine: true, attachments: 0, ...extra });
@@ -42,6 +42,23 @@ test("nothing once the queued run started, on other people's comments, on an ans
   assert.equal(queuedActions(second, thread(root, first, second), [running, queued]), null);
   // On a local connection each waiting comment is its own queue entry.
   assert.equal(queuedActions(second, thread(root, first, second), [running, queued], true)?.steer, true);
+});
+
+test("only a repost that keeps its place gets an arrow, including pending comments and replies", () => {
+  const first = comment("c1");
+  const next = comment("c2");
+  const runs = [running, queued, { ...queued, id: "r3", triggerCommentId: next.id }];
+  const roots = [thread(first), thread(next)];
+  const targets = queuedTargets(roots, runs, false, []);
+  assert.deepEqual(targets.get(first.id)?.actions, { runId: "r2", agentName: "Builder", steer: false, edit: true, cancel: true });
+  assert.equal(targets.get(next.id)?.actions.steer, true);
+  assert.equal(queuedTargets(roots, runs, false, [{ parentId: null }]).get(next.id)?.actions.steer, false);
+  assert.equal(queuedTargets(roots, runs, true, []).get(first.id)?.actions.steer, true);
+  const root = comment("root", { authorIsAgent: true, mine: false });
+  const replies = [thread(root, first), thread(next)];
+  assert.equal(queuedTargets(replies, runs, false, []).get(first.id)?.actions.steer, true);
+  assert.equal(queuedTargets(replies, runs, false, [{ parentId: root.id }]).get(first.id)?.actions.steer, false);
+  assert.equal(queuedTargets([thread(root, first, comment("reply", { authorIsAgent: true, mine: false }))], runs, false, []).get(first.id)?.actions.steer, false);
 });
 
 test("one quiet line per outcome", () => {
