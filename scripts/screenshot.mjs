@@ -16,7 +16,7 @@ import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: "string" }, only: { type: "string" }, size: { type: "string" }, "second-home": { type: "string" } } });
+const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: "string" }, only: { type: "string" }, size: { type: "string" }, "second-home": { type: "string" }, "third-home": { type: "string" } } });
 // --only ticket|pr|pr-actions|pr-list|rapid|push: just the ticket page, pull request or rapid review shots (faster while
 // working on them). --only hosts: the several-hosts shots (needs --second-home). --only connections: adding a
 // connection and switching to it (run against a fresh dev daemon: the connection is saved on the host).
@@ -63,6 +63,12 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // --only keys: keyboard shortcuts (needs a Paseo app after 0.19.2, so start the dev daemon with PASEO_DEV_BIN).
 // --only outbox: sending comments (issue #68) with the fake's latency and failures; checks order, exactly
 // once, Retry, a reload mid-send and the alert after moving on. A fresh daemon per size.
+// --only update: Settings → Plugin version across three hosts (issue #189): this one installed from a
+// Git repository one commit behind (`dev-daemon.sh install-git` then `bump`), --second-home on a folder
+// install that the script moves to Git and then to a commit Paseo refuses (`break`), and --third-home
+// on the plugin from before #189. Update all hosts updates this host for real (the page keeps
+// running and picks up the new client code without a reload) and reports the other's failure.
+// A fresh trio per size.
 // --only send: sending while scrolled up (issue #71), with an 8 s send: measures that the page scrolls
 // once so your comment's bottom sits above the composer, and stays put when the send completes. Also
 // a thread reply. A fresh daemon per size.
@@ -3264,6 +3270,150 @@ async function addSecondHost(page, compact) {
   }
 }
 
+// --only update (issue #189). Three hosts: Laptop (this daemon, from Git, an update waiting), Build box
+// (--second-home, a folder install at first) and Old box (--third-home, the plugin from before #189).
+const thirdHome = values["third-home"] ? resolve(values["third-home"]) : null;
+
+async function addHosts(page, compact, hosts) {
+  const entries = hosts.map(({ dir, label }) => ({ serverId: readFileSync(join(dir, "server-id"), "utf8").trim(), port: readFileSync(join(dir, "port"), "utf8").trim(), label }));
+  await page.evaluate((entries) => {
+    const registry = JSON.parse(localStorage.getItem("@paseo:daemon-registry") || "[]");
+    registry[0].label = "Laptop";
+    const now = new Date().toISOString();
+    for (const host of entries) {
+      const connection = { id: `direct:127.0.0.1:${host.port}`, type: "directTcp", endpoint: `127.0.0.1:${host.port}` };
+      registry.push({ serverId: host.serverId, label: host.label, connections: [connection], preferredConnectionId: connection.id, createdAt: now, updatedAt: now });
+    }
+    localStorage.setItem("@paseo:daemon-registry", JSON.stringify(registry));
+  }, entries);
+  await page.goto(url);
+  await passOnboarding(page, compact);
+  // Each host's installation asks for approval once the client connects to it.
+  const allow = page.getByTestId("plugin-execution-approval-allow");
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    if (await allow.first().isVisible().catch(() => false)) await allow.first().click({ timeout: 2000 }).catch(() => {});
+    await page.waitForTimeout(400);
+  }
+}
+
+function devDaemon(dir, command, env = {}) {
+  return execFileSync(join(repo, "scripts", "dev-daemon.sh"), [command], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PASEO_DEV_HOME: dir, PASEO_DEV_PORT: readFileSync(join(dir, "port"), "utf8").trim(), KEEP_STATE: "1", ...env } });
+}
+
+async function openSettingsTab(page, tab) {
+  await page.goto(`${url}settings`);
+  await page.getByText("Plugins", { exact: true }).first().click();
+  await page.getByText("multica", { exact: true }).first().click();
+  await page.getByTestId(`plugin-settings-tab-${tab}`).click();
+}
+
+async function shootUpdate(context, label, compact) {
+  if (!secondHome || !thirdHome) throw new Error("--only update needs --second-home (Build box) and --third-home (Old box, the plugin from before #189)");
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await addHosts(page, compact, [{ dir: secondHome, label: "Build box" }, { dir: thirdHome, label: "Old box" }]);
+  const ids = { Laptop: readFileSync(join(home, "server-id"), "utf8").trim(), "Build box": readFileSync(join(secondHome, "server-id"), "utf8").trim(), "Old box": readFileSync(join(thirdHome, "server-id"), "utf8").trim() };
+  const status = (host) => page.getByTestId(`multica-plugin-version-status-${ids[host]}`).filter({ visible: true }).first();
+  const row = (host) => page.getByTestId(`multica-plugin-version-${ids[host]}`).filter({ visible: true }).first();
+  const textOf = async (host) => ((await status(host).textContent({ timeout: 1000 }).catch(() => null)) ?? "").trim();
+  const until = async (what, test, ms = 60_000, every = null) => {
+    const deadline = Date.now() + ms;
+    let last = 0;
+    while (Date.now() < deadline) {
+      if (await test()) return;
+      if (every && Date.now() - last > every.ms) {
+        last = Date.now();
+        await every.run();
+      }
+      await page.waitForTimeout(300);
+    }
+    throw new Error(`${label}: ${what} (Laptop "${await textOf("Laptop")}", Build box "${await textOf("Build box")}", Old box "${await textOf("Old box")}")`);
+  };
+  const button = (name) => page.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
+  const checkAgain = async () => {
+    const again = button("Check every host for updates again");
+    if (await again.isEnabled().catch(() => false)) await again.click().catch(() => {});
+  };
+  const MANUAL = "Can't be updated from here: update this host once by hand (paseo plugin update multica)";
+  const FOLDER = "Can't be updated from here: installed from a folder on this host; update it there";
+
+  await openSettingsTab(page, "plugin-version");
+  await page.getByTestId("multica-plugin-version").waitFor({ timeout: 30_000 });
+  await until("Laptop never offered its update", async () => (await textOf("Laptop")) === "Update available");
+  await until("Build box (a folder install) never said it can't be updated from here", async () => (await textOf("Build box")) === FOLDER);
+  await until("Old box (the plugin from before #189) never said to update it by hand", async () => (await textOf("Old box")) === MANUAL);
+  const laptopLine = await row("Laptop").innerText();
+  if (!/Mar 10, 2026 · Git → [0-9a-f]{7}/.test(laptopLine)) throw new Error(`${label}: Laptop's version line is "${laptopLine}"`);
+  if (await row("Old box").getByRole("button").count()) throw new Error(`${label}: Old box offers a button`);
+  await settle(page, 600);
+  await shoot(page, `${label}-update-list`);
+  console.log(`${label}: Laptop has an update, Build box is a folder install, Old box needs a manual update`);
+
+  // The quiet notice on another tab, with the button.
+  await openSettingsTab(page, "keyboard");
+  const notice = page.getByTestId("multica-update-notice").filter({ visible: true }).first();
+  await notice.getByText("A Multica plugin update is available for Laptop.", { exact: true }).waitFor({ timeout: 30_000 });
+  await notice.getByRole("button", { name: "Update Laptop", exact: true }).waitFor({ timeout: 5000 });
+  await settle(page, 400);
+  await shoot(page, `${label}-update-notice`);
+  console.log(`${label}: the notice shows on the Keyboard tab with its Update button`);
+  await openSettingsTab(page, "plugin-version");
+  await page.getByTestId("multica-plugin-version").waitFor({ timeout: 30_000 });
+
+  // Build box moves to Git (its plugin reloads under the page), then gets a commit Paseo refuses. A new
+  // install source is new code to Paseo, so the page asks to allow it once (an update doesn't).
+  devDaemon(secondHome, "install-git", { FAKE_MULTICA_FIXTURES: "ops" });
+  const allow = page.getByTestId("plugin-execution-approval-allow");
+  await until("Build box never said Up to date once installed from Git", async () => (await textOf("Build box")) === "Up to date", 90_000, {
+    ms: 3000,
+    run: async () => {
+      if (await allow.first().isVisible().catch(() => false)) await allow.first().click({ timeout: 2000 }).catch(() => {});
+      else await checkAgain();
+    },
+  });
+  devDaemon(secondHome, "break", { FAKE_MULTICA_FIXTURES: "ops" });
+  await until("Build box never offered the broken commit", async () => (await textOf("Build box")) === "Update available", 90_000, { ms: 5000, run: checkAgain });
+  await until("Laptop lost its update", async () => (await textOf("Laptop")) === "Update available");
+  await settle(page, 600);
+  await shoot(page, `${label}-update-available`);
+
+  // Update all hosts: both start at once; the page must not reload.
+  await page.evaluate(() => {
+    window.__updateMarker = "kept";
+  });
+  const bumpedTo = execFileSync("git", ["-C", join(home, "plugin-src"), "rev-parse", "--short=7", "HEAD"], { encoding: "utf8" }).trim();
+  await button("Update all hosts").click();
+  // No approval: an update of an allowed plugin isn't asked about again (checked below too).
+  await until("the rows never said Updating…", async () => (await textOf("Laptop")) === "Updating…" && (await textOf("Build box")) === "Updating…", 10_000);
+  if (await button("Update all hosts").isEnabled()) throw new Error(`${label}: Update all hosts is still enabled while every host updates`);
+  if (await button("Update Laptop").count()) throw new Error(`${label}: Laptop still offers Update while updating`);
+  await shoot(page, `${label}-update-running`);
+  const started = Date.now();
+  await until("Build box never reported its failure", async () => /^Couldn't update: .*requires Paseo >=99/.test(await textOf("Build box")), 120_000);
+  await until("Laptop never said Updated", async () => (await textOf("Laptop")) === "Updated", 120_000);
+  const seconds = ((Date.now() - started) / 1000).toFixed(1);
+  const after = await page.evaluate(() => ({ marker: window.__updateMarker, bump: globalThis.__multicaHarnessBump }));
+  if (after.marker !== "kept") throw new Error(`${label}: the page reloaded during the update`);
+  if (await allow.first().isVisible().catch(() => false)) throw new Error(`${label}: the update asked to allow the plugin again`);
+  if (!after.bump) throw new Error(`${label}: the page doesn't run Laptop's new client code (no harness bump)`);
+  const listed = JSON.parse(execFileSync(process.env.PASEO_CLI || "paseo", ["--home", home, "plugin", "ls", "multica", "--json"], { encoding: "utf8", env: { ...process.env, PASEO_HOST: "" } }));
+  if (!listed[0].installation.currentRevision.startsWith(bumpedTo)) throw new Error(`${label}: Laptop runs ${listed[0].installation.currentRevision}, not ${bumpedTo}`);
+  if (!(await row("Laptop").innerText()).includes(bumpedTo)) throw new Error(`${label}: Laptop's row doesn't show ${bumpedTo}`);
+  if ((await textOf("Old box")) !== MANUAL) throw new Error(`${label}: Old box changed to "${await textOf("Old box")}"`);
+  await settle(page, 600);
+  await shoot(page, `${label}-update-done`);
+  console.log(`${label}: Laptop updated to ${bumpedTo} in ${seconds} s and the page runs its new client code without a reload (harness bump ${after.bump}); Build box's refusal shows; Old box untouched`);
+
+  // A host that goes away says so.
+  devDaemon(thirdHome, "stop");
+  await until("Old box never showed as unreachable", async () => (await textOf("Old box")) === "Unreachable", 60_000);
+  await settle(page, 400);
+  await shoot(page, `${label}-update-unreachable`);
+  console.log(`${label}: a stopped host shows Unreachable`);
+  await page.close();
+}
+
 // A host that goes away: with the inbox open on both hosts, stop the second daemon. Its rows stay,
 // dimmed and without "Working" badges, under "Can't reach Build box. Showing what it last sent.";
 // after a reload the banner still says so; once it is back the banner goes. Needs --second-home;
@@ -5744,8 +5894,10 @@ async function shootInboxFiltersOld(context, label, compact) {
     throw new Error(`${label}: a label filter shows Build box's unfiltered rows: ${where.join("; ")}`);
   }
   await page.getByText("Build box needs a plugin update to filter by label", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 5000 });
+  // Issue #189: under it, how to update Build box; its plugin predates the update RPCs, so by hand.
+  await page.getByText("Update Build box by hand: paseo plugin update multica", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
   await shoot(page, `${label}-inbox-filters-old-label`);
-  console.log(`${label}: Label: bug leaves Build box out with the update line`);
+  console.log(`${label}: Label: bug leaves Build box out with the update line, and says how to update it`);
   await clear();
   // Presets still work with one host that has none.
   await openMenu();
@@ -6541,6 +6693,17 @@ try {
       await context.close();
     }
   }
+  if (only === "update") {
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, ...(compact ? { hasTouch: true } : {}) });
+      await shootUpdate(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `update-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
+      await context.close();
+    }
+  }
   if (only === "inbox-filters-old") {
     if (!secondHome) throw new Error("--only inbox-filters-old needs --second-home (a host on the plugin from before #141)");
     for (const label of sizes) {
@@ -6685,7 +6848,7 @@ try {
       await context.close();
     }
   }
-  for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" || only === "notices" ? [] : sizes) {
+  for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" || only === "notices" || only === "update" ? [] : sizes) {
     if (only === "theme") {
       await shootTheme(label);
       continue;

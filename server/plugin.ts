@@ -20,6 +20,7 @@ import { localPushHooks } from "./watch/local-push.ts";
 import { runMultica } from "./cli.ts";
 import { jsonBytes, perfEnabled, perfSpan } from "./perf.ts";
 import { registerAgentTools } from "./agent-tools.ts";
+import { registerPluginUpdate } from "./plugin-update-handlers.ts";
 import { DEFAULT_CONNECTION_ID } from "../shared/contracts.ts";
 import { chatArchiveRpc, chatCreateRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc, chatStopRpc } from "../shared/contracts.ts";
 import { permissionRespondRpc, archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, queuedCommentRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, inboxPresetsRpc, inboxPresetsPutRpc, searchRpc, linkScopeRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, issuesSinceRpc, commentsSinceRpc, chatSinceRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
@@ -49,6 +50,8 @@ export function contribute(host: PluginServerContext) {
   // Inbox presets (issue #138) belong to the host, not to one of its connections.
   server.handle(inboxPresetsRpc, () => listPresets());
   server.handle(inboxPresetsPutRpc, ({ presets }) => putInboxPresets(presets));
+  // The plugin's version on this host and updating it (issue #189), also host-wide.
+  registerPluginUpdate(server);
   // The default connection is named by the user, else after its workspace ("Lumen"), else "Default".
   server.handle(connectionsRpc, async (_input, context) => {
     const [list, custom] = await Promise.all([all.list(context.paseo), (all.defaultLabel?.() ?? null)]);

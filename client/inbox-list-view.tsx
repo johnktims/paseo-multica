@@ -28,6 +28,7 @@ import { font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 import { HeaderChatButton } from "./chat-panel";
 import { useFabInset } from "./chat-panel";
+import { HostUpdateHint } from "./plugin-update-view";
 
 interface InboxListProps {
   theme: PluginTheme;
@@ -229,6 +230,9 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen, cha
   // A host a filter empties because it has no such value, or can't filter (an older plugin): said
   // once, quietly, under the rows.
   const notes = list.filtered && !list.loading ? quietNotes(list.filters, list.all, filterContext, list.catalogs.legacy) : [];
+  // Hosts on an older plugin that a note says need an update: the Update button under the notes
+  // (issue #189), or how to update by hand.
+  const oldHosts = notes.some((note) => note.includes("needs a plugin update")) ? [...new Set([...[...list.catalogs.legacy].map((key) => parseSourceKey(key).hostId), ...list.all.filter((row) => row.legacy).map((row) => row.hostId)])] : [];
   return (
     <View style={{ flex: 1, backgroundColor: colors.page }}>
       <View
@@ -312,6 +316,7 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen, cha
             <ListEmpty theme={theme} title={empty.title} hint={empty.hint} />
           ))}
         {notes.length && rows.length === 0 ? <QuietNotes theme={theme} notes={notes} /> : null}
+        {oldHosts.length && rows.length === 0 ? <HostUpdateHint theme={theme} compact={compact} hostIds={oldHosts} /> : null}
         {shownRows.rows.slice(0, drawn).map(({ item: row, leaving }) => (
           // Each row reads its own host's data (its PR chips).
           <Collapse key={row.key} testID={leaving ? "leaving-row" : undefined} open={!leaving} ms={duration.base} onClosed={() => shownRows.gone(row.key)}>
@@ -337,6 +342,7 @@ export function InboxList({ theme, compact, tab, onTab, selectedKey, onOpen, cha
           </Collapse>
         ))}
         {notes.length && rows.length > 0 ? <QuietNotes theme={theme} notes={notes} /> : null}
+        {oldHosts.length && rows.length > 0 ? <HostUpdateHint theme={theme} compact={compact} hostIds={oldHosts} /> : null}
       </ScrollView>
       <Fade show={keep.fresh > 0} appear pointerEvents="box-none" style={{ position: "absolute", top: 8, left: 0, right: 0, alignItems: "center" }}>
         <View pointerEvents="box-none" style={{ alignItems: "center" }}>
