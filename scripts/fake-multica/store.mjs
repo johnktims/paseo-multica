@@ -124,7 +124,7 @@ export function createIssue(state, { title, description, projectId, creatorId, c
     id: nextId(state, "e1"),
     workspace_id: state.workspace_id,
     number,
-    identifier: `LUM-${number}`,
+    identifier: `${state.issuePrefix ?? "LUM"}-${number}`,
     title,
     description: description ?? "",
     status: "todo",

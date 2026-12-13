@@ -622,7 +622,9 @@ function run(argv) {
 const argv = process.argv.slice(2);
 if (process.env.FAKE_MULTICA_LOG) appendFileSync(process.env.FAKE_MULTICA_LOG, `${new Date().toISOString()} multica ${argv.join(" ")}\n`);
 try {
-  process.stdout.write(`${JSON.stringify(run(argv))}\n`);
+  // Unlike the data commands, config show only supports text output.
+  if (argv.join(" ") === "config show") console.log(`server_url:    ${process.env.FAKE_MULTICA_SERVER_URL || "(not set)"}`);
+  else process.stdout.write(`${JSON.stringify(run(argv))}\n`);
 } catch (error) {
   process.stderr.write(`${error.message}\n`);
   process.exitCode = 1;
