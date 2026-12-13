@@ -543,6 +543,9 @@ function seedDefault(now) {
     runMessages,
     activities,
     notifications,
+    // Agents whose running turns can't take added messages (issue #188): runs show
+    // `can_supplement: false`, so a comment can't be steered into them. Not in any CLI answer.
+    noAddedMessages: [ids.docsBot],
     counter: 1000,
   };
 }

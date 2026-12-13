@@ -14,6 +14,7 @@ import type {
   assignRpc,
   permissionRespondRpc,
   cancelRunRpc,
+  queuedCommentRpc,
   chatArchiveRpc,
   chatCreateRpc,
   chatReadRpc,
@@ -90,6 +91,8 @@ export interface Backend {
   createIssue: Method<typeof createIssueRpc>;
   updateIssue: Method<typeof updateIssueRpc>;
   cancelRun: Method<typeof cancelRunRpc>;
+  // A comment waiting behind a run: into the running turn, or taken back (issue #188).
+  queuedComment: Method<typeof queuedCommentRpc>;
   inboxAction: Method<typeof inboxActionRpc>;
   inboxBulk: Method<typeof inboxBulkRpc>;
   inboxBulkRows: Method<typeof inboxBulkRowsRpc>;

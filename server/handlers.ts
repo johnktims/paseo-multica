@@ -1,8 +1,9 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import type { queuedCommentRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { issueActivity, summarizeRuns, toRun, usableAgents, type InvocableAgent, type IssueActivity, type RawRun } from "./agents.ts";
 import { fetchFolders, listPins, multicaApi, setProjectPin } from "./api.ts";
-import { CliTimeoutError, runMultica, runMulticaWithStdin } from "./cli.ts";
+import { CliTimeoutError, runMultica, runMulticaText, runMulticaWithStdin } from "./cli.ts";
+import { moveQueued, type QueuedCli, type RawQueuedRun, type RawThreadComment } from "./queued-comment.ts";
 import { COMMENT_LIMIT, COMMENT_TIMEOUT_MS, failureMessage, findEarlier, idempotencyKey, keyUnsupported, replayed } from "./comment-add.ts";
 import { DEFAULT_CONNECTION, perConnection, withConnection } from "./connection.ts";
 import { emojiAvatar, previewText } from "../shared/inbox-text.ts";
@@ -28,6 +29,7 @@ interface RawComment {
   author_type: string;
   author_id: string;
   content: string;
+  attachments?: unknown[] | null;
 }
 
 const RUNS_IN_ISSUE_DETAIL = 5;
@@ -185,11 +187,12 @@ export async function getAgents(_: RpcInput<typeof agentsRpc>): Promise<RpcOutpu
 }
 
 export async function getComments({ issueId }: RpcInput<typeof commentsRpc>): Promise<RpcOutput<typeof commentsRpc>> {
-  const [agents, people, comments, activeRuns] = await Promise.all([
+  const [agents, people, comments, activeRuns, me] = await Promise.all([
     mentionableAgents(knownAgents()),
     knownPeople(),
     runMultica(["issue", "comment", "list", issueId]) as Promise<RawComment[] | null>,
     runMultica(["issue", "runs", issueId, "--active"]) as Promise<RawRun[] | null>,
+    currentUserId().catch(() => null),
   ]);
   const toComment = (raw: RawComment) => ({
     id: raw.id,
@@ -197,6 +200,8 @@ export async function getComments({ issueId }: RpcInput<typeof commentsRpc>): Pr
     authorIsAgent: raw.author_type === "agent",
     content: raw.content,
     createdAt: raw.created_at,
+    mine: raw.author_type === "member" && raw.author_id === me,
+    attachments: raw.attachments?.length ?? 0,
   });
   const threads = buildThreads(comments ?? []).map(({ root, replies }) => ({
     root: toComment(root),
@@ -248,6 +253,34 @@ export async function addComment({ issueId, content, parentId, clientId, retry, 
     }
     return post(null);
   }
+}
+
+// The up arrow, Edit and Cancel on a comment waiting behind a run (issue #188; server/queued-comment.ts).
+// One move per comment at a time: a double tap, or a second device, gets the first one's answer.
+const moving = new Map<string, Promise<RpcOutput<typeof queuedCommentRpc>>>();
+
+const queuedCli: QueuedCli = {
+  runs: async (issueId) => ((await runMultica(["issue", "runs", issueId])) as RawQueuedRun[] | null) ?? [],
+  thread: async (issueId, commentId) => ((await runMultica(["issue", "comment", "list", issueId, "--thread", commentId, "--full"])) as RawThreadComment[] | null) ?? [],
+  me: () => currentUserId(),
+  cancel: async (issueId, runId) => (await runMultica(["issue", "cancel-task", runId, "--issue", issueId])) as RawQueuedRun,
+  rerun: (issueId, runId) => runMultica(["issue", "rerun-task", runId, "--issue", issueId]),
+  post: (issueId, content, parentId, steerRunId, key) =>
+    runMulticaWithStdin(["issue", "comment", "add", issueId, "--content-stdin", "--steer", steerRunId, ...(parentId ? ["--parent", parentId] : []), "--idempotency-key", key], content, { timeoutMs: COMMENT_TIMEOUT_MS }),
+  remove: (commentId) => runMulticaText(["issue", "comment", "delete", commentId]),
+  agentName: async (agentId) => (await knownPeople()).get(agentId) ?? "The agent",
+};
+
+export function moveQueuedComment(input: RpcInput<typeof queuedCommentRpc>): Promise<RpcOutput<typeof queuedCommentRpc>> {
+  const key = `${input.issueId}:${input.commentId}`;
+  const running = moving.get(key);
+  if (running) return running;
+  const move = moveQueued(queuedCli, input).finally(() => {
+    moving.delete(key);
+    announce([TOPICS.runs, issueTopic(input.issueId)]);
+  });
+  moving.set(key, move);
+  return move;
 }
 
 // Pinned issues need their key and title: one `issue get` each (pins are few). A pinned issue that

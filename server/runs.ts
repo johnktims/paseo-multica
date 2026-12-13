@@ -12,6 +12,10 @@ export interface RawRunDetail extends RawRun {
   completed_at?: string | null;
   attribution?: { source?: string; evidence?: { kind?: string; ref_id?: string | null } | null; initiator?: Person | null; originator?: Person | null } | null;
   usage?: { input_tokens?: number; output_tokens?: number }[] | null;
+  // Multica's own link to the comment that started it, kept on a rerun (issue #188).
+  trigger_comment_id?: string | null;
+  // A running run that takes added messages (`issue comment add --steer`).
+  can_supplement?: boolean;
 }
 
 export interface RawRunMessage {
@@ -117,11 +121,13 @@ export function toRunEntries(runs: RawRunDetail[], people: Map<string, string>, 
     tokens: runTokens(run),
     latestStep: isActiveRun(run.status) ? (steps.get(run.id) ?? null) : null,
     triggerCommentId: triggerCommentId(run),
+    ...(run.status === "running" && run.can_supplement ? { canSupplement: true } : {}),
   }));
 }
 
 // A run a comment started names it as its evidence ("comment", "comment_mention", replies).
 export function triggerCommentId(run: RawRunDetail): string | null {
+  if (run.trigger_comment_id) return run.trigger_comment_id;
   const evidence = run.attribution?.evidence;
   return evidence?.ref_id && /comment|mention|reply/.test(evidence.kind ?? "") ? evidence.ref_id : null;
 }

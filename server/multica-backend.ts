@@ -1,7 +1,7 @@
 // The Multica backend: today's handlers, which run the `multica` CLI and call Multica's HTTP routes
 // for the connection the request runs in (see connection.ts). Nothing here changes what they do.
 import { NotSupportedError, type Backend } from "./backend.ts";
-import { addComment, assignIssue, cancelRun, createIssue, getAgents, getComments, getInboxCount, getInboxList, getIssue, getIssues, getPins, getRunTranscript, getTicketActivity, getTree, getUsableAgents, listLabels, listStatuses, quickCreate, runInboxAction, runInboxBulk, runInboxBulkRows, getInboxFilterOptions, searchIssues, setPin, setStatus, updateIssue, whoami } from "./handlers.ts";
+import { addComment, assignIssue, cancelRun, moveQueuedComment, createIssue, getAgents, getComments, getInboxCount, getInboxList, getIssue, getIssues, getPins, getRunTranscript, getTicketActivity, getTree, getUsableAgents, listLabels, listStatuses, quickCreate, runInboxAction, runInboxBulk, runInboxBulkRows, getInboxFilterOptions, searchIssues, setPin, setStatus, updateIssue, whoami } from "./handlers.ts";
 import { archiveChat, createChat, getChat, listChats, markChatRead, sendChat } from "./chat.ts";
 import { getLinkScope } from "./links.ts";
 import { getPrList } from "./pr-list.ts";
@@ -38,6 +38,7 @@ export const multicaBackend: Backend = {
   createIssue,
   updateIssue,
   cancelRun,
+  queuedComment: moveQueuedComment,
   inboxAction: runInboxAction,
   inboxBulk: runInboxBulk,
   inboxBulkRows: runInboxBulkRows,

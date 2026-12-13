@@ -228,6 +228,11 @@ const comment = z.object({
   authorIsAgent: z.boolean(),
   content: z.string(),
   createdAt: z.string(),
+  // Yours (issue #188): a queued comment of yours can be sent into the running turn, edited or
+  // withdrawn. Missing from older servers: treated as not yours.
+  mine: z.boolean().optional(),
+  // How many files it carries; Multica can't add those to a running turn.
+  attachments: z.number().optional(),
 });
 
 const thread = z.object({ root: comment, replies: z.array(comment) });
@@ -1271,6 +1276,9 @@ const runEntry = z.object({
   // The comment that started the run (or, for runs Multica merged several replies into, the newest
   // of them). Missing from older servers.
   triggerCommentId: z.string().nullish(),
+  // A running run that can take added messages (Multica's `can_supplement`, a local agent whose
+  // provider can steer its turn; issue #188). Missing: it can't.
+  canSupplement: z.boolean().optional(),
 });
 
 const transcriptEntry = z.object({
@@ -1327,6 +1335,33 @@ export const cancelRunRpc = defineRpc({
   name: "multica.run.cancel",
   input: z.object({ issueId: recordId, runId: recordId }),
   output: z.object({ ok: z.boolean() }),
+});
+
+// A comment of yours still waiting behind a run (issue #188), on the host in one call:
+// - "steer": into the running turn (the up arrow). Multica has no way to move a posted comment, so
+//   the host cancels the comment's queued run, posts the same text with `--steer <run>` and deletes
+//   the original (server/queued-comment.ts); a local connection promotes the queued message.
+// - "withdraw": taken back so the agent never gets it (Cancel, and Edit, which puts `content` back
+//   in the comment box).
+// `runId` is the queued run the client saw. `outcome` says what happened: steered, queued,
+// coalesced, deferred, blocked (what Multica reported for the moved comment), withdrawn, or nothing
+// changed because the run ahead ended (ended), the comment's run already started (started), the run
+// can't take added messages (unsupported) or the comment isn't waiting any more (gone).
+// `commentId`: the comment in the thread afterwards (the moved copy on Multica).
+export const queuedOutcomes = ["steered", "queued", "coalesced", "deferred", "blocked", "withdrawn", "ended", "started", "unsupported", "gone"] as const;
+export type QueuedOutcome = (typeof queuedOutcomes)[number];
+
+export const queuedCommentRpc = defineRpc({
+  name: "multica.comment.queued",
+  input: z.object({ issueId: recordId, commentId: recordId, runId: recordId, action: z.enum(["steer", "withdraw"]) }),
+  output: z.object({
+    outcome: z.enum(queuedOutcomes),
+    agentName: z.string(),
+    commentId: z.string().nullable(),
+    // Withdrawn: the text and where it was, for Edit and Undo.
+    content: z.string().nullable(),
+    parentId: z.string().nullable(),
+  }),
 });
 
 // Live updates: the server's watcher (and its mutation handlers) push the topics that changed;

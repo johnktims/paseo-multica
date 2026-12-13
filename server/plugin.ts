@@ -22,7 +22,7 @@ import { jsonBytes, perfEnabled, perfSpan } from "./perf.ts";
 import { registerAgentTools } from "./agent-tools.ts";
 import { DEFAULT_CONNECTION_ID } from "../shared/contracts.ts";
 import { chatArchiveRpc, chatCreateRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc, chatStopRpc } from "../shared/contracts.ts";
-import { permissionRespondRpc, archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, inboxPresetsRpc, inboxPresetsPutRpc, searchRpc, linkScopeRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, issuesSinceRpc, commentsSinceRpc, chatSinceRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import { permissionRespondRpc, archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, queuedCommentRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, inboxPresetsRpc, inboxPresetsPutRpc, searchRpc, linkScopeRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, issuesSinceRpc, commentsSinceRpc, chatSinceRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 // What each list of tickets last answered with, for issuesSinceRpc (performance round 3).
 // Versions of the long lists, for the *.since RPCs (performance round 3): each kind its own, so
 // many open chats never push a board's list out.
@@ -114,6 +114,7 @@ export function contribute(host: PluginServerContext) {
   route(ticketActivityRpc, (backend, input) => backend.ticketActivity(input));
   route(runTranscriptRpc, (backend, input) => backend.runTranscript(input));
   route(cancelRunRpc, (backend, input) => backend.cancelRun(input));
+  route(queuedCommentRpc, (backend, input) => backend.queuedComment(input));
   route(archiveIssueRpc, (backend, input) => backend.archiveIssue(input));
   route(permissionRespondRpc, (backend, input) => backend.respondPermission(input));
   route(chatsRpc, (backend, input) => backend.chats(input));

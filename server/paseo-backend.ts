@@ -11,7 +11,7 @@
 // Stop is local-stop.ts. Archiving archives the workspace and keeps the ticket's fields.
 import { keyPrefixes } from "./links.ts";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import { CHAT_INBOX_PREFIX, type InboxListEntry, type IssueCard, type PrListRow, type PrSummary, type RunEntry, type Thread, type issueRpc, type IssueChange, type createIssueRpc, type prListRpc } from "../shared/contracts.ts";
+import { CHAT_INBOX_PREFIX, type InboxListEntry, type IssueCard, type PrListRow, type PrSummary, type RunEntry, type Thread, type issueRpc, type IssueChange, type QueuedOutcome, type createIssueRpc, type prListRpc } from "../shared/contracts.ts";
 import { agentEvent, applyAction, bulkMarks, isRead, newestEvent, permissionEventId, permissionText, placeOf, prEvent, pruneMarks, type InboxMark, type InboxPlace, type LocalEvent } from "./local-inbox.ts";
 import { NotSupportedError, type Backend } from "./backend.ts";
 import { COMMENT_LIMIT, idempotencyKey } from "./comment-add.ts";
@@ -26,6 +26,7 @@ import {
   agentSummaries,
   assigneeIdOf,
   assignKeys,
+  canSteer,
   createdEvent,
   encodeId,
   labelOf,
@@ -36,6 +37,7 @@ import {
   noteThreads,
   notesOf,
   parseRunId,
+  queuedCommentId,
   providerName,
   rawMeta,
   splitChoice,
@@ -1117,6 +1119,41 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       timelines.delete(agent.id);
       publish([TOPICS.runs, TOPICS.issues, ...ticketTopics(encodeId(workspace.id))]);
       return { ok: true };
+    },
+
+    // The up arrow, Edit and Cancel on a comment waiting in an agent's queue (issue #188): Paseo's
+    // own queue does both, as its composer's queue rows do. Any waiting comment can go (Paseo's rows
+    // each have Send now); the ones before it still reach the agent with its next turn.
+    async queuedComment({ issueId, commentId, runId, action }) {
+      const state = await load();
+      const workspace = find(state, issueId);
+      const parsed = parseRunId(runId);
+      const agent = parsed?.queued ? agentsOf(state, workspace).find((item) => encodeId(item.id) === parsed.agent) : undefined;
+      if (!parsed || !agent) throw new Error(`No queued run ${runId} on this ticket`);
+      const agentName = nameOf(state, agent);
+      const handle = paseo.agents.ref(agent.id);
+      const queue = queueOf(handle);
+      const item = queue ? (await queue.list()).items.find((entry) => entry.seq === parsed.seq) : undefined;
+      const answer = (outcome: QueuedOutcome, rest: { content?: string; parentId?: string | null } = {}) => ({ outcome, agentName, commentId: outcome === "withdrawn" ? null : commentId, content: rest.content ?? null, parentId: rest.parentId ?? null });
+      if (!queue || !item || queuedCommentId(agent.id, item) !== commentId) return answer("started");
+      const done = () => {
+        timelines.delete(agent.id);
+        publish([TOPICS.runs, TOPICS.issues, ...ticketTopics(encodeId(workspace.id))]);
+      };
+      if (action === "withdraw") {
+        const result = (await queue.withdraw(item.id)) as { withdrawn?: boolean } | null | undefined;
+        done();
+        if (result && result.withdrawn === false) return answer("started");
+        // Edit puts it back in the reply box of the agent's thread, which reaches the same agent.
+        const thread = toThread(agent, await turnsOf(agent), agentName);
+        return answer("withdrawn", { content: item.text, parentId: thread?.root.id ?? null });
+      }
+      const fresh = (await handle.refresh?.().catch(() => null))?.agent ?? agent;
+      if (fresh.status !== "running") return answer("ended");
+      if (!canSteer(fresh)) return answer("unsupported");
+      const result = (await queue.promote(item.id, "steer")) as { promoted?: boolean } | null | undefined;
+      done();
+      return answer(result && result.promoted === false ? "started" : "steered");
     },
 
     // Marks the event the row showed (`notificationId`): a newer event on the ticket stays as it is.
