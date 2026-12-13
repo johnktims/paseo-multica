@@ -48,13 +48,16 @@ test("signature and layout ignore the declared type", () => {
 });
 
 test("an older host has no files on comments and no attachment handler", async () => {
-  const host = async (name: string) => {
+  const host = async (name: string, prefix = "No handler for") => {
     if (name === commentsRpc.name) return { threads: [{ root: { id: "root", authorName: "Helper", authorIsAgent: true, content: image, createdAt: "" }, replies: [] }], workingAgents: [], agents: [] };
-    throw new Error("No handler for " + name);
+    throw new Error(`${prefix} ${name}`);
   };
   const { threads } = commentsRpc.output.parse(await host(commentsRpc.name));
   const root = threads[0]!.root;
   assert.deepEqual(splitBody(root.content, root.files), [{ id: "a", name: "Chart" }]);
-  await assert.rejects(host(attachmentRpc.name), (error: Error) =>
-    fileError(error.message, "Desk") === "Desk needs a plugin update to show files");
+  for (const prefix of ["No handler for", "Unknown"]) {
+    await assert.rejects(host(attachmentRpc.name, prefix), (error: Error) =>
+      fileError(error.message, "Desk") === "Desk needs a plugin update to show files");
+  }
+  assert.equal(fileError("Attachment HTTP 503", "Desk"), "Couldn't load");
 });

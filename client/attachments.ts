@@ -1,3 +1,4 @@
+import { unknownRpc } from "./plugin-update-model.ts";
 import type { Attachment } from "../shared/contracts.ts";
 
 export type FileRef = Pick<Attachment, "id" | "name"> & Partial<Attachment>;
@@ -80,6 +81,6 @@ export function imageBox({ width, height }: FileRef) {
 }
 
 export function fileError(message: string, host: string) {
-  if (/unknown rpc|not found|no handler|not registered|unsupported|does not contribute/i.test(message)) return `${host} needs a plugin update to show files`;
+  if (unknownRpc(message)) return `${host} needs a plugin update to show files`;
   return message.includes("Too large") ? "Too large to preview" : "Couldn't load";
 }
