@@ -16,10 +16,11 @@
 // next only when that one has gone in: each message is answered on its own, in order, as on
 // Multica. The queue moves on when a turn ends (Paseo's agent.turn.after hook), on the live
 // updates' looks, and whenever the chat is sent to or read.
+import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import { chatInboxId, type ChatSummary, type InboxListEntry, type PermissionRequestView, type chatArchiveRpc, type chatCreateRpc, type chatReadRpc, type chatRpc, type chatSendRpc, type chatsRpc, type chatStopRpc } from "../shared/contracts.ts";
+import { chatInboxId, type ChatSummary, type InboxListEntry, type PermissionRequestView, type ChatQueuedOutcome, type chatArchiveRpc, type chatCreateRpc, type chatQueuedRpc, type chatReadRpc, type chatRpc, type chatSendRpc, type chatsRpc, type chatStopRpc } from "../shared/contracts.ts";
 import { NotSupportedError } from "./backend.ts";
 import { COMMENT_LIMIT, idempotencyKey } from "./comment-add.ts";
 import { chatIdOf, chatMetaOf, CHAT_META, isChatAgent, readMark, toChatSummary, toConversation, type Conversation } from "./local-chat.ts";
@@ -27,7 +28,7 @@ import { isRead, permissionEvent, permissionText, type InboxMark } from "./local
 import { dataDir, readStore, updateStore, type ChatRecord, type StoreData } from "./local-store.ts";
 import { stopAgent, stopSupport } from "./local-stop.ts";
 import { chatSupport, queueOf, type AgentHandle, type LocalAgent, type LocalPaseo, type LocalProject, type QueueItem, type TimelineEntry } from "./paseo-api.ts";
-import { assigneeIdOf, encodeId, messageCommentId, providerName, splitTurns, type Turn } from "./paseo-model.ts";
+import { assigneeIdOf, canSteer, encodeId, MESSAGE_PREFIX, messageCommentId, providerName, queuedCommentId, splitTurns, userCommentId, type Turn } from "./paseo-model.ts";
 import { publish } from "./watch/hub.ts";
 import { TOPICS } from "./watch/diff.ts";
 
@@ -75,6 +76,25 @@ export function pumpChat(paseo: LocalPaseo, agentId: string): Promise<void> {
   return run;
 }
 
+// Runs `work` in the chat's queue's turn: the queue above and the actions on a queued message
+// (chatQueued) never overlap, so a message can't be handed to Paseo while it is being changed.
+function inQueueTurn<T>(agentId: string, work: () => Promise<T>): Promise<T> {
+  const before = pumps.get(agentId) ?? Promise.resolve();
+  const run = before.catch(() => {}).then(work);
+  const marker = run.then(() => {}, () => {});
+  pumps.set(agentId, marker);
+  void marker.finally(() => {
+    if (pumps.get(agentId) === marker) pumps.delete(agentId);
+  });
+  return run;
+}
+
+// The key a message edited in Paseo's queue goes on with: the same edit of the same message always
+// gives the same one, and it keeps the plugin's prefix, so the chat still knows it as yours.
+export function editedKey(messageId: string, content: string): string {
+  return `${MESSAGE_PREFIX}e${createHash("sha256").update(`${messageId}\n${content}`).digest("hex").slice(0, 24)}`;
+}
+
 // Resolves once no chat's queue is moving (tests).
 export async function chatQueuesIdle(): Promise<void> {
   while (pumps.size) await Promise.all([...pumps.values()].map((run) => run.catch(() => {})));
@@ -106,6 +126,13 @@ async function drop(agentId: string, messageId: string): Promise<void> {
   await updateStore((data) => {
     const chat = data.chats.find((item) => item.agentId === agentId);
     if (chat) chat.pending = chat.pending.filter((item) => item.id !== messageId);
+  });
+}
+
+async function updatePending(agentId: string, change: (pending: StoreData["chats"][number]["pending"]) => StoreData["chats"][number]["pending"]): Promise<void> {
+  await updateStore((data) => {
+    const chat = data.chats.find((item) => item.agentId === agentId);
+    if (chat) chat.pending = change(chat.pending);
   });
 }
 
@@ -227,7 +254,9 @@ export function localChats(context: ChatContext) {
       const agent = find(current, chatId);
       const shown = await view(current, agent);
       if (shown.record?.pending.length) void pumpChat(paseo, agent.id).catch(() => {});
-      return { chat: shown.summary, messages: shown.conversation.messages, turn: shown.conversation.turn, stop: stopSupport(paseo.agents.ref(agent.id)), permissions: permissionsOf(current, agent) };
+      const handle = paseo.agents.ref(agent.id);
+      const steer = shown.conversation.turn?.state === "running" && canSteer(agent) && typeof handle.send === "function";
+      return { chat: shown.summary, messages: shown.conversation.messages, turn: shown.conversation.turn, stop: stopSupport(handle), permissions: permissionsOf(current, agent), queue: { steer } };
     },
 
     // A background agent in the scratch folder (or the project's), with no prompt yet: it answers
@@ -348,6 +377,83 @@ export function localChats(context: ChatContext) {
       void pumpChat(paseo, agent.id).catch(() => {});
       publish([...chatTopics(agent.id), TOPICS.inbox]);
       return { ok: true };
+    },
+
+    // Edit, the up arrow and Cancel on a message of yours still waiting (multica.chat.queued). It
+    // waits in one of two places: first in Paseo's queue (the one the queue above handed over), or
+    // in the plugin's list behind it. Paseo's queue withdraws and promotes ("steer": into the turn
+    // in flight, as Paseo's own Send now does when the agent can be steered); the plugin's list is
+    // changed in place. Either way the message keeps its place, and the check that it still waits
+    // and the change happen in the queue's turn, so the queue can't hand it over meanwhile.
+    async chatQueued({ chatId, messageId, action, content }: RpcInput<typeof chatQueuedRpc>): Promise<RpcOutput<typeof chatQueuedRpc>> {
+      supported();
+      if (action === "replace") {
+        if (!content?.trim()) throw new Error("A message needs some text.");
+        if (content.length > COMMENT_LIMIT) throw new Error(`A message holds at most ${COMMENT_LIMIT.toLocaleString("en-US")} characters; this one has ${content.length.toLocaleString("en-US")}.`);
+      }
+      const current = await state();
+      const agent = find(current, chatId);
+      const agentName = providerName(agent.provider, current.labels);
+      const handle = paseo.agents.ref(agent.id);
+      const answer = (outcome: ChatQueuedOutcome, rest: { messageId?: string | null; content?: string | null } = {}) => ({ outcome, agentName, messageId: rest.messageId === undefined ? messageId : rest.messageId, content: rest.content ?? null });
+      const result = await inQueueTurn(agent.id, async () => {
+        const record = (await readStore()).chats.find((chat) => chat.agentId === agent.id);
+        const index = record?.pending.findIndex((item) => messageCommentId(agent.id, item.id) === messageId) ?? -1;
+        const listed = index >= 0 ? record!.pending[index]! : null;
+        const queue = queueOf(handle);
+        const inPaseo = !listed && queue ? (await queue.list().catch(() => null))?.items.find((item) => queuedCommentId(agent.id, item) === messageId) : undefined;
+        if (!listed && !inPaseo) {
+          // Not waiting any more: gone in (or taken back elsewhere). Nothing changes.
+          const page = await handle.timeline.refetch({ direction: "tail", limit: PAGE }).catch(() => null);
+          const went = Boolean(page?.entries.some((entry) => entry.item.type === "user_message" && userCommentId(agent.id, entry) === messageId));
+          return answer(went ? "started" : "gone", went ? {} : { messageId: null });
+        }
+
+        if (action === "steer") {
+          const fresh = await agentNow(paseo, handle, agent.id);
+          if (!fresh || fresh.status !== "running") return answer("ended");
+          if (!canSteer(fresh) || typeof handle.send !== "function") return answer("unsupported");
+          if (inPaseo) {
+            const promoted = (await queue!.promote(inPaseo.id, "steer")) as { promoted?: boolean } | null | undefined;
+            return answer(promoted && promoted.promoted === false ? "started" : "steered");
+          }
+          await updatePending(agent.id, (pending) => pending.filter((item) => item.id !== listed!.id));
+          try {
+            await handle.send(listed!.text, { messageId: listed!.id, activeTurnBehavior: "steer" });
+          } catch (error) {
+            // Back where it was: it still waits.
+            await updatePending(agent.id, (pending) => (pending.some((item) => item.id === listed!.id) ? pending : [...pending.slice(0, index), listed!, ...pending.slice(index)]));
+            throw new Error(`Paseo didn't take it, so it stays queued: ${(error as Error).message}`);
+          }
+          return answer("steered");
+        }
+
+        if (action === "withdraw") {
+          if (inPaseo) {
+            const withdrawn = (await queue!.withdraw(inPaseo.id)) as { withdrawn?: boolean } | null | undefined;
+            if (withdrawn && withdrawn.withdrawn === false) return answer("started");
+            return answer("withdrawn", { messageId: null, content: inPaseo.text });
+          }
+          await updatePending(agent.id, (pending) => pending.filter((item) => item.id !== listed!.id));
+          return answer("withdrawn", { messageId: null, content: listed!.text });
+        }
+
+        // Edit: in place in the plugin's list. From Paseo's queue, where it is first in line, it is
+        // taken back and put first in the list under a new key, so the queue hands it over next.
+        if (listed) {
+          await updatePending(agent.id, (pending) => pending.map((item) => (item.id === listed.id ? { ...item, text: content! } : item)));
+          return answer("edited");
+        }
+        const withdrawn = (await queue!.withdraw(inPaseo!.id)) as { withdrawn?: boolean } | null | undefined;
+        if (withdrawn && withdrawn.withdrawn === false) return answer("started");
+        const key = editedKey(inPaseo!.id, content!);
+        await updatePending(agent.id, (pending) => [{ id: key, text: content!, at: inPaseo!.enqueuedAt }, ...pending.filter((item) => item.id !== key)]);
+        return answer("edited", { messageId: messageCommentId(agent.id, key) });
+      });
+      context.forget(agent.id);
+      publish(chatTopics(agent.id));
+      void pumpChat(paseo, agent.id).catch((error: Error) => console.error(`[multica] chat send failed: ${error.message}`));
+      return result;
     },
   };
 

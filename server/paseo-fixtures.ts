@@ -101,7 +101,7 @@ export interface StubPaseo extends LocalPaseo {
   metadataWrites: { id: string; patch: Record<string, unknown> }[];
   timelineReads: string[];
   // Writes, in order: every send as Paseo got it, workspaces and agents created, archives, stops.
-  sends: { agentId: string; text: string; messageId?: string; activeTurnBehavior?: string; delivered: "turn" | "queued" | "duplicate" | "interrupted" }[];
+  sends: { agentId: string; text: string; messageId?: string; activeTurnBehavior?: string; delivered: "turn" | "queued" | "duplicate" | "interrupted" | "steered" }[];
   created: { workspaces: { id: string; options: unknown }[]; agents: { id: string; workspaceId: string; options: AgentCreateOptions | AgentStartOptions }[] };
   archived: string[];
   stops: string[];
@@ -337,6 +337,12 @@ export function stubPaseo(options: StubOptions = {}): StubPaseo {
                     const queue = queueFor(id);
                     queue.items.push({ id: sendOptions.messageId ?? `m${queue.items.length}`, seq: queue.items.length + 1, enqueuedAt: now(), text });
                     return void stub.sends.push({ ...record, delivered: "queued" });
+                  }
+                  // Steering joins the running turn as one more user message in it, when the agent can be steered.
+                  const turn = target().activeTurn;
+                  if (busy && turn && sendOptions.activeTurnBehavior === "steer" && target().capabilities?.supportsActiveTurnSteering) {
+                    (timelines[id] ??= []).push(entry(lastSeq(id) + 1, now(), turn.turnId, { type: "user_message", text, messageId: sendOptions.messageId }));
+                    return void stub.sends.push({ ...record, delivered: "steered" });
                   }
                   stub.sends.push({ ...record, delivered: busy ? "interrupted" : "turn" });
                   startTurn(id, [{ text, messageId: sendOptions.messageId }]);

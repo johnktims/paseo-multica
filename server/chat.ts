@@ -18,7 +18,7 @@ import { messageFiles, type RawAttachment } from "./attachments.ts";
 // tested; the handlers at the end call the routes.
 import { createHash } from "node:crypto";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { ChatMessage, ChatSummary, chatArchiveRpc, chatCreateRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc } from "../shared/contracts.ts";
+import type { ChatMessage, ChatQueuedOutcome, ChatSummary, chatArchiveRpc, chatCreateRpc, chatQueuedRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc } from "../shared/contracts.ts";
 import { ApiError, ApiTimeoutError, API_TIMEOUT_MS, multicaApi } from "./api.ts";
 import { runMultica } from "./cli.ts";
 import { emojiAvatar } from "../shared/inbox-text.ts";
@@ -53,6 +53,8 @@ export interface RawPendingTask {
   task_id?: string | null;
   status?: string | null;
   created_at?: string | null;
+  // The turn in flight can take added messages (a message sent with `steer: true` joins it).
+  can_supplement?: boolean | null;
   queued_tasks?: { task_id: string; status?: string | null; created_at: string; message_id?: string | null; content?: string | null }[] | null;
 }
 
@@ -200,7 +202,7 @@ export async function getChat({ chatId }: RpcInput<typeof chatRpc>, api: Api = m
   const row = list?.find((item) => item.id === chatId);
   const merged = row ? { ...session, unread_count: row.unread_count, has_unread: row.has_unread, last_message: row.last_message } : session;
   const chat = toChatSummary(merged, agents, new Set(conversation.turn ? [chatId] : []));
-  return { chat, ...conversation };
+  return { chat, ...conversation, queue: { steer: conversation.turn?.state === "running" && pending?.can_supplement === true } };
 }
 
 export async function createChat({ agentId }: RpcInput<typeof chatCreateRpc>, api: Api = multicaApi): Promise<RpcOutput<typeof chatCreateRpc>> {
@@ -252,4 +254,129 @@ export async function archiveChat({ chatId, archived }: RpcInput<typeof chatArch
   chatsChanged();
   publish(["chats", `chat:${chatId}`]);
   return { ok: true };
+}
+
+// --- A queued message of yours: Edit, the up arrow and Cancel -------------------------------------
+//
+// What a real Multica (0.14.1) offers, read from its own web app's calls: `POST /api/tasks/<task>/
+// cancel?expected_status=queued&chat_session_id=<chat>&queue_action=remove` takes a queued message's
+// turn back (409 once it has started, so it is also the check that it still waits) and answers with
+// the task and `cancelled_chat_message` (its text). A message sent with `steer: true` while the turn
+// in flight `can_supplement` joins that turn (`steered: true` in the answer); otherwise it queues like
+// any other. There is no way to change a queued message or move it into the running turn, so Edit
+// and the up arrow take it back and send its text again; Multica's own "Send now" stops the reply in
+// flight instead, which isn't what the up arrow does.
+
+export interface RawCancelAnswer {
+  status?: string | null;
+  cancelled_chat_message?: { message_id?: string | null; content?: string | null } | null;
+}
+
+const QUEUED_POST_ATTEMPTS = 3;
+
+// The submission id of a message sent again: the same action on the same message with the same text
+// always gives the same one, so a repeat never sends it twice.
+export function resendKey(action: string, messageId: string, content: string): string {
+  return `queued-${action}-${messageId}-${createHash("sha256").update(content).digest("hex").slice(0, 16)}`;
+}
+
+const actingOn = new Map<string, Promise<RpcOutput<typeof chatQueuedRpc>>>();
+
+// One call per tap; the same tap again (a double tap, a retry) joins the one in flight, another
+// action on the same message waits for it and then finds the message as it left it.
+export function queuedChat(input: RpcInput<typeof chatQueuedRpc>, api: Api = multicaApi, agentsOf: () => Promise<Map<string, ChatAgent>> = loadAgents): Promise<RpcOutput<typeof chatQueuedRpc>> {
+  const key = `${input.chatId}:${input.messageId}`;
+  const same = `${key}:${input.action}:${input.content ?? ""}`;
+  const running = actingOn.get(same);
+  if (running) return running;
+  const before = [...actingOn.entries()].find(([other]) => other.startsWith(`${key}:`))?.[1];
+  const next = (before ? before.catch(() => null) : Promise.resolve(null)).then(() => moveQueuedChat(input, api, agentsOf));
+  actingOn.set(same, next);
+  // Registered before anyone awaits it, so a tap after this one ends starts afresh.
+  const done = () => {
+    if (actingOn.get(same) === next) actingOn.delete(same);
+  };
+  next.then(done, done);
+  return next;
+}
+
+export async function moveQueuedChat({ chatId, messageId, action, content }: RpcInput<typeof chatQueuedRpc>, api: Api = multicaApi, agentsOf: () => Promise<Map<string, ChatAgent>> = loadAgents): Promise<RpcOutput<typeof chatQueuedRpc>> {
+  if (action === "replace" && !content?.trim()) throw new Error("A message needs some text.");
+  const path = sessionPath(chatId);
+  const [session, pending, agents, shownBefore] = await Promise.all([
+    api("GET", path) as Promise<RawChatSession>,
+    api("GET", `${path}/pending-task`) as Promise<RawPendingTask | null>,
+    agentsOf(),
+    api("GET", `${path}/messages`) as Promise<RawChatMessage[] | null>,
+  ]);
+  const before = shownBefore ?? [];
+  const agentName = agents.get(session.agent_id)?.name ?? "The agent";
+  const answer = (outcome: ChatQueuedOutcome, rest: { messageId?: string | null; content?: string | null } = {}) => ({ outcome, agentName, messageId: rest.messageId === undefined ? messageId : rest.messageId, content: rest.content ?? null });
+  const changed = () => {
+    chatsChanged();
+    publish(["chats", `chat:${chatId}`]);
+  };
+  // Not waiting any more: it went in (or was taken back elsewhere). Nothing changes.
+  const notWaiting = async () => {
+    const shown = ((await api("GET", `${path}/messages`).catch(() => null)) as RawChatMessage[] | null) ?? before;
+    return shown.some((message) => message.id === messageId) ? answer("started") : answer("gone", { messageId: null });
+  };
+  const task = pending?.queued_tasks?.find((item) => item.message_id === messageId);
+  if (!task) return notWaiting();
+  if (action === "steer") {
+    if (!pending?.task_id || !RUNNING.has(pending.status ?? "")) return answer("ended");
+    if (!pending.can_supplement) return answer("unsupported");
+  }
+
+  // The gate: its turn is taken back, or it has started and nothing changes.
+  let cancelled: RawCancelAnswer;
+  try {
+    const query = new URLSearchParams({ expected_status: "queued", chat_session_id: chatId, queue_action: "remove" });
+    cancelled = ((await api("POST", `/api/tasks/${encodeURIComponent(task.task_id)}/cancel?${query}`)) as RawCancelAnswer | null) ?? {};
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 409 || error.status === 404)) return notWaiting();
+    throw new Error(`Multica didn't take it back, so it stays queued: ${sendFailure(error)}`);
+  }
+  changed();
+  const original = cancelled.cancelled_chat_message?.content ?? task.content ?? "";
+  if (action === "withdraw") return answer("withdrawn", { messageId: null, content: original });
+
+  // Sent again: the new text (Edit) or the same, into the reply in flight (the up arrow).
+  const text = action === "replace" ? content! : original;
+  const body = { content: text, submission_id: submissionId(resendKey(action, messageId, text)), steer: action === "steer" };
+  let sent: { message_id?: string; steered?: boolean } | null = null;
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < QUEUED_POST_ATTEMPTS && !sent?.message_id; attempt++) {
+    try {
+      sent = (await api("POST", `${path}/messages`, body)) as { message_id?: string; steered?: boolean } | null;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  changed();
+  if (!sent?.message_id) {
+    // Every answer lost: one may still have landed. A message with this text that wasn't there before
+    // is it (the submission id kept it to one).
+    const known = new Set([...(pending?.queued_tasks ?? []).flatMap((item) => (item.message_id ? [item.message_id] : [])), ...before.map((message) => message.id)]);
+    const landed = await landedCopy(api, path, text, known);
+    if (landed) return answer(action === "replace" ? "edited" : landed.steered ? "steered" : "queued", { messageId: landed.id });
+    console.error(`[multica] a queued chat message was taken back but not sent again: ${sendFailure(lastError)}`);
+    return answer("unsent", { messageId: null, content: text });
+  }
+  if (action === "replace") return answer("edited", { messageId: sent.message_id });
+  return answer(sent.steered ? "steered" : "queued", { messageId: sent.message_id });
+}
+
+// A message of yours with exactly this text that isn't one of `known`: in the reply in flight (shown,
+// with that turn's task) or queued.
+async function landedCopy(api: Api, path: string, text: string, known: ReadonlySet<string>): Promise<{ id: string; steered: boolean } | null> {
+  try {
+    const [messages, pending] = await Promise.all([api("GET", `${path}/messages`) as Promise<RawChatMessage[] | null>, api("GET", `${path}/pending-task`) as Promise<RawPendingTask | null>]);
+    const shown = (messages ?? []).find((message) => message.role === "user" && !known.has(message.id) && (message.content ?? "") === text);
+    if (shown) return { id: shown.id, steered: Boolean(pending?.task_id && shown.task_id === pending.task_id) };
+    const queued = (pending?.queued_tasks ?? []).find((item) => item.message_id && !known.has(item.message_id) && (item.content ?? "") === text);
+    return queued ? { id: queued.message_id!, steered: false } : null;
+  } catch {
+    return null;
+  }
 }

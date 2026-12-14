@@ -17,6 +17,7 @@ import type {
   queuedCommentRpc,
   chatArchiveRpc,
   chatCreateRpc,
+  chatQueuedRpc,
   chatReadRpc,
   chatRpc,
   chatSendRpc,
@@ -109,6 +110,8 @@ export interface Backend {
   chatRead: Method<typeof chatReadRpc>;
   chatArchive: Method<typeof chatArchiveRpc>;
   chatStop: Method<typeof chatStopRpc>;
+  // Edit, the up arrow and Cancel on a queued message of yours (multica.chat.queued).
+  chatQueued: Method<typeof chatQueuedRpc>;
 }
 
 export class NotSupportedError extends Error {}

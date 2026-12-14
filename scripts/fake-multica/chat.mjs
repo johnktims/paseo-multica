@@ -200,7 +200,7 @@ export function advance(state, now = Date.now()) {
   ensure(state);
   let changed = false;
   for (const task of state.chatTasks) {
-    if (task.status === "completed" || task.status === "failed") continue;
+    if (task.status === "completed" || task.status === "failed" || task.status === "cancelled") continue;
     const status = Date.parse(task.ends_at) <= now ? (task.fail ? "failed" : "completed") : Date.parse(task.starts_at) <= now ? "running" : "queued";
     if (status === task.status) continue;
     // A queued message becomes visible when its turn starts, and Multica moves it to just after the
@@ -287,16 +287,21 @@ export function visibleMessages(state, sessionId) {
     .map(({ id, chat_session_id, role, content, task_id, created_at, failure_reason, elapsed_ms, message_kind, attachments }) => ({ attachments, id, chat_session_id, role, content, task_id, created_at, failure_reason, elapsed_ms, message_kind, quick_actions: [] }));
 }
 
+// Whether the turn in flight takes added messages (`steer: true` on a send): a running one, unless
+// chat-control.json says `{"noSteer": true}` (a runtime that can't).
+function canSupplement(head) {
+  return Boolean(head && head.status === "running" && !readChatControl().noSteer);
+}
+
 export function pendingTask(state, sessionId) {
   const [head, ...rest] = pendingTasks(state, sessionId);
   if (!head) return { supports_queue: true, can_supplement: false };
-  // Multica says a running turn can take more input; this plugin doesn't use it.
   return {
     task_id: head.id,
     status: head.status,
     created_at: head.created_at,
     supports_queue: true,
-    can_supplement: head.status === "running",
+    can_supplement: canSupplement(head),
     ...(rest.length ? { queued_tasks: rest.map((task) => ({ task_id: task.id, status: "queued", created_at: task.created_at, message_id: task.message_id, content: task.content })) } : {}),
   };
 }
@@ -308,7 +313,9 @@ export function allPending(state) {
 
 // A member's message: stored at once, with a turn of its own queued behind the agent's turn in
 // flight. `submission` (Multica's idempotency key) returns the first acceptance on a repeat.
-export function sendMessage(state, session, { content, submissionId }, nextId, replyMs, now = Date.now()) {
+// `steer`: into the turn in flight when it can take added messages (the message joins that turn and
+// shows at once; `steered: true`), else queued like any other, as Multica does.
+export function sendMessage(state, session, { content, submissionId, steer = false }, nextId, replyMs, now = Date.now()) {
   ensure(state);
   const key = submissionId ? `${session.id}:${submissionId}` : null;
   if (key && state.chatSubmissions[key]) {
@@ -317,6 +324,18 @@ export function sendMessage(state, session, { content, submissionId }, nextId, r
     return { status: 201, body: earlier.response, replayed: true };
   }
   const ahead = pendingTasks(state, session.id);
+  if (steer && canSupplement(ahead[0])) {
+    const head = ahead[0];
+    const createdAt = new Date(now).toISOString();
+    const messageId = nextId("c3");
+    state.chatMessages.push({ id: messageId, chat_session_id: session.id, role: "user", content, task_id: head.id, created_at: createdAt, failure_reason: null, elapsed_ms: null, message_kind: "message" });
+    state.chatSupplements ??= [];
+    state.chatSupplements.push({ task_id: head.id, message_id: messageId, created_at: createdAt });
+    session.updated_at = createdAt;
+    const response = { message_id: messageId, task_id: head.id, steered: true, supports_queue: true, queued: false, message_task_id: head.id, message_created_at: createdAt, created_at: createdAt, attachment_ids: null };
+    if (key) state.chatSubmissions[key] = { content, response };
+    return { status: 201, body: response, replayed: false };
+  }
   const lastEnd = Math.max(now, ...ahead.map((task) => Date.parse(task.ends_at)));
   const createdAt = new Date(now).toISOString();
   const taskId = nextId("c4");
@@ -336,7 +355,7 @@ export function sendMessage(state, session, { content, submissionId }, nextId, r
   // Multica names an untitled chat from its first message as soon as it is sent.
   if (!session.title) session.title = chatTitle(content);
   session.updated_at = createdAt;
-  const response = { message_id: messageId, task_id: taskId, supports_queue: true, queued: ahead.length > 0, message_task_id: taskId, message_created_at: createdAt, created_at: createdAt, attachment_ids: null };
+  const response = { message_id: messageId, task_id: taskId, steered: false, supports_queue: true, queued: ahead.length > 0, message_task_id: taskId, message_created_at: createdAt, created_at: createdAt, attachment_ids: null };
   if (key) state.chatSubmissions[key] = { content, response };
   return { status: 201, body: response, replayed: false };
 }
@@ -355,4 +374,41 @@ export function chatTaskRows(state) {
     started_at: task.status === "queued" ? null : task.starts_at,
     completed_at: task.status === "completed" || task.status === "failed" ? task.ends_at : null,
   }));
+}
+
+// `POST /api/tasks/<id>/cancel` on a chat turn: with `expected_status=queued` (how Multica's own queue
+// rows take a message back) a turn that has started is refused with 409. The message goes with its
+// turn (Multica answers with it as `cancelled_chat_message`), and the turns behind it move up.
+export function cancelChatTask(state, taskId, { expectedStatus = null, queueAction = null } = {}, now = Date.now()) {
+  ensure(state);
+  const task = state.chatTasks.find((item) => item.id === taskId);
+  if (!task) return null;
+  if (expectedStatus && task.status !== expectedStatus) return { status: 409, body: { error: `task is ${task.status}, not ${expectedStatus}` } };
+  const message = state.chatMessages.find((item) => item.id === task.message_id);
+  const wasQueued = task.status === "queued";
+  if (IN_FLIGHT.has(task.status)) {
+    task.status = "cancelled";
+    task.ends_at = new Date(now).toISOString();
+  }
+  if (wasQueued) state.chatMessages = state.chatMessages.filter((item) => item.id !== task.message_id);
+  // The turns behind it start when the one before them ends, as when they were queued.
+  const rest = pendingTasks(state, task.chat_session_id);
+  let end = rest[0]?.status === "running" ? Date.parse(rest[0].ends_at) : now;
+  for (const next of rest) {
+    if (next.status === "running") continue;
+    const length = Date.parse(next.ends_at) - Date.parse(next.starts_at);
+    next.starts_at = new Date(Math.max(end, now)).toISOString();
+    next.ends_at = new Date(Date.parse(next.starts_at) + length).toISOString();
+    end = Date.parse(next.ends_at);
+  }
+  const session = state.chatSessions.find((item) => item.id === task.chat_session_id);
+  const row = chatTaskRows(state).find((item) => item.id === task.id);
+  return {
+    status: 200,
+    body: {
+      ...row,
+      ...(wasQueued && message ? { cancelled_chat_message: { chat_session_id: task.chat_session_id, message_id: message.id, content: message.content, restore_to_input: queueAction === "edit" } } : {}),
+    },
+    session,
+  };
 }

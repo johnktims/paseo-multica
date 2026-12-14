@@ -1,0 +1,52 @@
+// A chat message of yours still waiting behind the agent's reply: Edit, the up arrow and Cancel, as
+// a queued ticket comment has them (shared/queued-comment.ts), and the one quiet line after the up
+// arrow. The host does each in one call (chatQueuedRpc).
+import type { ChatMessage, ChatQueuedOutcome } from "./contracts.ts";
+
+export interface QueuedChatActions {
+  // Into the reply in flight now: only while it runs and can take added messages.
+  steer: boolean;
+  // Its text changed where it waits.
+  edit: boolean;
+  // Taken back so the agent never gets it.
+  cancel: boolean;
+  // The last message waiting: sending it again after Cancel puts it back where it was (Undo), and
+  // on Multica an edit keeps its place.
+  last: boolean;
+}
+
+// The actions of each queued message, by its id. `queue` is the chat's answer's (missing on a host
+// that can't do them). Multica sends a changed or steered message again, and can't send files again
+// that way, so a message with files can only be cancelled there.
+export function queuedChatActions(messages: readonly ChatMessage[], queue: { steer: boolean } | undefined): Map<string, QueuedChatActions> {
+  const actions = new Map<string, QueuedChatActions>();
+  if (!queue) return actions;
+  const waiting = messages.filter((message) => message.queued && !message.fromAgent);
+  waiting.forEach((message, index) => {
+    const files = (message.files?.length ?? 0) > 0;
+    actions.set(message.id, { steer: queue.steer && !files, edit: !files, cancel: true, last: index === waiting.length - 1 });
+  });
+  return actions;
+}
+
+// The line under the message after the up arrow (or an edit or cancel that found it gone), from what
+// the host reported. Null: nothing to say (withdrawn has its Undo row; edited shows the new text).
+export function queuedChatNote(outcome: ChatQueuedOutcome, agentName: string): string | null {
+  switch (outcome) {
+    case "steered":
+      return "Added to the current reply";
+    case "queued":
+    case "ended":
+      return `The reply ended first; ${agentName} answers this in a reply of its own`;
+    case "unsupported":
+      return `This reply can't take added messages; ${agentName} answers this after it`;
+    case "started":
+      return `${agentName} has already started on this`;
+    case "gone":
+      return "This message isn't waiting any more";
+    case "edited":
+    case "withdrawn":
+    case "unsent":
+      return null;
+  }
+}

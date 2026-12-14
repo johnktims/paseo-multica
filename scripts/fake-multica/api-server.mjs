@@ -12,7 +12,7 @@ import { createServer } from "node:http";
 import { parseArgs } from "node:util";
 import { createIssue, issueView, load, mutate, nextId, notify, selectWorkspace } from "./store.mjs";
 import { attachStream } from "./stream.mjs";
-import { advance, allPending, chatTaskRows, DEFAULT_REPLY_MS, bareSession, listSessions, pendingTask, readChatControl, sendMessage, takeSendControl, visibleMessages } from "./chat.mjs";
+import { advance, allPending, cancelChatTask, chatTaskRows, DEFAULT_REPLY_MS, bareSession, listSessions, pendingTask, readChatControl, sendMessage, takeSendControl, visibleMessages } from "./chat.mjs";
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -51,6 +51,15 @@ async function route(request) {
   // Every route reads the workspace the request names, like the real server.
   selectWorkspace({ workspaceId: request.headers["x-workspace-id"] || null });
   if (chat) return chatRoute(method, url, body, control);
+  // Cancelling a turn (a chat's queued message, from its queue row): see chat.mjs cancelChatTask.
+  const cancel = method === "POST" && /^\/api\/tasks\/([^/]+)\/cancel$/.exec(url.pathname);
+  if (cancel) {
+    return mutate((state) => {
+      advance(state);
+      const answer = cancelChatTask(state, decodeURIComponent(cancel[1]), { expectedStatus: url.searchParams.get("expected_status"), queueAction: url.searchParams.get("queue_action") });
+      return answer ? [answer.status, answer.body] : [404, { error: "task not found" }];
+    });
+  }
   if (method === "GET" && url.pathname === "/api/project-folders") {
     const state = load();
     return [200, { folders: state.folders, filed: state.filed }];
@@ -199,7 +208,7 @@ function chatRoute(method, url, body, control) {
       if (control.fail === "before") return [503, { error: "could not reach the agent queue (fake multica: chat-control fail before)" }];
       if (typeof body.content !== "string" || !body.content) return [400, { error: "content is required" }];
       if (session.status !== "active") return [400, { error: "chat session is archived" }];
-      const sent = sendMessage(state, session, { content: body.content, submissionId: body.submission_id ?? null }, (kind) => nextId(state, kind), replyMs);
+      const sent = sendMessage(state, session, { content: body.content, submissionId: body.submission_id ?? null, steer: body.steer === true }, (kind) => nextId(state, kind), replyMs);
       if (sent.replayed) console.error(`fake multica: chat message ${sent.body.message_id} was already posted under this submission id`);
       // Posted, then the connection drops: the caller can't tell it went through.
       if (control.fail === "after") return [0, sent.body];
