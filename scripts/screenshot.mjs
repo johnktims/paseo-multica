@@ -164,7 +164,8 @@ async function navTo(page, compact, name, { track = false } = {}) {
   if (inbox) await boardInbox(page, compact);
   else if (compact) {
     const home = page.getByRole("button", { name: "New issue", exact: true });
-    for (let i = 0; i < 4 && !(await home.isVisible().catch(() => false)); i++) {
+    // Undo across hosts can leave three ticket screens above Inbox and Issues.
+    for (let i = 0; i < 5 && !(await home.isVisible().catch(() => false)); i++) {
       await page.goBack();
       await settle(page, 500);
     }
