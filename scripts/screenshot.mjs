@@ -7014,7 +7014,7 @@ async function shootNeedsMe(context, label, compact) {
   await settle(page, 1000);
   if (await mark.count()) throw new Error("Needs me must open first");
   for (const reason of ["Asked you", "Blocked", "Failed", "Mentioned you", "Assigned to you", "Replied"]) {
-    await page.getByLabel(`Reason: ${reason}`, { exact: true }).first().waitFor({ timeout: 5000 });
+    await page.getByLabel(`Reason: ${reason}`, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 5000 });
   }
   if (secondHome) await page.getByLabel("On Build box", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 5000 });
   const names = () => rows(true).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")).sort().join("|"));
@@ -7027,7 +7027,7 @@ async function shootNeedsMe(context, label, compact) {
   const reads = lists();
   await tab("Updates").click();
   await settle(page, 600);
-  if (updates !== await rows(true).count() || await page.getByLabel(/^Reason: /).count()) throw new Error("Unexpected Updates rows");
+  if (updates !== await rows(true).count() || await page.getByLabel(/^Reason: /).filter({ visible: true }).count()) throw new Error("Unexpected Updates rows");
   if (lists() !== reads) throw new Error("Switching sides fetched another inbox list");
   await shoot(page, `${label}-updates`);
   if (compact) {
@@ -7069,7 +7069,7 @@ async function shootNeedsMe(context, label, compact) {
   await openMultica(page, compact);
   await navTo(page, compact, /^Inbox, \d+ unread$/);
   await tab("Inbox").waitFor({ timeout: 10_000 });
-  if (await tab("Updates").count() || await page.getByLabel(/^Reason: /).count()) throw new Error("Split still visible when switched off");
+  if (await tab("Updates").count() || await page.getByLabel(/^Reason: /).filter({ visible: true }).count()) throw new Error("Split still visible when switched off");
   await shoot(page, `${label}-needs-me-off`);
 }
 
