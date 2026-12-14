@@ -177,6 +177,15 @@ async function navTo(page, compact, name, { track = false } = {}) {
   await settle(page, 500);
 }
 
+// The phone keeps Issues between Inbox and the host and connection controls.
+async function phoneHomeFromInbox(page) {
+  await page.goBack();
+  await boardReady(page);
+  await page.goBack();
+  await page.getByRole("button", { name: "Open Search", exact: true }).waitFor();
+  await settle(page, 600);
+}
+
 async function openBoard(page, compact) {
   await openMultica(page, compact);
   if (compact) {
@@ -1272,18 +1281,22 @@ async function shootMotion(context, page, label, compact) {
   await settle(page, 400);
 
   // Skeletons: nothing for 200 ms, then a pulse.
-  commentControl({ readDelayMs: 3000 });
+  commentControl({ readDelayMs: 5000 });
   try {
     await page.reload();
     await passOnboarding(page, compact);
     await navTo(page, compact, /^Inbox/);
     const skeleton = page.getByLabel("Loading", { exact: true }).first();
     await skeleton.waitFor({ timeout: 10_000 });
-    const pulse = await sampleFrames(page, '[aria-label="Loading"] > div', 1400);
+    // The board preloads Inbox. Keep the fake slow enough to sample a full two-second pulse.
+    const box = await skeleton.boundingBox();
+    const [pulse, frames] = await Promise.all([
+      sampleFrames(page, '[aria-label="Loading"] > div', 2100),
+      grab(page, { x: box.x, y: box.y, width: Math.min(box.width, 340), height: Math.min(box.height, 120) }, 3, 450),
+    ]);
     const values = pulse.filter((sample) => !sample.gone).map((sample) => sample.opacity);
     if (!(Math.min(...values) < 0.9 && Math.max(...values) > 0.9)) throw new Error(`${label}: the skeleton doesn't pulse (${values.join(",")})`);
-    const box = await skeleton.boundingBox();
-    moving.push({ caption: "Skeleton: held 200 ms, then pulsing (2 s)", frames: await grab(page, { x: box.x, y: box.y, width: Math.min(box.width, 340), height: Math.min(box.height, 120) }, 3, 450), times: ["", "+450 ms", "+900 ms"] });
+    moving.push({ caption: "Skeleton: held 200 ms, then pulsing (2 s)", frames, times: ["", "+450 ms", "+900 ms"] });
   } finally {
     commentControl(null);
   }
@@ -3956,11 +3969,7 @@ async function shootHosts(context, label, compact) {
   await create.click({ trial: true });
   await page.getByLabel("On Build box", { exact: true }).filter({ visible: true }).first().waitFor();
   if (compact) {
-    // Inbox → Issues → phone home, where the host buttons live.
-    await page.goBack();
-    await boardReady(page);
-    await page.goBack();
-    await settle(page, 500);
+    await phoneHomeFromInbox(page);
     await checkChipTap(page, "Host Laptop", label);
     await checkChipTap(page, "Host Build box", label);
     await navTo(page, compact, /^Inbox, \d+ unread$/);
@@ -4504,8 +4513,7 @@ async function shootConnections(context, label, compact) {
   await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
   await settle(page, 1000);
   if (compact) {
-    await page.goBack();
-    await settle(page, 600);
+    await phoneHomeFromInbox(page);
     await shoot(page, `${label}-connections-switcher`);
     await operations.click();
     await settle(page, 800);
@@ -5049,7 +5057,7 @@ async function shootLocalChat(context, label, compact) {
     await settle(page, 400);
     await shoot(page, `${label}-local-chat-ticket`);
     // The chat's agent comes preset, so it starts at once: a worktree workspace in the chat's project.
-    await page.getByRole("button", { name: /^(Create|Start now)(?! another)/ }).filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: /^Start now/ }).filter({ visible: true }).first().click();
     await page.getByText(/^LW-\d+$/).filter({ visible: true }).first().waitFor({ timeout: 30_000 }).catch(() => {});
     let made = null;
     for (const deadline = Date.now() + 30_000; !made; await page.waitForTimeout(400)) {
