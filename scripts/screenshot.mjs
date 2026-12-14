@@ -6565,9 +6565,9 @@ async function shootNotices(context, label, compact) {
 }
 
 async function checkInboxCreateTarget(page, compact) {
-  const create = page.getByRole("button", { name: "Create ticket", exact: true });
+  const create = page.getByRole("button", { name: "Create ticket", exact: true }).filter({ visible: true }).first();
   const box = await create.boundingBox();
-  const actions = await page.getByLabel("Inbox actions", { exact: true }).first().boundingBox();
+  const actions = await page.getByLabel("Inbox actions", { exact: true }).filter({ visible: true }).first().boundingBox();
   const { width, height } = page.viewportSize();
   if (!box || !actions || box.x < 0 || box.y < 0 || box.x + box.width > actions.x || actions.x + actions.width > width || box.y + box.height > height || (compact && (box.width < 44 || box.height < 44))) {
     throw new Error(`Inbox create target is clipped or too small at ${width}: ${JSON.stringify({ box, actions })}`);
@@ -7009,7 +7009,8 @@ async function shootNeedsMe(context, label, compact) {
   const nav = await boardInbox(page, compact);
   await settle(page, 1500);
   const badge = Number((await nav.getAttribute("aria-label")).match(/\d+/)[0]);
-  await nav.click();
+  if (compact) await page.goBack();
+  else await nav.click();
   await rows().first().waitFor({ timeout: 30_000 });
   await settle(page, 1000);
   if (await mark.count()) throw new Error("Needs me must open first");
