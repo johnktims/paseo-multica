@@ -259,7 +259,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   const board = hosts.board;
   const boardSection = (shown: boolean) => (
     <SourceProvider key={sourceKey(board)} source={board}>
-      <BoardSection theme={theme} layout={layout} shown={shown} pickerRequest={pickerRequest} onRequestsDone={() => setPickerRequest(0)} onShowTicket={(target: DialogTarget) => showTicket({ ...board, ...target })} />
+      <BoardSection onInbox={() => navigate({ section: "inbox" })} theme={theme} layout={layout} shown={shown} pickerRequest={pickerRequest} onRequestsDone={() => setPickerRequest(0)} onShowTicket={(target: DialogTarget) => showTicket({ ...board, ...target })} />
     </SourceProvider>
   );
 

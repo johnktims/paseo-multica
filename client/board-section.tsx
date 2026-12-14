@@ -27,17 +27,18 @@ import { StarIcon } from "./star";
 import { statusForColumn } from "./statuses";
 import { BOARD_PREFILL, BOARD_STEP, BOARD_TRICKLE, COLUMN_LABELS, firstPage, PREFILL_QUIET_MS, restoreLimit } from "./board";
 import { HostTag } from "./host-tag";
+import { useUnreadCounts } from "./inbox-data";
 import { useShownHosts } from "./hosts";
 import { parseSelection, Picker, projectIdsFor, selectionKey, selectionLabel, type Selection } from "./picker";
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
-import { font, heights, iconSize, radii, space } from "./tokens";
+import { font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 import { HeaderChatButton, useFabInset } from "./chat-panel";
 import { SCREEN_BAR_HEIGHT } from "./screen-bar";
 import { perfMark } from "./perf";
 
-// Below this the wide header drops the pinned projects and the word "Done".
-const TIGHT_HEADER = 640;
+// With less room the header uses compact Inbox and Working buttons and drops pins and the Done label.
+const TIGHT_HEADER = 740;
 
 // Polling only when the host can't stream live updates (see client/live.ts).
 const REFRESH_INTERVAL_MS = 30_000;
@@ -52,6 +53,7 @@ export interface DialogTarget {
 }
 
 interface BoardSectionProps {
+  onInbox(): void;
   theme: PluginTheme;
   layout: PluginScreenProps["layout"];
   // Shows a ticket of this board: its own screen on a phone, a full page on wide layouts.
@@ -77,9 +79,33 @@ const boardMemory = new Map<string, { y: number; x: number; limit: number; ys: R
 // The deepest any column was scrolled: how many cards coming back needs at once.
 const deepest = (memory: { y: number; ys: Record<string, number> }) => Math.max(memory.y, ...Object.values(memory.ys));
 
-// The board of one host: the project picker, view and filter controls, and the columns. Navigation
-// (inbox, agents, other hosts) is the rail's, so the header carries none of it.
-export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onRequestsDone, shown = true }: BoardSectionProps) {
+// Keep the merged count independent of this board's project, host and view filters.
+function BoardInbox({ theme, compact, tight, onInbox }: Pick<BoardSectionProps, "theme" | "onInbox"> & { compact: boolean; tight?: boolean }) {
+  const colors = paletteOf(theme);
+  const { total } = useUnreadCounts(useShownHosts().shown);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Inbox, ${total} unread`}
+      onPress={onInbox}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        height: compact ? heights.tap : heights.button,
+        paddingHorizontal: tight ? space[1] : space[2],
+        gap: space[1.5],
+        borderRadius: radii.md,
+        backgroundColor: pressed ? colors.pressed : "transparent",
+      })}
+    >
+      <Icon name="Inbox" size={iconSize.md} color={colors.textMuted} />
+      {!tight && <Text style={{ ...(compact ? font.body : font.label), color: colors.text }}>Inbox</Text>}
+      {total > 0 && <Text style={{ ...font.caption, color: colors.unread, fontWeight: weight.semibold }}>{total}</Text>}
+    </Pressable>
+  );
+}
+
+export function BoardSection({ theme, layout, onInbox, onShowTicket, pickerRequest, onRequestsDone, shown = true }: BoardSectionProps) {
   const qk = useKey();
   const colors = paletteOf(theme);
   const prefs = useViewPrefs();
@@ -281,6 +307,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
       <Icon name="Plus" size={layout.compact ? iconSize.lg : iconSize.md} color={colors.textMuted} />
     </Pressable>
   );
+  const tight = headerWidth > 0 && headerWidth < TIGHT_HEADER;
   const workingChip = (
     <WorkingChip
       theme={theme}
@@ -288,7 +315,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
       waiting={waiting}
       agentName={workingAgent && (agentEmojiFor(visibleIssues ?? [], workingAgent) ?? workingAgent)}
       selected={view === "working"}
-      compact={layout.compact}
+      compact={layout.compact || tight}
       onPress={() => setView(view === "working" ? "all" : "working")}
     />
   );
@@ -338,12 +365,12 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
   // the Chat button on the right. It stays put while the board scrolls.
   // Squeezed (the chat panel open beside a narrow window), the pinned projects and the word "Done"
   // give way first, so the picker keeps its name.
-  const tight = headerWidth > 0 && headerWidth < TIGHT_HEADER;
   const wideHeader = (
     <View
       onLayout={(event) => setHeaderWidth(Math.round(event.nativeEvent.layout.width))}
-      style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], height: SCREEN_BAR_HEIGHT, paddingHorizontal: space[4], zIndex: 30 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: tight ? space[1] : space[1.5], height: SCREEN_BAR_HEIGHT, paddingHorizontal: space[4], zIndex: 30 }}
     >
+      <BoardInbox theme={theme} compact={false} tight={tight} onInbox={onInbox} />
       <Picker
         theme={theme}
         tree={tree.data}
@@ -384,8 +411,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
     <>
       <View style={{ gap: space[2], ...(layout.compact ? null : { flex: 1, minHeight: 0 }) }}>
       {layout.compact ? (
-        // A phone: the pickers row (project, view, filter, New); the status tabs with the working
-        // chip follow in the board itself, so two rows sit above the cards.
+        // On phones the pickers and status tabs scroll under the fixed actions.
         <View style={{ zIndex: 20 }}>
           <Picker
             theme={theme}
@@ -400,8 +426,6 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
               <>
                 <ViewSwitcher theme={theme} view={view} onChange={setView} />
                 {filterButton}
-                {hostTag}
-                {newButton}
               </>
             }
           />
@@ -486,7 +510,14 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
 
   return (
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.page }}>
-    {layout.compact ? null : wideHeader}
+    {layout.compact ? (
+      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space[3], gap: space[2] }}>
+        <BoardInbox theme={theme} compact onInbox={onInbox} />
+        <View style={{ flex: 1 }} />
+        {hostTag}
+        {newButton}
+      </View>
+    ) : wideHeader}
     {layout.compact ? (
     <KeyboardAwareScrollView
       ref={scrollRef}
@@ -512,7 +543,7 @@ export function BoardSection({ theme, layout, onShowTicket, pickerRequest, onReq
           restoreY.current = 0;
         }
       }}
-      contentContainerStyle={{ paddingHorizontal: layout.compact ? space[3] : space[4], paddingTop: layout.compact ? space[3] : 0, paddingBottom: Math.max(layout.compact ? space[3] : space[4], fabInset), gap: space[2] }}
+      contentContainerStyle={{ paddingHorizontal: layout.compact ? space[3] : space[4], paddingBottom: Math.max(layout.compact ? space[3] : space[4], fabInset), gap: space[2] }}
       refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.textMuted} />}
     >
       {content}
