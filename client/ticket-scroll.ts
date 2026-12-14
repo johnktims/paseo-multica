@@ -2,12 +2,11 @@
 // when the context bar and the Jump to latest button show. Pure, so it is tested.
 import type { TimelineItem } from "./ticket-timeline.ts";
 
-// The newest activity in the timeline: a run in flight (the live row) wins, else the comment
-// thread with the newest comment (a reply in an older thread counts), else the last item. `key`
-// changes whenever something newer arrives, even inside the same item.
+// An active run is ongoing activity. Otherwise compare comments (including replies in older
+// threads) with completed runs and system events. The key names the exact row to scroll to.
 export function latestItem(items: readonly TimelineItem[]): { id: string; key: string } | null {
   let live: { id: string; runId: string } | null = null;
-  let thread: { id: string; at: string; commentId: string } | null = null;
+  let newest: { id: string; key: string; at: string } | null = null;
   for (const item of items) {
     if (item.kind === "live") live = { id: item.id, runId: item.run.id };
     else if (item.kind === "thread") {
@@ -15,21 +14,21 @@ export function latestItem(items: readonly TimelineItem[]): { id: string; key: s
       const run = item.live.at(-1);
       if (run) live = { id: item.id, runId: run.id };
       for (const comment of [item.thread.root, ...item.thread.replies]) {
-        if (!thread || comment.createdAt.localeCompare(thread.at) >= 0) thread = { id: item.id, at: comment.createdAt, commentId: comment.id };
+        if (!newest || comment.createdAt.localeCompare(newest.at) >= 0) newest = { id: item.id, at: comment.createdAt, key: `comment:${comment.id}` };
       }
+    } else {
+      const line = item.lines.at(-1);
+      if (line && (!newest || line.at.localeCompare(newest.at) >= 0)) newest = { id: item.id, at: line.at, key: `lines:${line.id}` };
     }
   }
   if (live) return { id: live.id, key: `live:${live.runId}` };
-  if (thread) return { id: thread.id, key: `comment:${thread.commentId}` };
-  const last = items.at(-1);
-  if (!last) return null;
-  return { id: last.id, key: last.kind === "lines" ? `lines:${last.lines.at(-1)?.id ?? last.id}` : last.id };
+  return newest ? { id: newest.id, key: newest.key } : null;
 }
 
 export type InitialScroll = "highlight" | "latest" | "top";
 
-// Where a ticket opens: a comment the inbox or a push points at wins; else the newest activity
-// when the setting is on; else the top.
+// A link to a specific comment keeps its destination. Other opens start at latest activity
+// or at the top, according to the entry point and device preference.
 export function initialScroll(options: { highlightCommentId?: string | null; openAtLatest: boolean; hasLatest: boolean }): InitialScroll {
   if (options.highlightCommentId) return "highlight";
   return options.openAtLatest && options.hasLatest ? "latest" : "top";

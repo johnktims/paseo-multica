@@ -117,8 +117,8 @@ async function openApp(page, compact) {
     }
     const key = "@paseo:plugin-device-settings:multica/navigation";
     const saved = JSON.parse(localStorage.getItem(key) || '{"version":1,"values":{}}');
-    if ((saved.values.openAtLatest ?? true) !== atLatest || (saved.values.splitInbox ?? true) !== splitInbox) {
-      localStorage.setItem(key, JSON.stringify({ version: saved.version, values: { ...saved.values, openAtLatest: atLatest, splitInbox: splitInbox ? undefined : false } }));
+    if ((saved.values.openTicketsAtTop ?? false) === atLatest || (saved.values.splitInbox ?? true) !== splitInbox) {
+      localStorage.setItem(key, JSON.stringify({ version: saved.version, values: { ...saved.values, openTicketsAtTop: !atLatest, splitInbox: splitInbox ? undefined : false } }));
       changed = true;
     }
     return changed;
@@ -316,11 +316,6 @@ async function shootLatest(page, label, compact) {
   await expectInViewport(visibleText("Yes, pushing a fix for the coupon."), "The delayed newest reply");
   await closeTicket(page, compact);
 
-  await navTo(page, compact, /^Inbox, \d+ unread$/);
-  await page.getByRole("button", { name: /^Retry failed card payments.*?, (un)?read$/ }).first().click();
-  await expectInViewport(visibleText("please pick this up. The retry should reuse"), "The older comment targeted by the inbox");
-  console.log(`${label}: board opened at the delayed live row and newest reply, Jump to latest reached the row, and Inbox reached the older comment`);
-
   const openNavigationSettings = async () => {
     await page.goto(`${url}settings`);
     await page.getByText("Plugins", { exact: true }).first().click();
@@ -344,6 +339,41 @@ async function shootLatest(page, label, compact) {
   await openTicket(page, TICKET, "Understood, timeouts only");
   await expectInViewport(visibleText("Card declines caused by network blips"), "The description with opening at the latest switched off");
   console.log(`${label}: the off setting persisted after reload and a board open stayed at the top`);
+
+  await closeTicket(page, compact);
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await page.getByRole("button", { name: /^Retry failed card payments.*?, (un)?read$/ }).first().click();
+  await expectInViewport(runRow, "The latest activity after opening from Inbox");
+  await shoot(page, `${label}-inbox-latest`);
+
+  const state = fakeState();
+  const ticket = state.issues.find((issue) => issue.identifier === "LUM-1");
+  const serverId = readFileSync(join(home, "server-id"), "utf8").trim();
+  const params = new URLSearchParams({ "param.issueId": ticket.id, "param.scope": "all", "param.connection": "default", "param.latest": "push-lum-1" });
+  await page.goto(`${url}h/${serverId}/plugin/multica/surface/issue?${params}`);
+  await expectInViewport(runRow, "The latest activity after following a push deep link");
+  await shoot(page, `${label}-push-ticket-latest`);
+  console.log(`${label}: Inbox and push deep links reach latest activity with the board preference off`);
+
+  const comment = state.comments.find((row) => row.content.startsWith("@Builder please pick this up."));
+  params.delete("param.latest");
+  params.set("param.comment", comment.id);
+  await page.goto(`${url}h/${serverId}/plugin/multica/surface/issue?${params}`);
+  await expectInViewport(visibleText("please pick this up. The retry should reuse"), "The comment named in an explicit link");
+
+  const review = state.issues.find((issue) => issue.identifier === "LUM-3");
+  state.activities.push({
+    id: "latest-test-priority", issue_id: review.id, type: "activity", action: "priority_changed",
+    actor_type: "member", actor_id: state.me, actor_name: "Team member",
+    details: { to: "urgent" }, created_at: new Date().toISOString(),
+  });
+  writeFileSync(join(home, "fake-multica", "state.json"), JSON.stringify(state));
+  params.delete("param.comment");
+  params.set("param.issueId", review.id);
+  params.set("param.latest", "push-lum-3");
+  await page.goto(`${url}h/${serverId}/plugin/multica/surface/issue?${params}`);
+  await expectInViewport(visibleText("set priority to Urgent"), "The latest field change after an older reply");
+  console.log(`${label}: an explicit comment link kept its target and a newer timeline event took precedence over an older reply`);
 }
 
 // The ticket page: LUM-1 has a running agent, LUM-3 older activities and a review thread.

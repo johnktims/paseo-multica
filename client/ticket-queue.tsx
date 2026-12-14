@@ -30,6 +30,7 @@ interface TicketQueueProps {
   backToBoard?: boolean;
   // A comment to scroll to and tint (a link to it, issue #127).
   highlightCommentId?: string;
+  forceLatest?: boolean;
 }
 
 export function TicketQueue(props: TicketQueueProps) {
@@ -37,7 +38,7 @@ export function TicketQueue(props: TicketQueueProps) {
   return <TicketQueueBody {...props} />;
 }
 
-function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, backToBoard, highlightCommentId }: TicketQueueProps) {
+function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, backToBoard, highlightCommentId, forceLatest }: TicketQueueProps) {
   const source = useSource();
   const opener = useOpener(openScreen);
   const qk = useKey();
@@ -55,14 +56,14 @@ function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, 
     queryFn: () => getIssues({ projectIds: projectIds ?? null }),
     enabled: projectIds !== undefined,
   });
-  // A ticket from the board, search or the sidebar's last ticket: the full ticket page.
+  // An explicit ticket link opens the full ticket page.
   if (params.issueId) {
     return (
       <TicketScreen
         key={params.issueId}
         theme={theme}
         compact={layout.compact}
-        scope={selectionKey(selection)}
+        forceLatest={forceLatest}
         issueId={params.issueId}
         hostKey={hostKey}
         {...(highlightCommentId ? { highlightCommentId } : {})}
@@ -80,7 +81,6 @@ function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, 
   if (list && prefs.ready && initialIssueId) {
     return (
       <QueueView
-        scope={selectionKey(selection)}
         theme={theme}
         issues={list}
         initialIssueId={initialIssueId}

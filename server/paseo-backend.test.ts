@@ -721,7 +721,7 @@ test("push: a finished turn and a permission are pushed once each, through the e
     const first = await until(() => sent[0]);
     assert.equal(first.title, "LW-1 · Fake agent finished");
     assert.equal(first.body, "Retry timeouts on checkout\nDone.");
-    assert.deepEqual(first.open.params, { issueId: "wks-aaaa000000000001", scope: "all", connection: "paseo" });
+    assert.deepEqual(first.open.params, { issueId: "wks-aaaa000000000001", scope: "all", connection: "paseo", latest: first.key.slice("local:".length) });
     // The open lists are told once the finished turn has been read (the stream may have looked before).
     await until(() => told.find((topics) => topics.includes("inbox") && topics.includes("issue:wks-aaaa000000000001")));
     // The same event again (a second hook, a repeat): not pushed twice. A stopped turn: nothing.

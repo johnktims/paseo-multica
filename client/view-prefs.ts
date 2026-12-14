@@ -18,7 +18,7 @@ export function useViewSettings(): { settings: ViewSettings; ready: boolean } {
   return { settings: values, ready };
 }
 
-// The surrounding source's view: its board selection, filters and last ticket.
+// The surrounding source's view: its board selection and filters.
 export function useViewPrefs(): { prefs: ViewPrefs; ready: boolean } {
   const source = sourceKey(useSource());
   const { settings, ready } = useViewSettings();

@@ -187,7 +187,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
         compact={compact}
         issueId={issueId}
         hostKey={hostKey}
-        highlightCommentId={row?.commentId ?? undefined}
+        forceLatest
         onOpenPr={(repo, number) => opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId, from: "inbox", ...sourceParams(source) } })}
         onOpenIssue={(id, identifier) => opener.open(source.hostId, { screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source), ...(identifier ? { identifier } : {}), ...(compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } })}
         navigation={navigation}

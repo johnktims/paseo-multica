@@ -213,6 +213,6 @@ test("push: titled with the key (and the connection's name when there are severa
   assert.equal(one.title, "LW-1 · Fake agent finished");
   assert.equal(one.body, "Retry timeouts on checkout\nA 429 waits for Retry-After.");
   assert.equal(one.key, `local:${event.id}`);
-  assert.deepEqual(one.open, { type: "screen", screenId: "issue", params: { issueId: ticket.id, scope: "all", connection: "default" } });
+  assert.deepEqual(one.open, { type: "screen", screenId: "issue", params: { issueId: ticket.id, scope: "all", connection: "default", latest: event.id } });
   assert.equal(localPushMessage(ticket, event, { connection: "paseo", label: "Local" }).title, "Local · LW-1 · Fake agent finished");
 });

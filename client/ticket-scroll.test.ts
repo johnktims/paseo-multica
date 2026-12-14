@@ -11,14 +11,15 @@ const thread = (id: string, at: string, replies: string[] = []): TimelineItem =>
   at,
   thread: { root: comment(id, at), replies: replies.map((reply, index) => comment(`${id}-r${index}`, reply)) } as never,
 });
-const lines = (id: string): TimelineItem => ({ kind: "lines", id, collapsed: false, lines: [{ kind: "event", id: `${id}-e`, at: "2026-01-01T00:00:00Z", event: {} as never }] });
+const lines = (id: string, at = "2026-01-01T00:00:00Z"): TimelineItem => ({ kind: "lines", id, collapsed: false, lines: [{ kind: "event", id: `${id}-e`, at, event: {} as never }] });
 
-test("the newest activity: a live run, else the thread with the newest comment, else the last item", () => {
+test("the newest activity: a live run, else the newest comment or timeline event", () => {
   assert.equal(latestItem([]), null);
   assert.deepEqual(latestItem([lines("a")]), { id: "a", key: "lines:a-e" });
   const threads = [thread("t1", "2026-01-01T00:00:00Z", ["2026-01-03T00:00:00Z"]), thread("t2", "2026-01-02T00:00:00Z"), lines("b")];
   // A reply in the older thread is newer than the second thread.
   assert.deepEqual(latestItem(threads), { id: "t1", key: "comment:t1-r0" });
+  assert.deepEqual(latestItem([...threads, lines("status", "2026-01-04T00:00:00Z")]), { id: "status", key: "lines:status-e" });
   const live: TimelineItem = { kind: "live", id: "run1", at: "2026-01-01T00:00:00Z", run: { id: "run1" } as never };
   assert.deepEqual(latestItem([...threads, live]), { id: "run1", key: "live:run1" });
   // A run started by a comment in a thread shows in that thread's card.
