@@ -194,8 +194,8 @@ async function closeTicket(page, compact) {
 }
 
 async function openTicket(page, name, waitForText) {
-  await page.getByRole("button", { name }).first().click();
-  await page.getByText(waitForText, { exact: false }).first().waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name }).filter({ visible: true }).first().click();
+  await page.getByText(waitForText, { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page);
 }
 
@@ -275,7 +275,7 @@ async function shootLatest(page, label, compact) {
     }
   };
   const runRow = page.getByLabel("Builder is working", { exact: true })
-    .filter({ has: page.getByRole("button", { name: "Show transcript", exact: true }) });
+    .filter({ has: page.getByRole("button", { name: "Show transcript", exact: true }), visible: true }).first();
   await openDelayed(TICKET, "Card declines caused by network blips");
   await expectInViewport(runRow, "The delayed live run row");
   const bar = page.getByRole("button", { name: /Scroll to the top$/ }).filter({ visible: true }).first();
@@ -330,7 +330,7 @@ async function shootLatest(page, label, compact) {
 
   await closeTicket(page, compact);
   await navTo(page, compact, /^Inbox, \d+ unread$/);
-  await page.getByRole("button", { name: /^Retry failed card payments.*?, (un)?read$/ }).first().click();
+  await page.getByRole("button", { name: /^Retry failed card payments.*?, (un)?read$/ }).filter({ visible: true }).first().click();
   await expectInViewport(runRow, "The latest activity after opening from Inbox");
   await shoot(page, `${label}-inbox-latest`);
 
