@@ -16,6 +16,7 @@
 // fourth in view; on a phone the last board card and the last inbox row scroll clear of the floating
 // Chat button. Every value comes from getComputedStyle and getBoundingClientRect in the page, so the numbers
 // are what a browser draws, not what the code asks for. Text is never recorded, only its length.
+import { boardInbox } from "./board-inbox.mjs";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -132,14 +133,16 @@ async function openApp(page, compact) {
 }
 
 async function navTo(page, compact, name) {
-  if (compact) {
+  const inbox = name instanceof RegExp && name.test("Inbox, 1 unread");
+  if (inbox) await boardInbox(page, compact);
+  else if (compact) {
     const homeButton = page.getByRole("button", { name: "New issue", exact: true });
     for (let i = 0; i < 4 && !(await homeButton.isVisible().catch(() => false)); i++) {
       await page.goBack();
       await settle(page, 500);
     }
   }
-  await page.getByRole("button", { name }).first().click();
+  await page.getByRole("button", { name }).filter({ visible: true }).first().click();
   await settle(page, 1000);
 }
 
@@ -418,7 +421,7 @@ async function measureChat(page) {
 
 async function measureNav(page) {
   return page.evaluate(() => {
-    const item = [...document.querySelectorAll("[role=button][aria-label]")].find((e) => /^Inbox, \d+ unread$/.test(e.getAttribute("aria-label")) && window.__visible(e));
+    const item = [...document.querySelectorAll("[role=button][aria-label]")].find((e) => /^Open Search$/.test(e.getAttribute("aria-label")) && window.__visible(e));
     const section = [...document.querySelectorAll("div")].find((e) => e.childElementCount === 0 && /^(WORKSPACE|Workspace)$/.test(e.textContent) && window.__visible(e));
     return { row: item ? window.__box(item) : null, rowText: item ? window.__texts(item)[0] ?? null : null, rowIcons: item ? window.__icons(item) : [], section: section ? window.__box(section) : null };
   });
@@ -472,7 +475,7 @@ async function navColors(page) {
     const issues = [...document.querySelectorAll("[role=button][aria-label]")].find((e) => /^Issues/.test(e.getAttribute("aria-label")) && window.__visible(e) && window.__hex(cs(e).backgroundColor));
     const inbox = [...document.querySelectorAll("[role=button][aria-label]")].find((e) => /^Inbox, \d+ unread$/.test(e.getAttribute("aria-label")) && window.__visible(e));
     const count = inbox ? [...inbox.querySelectorAll("div")].filter((e) => e.childElementCount === 0 && /^\d+$/.test(e.textContent)).pop() : null;
-    return { sidebar: inbox ? window.__backdrop(inbox) : null, navActive: issues ? window.__hex(cs(issues).backgroundColor) : null, unreadCount: count ? window.__hex(cs(count).color) : null };
+    return { sidebar: issues ? window.__backdrop(issues.parentElement) : null, navActive: issues ? window.__hex(cs(issues).backgroundColor) : null, unreadCount: count ? window.__hex(cs(count).color) : null };
   });
 }
 

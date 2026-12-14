@@ -1,4 +1,4 @@
-// The Multica navigation, like the left rail of Multica's desktop app: host buttons, then Search, Inbox,
+// The Multica navigation, like the left rail of Multica's desktop app: host buttons, then Search,
 // My issues, Working, the workspace (Issues, Projects, Agents), pins and New issue. One component,
 // shown as a rail beside the Multica screen on wide layouts, as the Multica home screen on phones,
 // and as an optional Paseo sidebar view.
@@ -29,7 +29,7 @@ import type { HostButton } from "./host-selection";
 import { useHostWaves, waveOrder } from "./host-waves";
 import { useShownHosts, type ShownHosts } from "./hosts";
 import { blurAfterPointerPress } from "./pointer-focus";
-import { useUnreadCounts, type TicketRef } from "./inbox-data";
+import type { TicketRef } from "./inbox-data";
 import { selectionKey } from "./picker";
 import { callOn, keyFor, type Source, sourceKey } from "./source";
 import { loadIssues } from "./issues-query";
@@ -456,7 +456,6 @@ export function Nav({
 }: NavProps) {
   const colors = paletteOf(theme);
   const hosts = useShownHosts();
-  const unread = useUnreadCounts(hosts.shown);
   const working = useWorking(hosts.shown);
   const needsReview = usePrNeedsReviewAcross(hosts.shown);
   const chatLists = useChatLists(hosts.shown);
@@ -790,16 +789,6 @@ export function Nav({
           <KeyHint action="search" />,
           0,
           "Open Search",
-        )}
-        {row(
-          "inbox",
-          "Inbox",
-          "Inbox",
-          on("inbox"),
-          () => onNavigate({ section: "inbox" }),
-          count(unread.total, true),
-          0,
-          `Inbox, ${unread.total} unread`,
         )}
         {chats.available
           ? row(

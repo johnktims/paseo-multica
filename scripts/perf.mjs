@@ -61,6 +61,7 @@
 //
 // Against a real Multica (PASEO_DEV_REAL_MULTICA=1) the tick step only retitles (and puts back) a
 // ticket titled "[testbed] perf ..." on screen, or PERF_TICK_TICKET=<key>; search types PERF_SEARCH.
+import { boardInbox } from "./board-inbox.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { cpus, loadavg, tmpdir } from "node:os";
@@ -433,7 +434,9 @@ async function openMultica(page, click = true) {
 const visibleCard = (page) => page.getByRole("button", { name: CARD }).filter({ visible: true }).first();
 
 async function navTo(page, name) {
-  if (compact) {
+  const inbox = name instanceof RegExp && name.test("Inbox, 1 unread");
+  if (inbox) await boardInbox(page, compact);
+  else if (compact) {
     const homeButton = page.getByRole("button", { name: "New issue", exact: true });
     for (let i = 0; i < 4 && !(await homeButton.isVisible().catch(() => false)); i++) {
       await page.goBack();
@@ -1317,15 +1320,9 @@ async function main() {
     if (steps.includes("inbox")) {
       await measure("inbox", page, cdp, wire, async () => {
         const t0 = Date.now();
-        if (compact) {
-          const homeButton = page.getByRole("button", { name: "New issue", exact: true });
-          for (let i = 0; i < 4 && !(await homeButton.isVisible().catch(() => false)); i++) {
-            await page.goBack();
-            await page.waitForTimeout(300);
-          }
-        }
+        const entry = await boardInbox(page, compact);
         await arm(page, [target.inboxRow]);
-        await page.getByRole("button", { name: /^Inbox/ }).filter({ visible: true }).first().click();
+        await entry.click();
         const firstRowMs = (await watched(page, 30_000).catch(() => ({ row: null }))).row;
         const driverMs = Date.now() - t0;
         await untilQuiet(page, 300);
