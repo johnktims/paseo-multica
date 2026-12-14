@@ -9,15 +9,16 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import * as PaseoUi from "@getpaseo/plugin/client/ui";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo, type ComponentType } from "react";
 import { Image, Platform, Pressable, Text, View } from "react-native";
-import { STAGED_IMAGE_TYPES, type StagedFile } from "../shared/contracts";
+import { imageSupportRpc, STAGED_IMAGE_TYPES, type StagedFile } from "../shared/contracts";
 import { Spinner } from "./motion-views";
 import { paletteOf } from "./palette";
 import { IMAGE_LIMIT, imagesLabel, sizeLabel, type PendingImage, type PickedImage } from "./pending-images";
 import { addImages, previewOf, removeImage, retryImage, usePendingImages } from "./pending-images-store";
 import { useOptionalShownHosts } from "./hosts";
-import { useSource } from "./source";
+import { callOn, keyFor, useSource } from "./source";
 import { TAP_SIZE, TapTarget } from "./tap-target";
 import { font, heights, iconSize, radii, space } from "./tokens";
 
@@ -92,14 +93,39 @@ function parseMessage(message: unknown): { kind: "file"; image: PickedImage } | 
 }
 
 // The paperclip. `draftKey` is the composer's draft; images are staged on the surrounding source's host.
-export function AttachButton({ theme, draftKey }: { theme: PluginTheme; draftKey: string }) {
+// Why this composer's message can't carry images, or null: the app has no picker, or the host
+// knows the destination refuses them (a local ticket with no agent, an agent whose provider refused
+// images). Asked of the host per ticket or chat; an older host that doesn't know says nothing.
+export function useImageLimit(issueId: string, parentId: string | null): string | null {
+  const source = useSource();
+  const chatId = issueId.startsWith("chat:") ? issueId.slice("chat:".length) : null;
+  const input = chatId ? (chatId.startsWith("new:") ? null : { chatId }) : { issueId, parentId };
+  const support = useQuery({
+    queryKey: keyFor(source, "image-support", issueId, parentId),
+    queryFn: () => callOn(source, imageSupportRpc, input ?? {}).catch(() => ({ reason: null })),
+    enabled: Boolean(HtmlFrame && input),
+    staleTime: 30_000,
+  });
+  if (!HtmlFrame) return NO_PICKER;
+  return support.data?.reason ?? null;
+}
+
+export function AttachButton({ theme, draftKey, blocked = null }: { theme: PluginTheme; draftKey: string; blocked?: string | null }) {
   const colors = paletteOf(theme);
   const source = useSource();
   const hosts = useOptionalShownHosts();
   const toast = useToast();
   const hostName = hosts?.label(source.hostId) ?? "This host";
   const html = useMemo(() => frameHtml({ icon: colors.textMuted, hover: colors.pressed, focus: colors.focusRing }), [colors.textMuted, colors.pressed, colors.focusRing]);
-  if (!HtmlFrame) return null;
+  // Can't attach here: the paperclip stays, dimmed, and says why when tapped.
+  if (!HtmlFrame || blocked) {
+    const reason = blocked ?? NO_PICKER;
+    return (
+      <TapTarget size={heights.button} label={`Attach images: ${reason}`} onPress={() => toast.show(reason)} face={(pressed) => ({ borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : "transparent", opacity: 0.45 })}>
+        <Icon name="Paperclip" size={iconSize.sm} color={colors.textMuted} />
+      </TapTarget>
+    );
+  }
   const onMessage = (message: unknown) => {
     const parsed = parseMessage(message);
     if (!parsed) return;

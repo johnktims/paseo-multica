@@ -92,8 +92,17 @@ export function retryImage(draftKey: string, source: Source, hostName: string, k
 }
 
 export function removeImage(draftKey: string, key: string) {
-  shared().bytes.delete(key);
+  const state = shared();
+  state.bytes.delete(key);
+  const gone = pendingImages(draftKey).find((image) => image.key === key);
+  if (gone?.staged) state.previews.delete(gone.staged.id);
   set(draftKey, pendingImages(draftKey).filter((image) => image.key !== key));
+}
+
+// The message went (or was dropped): its thumbnails are no longer needed here.
+export function releasePreviews(ids: readonly string[]) {
+  const state = shared();
+  for (const id of ids) state.previews.delete(id);
 }
 
 // Send took them: the box is empty again.

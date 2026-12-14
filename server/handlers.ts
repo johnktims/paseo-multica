@@ -8,7 +8,7 @@ import { fetchFolders, listPins, multicaApi, setProjectPin } from "./api.ts";
 import { CliTimeoutError, runMultica, runMulticaText, runMulticaWithStdin } from "./cli.ts";
 import { moveQueued, type QueuedCli, type RawQueuedRun, type RawThreadComment } from "./queued-comment.ts";
 import { attachmentNames, COMMENT_LIMIT, COMMENT_TIMEOUT_MS, failureMessage, findEarlier, idempotencyKey, imageOnlyBody, keyUnsupported, replayed } from "./comment-add.ts";
-import { forgetStaged, readMeta, stagedPath } from "./uploads.ts";
+import { findDelivery, forgetStaged, readMeta, recordDelivery, stagedPath } from "./uploads.ts";
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -215,6 +215,10 @@ export async function getComments({ issueId }: RpcInput<typeof commentsRpc>): Pr
 let keysUnsupported = false;
 
 export async function addComment({ issueId, content, parentId, clientId, retry, since, files }: RpcInput<typeof addCommentRpc>): Promise<RpcOutput<typeof addCommentRpc>> {
+  // An entry with images that already went through (its answer lost): the same comment, before
+  // anything reads the staged copies the first attempt removed.
+  const done = await findDelivery("comment", clientId);
+  if (done) return { id: done, replayed: true };
   const staged = files?.length ? await Promise.all(files.map((id) => readMeta(id))) : [];
   if (!content.trim() && !staged.length) throw new Error("A comment needs some text.");
   if (content.length > COMMENT_LIMIT) throw new Error(`A comment holds at most ${COMMENT_LIMIT.toLocaleString("en-US")} characters; this one has ${content.length.toLocaleString("en-US")}.`);
@@ -249,7 +253,10 @@ export async function addComment({ issueId, content, parentId, clientId, retry, 
   } finally {
     if (folder) await rm(folder, { recursive: true, force: true }).catch(() => {});
   }
-  if (staged.length) await forgetStaged(staged.map((file) => file.id)).catch(() => {});
+  if (staged.length) {
+    await recordDelivery("comment", clientId, result.id);
+    await forgetStaged(staged.map((file) => file.id)).catch(() => {});
+  }
   announce([issueTopic(issueId)]);
   return result;
 

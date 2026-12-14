@@ -1540,6 +1540,23 @@ export const chatArchiveRpc = defineRpc({
   output: z.object({ ok: z.boolean() }),
 });
 
+// Whether a composer's message could carry images (SWE-1658): null, or why not (a local ticket with
+// no agent takes text notes; an agent whose provider refused images). Give a ticket (and the
+// comment replied to) or a chat.
+export const imageSupportRpc = defineRpc({
+  name: "multica.attachment.support",
+  input: z.object({ issueId: z.string().max(200).optional(), parentId: z.string().max(300).nullable().optional(), chatId: recordId.optional() }),
+  output: z.object({ reason: z.string().nullable() }),
+});
+
+// A message Paseo refused for its images (local connections, SWE-1658): "edit" returns its text and
+// images for the composer, "discard" drops it; either way it leaves the chat.
+export const chatUnsentRpc = defineRpc({
+  name: "multica.chat.unsent",
+  input: z.object({ chatId: recordId, messageId: z.string().max(300), action: z.enum(["edit", "discard"]) }),
+  output: z.object({ text: z.string(), files: z.array(stagedFile) }),
+});
+
 // Stops the agent's turn in flight (local connections, issue #106); messages queued behind it go on.
 export const chatStopRpc = defineRpc({
   name: "multica.chat.stop",

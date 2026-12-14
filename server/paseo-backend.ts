@@ -16,7 +16,7 @@ import { CHAT_INBOX_PREFIX, type InboxListEntry, type IssueCard, type PrListRow,
 import { agentEvent, applyAction, bulkMarks, isRead, newestEvent, permissionEventId, permissionText, placeOf, prEvent, pruneMarks, type InboxMark, type InboxPlace, type LocalEvent } from "./local-inbox.ts";
 import { NotSupportedError, type Backend } from "./backend.ts";
 import { COMMENT_LIMIT, idempotencyKey } from "./comment-add.ts";
-import { agentImages, checkImagesTaken, forgetRefusals, NOTE_IMAGES, promptText, recordSent, sendWithImages, sentFiles, withSentFiles } from "./uploads.ts";
+import { agentImages, checkImagesTaken, forgetRefusals, NOTE_IMAGES, promptText, recordSent, refusalFor, sendWithImages, sentFiles, withSentFiles } from "./uploads.ts";
 import { newDraftId, readStore, updateStore, type ArchivedTicket, type Draft, type StoreData } from "./local-store.ts";
 import { stopAgent, stopSupport } from "./local-stop.ts";
 import { isChatAgent } from "./local-chat.ts";
@@ -1266,6 +1266,15 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
     chatRead: (input) => chat.chatRead(input),
     chatArchive: (input) => chat.chatArchive(input),
     chatStop: (input) => chat.chatStop(input),
+    chatUnsent: (input) => chat.chatUnsent(input),
+    async imageSupport({ issueId, parentId, chatId }) {
+      if (chatId) return chat.imageSupport(chatId);
+      if (!issueId) return { reason: null };
+      const state = await load();
+      const workspace = find(state, issueId);
+      const agent = parentId?.startsWith("note-") || state.extras.has(workspace.id) ? null : recipient(state, workspace, parentId ?? null);
+      return { reason: agent ? refusalFor(agent.id, nameOf(state, agent)) : NOTE_IMAGES };
+    },
 
     async respondPermission({ issueId, agentId, requestId, allow }) {
       // A chat's agent asking (from the chat, or its inbox row): answered there, its row read.

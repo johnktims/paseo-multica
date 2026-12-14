@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { TapTarget } from "./tap-target";
 import type { StagedFile } from "../shared/contracts";
-import { AttachButton, canAttachImages, PendingImagesRow } from "./image-attach";
+import { AttachButton, PendingImagesRow, useImageLimit } from "./image-attach";
 import { readyFiles, sendState } from "./pending-images";
 import { clearImages, pendingImages, restoreImages, usePendingImages } from "./pending-images-store";
 
@@ -122,7 +122,7 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
   const suggestions = query !== null ? mentionSuggestions(agents, query) : [];
   const { canSend, waiting, failed } = sendState(draft, images);
   const expanded = shown;
-  const attach = canAttachImages();
+  const imageLimit = useImageLimit(issueId, parentId ?? null);
 
   if (!shown) {
     return (
@@ -209,7 +209,7 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
         />
         {expanded && (
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
-            {attach && <AttachButton theme={theme} draftKey={draftKey} />}
+            <AttachButton theme={theme} draftKey={draftKey} blocked={imageLimit} />
             {/* 28 drawn, 44 × 44 to tap (tap-target.tsx). */}
             {agents.length > 0 && <TapTarget
               size={heights.button}

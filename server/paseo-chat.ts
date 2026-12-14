@@ -19,7 +19,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import { chatInboxId, type ChatSummary, type InboxListEntry, type PermissionRequestView, type chatArchiveRpc, type chatCreateRpc, type chatReadRpc, type chatRpc, type chatSendRpc, type chatsRpc, type chatStopRpc } from "../shared/contracts.ts";
+import { chatInboxId, type ChatSummary, type InboxListEntry, type PermissionRequestView, type chatArchiveRpc, type chatCreateRpc, type chatReadRpc, type chatRpc, type chatSendRpc, type chatsRpc, type chatStopRpc, type chatUnsentRpc } from "../shared/contracts.ts";
 import { NotSupportedError } from "./backend.ts";
 import { COMMENT_LIMIT, idempotencyKey } from "./comment-add.ts";
 import { chatIdOf, chatMetaOf, CHAT_META, isChatAgent, readMark, toChatSummary, toConversation, type Conversation } from "./local-chat.ts";
@@ -29,7 +29,9 @@ import { stopAgent, stopSupport } from "./local-stop.ts";
 import { chatSupport, queueOf, type AgentHandle, type LocalAgent, type LocalPaseo, type LocalProject, type QueueItem, type TimelineEntry } from "./paseo-api.ts";
 import { assigneeIdOf, encodeId, messageCommentId, providerName, splitTurns, type Turn } from "./paseo-model.ts";
 import { publish } from "./watch/hub.ts";
-import { agentImages, checkImagesTaken, promptText, recordSent, sendWithImages, sentFiles, withSentFiles } from "./uploads.ts";
+import { agentImages, checkImagesTaken, fileOf, ImagesRefusedError, promptText, readMeta, recordSent, refusalFor, sendWithImages, sentFiles, withSentFiles } from "./uploads.ts";
+
+const CHAT_AGENT = "This chat's agent";
 import { TOPICS } from "./watch/diff.ts";
 
 export const CHATS_FOLDER = "chats";
@@ -113,7 +115,8 @@ async function drop(agentId: string, messageId: string): Promise<void> {
 async function drain(paseo: LocalPaseo, agentId: string): Promise<void> {
   for (let step = 0; step < 50; step++) {
     const record = (await readStore()).chats.find((chat) => chat.agentId === agentId);
-    const next = record?.pending[0];
+    // A refused message stays out of the queue, so the ones after it still go.
+    const next = record?.pending.find((item) => !item.failed);
     if (!next) return;
     const handle = paseo.agents.ref(agentId);
     if (typeof handle.send !== "function") throw new Error("This host's Paseo doesn't let plugins send to agents");
@@ -130,11 +133,21 @@ async function drain(paseo: LocalPaseo, agentId: string): Promise<void> {
       // No queue on this Paseo: sending now would interrupt the running turn.
       const agent = await agentNow(paseo, handle, agentId);
       if (!agent || isBusy(agent)) return;
+    }
+    try {
       const { images } = await agentImages(next.files);
-      await sendWithImages(agentId, "This chat's agent", images.length, () => handle.send!(promptText(next.text, images.length), { messageId: next.id, ...(images.length ? { images } : {}) }));
-    } else {
-      const { images } = await agentImages(next.files);
-      await sendWithImages(agentId, "This chat's agent", images.length, () => handle.send!(promptText(next.text, images.length), { messageId: next.id, activeTurnBehavior: "queue", ...(images.length ? { images } : {}) }));
+      checkImagesTaken(agentId, CHAT_AGENT, images.length);
+      await sendWithImages(agentId, CHAT_AGENT, images.length, () => handle.send!(promptText(next.text, images.length), { messageId: next.id, ...(waiting ? { activeTurnBehavior: "queue" as const } : {}), ...(images.length ? { images } : {}) }));
+    } catch (error) {
+      // Its images can't go (or are gone): it waits for Edit or Discard, and the queue goes on.
+      const reason = (error as Error).message;
+      const images = error instanceof ImagesRefusedError || (Boolean(next.files?.length) && /no longer on this host|another connection/.test(reason));
+      if (!images) throw error;
+      await updateStore((data) => {
+        const item = data.chats.find((chat) => chat.agentId === agentId)?.pending.find((entry) => entry.id === next.id);
+        if (item) item.failed = reason;
+      });
+      continue;
     }
     // Each change to the store is a look for the live updates (local-live.ts), which tell the chat.
     await drop(agentId, next.id);
@@ -278,7 +291,7 @@ export function localChats(context: ChatContext) {
       supported();
       const current = await state();
       const agent = find(current, chatId);
-      checkImagesTaken(agent.id, "This chat's agent", attached.length);
+      checkImagesTaken(agent.id, CHAT_AGENT, attached.length);
       const record = current.store.chats.find((chat) => chat.agentId === agent.id);
       if (record?.archivedAt) throw new Error("This chat is archived; restore it to send");
       const key = idempotencyKey(clientId);
@@ -304,7 +317,13 @@ export function localChats(context: ChatContext) {
       }
       context.forget(agent.id);
       publish(chatTopics(agent.id));
-      const stillWaiting = (await readStore()).chats.find((chat) => chat.agentId === agent.id)?.pending.some((item) => item.id === key) ?? false;
+      const mine = (await readStore()).chats.find((chat) => chat.agentId === agent.id)?.pending.find((item) => item.id === key);
+      // Refused at once: the outbox holds it with the reason, where Edit takes the images off.
+      if (mine?.failed) {
+        await drop(agent.id, key);
+        throw new ImagesRefusedError(mine.failed);
+      }
+      const stillWaiting = Boolean(mine);
       const queuedNow = stillWaiting || (queue ? ((await queue.list().catch(() => null))?.items ?? []).some((item) => item.id === key) : false);
       return { id: messageCommentId(agent.id, key), queued: queuedNow, ...(retry ? { replayed } : {}) };
     },
@@ -341,6 +360,26 @@ export function localChats(context: ChatContext) {
 
     // Ends the turn in flight the way a ticket's Stop does (local-stop.ts); messages waiting behind
     // it go on, each in a turn of its own.
+    async imageSupport(chatId: string): Promise<{ reason: string | null }> {
+      const agent = find(await state(), chatId);
+      return { reason: refusalFor(agent.id, CHAT_AGENT) };
+    },
+
+    // A message Paseo refused (its images): Edit hands back its text and images for the composer,
+    // Discard drops it. Either way it leaves the chat.
+    async chatUnsent({ chatId, messageId, action }: RpcInput<typeof chatUnsentRpc>): Promise<RpcOutput<typeof chatUnsentRpc>> {
+      supported();
+      const current = await state();
+      const agent = find(current, chatId);
+      const item = current.store.chats.find((chat) => chat.agentId === agent.id)?.pending.find((entry) => entry.failed && messageCommentId(agent.id, entry.id) === messageId);
+      if (!item) throw new Error("That message is no longer waiting here");
+      const files = action === "edit" ? (await Promise.all((item.files ?? []).map((id) => readMeta(id).then(fileOf, () => null)))).filter((file) => file !== null) : [];
+      await drop(agent.id, item.id);
+      context.forget(agent.id);
+      publish(chatTopics(agent.id));
+      return { text: action === "edit" ? item.text : "", files };
+    },
+
     async chatStop({ chatId }: RpcInput<typeof chatStopRpc>): Promise<RpcOutput<typeof chatStopRpc>> {
       supported();
       const current = await state();

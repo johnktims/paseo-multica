@@ -22,7 +22,7 @@ import type { ChatMessage, ChatSummary, chatArchiveRpc, chatCreateRpc, chatReadR
 import { ApiError, ApiTimeoutError, API_TIMEOUT_MS, multicaApi, uploadFile } from "./api.ts";
 import { imageOnlyBody } from "./comment-add.ts";
 import { connectionKey } from "./connection.ts";
-import { forgetStaged, readStaged, rememberUpload } from "./uploads.ts";
+import { findDelivery, forgetStaged, readStaged, recordDelivery, rememberUpload } from "./uploads.ts";
 import { runMultica } from "./cli.ts";
 import { emojiAvatar } from "../shared/inbox-text.ts";
 import { publish } from "./watch/hub.ts";
@@ -242,6 +242,10 @@ async function knownMessageIds(chatId: string, api: Api): Promise<Set<string> | 
 // to say whether the message was already there (`replayed`).
 export async function sendChat({ chatId, content, clientId, retry, files }: RpcInput<typeof chatSendRpc>, api: Api = multicaApi, upload: Upload = uploadStaged): Promise<RpcOutput<typeof chatSendRpc>> {
   if (!content.trim() && !files?.length) throw new Error("A message needs some text.");
+  // An entry with images that already went through (its answer lost): the same message, before
+  // anything reads the staged copies the first attempt removed.
+  const done = await findDelivery(`chat:${chatId}`, clientId);
+  if (done) return { id: done, queued: false, replayed: true };
   const before = retry ? await knownMessageIds(chatId, api) : null;
   // Images (SWE-1658) go to the upload route first; each staged file remembers its Multica id, so a
   // retry attaches the same upload rather than a second copy.
@@ -254,7 +258,10 @@ export async function sendChat({ chatId, content, clientId, retry, files }: RpcI
     throw new Error(sendFailure(error));
   }
   if (!sent?.message_id) throw new Error("Multica's answer had no message id.");
-  if (files?.length) await forgetStaged(files).catch(() => {});
+  if (files?.length) {
+    await recordDelivery(`chat:${chatId}`, clientId, sent.message_id);
+    await forgetStaged(files).catch(() => {});
+  }
   chatsChanged();
   publish(["chats", `chat:${chatId}`]);
   return { id: sent.message_id, queued: Boolean(sent.queued), ...(before ? { replayed: before.has(sent.message_id) } : {}) };

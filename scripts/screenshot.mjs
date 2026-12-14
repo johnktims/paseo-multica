@@ -1831,6 +1831,22 @@ async function shootLocalUploads(context, label, compact) {
   await shoot(page, `${label}-uploads-local-ticket`);
   console.log(`${label}: a local comment went to the agent with its image, and showed it after a reload`);
 
+  // A ticket with no agent keeps text notes: the paperclip is dimmed and says why.
+  await page.goto(url);
+  await passOnboarding(page, compact);
+  await openMultica(page, compact);
+  if (compact) await navTo(page, compact, /^Issues/);
+  await page.getByText("LW-", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  if (compact) await page.getByRole("tab", { name: /^Todo, \d+$/i }).first().click();
+  await page.getByRole("button", { name: /: Upgrade the router/ }).first().click();
+  const blocked = page.getByRole("button", { name: /^Attach images: This ticket has no agent/ }).filter({ visible: true }).last();
+  await blocked.waitFor({ timeout: 30_000 });
+  await blocked.click();
+  await page.getByText(/^This ticket has no agent, and its notes hold text only/).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+  await settle(page, 400);
+  await shoot(page, `${label}-uploads-local-note`);
+  console.log(`${label}: a ticket with no agent shows the paperclip dimmed, saying why`);
+
   // Chat: an image-only message to a new local chat.
   await page.goto(url);
   await passOnboarding(page, compact);

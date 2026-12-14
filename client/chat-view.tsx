@@ -15,7 +15,7 @@ import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Arrive, Fade, isHovered, Shimmer, Spinner, Spokes, useArrivals, useWebHover } from "./motion-views";
 import { period } from "./motion";
-import { chatArchiveRpc, chatCreateRpc, chatInboxId, chatStopRpc, usableAgentsRpc, type ChatMessage, type ChatSummary } from "../shared/contracts";
+import { chatArchiveRpc, chatCreateRpc, chatInboxId, chatStopRpc, chatUnsentRpc, usableAgentsRpc, type ChatMessage, type ChatSummary } from "../shared/contracts";
 import { TicketPermissions } from "./ticket-permissions";
 import { atChatEnd } from "./auto-scroll";
 import { Avatar } from "./avatar";
@@ -41,7 +41,7 @@ import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
 import { Modal } from "./modal";
 import { chatLane, type OutboxContext } from "./outbox";
 import type { StagedFile } from "../shared/contracts";
-import { forgetShown, queueComment, useOutboxEntries, useShownTicket } from "./outbox-store";
+import { forgetShown, queueComment, restoreDraft, useOutboxEntries, useShownTicket } from "./outbox-store";
 import { PendingComment, useRecentlySent } from "./outbox-view";
 import { KeyHint } from "./shortcut-runtime";
 import { ListSkeleton } from "./skeleton";
@@ -855,12 +855,49 @@ function MessageViewBody({ theme, message, chat, hint, justSent, now }: MessageV
   return (
     <View accessibilityLabel={message.queued ? "Your message, queued" : undefined} style={{ opacity: message.queued ? 0.75 : 1 }}>
       <CommentView theme={theme} comment={comment} now={now} highlighted={false} small={false} hint={hint} justSent={justSent} emoji={message.fromAgent ? chat.agentEmoji : null} />
-      {message.failure ? (
+      {message.failure && !message.fromAgent ? (
+        <UnsentMessage theme={theme} chatId={chat.id} message={message} />
+      ) : message.failure ? (
         <View accessibilityLabel={`The reply failed: ${message.failure}`} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], marginLeft: avatarSize.md + space[2], marginTop: space[1] }}>
           <Icon name="CircleAlert" size={iconSize.sm} color={colors.danger} />
           <Text style={{ flex: 1, color: colors.danger, ...font.caption }}>{`The reply failed: ${message.failure}`}</Text>
         </View>
       ) : null}
+    </View>
+  );
+}
+
+// Your message its host refused (a local agent that can't take images, SWE-1658): why, then Edit
+// (its text and images back in the box) or Discard.
+function UnsentMessage({ theme, chatId, message }: { theme: PluginTheme; chatId: string; message: ChatMessage }) {
+  const colors = paletteOf(theme);
+  const source = useSource();
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const act = useMutation({
+    mutationFn: (action: "edit" | "discard") => callOn(source, chatUnsentRpc, { chatId, messageId: message.id, action }),
+    onSuccess: (result, action) => {
+      if (action === "edit") restoreDraft(ticketDraftPrefix(sourceKey(source), chatLane(chatId)), result.text, result.files);
+      void queryClient.invalidateQueries({ queryKey: keyFor(source, "chat", chatId) });
+    },
+    onError: (error: Error) => toast.error(`Couldn't change the message: ${error.message}`),
+  });
+  const button = (label: string, action: "edit" | "discard") => (
+    <Pressable accessibilityRole="button" accessibilityLabel={`${label} the message not sent`} disabled={act.isPending} onPress={() => act.mutate(action)}
+      style={({ pressed }) => ({ minHeight: heights.tap, minWidth: heights.tap, justifyContent: "center", paddingHorizontal: space[1], borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : "transparent" })}>
+      <Text style={{ ...font.label, color: colors.link }}>{label}</Text>
+    </Pressable>
+  );
+  return (
+    <View accessibilityLabel={`Not sent: ${message.failure}`} style={{ gap: space[0.5], marginLeft: avatarSize.md + space[2], marginTop: space[1] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+        <Icon name="CircleAlert" size={iconSize.sm} color={colors.danger} />
+        <Text style={{ flex: 1, color: colors.danger, ...font.caption }}>{`Not sent: ${message.failure}`}</Text>
+      </View>
+      <View style={{ flexDirection: "row", gap: space[2] }}>
+        {button("Edit", "edit")}
+        {button("Discard", "discard")}
+      </View>
     </View>
   );
 }

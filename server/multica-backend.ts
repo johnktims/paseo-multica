@@ -54,6 +54,10 @@ export const multicaBackend: Backend = {
   chatSend: (input) => sendChat(input),
   chatRead: (input) => markChatRead(input),
   chatArchive: (input) => archiveChat(input),
+  imageSupport: async () => ({ reason: null }),
+  chatUnsent: async () => {
+    throw new NotSupportedError("Multica's chats hold no refused messages");
+  },
   chatStop: async () => {
     throw new NotSupportedError("Multica's chats can't be stopped from here");
   },

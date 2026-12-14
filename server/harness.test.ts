@@ -1883,6 +1883,44 @@ test("images: staged on the host, attached to a comment once, image-only comment
   await assert.rejects(handlers.addComment({ issueId: ticket.id, content: "Gone", parentId: null, clientId: "outbox-image-4", files: [shot.id] }), /no longer on this host/);
 });
 
+// Review of PR #202: the outbox's real retry carries the same files; the first answer was lost.
+test("images: a comment's retry after a lost answer returns the first comment, even with its copies gone", async () => {
+  const { stageFile } = await import("./uploads.ts");
+  const ticket = await handlers.getIssue({ id: "LUM-12" });
+  const shot = await stageFile({ name: "lost.png", contentType: "image/png", data: PNG });
+  const entry = { issueId: ticket.id, content: "Answer lost", parentId: null, clientId: "outbox-image-lost", files: [shot.id] };
+  const first = await handlers.addComment(entry);
+  const posts = () => (readFileSync(process.env.FAKE_MULTICA_LOG!, "utf8").match(/comment add \S+ --content-stdin --attachment \.\/lost\.png/g) ?? []).length;
+  const before = posts();
+  // Twice, as after a reload mid-send.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const again = await handlers.addComment({ ...entry, retry: true });
+    assert.deepEqual(again, { id: first.id, replayed: true });
+  }
+  assert.equal(posts(), before);
+  const shown = (await handlers.getComments({ issueId: ticket.id })).threads.filter((thread) => thread.root.content === "Answer lost");
+  assert.equal(shown.length, 1);
+  assert.deepEqual(shown[0]!.root.files?.map((file) => file.name), ["lost.png"]);
+});
+
+test("images: a file staged on one connection can't be read, sent or removed on another", async () => {
+  const { stageFile, readStaged, forgetStaged, agentImages } = await import("./uploads.ts");
+  const { withConnection, DEFAULT_CONNECTION } = await import("./connection.ts");
+  const ticket = await handlers.getIssue({ id: "LUM-12" });
+  const shot = await stageFile({ name: "mine.png", contentType: "image/png", data: PNG });
+  const ops = { ...DEFAULT_CONNECTION, id: "ops", profile: "ops" };
+  await withConnection(ops, async () => {
+    await assert.rejects(handlers.addComment({ issueId: ticket.id, content: "Not yours", parentId: null, clientId: "outbox-image-other", files: [shot.id] }), /another connection/);
+    await assert.rejects(readStaged(shot.id), /another connection/);
+    await assert.rejects(agentImages([shot.id]), /another connection/);
+    await forgetStaged([shot.id]);
+  });
+  // Still here for the connection it was staged on.
+  assert.equal(Buffer.from((await readStaged(shot.id)).bytes).toString("base64"), PNG);
+  // A local (Paseo) connection is another connection too.
+  await withConnection({ ...DEFAULT_CONNECTION, type: "paseo" }, () => assert.rejects(readStaged(shot.id), /another connection/));
+});
+
 test("images: a chat message uploads its images once and carries them; image-only places them", async () => {
   const chat = await import("./chat.ts");
   const { stageFile } = await import("./uploads.ts");
@@ -1909,4 +1947,10 @@ test("images: a chat message uploads its images once and carries them; image-onl
   // Queued behind the reply in flight, Multica lists it without its files until its turn; they are
   // bound to it all the same.
   assert.deepEqual(bound(last.content), [["only.png"]]);
+  // Its answer lost after it went through: the retry, with the same files, is the same message.
+  const posted = (await chat.getChat({ chatId: target!.id })).messages.length;
+  const again = await chat.sendChat({ chatId: target!.id, content: " ", clientId: "chat-image-0002", files: [only.id], retry: true });
+  assert.equal(again.replayed, true);
+  assert.equal(uploadCount(), start + 2);
+  assert.equal((await chat.getChat({ chatId: target!.id })).messages.length, posted);
 });
