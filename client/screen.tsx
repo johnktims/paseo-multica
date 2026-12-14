@@ -90,6 +90,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   // asking for the chat section opens it and keeps the section. A phone's Chat is a screen of its own.
   const wideChat = paramSection === "chat" && !layout.compact;
   const [section, setSectionState] = useState<Section>(wideChat ? wideSection(rememberedSection) : (paramSection ?? wideSection(rememberedSection)));
+  const [inboxEntry, setInboxEntry] = useState(0);
   const chat = useChatHost();
   // The phone's home has the Chat button beside New issue (issue #120), so no floating one.
   const onPhoneHome = layout.compact && !paramSection;
@@ -117,6 +118,8 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
 
   function setSection(next: Section) {
     if (next === "search" && section !== "search") setBeforeSearch(section);
+    // An explicit return to Inbox clears its detail pane even when the list is already mounted.
+    if (next === "inbox" && section === "inbox") setInboxEntry((entry) => entry + 1);
     rememberedSection = next;
     setSectionState(next);
     setTicket(null);
@@ -277,7 +280,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
     // A phone's Chat screen (the navigation's Chat); elsewhere the chat is the sheet or the panel.
     content = <ChatHome theme={theme} compact mode="screen" newRequest={chatNewRequest} onOpenTicket={(source, issueId) => showTicket({ ...source, issueId, scope: "all" })} />;
   } else if (section === "inbox") {
-    content = <InboxView onNewIssue={newIssue} theme={theme} compact={layout.compact} openScreen={openScreen} />;
+    content = <InboxView key={inboxEntry} onNewIssue={newIssue} theme={theme} compact={layout.compact} openScreen={openScreen} />;
   } else if (section === "working") {
     content = <WorkingView theme={theme} compact={layout.compact} onOpen={(target) => showTicket({ ...target, scope: "all" })} />;
   } else if (section === "prs") {

@@ -6572,6 +6572,29 @@ async function shootInboxUsability(context, label, compact) {
   await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
   await settle(page, 1200);
 
+  const notification = button(rowName(LUM2));
+  const comment = visible(page.getByRole("textbox", { name: "Comment", exact: true }));
+  await notification.click();
+  await comment.waitFor();
+  if (compact) {
+    await page.goBack();
+  } else {
+    // Go to Inbox while its detail pane is still open.
+    await page.keyboard.press("g");
+    await page.keyboard.press("i");
+  }
+  await comment.waitFor({ state: "hidden", timeout: 5000 });
+  await notification.waitFor();
+  if (!compact) {
+    await notification.click();
+    await comment.waitFor();
+  }
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await notification.waitFor();
+  await comment.waitFor({ state: "hidden" });
+  await shoot(page, `${label}-inbox-return`);
+  console.log(`${label}: returning to Inbox shows the list with no ticket open`);
+
   // Create from the header. Closing keeps the Inbox and its unsent draft.
   const create = button("Create ticket");
   await checkInboxCreateTarget(page, compact);
