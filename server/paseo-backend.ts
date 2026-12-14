@@ -16,7 +16,7 @@ import { CHAT_INBOX_PREFIX, type InboxListEntry, type IssueCard, type PrListRow,
 import { agentEvent, applyAction, bulkMarks, isRead, newestEvent, permissionEventId, permissionText, placeOf, prEvent, pruneMarks, type InboxMark, type InboxPlace, type LocalEvent } from "./local-inbox.ts";
 import { NotSupportedError, type Backend } from "./backend.ts";
 import { COMMENT_LIMIT, idempotencyKey } from "./comment-add.ts";
-import { agentImages, NOTE_IMAGES, promptText, recordSent, sentFiles, withSentFiles } from "./uploads.ts";
+import { agentImages, checkImagesTaken, forgetRefusals, NOTE_IMAGES, promptText, recordSent, sendWithImages, sentFiles, withSentFiles } from "./uploads.ts";
 import { newDraftId, readStore, updateStore, type ArchivedTicket, type Draft, type StoreData } from "./local-store.ts";
 import { stopAgent, stopSupport } from "./local-stop.ts";
 import { isChatAgent } from "./local-chat.ts";
@@ -971,14 +971,18 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
         // Images (SWE-1658) go with the message as Paseo prompt images; the files stay on this host
         // so the comment can show them.
         const { files: attached, images } = await agentImages(files);
+        const who = nameOf(state, agent);
+        checkImagesTaken(agent.id, who, images.length);
         const text = promptText(content, images.length);
         const extra = images.length ? { images } : {};
-        if (queueOf(handle)) await handle.send(text, { activeTurnBehavior: "queue", messageId: key, ...extra });
-        else {
-          // No queue on this Paseo: sending now would interrupt the running turn, so wait for it.
-          if (agent.status === "running" || agent.activeTurn) throw new WaitingError(`Waiting: ${nameOf(state, agent)} is still working; this goes once it finishes`);
-          await handle.send(text, { messageId: key, ...extra });
-        }
+        await sendWithImages(agent.id, who, images.length, async () => {
+          if (queueOf(handle)) await handle.send!(text, { activeTurnBehavior: "queue", messageId: key, ...extra });
+          else {
+            // No queue on this Paseo: sending now would interrupt the running turn, so wait for it.
+            if (agent.status === "running" || agent.activeTurn) throw new WaitingError(`Waiting: ${who} is still working; this goes once it finishes`);
+            await handle.send!(text, { messageId: key, ...extra });
+          }
+        });
         if (attached.length) await recordSent(id, attached);
       }
       timelines.delete(agent.id);
@@ -1368,6 +1372,7 @@ function applyToDraft(state: { workspaces: LocalWorkspace[] }, draft: Draft, cha
 
 // Forgets cached timelines and unsaved keys (tests).
 export function resetPaseoBackend(): void {
+  forgetRefusals();
   timelines.clear();
   knownPrs.clear();
   prListCache = null;

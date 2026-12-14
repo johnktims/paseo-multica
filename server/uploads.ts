@@ -185,3 +185,34 @@ export function promptText(content: string, count: number): string {
   if (content.trim() || count === 0) return content;
   return count === 1 ? "(image attached)" : `(${count} images attached)`;
 }
+
+// Paseo refuses image prompts to a provider without the prompt.image capability: at once when the
+// agent is idle, or when a queued message's turn starts. Plugins can't ask a provider about it
+// beforehand, so a refusal is remembered for the agent and later sends fail before reaching it.
+const PROMPT_IMAGE = /prompt\.image/;
+const refusedAgents = new Set<string>();
+
+export function imagesRefused(who: string): string {
+  return `${who} can't take images: its Paseo provider doesn't support image prompts (prompt.image). Edit to remove the images, then send.`;
+}
+
+export function checkImagesTaken(agentId: string, who: string, count: number): void {
+  if (count > 0 && refusedAgents.has(agentId)) throw new Error(imagesRefused(who));
+}
+
+// Sends; a refusal for images becomes the reason above, remembered for the agent.
+export async function sendWithImages(agentId: string, who: string, count: number, send: () => Promise<void>): Promise<void> {
+  try {
+    await send();
+  } catch (error) {
+    if (count > 0 && PROMPT_IMAGE.test((error as Error).message ?? "")) {
+      refusedAgents.add(agentId);
+      throw new Error(imagesRefused(who));
+    }
+    throw error;
+  }
+}
+
+export function forgetRefusals(): void {
+  refusedAgents.clear();
+}

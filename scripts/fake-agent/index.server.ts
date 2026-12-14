@@ -122,13 +122,16 @@ interface Session {
   activeTurnId: string | null;
   timer: ReturnType<typeof setTimeout> | null;
   asking: Asking | null;
+  // Images with the prompt of the turn in flight.
+  images?: number;
 }
 
 const MODELS = [
   { id: "echo-1", label: "Echo 1", isDefault: true },
   { id: "echo-mini", label: "Echo mini" },
 ];
-const CAPABILITIES = ["prompt.message", "session.configure", "session.persistence", "permission"];
+// Image prompts (SWE-1658), unless FAKE_AGENT_NO_IMAGES=1 makes a provider without them.
+const CAPABILITIES = ["prompt.message", "session.configure", "session.persistence", "permission", ...(process.env.FAKE_AGENT_NO_IMAGES === "1" ? [] : ["prompt.image"])];
 
 function textOf(content: { type: string; text?: string }[]): string {
   return content
@@ -167,6 +170,8 @@ function connection(offered: readonly string[]) {
     const turnId = `turn-${session.turn}`;
     const n = session.turn;
     const text = textOf(input.input.content ?? []);
+    // How many images came with it: the reply says so, so a check can see they arrived.
+    session.images = (input.input.content ?? []).filter((part) => part.type === "image").length;
     const shown = text.replace(/^(REPLY|TOOL|CALL):.*$/gm, "").replace(/\[(hold|fail|ask)\]/g, "").trim();
     session.activeTurnId = turnId;
     emit({ type: "timeline.item", sessionId, item: { type: "user_message", id: `user-${n}`, text: shown, clientMessageId: input.clientMessageId } });
@@ -255,7 +260,8 @@ function connection(offered: readonly string[]) {
       emit({ type: "session.turn", sessionId, turnId, state: "failed", error: { message: scripted?.reply ?? marker(text, "REPLY") ?? "The fake agent failed on purpose" } });
       return;
     }
-    const reply = scripted?.reply ?? marker(text, "REPLY") ?? `Done: ${shown.split("\n")[0]}`;
+    const seen = session.images ? ` (saw ${session.images} image${session.images === 1 ? "" : "s"})` : "";
+    const reply = (scripted?.reply ?? marker(text, "REPLY") ?? `Done: ${shown.split("\n")[0]}`) + seen;
     emit({ type: "timeline.item", sessionId, item: { type: "assistant_message", id: `assistant-${n}`, text: reply } });
     emit({ type: "session.turn", sessionId, turnId, state: "completed", metrics: [{ label: "Model", value: session.model }] });
   }

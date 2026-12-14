@@ -135,6 +135,8 @@ interface StubOptions {
   noQueue?: boolean;
   // An SDK whose agent handle has its own stop.
   sdkStop?: boolean;
+  // A provider without prompt.image: Paseo refuses a send that carries images.
+  noImages?: boolean;
   archiveError?: string;
   // Timelines beside (or instead of) the default ones, by agent id.
   timelines?: Record<string, TimelineEntry[]>;
@@ -330,6 +332,7 @@ export function stubPaseo(options: StubOptions = {}): StubPaseo {
             : {
                 async send(text: string, sendOptions: { messageId?: string; activeTurnBehavior?: "queue" | "interrupt" | "steer"; images?: { data: string; mimeType: string }[] } = {}) {
                   const record = { agentId: id, text, ...sendOptions };
+                  if (options.noImages && sendOptions.images?.length) throw new Error("Provider does not support prompt.image");
                   // Paseo keeps one message per messageId, queued or delivered.
                   if (seen(id, sendOptions.messageId)) return void stub.sends.push({ ...record, delivered: "duplicate" });
                   const busy = target().status === "running" || Boolean(target().activeTurn);

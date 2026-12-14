@@ -18,7 +18,7 @@ import { IMAGE_LIMIT, imagesLabel, sizeLabel, type PendingImage, type PickedImag
 import { addImages, previewOf, removeImage, retryImage, usePendingImages } from "./pending-images-store";
 import { useOptionalShownHosts } from "./hosts";
 import { useSource } from "./source";
-import { TapTarget } from "./tap-target";
+import { TAP_SIZE, TapTarget } from "./tap-target";
 import { font, heights, iconSize, radii, space } from "./tokens";
 
 interface FrameProps {
@@ -38,18 +38,22 @@ export function canAttachImages(): boolean {
 }
 
 const SIZE = heights.button;
+// The frame is the whole 44 × 44 tap target, drawn at SIZE and pulled back by a negative margin, as
+// TapTarget does (tap-target.tsx).
+const PULL = -(TAP_SIZE - SIZE) / 2;
 
 // The page in the frame. Colours come from the palette (passed in), never literals here.
 function frameHtml(colors: { icon: string; hover: string; focus: string }): string {
   const accept = STAGED_IMAGE_TYPES.join(",");
   return `<style>
 html,body{margin:0;padding:0;background:transparent;overflow:hidden}
-button{all:unset;box-sizing:border-box;width:${SIZE}px;height:${SIZE}px;display:flex;align-items:center;justify-content:center;border-radius:6px;cursor:pointer;color:${colors.icon}}
-button:hover,button.drag{background:${colors.hover}}
-button:focus-visible{outline:2px solid ${colors.focus};outline-offset:-2px}
+button{all:unset;box-sizing:border-box;width:${TAP_SIZE}px;height:${TAP_SIZE}px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:${colors.icon}}
+span{width:${SIZE}px;height:${SIZE}px;display:flex;align-items:center;justify-content:center;border-radius:6px}
+button:hover span,button.drag span{background:${colors.hover}}
+button:focus-visible span{outline:2px solid ${colors.focus};outline-offset:-2px}
 </style>
 <button id="b" type="button" aria-label="Attach images" title="Attach images. Click here, then paste to attach a screenshot.">
-<svg width="${iconSize.md}" height="${iconSize.md}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+<span><svg width="${iconSize.md}" height="${iconSize.md}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></span>
 </button>
 <input id="f" type="file" accept="${accept}" multiple hidden>
 <script>
@@ -71,7 +75,7 @@ document.addEventListener("paste",(e)=>{const items=Array.from((e.clipboardData&
 b.addEventListener("dragover",(e)=>{e.preventDefault();b.classList.add("drag")});
 b.addEventListener("dragleave",()=>b.classList.remove("drag"));
 b.addEventListener("drop",(e)=>{e.preventDefault();b.classList.remove("drag");send(Array.from((e.dataTransfer&&e.dataTransfer.files)||[]))});
-post({type:"ready"});
+document.body.dataset.ready="1";post({type:"ready"});
 </script>`;
 }
 
@@ -104,8 +108,8 @@ export function AttachButton({ theme, draftKey }: { theme: PluginTheme; draftKey
     for (const reason of refused) toast.error(reason);
   };
   return (
-    <View accessibilityLabel="Attach images" style={{ width: SIZE, height: SIZE, borderRadius: radii.md, overflow: "hidden" }}>
-      <HtmlFrame html={html} autoHeight={false} height={SIZE} scrollEnabled={false} onMessage={onMessage} testID="attach-images" />
+    <View accessibilityLabel="Attach images" style={{ width: TAP_SIZE, height: TAP_SIZE, margin: PULL }}>
+      <HtmlFrame html={html} autoHeight={false} height={TAP_SIZE} scrollEnabled={false} onMessage={onMessage} testID="attach-images" />
     </View>
   );
 }

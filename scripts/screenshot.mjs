@@ -1758,6 +1758,264 @@ async function shootSteer(page, label, compact) {
 // a slow send, a failed send held with Retry (failing before and after posting: one message each),
 // a reload mid-send, the side panel beside a ticket, expanded, "Make this a ticket" and the empty
 // state. Needs a fresh daemon per size.
+// Images from the composers (SWE-1658), on a fresh daemon per size: the attach button opens the
+// system picker; a picked image shows as a thumbnail and is staged on the host; an image-only
+// comment; a reply with text and a pasted screenshot; a file that isn't an image refused; an upload
+// that fails at send, Retry posting it once with one attachment; a text-only comment unchanged; a
+// reload keeping the images; a new chat whose first message carries an image; an image-only chat
+// message. Each send is checked in the fake's state.
+// Presses an attach button and picks `files` in the system picker. The frame's page must have run its
+// script first; a composer that re-renders can replace the frame under the click, so a press that
+// opens no picker is tried again.
+async function chooseFiles(page, frameElement, files) {
+  for (let attempt = 1; ; attempt++) {
+    const frame = frameElement.contentFrame();
+    await frame.locator("body[data-ready]").waitFor({ state: "attached", timeout: 10_000 });
+    const chooser = page.waitForEvent("filechooser", { timeout: 5_000 });
+    await frame.getByRole("button", { name: "Attach images" }).click();
+    try {
+      await (await chooser).setFiles(files);
+      return;
+    } catch (error) {
+      if (attempt >= 3) throw error;
+      console.log(`the attach button opened no picker (try ${attempt}); again`);
+    }
+  }
+}
+
+// Images on a local (Paseo) connection (SWE-1658): PASEO_DEV_NO_MULTICA=1, then seed-local, a
+// fresh daemon per size. A comment to a ticket's agent with an image and text, and an image-only
+// chat message, each reach Paseo as prompt images (the plugin keeps the files on the host and the
+// messages show them, after a reload too); a note on a draft with no agent says it can't hold images.
+async function shootLocalUploads(context, label, compact) {
+  const page = await context.newPage();
+  const { download } = await import("./fake-multica/attachments.mjs");
+  const dir = join(home, "upload-files");
+  mkdirSync(dir, { recursive: true });
+  const chart = join(dir, `local-${label}.png`);
+  writeFileSync(chart, download("lumen", "latency"));
+  const sent = () => {
+    try {
+      return JSON.parse(readFileSync(join(home, "plugin-data", "multica", "uploads", "sent.json"), "utf8"));
+    } catch {
+      return {};
+    }
+  };
+  const frame = () => page.locator('iframe[data-testid="attach-images"]').filter({ visible: true }).last();
+  const tile = page.getByLabel(new RegExp(`^local-${label}\\.png, .*, ready$`)).filter({ visible: true }).first();
+  const openTicket = async () => {
+    await openMultica(page, compact);
+    if (compact) await navTo(page, compact, /^Issues/);
+    await page.getByText("LW-", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    if (compact) await page.getByRole("tab", { name: /^In Review, \d+$/i }).first().click();
+    await page.getByRole("button", { name: /: Retry timeouts on checkout/ }).first().click();
+  };
+  await openApp(page, compact);
+  await openTicket();
+  const box = page.getByRole("textbox", { name: "Comment", exact: true });
+  await box.waitFor({ timeout: 30_000 });
+  await settle(page, 800);
+  await chooseFiles(page, frame(), chart);
+  await tile.waitFor({ timeout: 15_000 });
+  await box.fill(`Here is the latency chart (${label})`);
+  await page.getByRole("button", { name: "Send comment", exact: true }).filter({ visible: true }).first().click();
+  await page.getByLabel(`Image: local-${label}.png`, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  if (!Object.values(sent()).some((files) => files.some((file) => file.name === `local-${label}.png`))) throw new Error("the plugin kept no record of the comment's image");
+  // A fresh load of the app (a reload lands on the board), then the ticket again.
+  await page.goto(url);
+  await passOnboarding(page, compact);
+  await openTicket();
+  await page.getByLabel(`Image: local-${label}.png`, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await page.getByLabel(`Image: local-${label}.png`, { exact: true }).filter({ visible: true }).first().scrollIntoViewIfNeeded();
+  await settle(page, 600);
+  await shoot(page, `${label}-uploads-local-ticket`);
+  console.log(`${label}: a local comment went to the agent with its image, and showed it after a reload`);
+
+  // Chat: an image-only message to a new local chat.
+  await page.goto(url);
+  await passOnboarding(page, compact);
+  await openMultica(page, compact);
+  await openChatSection(page, compact);
+  await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().click();
+  await page.getByRole("button", { name: /^Chat with Fake agent/ }).first().click();
+  const message = page.getByRole("textbox", { name: "Message", exact: true }).filter({ visible: true }).first();
+  await message.waitFor({ timeout: 15_000 });
+  await chooseFiles(page, frame(), chart);
+  await tile.waitFor({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Send message", exact: true }).filter({ visible: true }).first().click();
+  await page.getByLabel(`Image: local-${label}.png`, { exact: true }).filter({ visible: true }).last().waitFor({ timeout: 30_000 });
+  await page.getByText("(image attached)").filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  // The fake agent says how many images its prompt carried.
+  await page.getByText("(saw 1 image)", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 1500);
+  await shoot(page, `${label}-uploads-local-chat`);
+  console.log(`${label}: an image-only local chat message reached the agent and shows its image`);
+  await page.close();
+}
+
+function uploadControl(value) {
+  const path = join(home, "fake-multica", "upload-control.json");
+  if (value) writeFileSync(path, JSON.stringify(value));
+  else rmSync(path, { force: true });
+}
+
+async function shootUploads(context, page, label, compact) {
+  const { download } = await import("./fake-multica/attachments.mjs");
+  const dir = join(home, "upload-files");
+  mkdirSync(dir, { recursive: true });
+  const chart = join(dir, `chart-${label}.png`);
+  writeFileSync(chart, download("lumen", "overview"));
+  const notes = join(dir, "notes.txt");
+  writeFileSync(notes, "not an image");
+  const frames = () => page.locator('iframe[data-testid="attach-images"]').filter({ visible: true });
+  // The comment box is the last on the page; an open reply box comes before it.
+  const pick = async (index, files) => {
+    const all = page.locator('iframe[data-testid="attach-images"]').filter({ visible: true });
+    await chooseFiles(page, index === -1 ? all.last() : all.nth(index), files);
+  };
+  const ticketComments = (identifier) => {
+    const state = fakeState();
+    const issue = state.issues.find((item) => item.identifier === identifier);
+    return state.comments.filter((comment) => comment.issue_id === issue.id);
+  };
+  const waitFor = async (check, what, ms = 20_000) => {
+    const deadline = Date.now() + ms;
+    for (;;) {
+      const value = check();
+      if (value) return value;
+      if (Date.now() > deadline) {
+        await page.screenshot({ path: join(out, `${label}-uploads-timeout.png`) }).catch(() => {});
+        throw new Error(`timed out waiting for ${what}`);
+      }
+      await page.waitForTimeout(250);
+    }
+  };
+  const serverId = readFileSync(join(home, "server-id"), "utf8").trim();
+  const ticketUrl = `${url}h/${serverId}/plugin/multica/surface/issue?param.issueId=e1000000-0000-4000-8000-000000000012&param.scope=all&param.identifier=LUM-12`;
+  const openLum12 = async () => {
+    await page.goto(ticketUrl);
+    await passOnboarding(page, compact);
+    await page.getByRole("textbox", { name: "Comment", exact: true }).waitFor({ timeout: 30_000 });
+    await settle(page, 600);
+  };
+  await openLum12();
+  const box = page.getByRole("textbox", { name: "Comment", exact: true });
+  // The attach button is a 44 × 44 target on every size.
+  const target = await frames().first().boundingBox();
+  if (!target || target.width < 44 || target.height < 44) throw new Error(`attach target ${JSON.stringify(target)}`);
+  if ((await frames().count()) < 1) throw new Error("no attach button in the comment box");
+
+  // Picked: a thumbnail, staged, Send on with no text.
+  await pick(0, chart);
+  const tile = page.getByLabel(new RegExp(`^chart-${label}\\.png, .*, ready$`)).filter({ visible: true }).first();
+  await tile.waitFor({ timeout: 15_000 });
+  await settle(page, 400);
+  await shoot(page, `${label}-uploads-picked`);
+  const before = ticketComments("LUM-12").length;
+  await page.getByRole("button", { name: "Send comment", exact: true }).filter({ visible: true }).first().click();
+  const imageOnly = await waitFor(() => ticketComments("LUM-12").find((comment, index) => index >= before && comment.attachments?.length), "the image-only comment");
+  if (imageOnly.attachments.length !== 1 || !/^!\[chart-\w+\.png\]\(\/api\/attachments\/[\w-]+\/download\)$/.test(imageOnly.content)) throw new Error(`image-only comment ${JSON.stringify(imageOnly.content)}`);
+  await page.getByLabel(`Image: chart-${label}.png`, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 20_000 });
+  if (await page.getByLabel(new RegExp(`^chart-${label}\\.png, `)).filter({ visible: true }).count()) throw new Error("the box kept the image after Send");
+  console.log(`${label}: an image-only comment posted with one attachment, placed in its text, and drew`);
+
+  // Not an image: refused on the device with a reason; nothing staged.
+  await pick(0, notes);
+  await page.getByText(/notes\.txt isn't a PNG, JPEG, GIF or WebP image/).first().waitFor({ timeout: 10_000 });
+  console.log(`${label}: a text file was refused with a reason`);
+
+  // A reply with text and a pasted screenshot.
+  await page.getByRole("button", { name: "Reply to Sam Okafor", exact: true }).filter({ visible: true }).first().click();
+  const reply = page.getByRole("textbox", { name: "Reply to Sam Okafor", exact: true }).filter({ visible: true }).first();
+  await reply.waitFor({ timeout: 10_000 });
+  await reply.fill(`Same crash on the tablet (${label})`);
+  const pasteFrame = page.locator('iframe[data-testid="attach-images"]').filter({ visible: true }).first().contentFrame();
+  await pasteFrame.locator("body[data-ready]").waitFor({ state: "attached", timeout: 10_000 });
+  const bytes = readFileSync(chart).toString("base64");
+  await pasteFrame.locator("body").evaluate(async (body, data) => {
+    const blob = new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: "image/png" });
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([blob], "", { type: "image/png" }));
+    document.getElementById("b").focus();
+    document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+  }, bytes);
+  await page.getByLabel(/^pasted-image\.png, .*, ready$/).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  await settle(page, 300);
+  await shoot(page, `${label}-uploads-reply`);
+  await page.getByRole("button", { name: "Send reply", exact: true }).filter({ visible: true }).first().click();
+  const replied = await waitFor(() => ticketComments("LUM-12").find((comment) => comment.content === `Same crash on the tablet (${label})`), "the reply");
+  if (!replied.parent_id || replied.attachments?.length !== 1 || replied.attachments[0].filename !== "pasted-image.png") throw new Error(`reply ${JSON.stringify(replied)}`);
+  console.log(`${label}: a reply with text and a pasted image posted under its thread with one attachment`);
+
+  // Upload fails at send: Not sent with the reason, the image kept; Retry posts it once.
+  uploadControl({ fail: true, times: 1 });
+  await pick(-1, chart);
+  await tile.waitFor({ timeout: 15_000 });
+  await box.fill(`Retry check (${label})`);
+  await page.getByRole("button", { name: "Send comment", exact: true }).filter({ visible: true }).first().click();
+  await page.getByText(/Not sent · .*upload failed/).filter({ visible: true }).first().waitFor({ timeout: 20_000 });
+  await settle(page, 300);
+  await shoot(page, `${label}-uploads-failed`);
+  await page.getByRole("button", { name: "Retry sending" }).filter({ visible: true }).first().click();
+  const retried = await waitFor(() => ticketComments("LUM-12").filter((comment) => comment.content === `Retry check (${label})`), "the retried comment");
+  await page.waitForTimeout(1500);
+  const copies = ticketComments("LUM-12").filter((comment) => comment.content === `Retry check (${label})`);
+  if (copies.length !== 1 || copies[0].attachments?.length !== 1) throw new Error(`retry left ${copies.length} comments, ${copies[0]?.attachments?.length} attachments`);
+  void retried;
+  console.log(`${label}: a failed upload kept the message; Retry posted it once with one attachment`);
+
+  // Text only, as before.
+  await box.fill(`Plain text still works (${label})`);
+  await page.getByRole("button", { name: "Send comment", exact: true }).filter({ visible: true }).first().click();
+  const plain = await waitFor(() => ticketComments("LUM-12").find((comment) => comment.content === `Plain text still works (${label})`), "the text-only comment");
+  if (plain.attachments?.length) throw new Error("a text-only comment carried files");
+
+  // A reload keeps them.
+  await openLum12();
+  for (const name of [`chart-${label}.png`, "pasted-image.png"]) await page.getByLabel(`Image: ${name}`, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 20_000 });
+  await page.getByText(`Same crash on the tablet (${label})`).filter({ visible: true }).first().scrollIntoViewIfNeeded();
+  await settle(page, 600);
+  await shoot(page, `${label}-uploads-ticket`);
+  console.log(`${label}: after a reload the comment and reply still show their images`);
+  // Off the ticket, so the chat's composer is the only one on screen.
+  await page.goto(url);
+  await passOnboarding(page, compact);
+  await openBoard(page, compact);
+
+  // Chat: a new chat's first message with an image, then an image-only message.
+  chatControl({ replyMs: 1500 });
+  await openChatSection(page, compact);
+  await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().click();
+  await page.getByRole("button", { name: /^Chat with Builder/ }).first().click();
+  const message = page.getByRole("textbox", { name: "Message", exact: true }).filter({ visible: true }).first();
+  await message.waitFor({ timeout: 15_000 });
+  const chatFrame = page.locator('iframe[data-testid="attach-images"]').filter({ visible: true }).last();
+  const chatPick = async (files) => {
+    await chooseFiles(page, chatFrame, files);
+  };
+  await chatPick(chart);
+  await tile.waitFor({ timeout: 15_000 });
+  const first = `What does this chart show? (${label})`;
+  await message.fill(first);
+  await shoot(page, `${label}-uploads-chat-new`);
+  await page.getByRole("button", { name: "Send message", exact: true }).filter({ visible: true }).first().click();
+  const sent = await waitFor(() => fakeState().chatMessages.find((item) => item.content.endsWith(first)), "the first chat message");
+  if (sent.attachments?.length !== 1) throw new Error("the new chat's first message has no image");
+  await page.getByLabel(`Image: chart-${label}.png`, { exact: true }).filter({ visible: true }).last().waitFor({ timeout: 20_000 });
+  await page.getByText(/^On "/).filter({ visible: true }).first().waitFor({ timeout: 20_000 });
+  await chatPick(chart);
+  await tile.waitFor({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Send message", exact: true }).filter({ visible: true }).first().click();
+  const only = await waitFor(() => fakeState().chatMessages.find((item) => item.chat_session_id === sent.chat_session_id && item.role === "user" && /^!\[chart-\w+\.png\]/.test(item.content)), "the image-only chat message");
+  if (only.attachments?.length !== 1) throw new Error("the image-only chat message has no image");
+  await page.waitForTimeout(2500);
+  await settle(page, 600);
+  await shoot(page, `${label}-uploads-chat`);
+  console.log(`${label}: a new chat's first message and an image-only message each carried one image`);
+  chatControl(null);
+  uploadControl(null);
+}
+
 function chatControl(value) {
   const path = join(home, "fake-multica", "chat-control.json");
   if (value) writeFileSync(path, JSON.stringify(value));
@@ -7055,6 +7313,14 @@ try {
       await context.close();
     }
   }
+  if (only === "local-uploads") {
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME });
+      await shootLocalUploads(context, label, compact);
+      await context.close();
+    }
+  }
   if (only === "local-write") {
     for (const label of sizes) {
       const compact = label === "phone";
@@ -7166,7 +7432,7 @@ try {
     }
   }
   if (only === "latest") seedLatestTargets();
-  for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" || only === "needs-me" || only === "notices" || only === "update" ? [] : sizes) {
+  for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-uploads" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" || only === "needs-me" || only === "notices" || only === "update" ? [] : sizes) {
     if (only === "theme") {
       await shootTheme(label);
       continue;
@@ -7186,6 +7452,11 @@ try {
       await shootMotion(context, page, label, compact);
       await context.close();
       await checkReducedMotion(browser, label, compact);
+      continue;
+    }
+    if (only === "uploads") {
+      await shootUploads(context, page, label, compact);
+      await context.close();
       continue;
     }
     if (only === "attachments") {

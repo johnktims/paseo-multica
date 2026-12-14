@@ -29,7 +29,7 @@ import { stopAgent, stopSupport } from "./local-stop.ts";
 import { chatSupport, queueOf, type AgentHandle, type LocalAgent, type LocalPaseo, type LocalProject, type QueueItem, type TimelineEntry } from "./paseo-api.ts";
 import { assigneeIdOf, encodeId, messageCommentId, providerName, splitTurns, type Turn } from "./paseo-model.ts";
 import { publish } from "./watch/hub.ts";
-import { agentImages, promptText, recordSent, sentFiles, withSentFiles } from "./uploads.ts";
+import { agentImages, checkImagesTaken, promptText, recordSent, sendWithImages, sentFiles, withSentFiles } from "./uploads.ts";
 import { TOPICS } from "./watch/diff.ts";
 
 export const CHATS_FOLDER = "chats";
@@ -131,10 +131,10 @@ async function drain(paseo: LocalPaseo, agentId: string): Promise<void> {
       const agent = await agentNow(paseo, handle, agentId);
       if (!agent || isBusy(agent)) return;
       const { images } = await agentImages(next.files);
-      await handle.send(promptText(next.text, images.length), { messageId: next.id, ...(images.length ? { images } : {}) });
+      await sendWithImages(agentId, "This chat's agent", images.length, () => handle.send!(promptText(next.text, images.length), { messageId: next.id, ...(images.length ? { images } : {}) }));
     } else {
       const { images } = await agentImages(next.files);
-      await handle.send(promptText(next.text, images.length), { messageId: next.id, activeTurnBehavior: "queue", ...(images.length ? { images } : {}) });
+      await sendWithImages(agentId, "This chat's agent", images.length, () => handle.send!(promptText(next.text, images.length), { messageId: next.id, activeTurnBehavior: "queue", ...(images.length ? { images } : {}) }));
     }
     // Each change to the store is a look for the live updates (local-live.ts), which tell the chat.
     await drop(agentId, next.id);
@@ -278,6 +278,7 @@ export function localChats(context: ChatContext) {
       supported();
       const current = await state();
       const agent = find(current, chatId);
+      checkImagesTaken(agent.id, "This chat's agent", attached.length);
       const record = current.store.chats.find((chat) => chat.agentId === agent.id);
       if (record?.archivedAt) throw new Error("This chat is archived; restore it to send");
       const key = idempotencyKey(clientId);

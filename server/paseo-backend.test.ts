@@ -1098,3 +1098,16 @@ test("images: a chat message waiting for its turn keeps its images and sends the
   open = await call("multica.chat", { chatId: chat.id }, paseo);
   assert.deepEqual(open.messages.find((message: { id: string }) => message.id === second.id)?.files?.map((file: { name: string }) => file.name), ["chart.png"]);
 });
+
+test("images: an agent whose provider can't take images says so, and its text still goes", async () => {
+  const paseo = stubPaseo({ noImages: true });
+  const staged = await call("multica.attachment.stage", { name: "shot.png", contentType: "image/png", data: PNG }, paseo);
+  await assert.rejects(call("multica.comment.add", { issueId: "LW-2", content: "Look", parentId: null, clientId: "client-noimg-1", files: [staged.id] }, paseo), /can't take images: its Paseo provider doesn't support image prompts \(prompt\.image\)/);
+  assert.equal(paseo.sends.some((item) => item.messageId === "paseo-client-noimg-1"), false);
+  // Known now: the next one fails before reaching Paseo; without the images it goes.
+  const before = paseo.sends.length;
+  await assert.rejects(call("multica.comment.add", { issueId: "LW-2", content: "Look", parentId: null, clientId: "client-noimg-2", files: [staged.id] }, paseo), /prompt\.image/);
+  assert.equal(paseo.sends.length, before);
+  await call("multica.comment.add", { issueId: "LW-2", content: "Look", parentId: null, clientId: "client-noimg-3" }, paseo);
+  assert.equal(paseo.sends.at(-1)?.text, "Look");
+});
