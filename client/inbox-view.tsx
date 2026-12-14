@@ -26,12 +26,13 @@ export interface InboxViewProps {
   theme: PluginTheme;
   compact: boolean;
   onNewIssue(): void;
+  onOpenNavigation?(): void;
   openScreen(input: PluginOpenScreenInput): void;
 }
 
 // Wide layouts: the list on the left and the selected ticket on the right. Compact: the list, and a
 // tap pushes the ticket screen.
-export function InboxView({ theme, compact, openScreen, onNewIssue }: InboxViewProps) {
+export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNavigation }: InboxViewProps) {
   const colors = paletteOf(theme);
   const split = useSplitInbox();
   const [page, setTabState] = useState<InboxPage>(currentPage);
@@ -110,6 +111,7 @@ export function InboxView({ theme, compact, openScreen, onNewIssue }: InboxViewP
       split={split}
       onTab={setTab}
       onNewIssue={onNewIssue}
+      onOpenNavigation={onOpenNavigation}
       selectedKey={compact || !selected ? null : rowKey(selected.hostId, selected.issueId, selected.connection)}
       chatButton={listAlone}
       onOpen={(row) =>

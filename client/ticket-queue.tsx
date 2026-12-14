@@ -68,7 +68,7 @@ function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, 
         hostKey={hostKey}
         {...(highlightCommentId ? { highlightCommentId } : {})}
         issues={issues.data}
-        onBack={backToBoard ? () => opener.open(opener.here, { screenId: "board" }) : undefined}
+        onBack={backToBoard ? () => opener.open(opener.here, { screenId: "board", params: { section: "board" } }) : undefined}
         openScreen={openScreen}
       />
     );

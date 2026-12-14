@@ -16,7 +16,7 @@
 // fourth in view; on a phone the last board card and the last inbox row scroll clear of the floating
 // Chat button. Every value comes from getComputedStyle and getBoundingClientRect in the page, so the numbers
 // are what a browser draws, not what the code asks for. Text is never recorded, only its length.
-import { boardInbox } from "./board-inbox.mjs";
+import { boardInbox, phoneNavigation } from "./board-inbox.mjs";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -135,13 +135,7 @@ async function openApp(page, compact) {
 async function navTo(page, compact, name) {
   const inbox = name instanceof RegExp && name.test("Inbox, 1 unread");
   if (inbox) await boardInbox(page, compact);
-  else if (compact) {
-    const homeButton = page.getByRole("button", { name: "New issue", exact: true });
-    for (let i = 0; i < 4 && !(await homeButton.isVisible().catch(() => false)); i++) {
-      await page.goBack();
-      await settle(page, 500);
-    }
-  }
+  else if (compact) await phoneNavigation(page);
   await page.getByRole("button", { name }).filter({ visible: true }).first().click();
   await settle(page, 1000);
 }
@@ -531,7 +525,7 @@ try {
     await openApp(page, compact);
     const r = (results[size] = {});
     if (!compact) r.nav = { ...(await measureNav(page)), colors: await navColors(page) };
-    if (compact) await navTo(page, compact, /^Issues/);
+    await navTo(page, compact, /^Issues/);
     await page.getByRole("button", { name: /^LUM-\d+: / }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
     await settle(page, 1000);
     r.board = { ...(await measureBoard(page)), colors: await boardColors(page) };

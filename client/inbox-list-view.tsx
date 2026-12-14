@@ -37,6 +37,7 @@ interface InboxListProps {
   split: boolean;
   list: FilteredInboxRows;
   onNewIssue(): void;
+  onOpenNavigation?(): void;
   onTab(tab: InboxPage): void;
   // The open row's key (host and ticket), on wide layouts.
   selectedKey: string | null;
@@ -51,7 +52,7 @@ const ROW_SHORTCUTS: Partial<Record<string, string>> = { archive: "inbox.archive
 
 type Menu = { kind: "row"; row: HostRow; stage: "main" | "snooze" } | { kind: "header"; stage: "main" | "confirm" } | null;
 
-export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue, selectedKey, onOpen, chatButton = false }: InboxListProps) {
+export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue, onOpenNavigation, selectedKey, onOpen, chatButton = false }: InboxListProps) {
   const colors = paletteOf(theme);
   const [menu, setMenu] = useState<Menu>(null);
   const [swiped, setSwiped] = useState<string | null>(null);
@@ -248,13 +249,23 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          paddingLeft: compact ? space[2] : space[3],
+          paddingLeft: onOpenNavigation ? space[1] : compact ? space[2] : space[3],
           paddingRight: space[1],
           paddingVertical: compact ? 0 : space[2],
           borderBottomWidth: 1,
           borderBottomColor: colors.divider,
         }}
       >
+        {onOpenNavigation && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open Multica navigation"
+            onPress={onOpenNavigation}
+            style={{ width: heights.tap, height: heights.tap, alignItems: "center", justifyContent: "center" }}
+          >
+            <Icon name="Menu" size={iconSize.md} color={colors.textMuted} />
+          </Pressable>
+        )}
         <ScrollView ref={strip} horizontal showsHorizontalScrollIndicator={false} style={{ flexShrink: 1, flexGrow: 0 }} onContentSizeChange={reveal} contentContainerStyle={{ gap: space[0.5] }}>
           {tabs.map((value) => {
             const selected = page === value;

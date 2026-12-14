@@ -80,7 +80,7 @@ const boardMemory = new Map<string, { y: number; x: number; limit: number; ys: R
 const deepest = (memory: { y: number; ys: Record<string, number> }) => Math.max(memory.y, ...Object.values(memory.ys));
 
 // Keep the merged count independent of this board's project, host and view filters.
-function BoardInbox({ theme, compact, tight, onInbox }: Pick<BoardSectionProps, "theme" | "onInbox"> & { compact: boolean; tight?: boolean }) {
+function BoardInbox({ theme, onInbox }: Pick<BoardSectionProps, "theme" | "onInbox">) {
   const colors = paletteOf(theme);
   const { total } = useUnreadCounts(useShownHosts().shown);
   return (
@@ -91,15 +91,15 @@ function BoardInbox({ theme, compact, tight, onInbox }: Pick<BoardSectionProps, 
       style={({ pressed }) => ({
         flexDirection: "row",
         alignItems: "center",
-        height: compact ? heights.tap : heights.button,
-        paddingHorizontal: tight ? space[1] : space[2],
+        height: heights.tap,
+        paddingHorizontal: space[2],
         gap: space[1.5],
         borderRadius: radii.md,
         backgroundColor: pressed ? colors.pressed : "transparent",
       })}
     >
       <Icon name="Inbox" size={iconSize.md} color={colors.textMuted} />
-      {!tight && <Text style={{ ...(compact ? font.body : font.label), color: colors.text }}>Inbox</Text>}
+      <Text style={{ ...font.body, color: colors.text }}>Inbox</Text>
       {total > 0 && <Text style={{ ...font.caption, color: colors.unread, fontWeight: weight.semibold }}>{total}</Text>}
     </Pressable>
   );
@@ -370,7 +370,6 @@ export function BoardSection({ theme, layout, onInbox, onShowTicket, pickerReque
       onLayout={(event) => setHeaderWidth(Math.round(event.nativeEvent.layout.width))}
       style={{ flexDirection: "row", alignItems: "center", gap: tight ? space[1] : space[1.5], height: SCREEN_BAR_HEIGHT, paddingHorizontal: space[4], zIndex: 30 }}
     >
-      <BoardInbox theme={theme} compact={false} tight={tight} onInbox={onInbox} />
       <Picker
         theme={theme}
         tree={tree.data}
@@ -512,7 +511,7 @@ export function BoardSection({ theme, layout, onInbox, onShowTicket, pickerReque
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.page }}>
     {layout.compact ? (
       <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space[3], gap: space[2] }}>
-        <BoardInbox theme={theme} compact onInbox={onInbox} />
+        <BoardInbox theme={theme} onInbox={onInbox} />
         <View style={{ flex: 1 }} />
         {hostTag}
         {newButton}

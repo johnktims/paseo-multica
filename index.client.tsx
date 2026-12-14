@@ -40,8 +40,7 @@ function themed<P extends { theme: PluginTheme }>(Component: ComponentType<P>): 
 function MulticaItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
   // Keeps Jump to next readable for the Command Center's toggle while no Multica screen is open.
   useJumpToNext();
-  // Open the Multica home.
-  const open = () => openScreen({ screenId: "board" });
+  const open = () => openScreen({ screenId: "board", params: { section: "inbox", at: String(Date.now()) } });
   return <SidebarRow icon="LayoutDashboard" active={currentScreen !== null} onPress={open} />;
 }
 
@@ -101,7 +100,7 @@ export default function contribute(client: PluginClientContext) {
         toggleJumpToNext();
       } else if (run.kind === "paseo") {
         updateViewSettings((current) => (current.paseoOpen ? current : { ...current, paseoOpen: true }));
-        context.openScreen({ screenId: "board", params: { paseo: "1", at } });
+        context.openScreen({ screenId: "board", params: { section: "navigation", at } });
       } else if (run.kind === "create") {
         context.openScreen({ screenId: "board", params: { create: "1", at } });
       } else if (run.kind === "chat") {
