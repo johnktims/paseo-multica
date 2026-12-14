@@ -78,7 +78,6 @@ export function applyNavTarget(
     if (target.selection)
       next = applyChange(next, source, {
         selection: target.selection,
-        lastTicket: null,
       });
     return next;
   });

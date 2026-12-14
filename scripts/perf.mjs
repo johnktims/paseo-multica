@@ -1068,7 +1068,7 @@ async function main() {
       // Ticket shots open at the top: the "latest update" setting off on this browser.
       const key = "@paseo:plugin-device-settings:multica/navigation";
       const saved = JSON.parse(localStorage.getItem(key) || '{"version":1,"values":{}}');
-      localStorage.setItem(key, JSON.stringify({ version: saved.version, values: { ...saved.values, openAtLatest: false } }));
+      localStorage.setItem(key, JSON.stringify({ version: saved.version, values: { ...saved.values, openTicketsAtTop: true } }));
     });
     await context.storageState({ path: statePath() });
 

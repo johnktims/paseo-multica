@@ -26,7 +26,6 @@ import { MovedNote } from "./moved-note";
 import { hasDraft, ticketDraftPrefix } from "./drafts";
 import { movedByPicker, sectionHost } from "./routing";
 import { TicketScreen } from "./ticket-screen";
-import { applyChange } from "./view-prefs-model";
 import { updateViewSettings, useViewSettings } from "./view-prefs";
 import { WorkingView } from "./working-view";
 import { useShortcut } from "./shortcut-runtime";
@@ -66,10 +65,6 @@ export function MulticaScreen(props: PluginScreenProps & { openScreen: OpenScree
 }
 
 // Remembers a ticket as the one to reopen from the sidebar, on its own host.
-export function rememberTicket(ticket: OpenTicket) {
-  updateViewSettings((current) => applyChange(current, sourceKey(ticket), { lastTicket: { issueId: ticket.issueId, scope: ticket.scope, ...(ticket.identifier ? { identifier: ticket.identifier } : {}) } }));
-}
-
 // `params.ticket` (with `scope`, `host`, `connection`, `identifier`) opens with that ticket shown, on
 // wide layouts: a ticket of another host opens this screen on that host (routing.ts).
 export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginScreenProps, "theme" | "layout" | "params"> & { openScreen: OpenScreen }) {
@@ -183,7 +178,6 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   function showTicket(next: OpenTicket) {
     setMovedNote(false);
     setPr(null);
-    rememberTicket(next);
     const ref = { scope: next.scope, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}), ...(layout.compact && next.title ? { title: next.title } : {}), ...(layout.compact ? { [LIST_PARAM]: sectionTitle("board", section === "board" ? settings.boardView : undefined) } : {}) };
     if (layout.compact) open(next.hostId, { screenId: "issue", params: { issueId: next.issueId, ...ref } });
     else if (next.hostId === here) setTicket(next);
@@ -336,7 +330,7 @@ function TicketPane({ theme, ticket, onBack, backLabel, openScreen, onOpenPr }: 
   const queryClient = useQueryClient();
   const issues = queryClient.getQueryData<IssueCard[]>(keyFor(sourceOf(ticket), "issues", ticket.scope));
   useLiveUpdates();
-  return <TicketScreen key={ticket.issueId} theme={theme} compact={false} scope={ticket.scope} issueId={ticket.issueId} issues={issues} onBack={onBack} backLabel={backLabel} openScreen={openScreen} onOpenPr={onOpenPr} />;
+  return <TicketScreen key={ticket.issueId} theme={theme} compact={false} issueId={ticket.issueId} issues={issues} onBack={onBack} backLabel={backLabel} openScreen={openScreen} onOpenPr={onOpenPr} />;
 }
 
 // Pull requests linked to tickets, one list per shown host (each host runs its own gh).

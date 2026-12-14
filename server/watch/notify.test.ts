@@ -42,19 +42,19 @@ test("a push opens its own connection, and names it when the host has several", 
   await hook(snapshot([], T0), snapshot(["n1"], T0 + 10_000), { connection: ops, connectionCount: 2 });
   assert.equal(sent.length, 1);
   assert.equal(sent[0]!.title, "Operations · OPS-1 · Sam Okafor mentioned you");
-  assert.deepEqual(sent[0]!.open, { type: "screen", screenId: "issue", params: { issueId: "issue-n1", scope: "all", connection: "ops-1a2b" } });
+  assert.deepEqual(sent[0]!.open, { type: "screen", screenId: "issue", params: { issueId: "issue-n1", scope: "all", connection: "ops-1a2b", latest: "n1" } });
   // With one connection the title stays as it was, and the default connection is named in params.
   await hook(snapshot([], T0), snapshot(["n2"], T0 + 10_000), { connection: DEFAULT_CONNECTION, connectionCount: 1 });
   assert.equal(sent[1]!.title, "OPS-1 · Sam Okafor mentioned you");
-  assert.deepEqual(sent[1]!.open, { type: "screen", screenId: "issue", params: { issueId: "issue-n2", scope: "all", connection: "default" } });
+  assert.deepEqual(sent[1]!.open, { type: "screen", screenId: "issue", params: { issueId: "issue-n2", scope: "all", connection: "default", latest: "n2" } });
 });
 
-test("a burst on another connection opens that connection's inbox", async () => {
+test("a burst opens its newest ticket on the source connection", async () => {
   const { server, sent } = fakeServer();
   await pushHook(server, issueGet)(snapshot([], T0), snapshot(["a", "b", "c", "d"], T0 + 10_000), { connection: ops, connectionCount: 3 });
   assert.equal(sent.length, 1);
   assert.equal(sent[0]!.title, "Operations · 4 new items in your Multica inbox");
-  assert.deepEqual(sent[0]!.open, { type: "screen", screenId: "issue", params: { issueId: "", scope: "inbox-list", connection: "ops-1a2b" } });
+  assert.deepEqual(sent[0]!.open, { type: "screen", screenId: "issue", params: { issueId: "issue-d", scope: "all", connection: "ops-1a2b", latest: "d" } });
 });
 
 test("a rate limit on one connection holds back the others' pushes too", async () => {

@@ -163,17 +163,12 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, tar
         // Every item has the same wrapper, newest or not: one that becomes (or stops being) the
         // newest keeps its view, so an open reply box in it keeps its text, its focus and its place.
         const newest = item.id === latest?.id;
-        const measureHere = newest && item.kind === "lines";
         const hasHighlight = item.kind === "thread" && highlightCommentId &&
           (item.thread.root.id === highlightCommentId || item.thread.replies.some((reply) => reply.id === highlightCommentId));
         return (
           <View
             key={item.id}
-            ref={(view) => {
-              itemRef?.(item.id, view);
-              // Detaching runs before attaching within a render, so the newest item's view wins.
-              if (latestRef && measureHere) latestRef.current = view;
-            }}
+            ref={(view) => itemRef?.(item.id, view)}
             collapsable={false}
             // The browser can skip laying out off-screen cards, except when we need to measure
             // a scroll target within one.
@@ -200,7 +195,7 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, tar
   );
 
   function activityItem(item: TimelineItem) {
-        if (item.kind === "lines") return <LinesGroup key={item.id} theme={theme} issueId={issueId} lines={item.lines} startCollapsed={item.collapsed} now={now} />;
+        if (item.kind === "lines") return <LinesGroup key={item.id} theme={theme} issueId={issueId} lines={item.lines} startCollapsed={item.collapsed} now={now} latestRef={item.id === latest?.id ? latestRef : undefined} onLatestLayout={onLatestLayout} />;
         if (item.kind === "live") return liveRow(item.run, <LiveRunRow theme={theme} compact={compact} issueId={issueId} run={item.run} now={now} settled={settling?.get(item.run.id)} />, item.id);
         const threadPending = pending.filter((entry) => entry.parentId === item.thread.root.id);
         const comments = [item.thread.root, ...item.thread.replies];
@@ -245,9 +240,10 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, tar
   }
 }
 
-function LinesGroup({ theme, issueId, lines, startCollapsed, now }: { theme: PluginTheme; issueId: string; lines: TimelineLine[]; startCollapsed: boolean; now: number }) {
+function LinesGroup({ theme, issueId, lines, startCollapsed, now, latestRef, onLatestLayout }: { theme: PluginTheme; issueId: string; lines: TimelineLine[]; startCollapsed: boolean; now: number; latestRef?: RefObject<View | null>; onLatestLayout?: () => void }) {
   const colors = paletteOf(theme);
-  const [open, setOpen] = useState(!startCollapsed);
+  const [expanded, setExpanded] = useState(false);
+  const open = !startCollapsed || expanded;
   return (
     <View style={{ gap: space[2], paddingHorizontal: space[1] }}>
       {startCollapsed && (
@@ -255,7 +251,7 @@ function LinesGroup({ theme, issueId, lines, startCollapsed, now }: { theme: Plu
           accessibilityRole="button"
           accessibilityLabel={`${open ? "Hide" : "Show"} ${lines.length} activities`}
           accessibilityState={{ expanded: open }}
-          onPress={() => setOpen(!open)}
+          onPress={() => setExpanded(!expanded)}
           hitSlop={4}
           style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], alignSelf: "flex-start" }}
         >
@@ -263,12 +259,15 @@ function LinesGroup({ theme, issueId, lines, startCollapsed, now }: { theme: Plu
           <Text style={{ color: colors.textMuted, ...font.label }}>{lines.length} activities</Text>
         </Pressable>
       )}
-      {open && lines.map((line) => <Line key={line.id} theme={theme} issueId={issueId} line={line} now={now} />)}
+      {open && lines.map((line, index) => {
+        const target = latestRef && index === lines.length - 1;
+        return <Line key={line.id} theme={theme} issueId={issueId} line={line} now={now} latestRef={target ? latestRef : undefined} onLatestLayout={target ? onLatestLayout : undefined} />;
+      })}
     </View>
   );
 }
 
-function Line({ theme, issueId, line, now }: { theme: PluginTheme; issueId: string; line: TimelineLine; now: number }) {
+function Line({ theme, issueId, line, now, latestRef, onLatestLayout }: { theme: PluginTheme; issueId: string; line: TimelineLine; now: number; latestRef?: RefObject<View | null>; onLatestLayout?: () => void }) {
   const colors = paletteOf(theme);
   const [transcript, setTranscript] = useState(false);
   const icon = line.kind === "event" ? (EVENT_ICONS[line.event.action] ?? "Activity") : (RUN_ICONS[line.run.status] ?? "Circle");
@@ -276,7 +275,7 @@ function Line({ theme, issueId, line, now }: { theme: PluginTheme; issueId: stri
   const actor = line.kind === "event" ? line.event.actorName : line.run.agentName;
   const text = line.kind === "event" ? line.event.text : runOutcome(line.run);
   const body = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+    <View ref={latestRef} collapsable={false} onLayout={onLatestLayout} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
       <Icon name={icon} size={iconSize.sm} color={tint} />
       <Text style={{ flex: 1, color: colors.textMuted, ...font.label }}>
         <Text style={{ color: colors.text, fontWeight: weight.medium }}>{actor}</Text> {text}

@@ -37,12 +37,10 @@ function themed<P extends { theme: PluginTheme }>(Component: ComponentType<P>): 
   };
 }
 
-// Opens Multica. The first open of a session returns to the last ticket, opened by its own host's
-// copy of the plugin (routing.ts) so Paseo's header names that host.
 function MulticaItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
   // Keeps Jump to next readable for the Command Center's toggle while no Multica screen is open.
   useJumpToNext();
-  // Always the Multica home: reopening the last ticket landed on stale ones (issue #174).
+  // Open the Multica home.
   const open = () => openScreen({ screenId: "board" });
   return <SidebarRow icon="LayoutDashboard" active={currentScreen !== null} onPress={open} />;
 }

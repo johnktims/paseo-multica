@@ -281,7 +281,7 @@ export function BoardSection({ theme, layout, onInbox, onShowTicket, pickerReque
   const onOpenIssue = useCallback((issueId: string) => openRef.current(issueId), []);
 
   function select(next: Selection) {
-    updateViewPrefs({ selection: selectionKey(next), lastTicket: null });
+    updateViewPrefs({ selection: selectionKey(next) });
   }
 
   const fabInset = useFabInset();

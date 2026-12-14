@@ -99,7 +99,8 @@ function clip(text: string, limit: number): string {
 }
 
 // Which connection a push comes from. `connection` goes into the screen params, so tapping the push
-// reads and writes through that connection, never the one the device last picked. `label` prefixes
+// reads and writes through that connection. The event ID in `latest` opens a fresh view when
+// another push targets the same ticket. `label` prefixes
 // the title when the host has more than one connection (null otherwise).
 export interface PushFrom {
   connection: string;
@@ -118,7 +119,7 @@ export function localPushMessage(ticket: { id: string; identifier: string; title
     title: clip(titled(from, `${ticket.identifier} · ${event.headline}`), TITLE_LIMIT),
     body: clip([ticket.title, event.detail].filter(Boolean).join("\n") || "New inbox item", BODY_LIMIT),
     key: `local:${event.id}`,
-    open: { type: "screen", screenId: "issue", params: { issueId: ticket.id, scope: "all", connection: from.connection } },
+    open: { type: "screen", screenId: "issue", params: { issueId: ticket.id, scope: "all", connection: from.connection, latest: event.id } },
   };
 }
 
@@ -137,11 +138,11 @@ export function pushMessage(notification: RawNotification & { issue_identifier?:
     title: clip(titled(from, `${identifier} · ${actionText(actorName(notification), notification.type ?? "")}`), TITLE_LIMIT),
     body: clip(body, BODY_LIMIT),
     key: notification.id,
-    open: { type: "screen", screenId: "issue", params: { issueId: notification.issue_id!, scope: "all", connection: from.connection } },
+    open: { type: "screen", screenId: "issue", params: { issueId: notification.issue_id!, scope: "all", connection: from.connection, latest: notification.id } },
   };
 }
 
-// One push for a burst, opening the inbox list.
+// One push for a burst, linking to the ticket with the newest notification.
 export function summaryMessage(notifications: (RawNotification & { issue_identifier?: string | null })[], from: PushFrom = FROM_DEFAULT): PushMessage {
   const identifiers = notifications.map((notification) => notification.issue_identifier).filter(Boolean) as string[];
   const newest = notifications[notifications.length - 1]!;
@@ -149,6 +150,6 @@ export function summaryMessage(notifications: (RawNotification & { issue_identif
     title: titled(from, `${notifications.length} new items in your Multica inbox`),
     body: clip(identifiers.length ? identifiers.join(", ") : "New inbox items", BODY_LIMIT),
     key: `inbox-summary:${newest.id}`,
-    open: { type: "screen", screenId: "issue", params: { issueId: "", scope: "inbox-list", connection: from.connection } },
+    open: { type: "screen", screenId: "issue", params: { issueId: newest.issue_id!, scope: "all", connection: from.connection, latest: newest.id } },
   };
 }
