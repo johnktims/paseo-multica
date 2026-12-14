@@ -21,9 +21,9 @@
 //           bundle (Paseo's own start-up, the floor no plugin can beat), how long that evaluation
 //           took, the screen's first render, the board's data, the first card drawn; and the longest
 //           task after it until the page is quiet
-//   open    from Paseo's home: the Multica sidebar item to the first card (first content; a phone
-//           goes through the navigation's Issues), the longest task after it, interactive (no long
-//           task for 500 ms); then the board again from the Inbox (cachedMs)
+//   open    from Paseo's home: the Multica sidebar item to the first Inbox row, the longest task
+//           after it and the time until interactive (no long task for 500 ms). Then visit the board,
+//           return to Inbox and time the cached board opening.
 //   views   My work and Working from the view menu, and back to All issues
 //   ticket  board -> ticket (first paint: the title; loaded: the comment box), back to the board
 //           (first card) and whether the board kept its scroll position; a different card each run

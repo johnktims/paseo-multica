@@ -4268,10 +4268,17 @@ async function shootInboxHome(page, label, compact) {
   legacy.search = new URLSearchParams({ "param.section": "board", "param.boardView": "mine", "param.entry": "mine" }).toString();
   await page.goto(legacy.href);
   await boardReady(page);
-  await page.getByRole("button", { name: "View: All issues" }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  await page.getByRole("button", { name: "View: All issues" }).filter({ visible: true }).first().click();
+  await page.getByRole("menuitem", { name: "Show My work", exact: true }).filter({ visible: true }).first().click();
+  await page.getByRole("button", { name: "View: My work" }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  // A phone reached by a direct link has a Back button, so start the sidebar flow again.
+  if (compact) {
+    await page.goto(url);
+    await passOnboarding(page, compact);
+  }
   await openMultica(page, compact);
   await list();
-  console.log(`${label}: first entry, notification ticket, return to list, Issues, and legacy My issues link verified`);
+  console.log(`${label}: first entry, notification ticket, return to list, Issues, legacy My issues link, and entry with saved My work verified`);
 }
 
 async function shootBoard(context, label, compact) {
