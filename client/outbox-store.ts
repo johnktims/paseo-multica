@@ -10,6 +10,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
 import { addCommentRpc, chatSendRpc, outboxSettings, prOpRunRpc, prPageRpc } from "../shared/contracts";
 import { draftPageKey, readDraft, requestDraftFocus, writeDraft } from "./drafts";
+import { restoreImages } from "./pending-images-store";
 import { subscribeLinks, transportFor } from "./host-links";
 import { callOn, HostUnavailableError, keyFor } from "./source";
 import { parseSourceKey } from "./source-key";
@@ -255,6 +256,7 @@ export function editEntry(id: string) {
   const { text, page } = editedDraft(entry, readDraft<string>(entry.draftKey) ?? "");
   if (page) writeDraft(draftPageKey(entry.draftKey), page);
   writeDraft(entry.draftKey, text);
+  if (entry.files?.length) restoreImages(entry.draftKey, entry.files);
   discardEntry(id);
   requestDraftFocus(entry.draftKey);
 }

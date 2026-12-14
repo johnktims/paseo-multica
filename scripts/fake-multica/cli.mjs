@@ -2,13 +2,14 @@
 // from the state file in store.mjs. Unknown commands fail loudly so gaps are easy to spot.
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { bindUploads, saveUpload, uploadControl } from "./uploads.mjs";
 import { WORKSPACES } from "./fixtures.mjs";
 import { createIssue, findIssue, issueView, load, mutate, nextId, selectWorkspace } from "./store.mjs";
 import { chatTaskRows } from "./chat.mjs";
 
 const BOOLEAN_FLAGS = new Set([
-  "active", "unread", "include-closed", "no-start", "unassign", "content-stdin", "description-stdin", "archived", "snoozed", "activity-only", "all", "read", "completed", "yes", "full", "steer-active",
+  "active", "unread", "include-closed", "no-start", "unassign", "content-stdin", "description-stdin", "archived", "snoozed", "activity-only", "all", "read", "completed", "yes", "full", "steer-active", "allow-external-file",
 ]);
 const ACTIVE = ["queued", "dispatched", "running", "waiting_local_directory"];
 
@@ -25,6 +26,8 @@ function parse(argv) {
       const eq = arg.indexOf("=");
       if (eq !== -1) flags[arg.slice(2, eq)] = arg.slice(eq + 1);
       else if (BOOLEAN_FLAGS.has(arg.slice(2))) flags[arg.slice(2)] = true;
+      // Repeatable, like the real CLI's (one path per flag).
+      else if (arg === "--attachment") flags.attachment = [...(flags.attachment ?? []), argv[++i]];
       else flags[arg.slice(2)] = argv[++i];
     } else positional.push(arg);
   }
@@ -471,18 +474,37 @@ function run(argv) {
         if (control.delayMs) sleep(control.delayMs);
         if (control.fail === "before") throw new Error("could not reach the Multica server (fake multica: comment-control fail before)");
         const key = flags["idempotency-key"] ?? null;
+        // SWE-1658: `--attachment <path>` files, read before anything is posted (a path outside the
+        // working directory needs --allow-external-file, as in the real CLI).
+        const files = (flags.attachment ?? []).map((path) => {
+          const full = resolve(process.cwd(), path);
+          if (!flags["allow-external-file"] && relative(process.cwd(), full).startsWith("..")) throw new Error(`--attachment ${path} is outside the current working directory; pass --allow-external-file to allow it`);
+          if (!existsSync(full)) throw new Error(`--attachment ${path}: no such file`);
+          return { path, name: basename(full), bytes: readFileSync(full) };
+        });
+        if (flags.steer && files.length) throw new Error("Steering cannot carry attachments");
         const result = mutate((draft) => {
           const issue = findIssue(draft, c);
           draft.commentKeys ??= {};
-          // Like the real CLI: a retry with the same key returns the comment already posted.
+          // Like the real CLI: a retry with the same key returns the comment already posted, and
+          // uploads nothing.
           const earlier = key ? draft.comments.find((comment) => comment.id === draft.commentKeys[`${issue.id}:${key}`]) : null;
           if (earlier) {
             process.stderr.write(`Comment was already posted to issue ${issue.identifier} by an earlier attempt; not posted again.\n`);
             return earlier;
           }
+          if (files.length && uploadControl().fail) throw new Error("upload failed: storage is unavailable (fake multica: upload-control fail)");
           const now = new Date().toISOString();
           const steer = flags.steer ? steerTargets(draft, issue, content, [].concat(flags.steer)) : null;
-          const comment = { id: nextId(draft, "71"), issue_id: issue.id, parent_id: flags.parent ?? null, author_type: "member", author_id: draft.me, content: steer ? steer.content : content, type: "comment", attachments: [], reactions: [], created_at: now, updated_at: now };
+          const uploads = files.map((file) => saveUpload(draft, file.bytes, file.name, nextId));
+          let text = steer ? steer.content : content;
+          // A link to an attached path becomes the uploaded file's address.
+          files.forEach((file, index) => (text = text.split(`](${file.path})`).join(`](${uploads[index].markdown_url})`)));
+          const comment = { id: nextId(draft, "71"), issue_id: issue.id, parent_id: flags.parent ?? null, author_type: "member", author_id: draft.me, content: text, type: "comment", attachments: [], reactions: [], created_at: now, updated_at: now };
+          if (uploads.length) {
+            comment.attachments = bindUploads(draft, uploads.map((upload) => upload.id), { issue_id: issue.id, comment_id: comment.id });
+            for (const file of files) process.stderr.write(`Uploaded ${file.path}\n`);
+          }
           draft.comments.push(comment);
           if (key) draft.commentKeys[`${issue.id}:${key}`] = comment.id;
           triggerAgents(draft, issue, comment, steer?.steered);

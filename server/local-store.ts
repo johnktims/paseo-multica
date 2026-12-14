@@ -65,6 +65,8 @@ export interface PendingMessage {
   id: string;
   text: string;
   at: string;
+  // Images staged for it (SWE-1658: server/uploads.ts), sent with it.
+  files?: string[];
 }
 
 export interface ChatRecord {

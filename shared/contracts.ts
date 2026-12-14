@@ -241,6 +241,28 @@ const attachment = z.object({
 });
 export type Attachment = z.infer<typeof attachment>;
 
+// An image picked or pasted in a composer (SWE-1658), handed to the message's host before Send:
+// `data` is its bytes in base64. The host answers with an id the send then names in `files`. A host
+// without it answers "Unknown plugin RPC": its plugin can't take images yet.
+export const STAGED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+export const stagedFile = z.object({
+  id: recordId,
+  name: z.string(),
+  contentType: z.string(),
+  size: z.number(),
+  width: z.number().optional(),
+  height: z.number().optional(),
+});
+export type StagedFile = z.infer<typeof stagedFile>;
+export const MAX_FILES = 10;
+export const attachmentStageRpc = defineRpc({
+  name: "multica.attachment.stage",
+  // Base64 of at most ATTACHMENT_LIMIT bytes, with room for a data: prefix.
+  input: z.object({ name: z.string().max(300), contentType: z.string().max(100), data: z.string().max(Math.ceil((ATTACHMENT_LIMIT * 4) / 3) + 200) }),
+  output: stagedFile,
+});
+const stagedIds = z.array(recordId).max(MAX_FILES);
+
 const comment = z.object({
   files: z.array(attachment).optional(),
   id: z.string(),
@@ -298,6 +320,8 @@ export const addCommentRpc = defineRpc({
     clientId: outboxId.optional(),
     retry: z.boolean().optional(),
     since: z.string().max(40).optional(),
+    // Images staged on this host for it (attachmentStageRpc). A host from before them refuses the key.
+    files: stagedIds.optional(),
   }),
   // `replayed`: an earlier attempt had already posted it, and this is that comment.
   output: z.object({ id: z.string(), replayed: z.boolean().optional() }),
@@ -981,6 +1005,8 @@ const outboxEntrySchema = z.object({
     .nullable()
     .optional()
     .catch(null),
+  // Images staged on the message's host (SWE-1658).
+  files: z.array(stagedFile).max(MAX_FILES).nullable().optional().catch(null),
 });
 export const outboxSettings = defineSettings({
   id: "outbox",
@@ -1498,7 +1524,7 @@ export const chatCreateRpc = defineRpc({
 // idempotency key, so sending the same entry again never posts it twice.
 export const chatSendRpc = defineRpc({
   name: "multica.chat.send",
-  input: z.object({ chatId: recordId, content: z.string(), clientId: outboxId, retry: z.boolean().optional(), since: z.string().max(40).optional() }),
+  input: z.object({ chatId: recordId, content: z.string(), clientId: outboxId, retry: z.boolean().optional(), since: z.string().max(40).optional(), files: stagedIds.optional() }),
   output: z.object({ id: z.string(), queued: z.boolean(), replayed: z.boolean().optional() }),
 });
 

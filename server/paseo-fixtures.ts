@@ -101,7 +101,7 @@ export interface StubPaseo extends LocalPaseo {
   metadataWrites: { id: string; patch: Record<string, unknown> }[];
   timelineReads: string[];
   // Writes, in order: every send as Paseo got it, workspaces and agents created, archives, stops.
-  sends: { agentId: string; text: string; messageId?: string; activeTurnBehavior?: string; delivered: "turn" | "queued" | "duplicate" | "interrupted" }[];
+  sends: { agentId: string; text: string; messageId?: string; activeTurnBehavior?: string; images?: { data: string; mimeType: string }[]; delivered: "turn" | "queued" | "duplicate" | "interrupted" }[];
   created: { workspaces: { id: string; options: unknown }[]; agents: { id: string; workspaceId: string; options: AgentCreateOptions | AgentStartOptions }[] };
   archived: string[];
   stops: string[];
@@ -328,7 +328,7 @@ export function stubPaseo(options: StubOptions = {}): StubPaseo {
           ...(options.readOnly
             ? {}
             : {
-                async send(text: string, sendOptions: { messageId?: string; activeTurnBehavior?: "queue" | "interrupt" | "steer" } = {}) {
+                async send(text: string, sendOptions: { messageId?: string; activeTurnBehavior?: "queue" | "interrupt" | "steer"; images?: { data: string; mimeType: string }[] } = {}) {
                   const record = { agentId: id, text, ...sendOptions };
                   // Paseo keeps one message per messageId, queued or delivered.
                   if (seen(id, sendOptions.messageId)) return void stub.sends.push({ ...record, delivered: "duplicate" });

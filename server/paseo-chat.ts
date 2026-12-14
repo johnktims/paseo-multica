@@ -29,6 +29,7 @@ import { stopAgent, stopSupport } from "./local-stop.ts";
 import { chatSupport, queueOf, type AgentHandle, type LocalAgent, type LocalPaseo, type LocalProject, type QueueItem, type TimelineEntry } from "./paseo-api.ts";
 import { assigneeIdOf, encodeId, messageCommentId, providerName, splitTurns, type Turn } from "./paseo-model.ts";
 import { publish } from "./watch/hub.ts";
+import { agentImages, promptText, recordSent, sentFiles, withSentFiles } from "./uploads.ts";
 import { TOPICS } from "./watch/diff.ts";
 
 export const CHATS_FOLDER = "chats";
@@ -129,8 +130,12 @@ async function drain(paseo: LocalPaseo, agentId: string): Promise<void> {
       // No queue on this Paseo: sending now would interrupt the running turn.
       const agent = await agentNow(paseo, handle, agentId);
       if (!agent || isBusy(agent)) return;
-      await handle.send(next.text, { messageId: next.id });
-    } else await handle.send(next.text, { messageId: next.id, activeTurnBehavior: "queue" });
+      const { images } = await agentImages(next.files);
+      await handle.send(promptText(next.text, images.length), { messageId: next.id, ...(images.length ? { images } : {}) });
+    } else {
+      const { images } = await agentImages(next.files);
+      await handle.send(promptText(next.text, images.length), { messageId: next.id, activeTurnBehavior: "queue", ...(images.length ? { images } : {}) });
+    }
     // Each change to the store is a look for the live updates (local-live.ts), which tell the chat.
     await drop(agentId, next.id);
   }
@@ -227,7 +232,8 @@ export function localChats(context: ChatContext) {
       const agent = find(current, chatId);
       const shown = await view(current, agent);
       if (shown.record?.pending.length) void pumpChat(paseo, agent.id).catch(() => {});
-      return { chat: shown.summary, messages: shown.conversation.messages, turn: shown.conversation.turn, stop: stopSupport(paseo.agents.ref(agent.id)), permissions: permissionsOf(current, agent) };
+      const sent = await sentFiles();
+      return { chat: shown.summary, messages: shown.conversation.messages.map((message) => withSentFiles(message, sent)), turn: shown.conversation.turn, stop: stopSupport(paseo.agents.ref(agent.id)), permissions: permissionsOf(current, agent) };
     },
 
     // A background agent in the scratch folder (or the project's), with no prompt yet: it answers
@@ -264,8 +270,10 @@ export function localChats(context: ChatContext) {
 
     // Exactly once: the outbox entry's key is the message's id, in the store's waiting list and as
     // Paseo's messageId. A repeat finds it waiting or already with Paseo and sends nothing.
-    async chatSend({ chatId, content, clientId, retry }: RpcInput<typeof chatSendRpc>): Promise<RpcOutput<typeof chatSendRpc>> {
-      if (!content.trim()) throw new Error("A message needs some text.");
+    async chatSend({ chatId, content, clientId, retry, files }: RpcInput<typeof chatSendRpc>): Promise<RpcOutput<typeof chatSendRpc>> {
+      if (!content.trim() && !files?.length) throw new Error("A message needs some text.");
+      // Images (SWE-1658): read now, so a missing one fails the send before anything is queued.
+      const attached = files?.length ? (await agentImages(files)).files : [];
       if (content.length > COMMENT_LIMIT) throw new Error(`A message holds at most ${COMMENT_LIMIT.toLocaleString("en-US")} characters; this one has ${content.length.toLocaleString("en-US")}.`);
       supported();
       const current = await state();
@@ -281,8 +289,9 @@ export function localChats(context: ChatContext) {
         await updateStore((data) => {
           let chat = data.chats.find((item) => item.agentId === agent.id);
           if (!chat) data.chats.push((chat = { agentId: agent.id, createdAt: chatMetaOf(agent)?.createdAt ?? agent.createdAt, pending: [] }));
-          if (!chat.pending.some((item) => item.id === key)) chat.pending.push({ id: key, text: content, at: new Date().toISOString() });
+          if (!chat.pending.some((item) => item.id === key)) chat.pending.push({ id: key, text: content, at: new Date().toISOString(), ...(files?.length ? { files: [...files] } : {}) });
         });
+        if (attached.length) await recordSent(messageCommentId(agent.id, key), attached);
       }
       try {
         await pumpChat(paseo, agent.id);

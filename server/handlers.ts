@@ -7,7 +7,11 @@ import { issueActivity, summarizeRuns, toRun, usableAgents, type InvocableAgent,
 import { fetchFolders, listPins, multicaApi, setProjectPin } from "./api.ts";
 import { CliTimeoutError, runMultica, runMulticaText, runMulticaWithStdin } from "./cli.ts";
 import { moveQueued, type QueuedCli, type RawQueuedRun, type RawThreadComment } from "./queued-comment.ts";
-import { COMMENT_LIMIT, COMMENT_TIMEOUT_MS, failureMessage, findEarlier, idempotencyKey, keyUnsupported, replayed } from "./comment-add.ts";
+import { attachmentNames, COMMENT_LIMIT, COMMENT_TIMEOUT_MS, failureMessage, findEarlier, idempotencyKey, imageOnlyBody, keyUnsupported, replayed } from "./comment-add.ts";
+import { forgetStaged, readMeta, stagedPath } from "./uploads.ts";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DEFAULT_CONNECTION, withConnection } from "./connection.ts";
 import { emojiAvatar, previewText } from "../shared/inbox-text.ts";
 import { buildThreads } from "./comments.ts";
@@ -210,29 +214,42 @@ export async function getComments({ issueId }: RpcInput<typeof commentsRpc>): Pr
 // Whether this CLI takes --idempotency-key; learnt from the first refusal.
 let keysUnsupported = false;
 
-export async function addComment({ issueId, content, parentId, clientId, retry, since }: RpcInput<typeof addCommentRpc>): Promise<RpcOutput<typeof addCommentRpc>> {
-  if (!content.trim()) throw new Error("A comment needs some text.");
+export async function addComment({ issueId, content, parentId, clientId, retry, since, files }: RpcInput<typeof addCommentRpc>): Promise<RpcOutput<typeof addCommentRpc>> {
+  const staged = files?.length ? await Promise.all(files.map((id) => readMeta(id))) : [];
+  if (!content.trim() && !staged.length) throw new Error("A comment needs some text.");
   if (content.length > COMMENT_LIMIT) throw new Error(`A comment holds at most ${COMMENT_LIMIT.toLocaleString("en-US")} characters; this one has ${content.length.toLocaleString("en-US")}.`);
-  const args = ["issue", "comment", "add", issueId, "--content-stdin"];
+  // Images (SWE-1658): copied under unique names into a folder of their own, which the CLI runs
+  // in, so `--attachment ./name` reads them; the idempotency key covers the uploads too (the CLI
+  // asks whether the key was used before uploading anything).
+  const names = attachmentNames(staged.map((file) => file.name));
+  const folder = staged.length ? await mkdtemp(join(tmpdir(), "multica-attach-")) : null;
+  const text = content.trim() ? content : imageOnlyBody(names.map((name) => ({ name, url: `./${name}` })));
+  const args = ["issue", "comment", "add", issueId, "--content-stdin", ...names.flatMap((name) => ["--attachment", `./${name}`])];
   if (parentId) args.push("--parent", parentId);
   const post = async (key: string | null) => {
     try {
-      const { output, stderr } = await runMulticaWithStdin(key ? [...args, "--idempotency-key", key] : args, content, { timeoutMs: COMMENT_TIMEOUT_MS });
+      const { output, stderr } = await runMulticaWithStdin(key ? [...args, "--idempotency-key", key] : args, text, { timeoutMs: COMMENT_TIMEOUT_MS + staged.length * 10_000, ...(folder ? { cwd: folder } : {}) });
       return { id: (output as { id: string }).id, replayed: replayed(stderr) };
     } catch (error) {
       throw new Error(failureMessage(error as Error, error instanceof CliTimeoutError));
     }
   };
   let result: { id: string; replayed: boolean };
-  if (clientId && !keysUnsupported) {
-    try {
-      result = await post(idempotencyKey(clientId));
-    } catch (error) {
-      if (!keyUnsupported((error as Error).message)) throw error;
-      keysUnsupported = true;
-      result = await postUnkeyed();
-    }
-  } else result = await postUnkeyed();
+  try {
+    if (folder) await Promise.all(staged.map((file, index) => copyFile(stagedPath(file.id), join(folder, names[index]!))));
+    if (clientId && !keysUnsupported) {
+      try {
+        result = await post(idempotencyKey(clientId));
+      } catch (error) {
+        if (!keyUnsupported((error as Error).message)) throw error;
+        keysUnsupported = true;
+        result = await postUnkeyed();
+      }
+    } else result = await postUnkeyed();
+  } finally {
+    if (folder) await rm(folder, { recursive: true, force: true }).catch(() => {});
+  }
+  if (staged.length) await forgetStaged(staged.map((file) => file.id)).catch(() => {});
   announce([issueTopic(issueId)]);
   return result;
 
@@ -240,7 +257,7 @@ export async function addComment({ issueId, content, parentId, clientId, retry, 
   async function postUnkeyed() {
     if (retry) {
       const [userId, comments] = await Promise.all([currentUserId(), runMultica(["issue", "comment", "list", issueId]) as Promise<RawComment[] | null>]);
-      const earlier = findEarlier(comments ?? [], { userId, parentId: parentId ?? null, content, since });
+      const earlier = findEarlier(comments ?? [], { userId, parentId: parentId ?? null, content: text, since });
       if (earlier) return { id: earlier.id, replayed: true };
     }
     return post(null);

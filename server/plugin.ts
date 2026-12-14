@@ -1,5 +1,6 @@
 import { downloadAttachment } from "./api.ts";
-import { attachmentRpc } from "../shared/contracts.ts";
+import { attachmentRpc, attachmentStageRpc } from "../shared/contracts.ts";
+import { readStaged, stageFile } from "./uploads.ts";
 import { listPresets, putInboxPresets } from "./inbox-presets.ts";
 import type { PluginRpcContract } from "@getpaseo/plugin";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -7,7 +8,7 @@ import type { ZodType } from "zod";
 import type { output as ZodOutput } from "zod";
 import type { Backend } from "./backend.ts";
 import { backendFor } from "./backends.ts";
-import { connectionKey, withConnection } from "./connection.ts";
+import { connectionKey, currentConnection, withConnection } from "./connection.ts";
 import { defaultWorkspaceName } from "./default-name.ts";
 import { answerObject, DeltaCache } from "../shared/issues-delta.ts";
 import { connections } from "./connections.ts";
@@ -75,7 +76,10 @@ export function contribute(host: PluginServerContext) {
       return { available: false, reason: `This host's Paseo didn't list its workspaces: ${(error as Error).message}` };
     }
   });
-  handle(attachmentRpc, ({ attachmentId }) => downloadAttachment(attachmentId));
+  // A local connection's files are the images sent from here (SWE-1658), kept on this host.
+  handle(attachmentRpc, async ({ attachmentId }) => (currentConnection().type === "paseo" ? (await readStaged(attachmentId)).bytes as Uint8Array<ArrayBuffer> : downloadAttachment(attachmentId)));
+  // An image picked in a composer, kept on this host until its message is sent (SWE-1658).
+  handle(attachmentStageRpc, (input) => stageFile(input));
   handle(workspacesRpc, listWorkspaces);
   route(treeRpc, (backend, input) => backend.tree(input));
   route(issuesRpc, (backend, input) => backend.issues(input));

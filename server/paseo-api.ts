@@ -142,7 +142,7 @@ export interface AgentHandle {
   timeline: {
     refetch(options: { direction: "tail" | "before"; cursor?: { epoch: string; seq: number }; limit: number }): Promise<TimelinePage>;
   };
-  send?(text: string, options?: { messageId?: string; activeTurnBehavior?: "queue" | "interrupt" | "steer" }): Promise<void>;
+  send?(text: string, options?: { messageId?: string; activeTurnBehavior?: "queue" | "interrupt" | "steer"; images?: { data: string; mimeType: string }[] }): Promise<void>;
   // Paseo 0.20+ only.
   queue?: AgentQueue;
   respondToPermission?(options: { requestId: string; response: PermissionResponse }): Promise<void>;

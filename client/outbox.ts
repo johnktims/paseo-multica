@@ -5,6 +5,7 @@
 // (server/comment-add.ts), so sending it again after an unknown outcome never posts it twice.
 // Pure, so it is tested; client/outbox-store.ts keeps the list, saves it and sends.
 import type { ChatPage } from "../shared/chat-page";
+import type { StagedFile } from "../shared/contracts";
 
 export type OutboxStatus = "queued" | "sending" | "failed" | "sent";
 
@@ -44,6 +45,9 @@ export interface OutboxEntry {
   // so Edit puts the text back with the page as the composer's chip (issue #157). Missing from
   // entries saved by an older version.
   context?: OutboxContext | null;
+  // Images staged on the message's host (SWE-1658: pending-images.ts); their ids go with the send.
+  // Missing from entries saved by an older version.
+  files?: StagedFile[] | null;
 }
 
 export interface OutboxContext {
@@ -51,7 +55,7 @@ export interface OutboxContext {
   page: ChatPage;
 }
 
-export type NewEntry = Pick<OutboxEntry, "id" | "source" | "issueId" | "identifier" | "parentId" | "content" | "draftKey"> & { pr?: Omit<OutboxPrStep, "done"> | null; context?: OutboxContext | null };
+export type NewEntry = Pick<OutboxEntry, "id" | "source" | "issueId" | "identifier" | "parentId" | "content" | "draftKey"> & { pr?: Omit<OutboxPrStep, "done"> | null; context?: OutboxContext | null; files?: StagedFile[] | null };
 
 // A sent entry is shown until the ticket's comments include it; one nobody looks at goes after this.
 export const SENT_KEEP_MS = 120_000;
@@ -100,6 +104,7 @@ export function enqueue(entries: OutboxEntry[], entry: NewEntry, now = new Date(
       pr: entry.pr ? { ...entry.pr, done: false } : null,
       dismissed: false,
       context: entry.context ?? null,
+      files: entry.files?.length ? entry.files : null,
     },
   ];
 }
@@ -224,12 +229,16 @@ export function merge(session: OutboxEntry[], saved: OutboxEntry[], removed: Rea
 
 // What the server needs to send an entry: `retry` when an earlier attempt may have reached it.
 export function sendInput(entry: OutboxEntry) {
-  return { issueId: entry.issueId, content: entry.content, parentId: entry.parentId, clientId: entry.id, retry: entry.attempts > 1, since: entry.createdAt };
+  return { issueId: entry.issueId, content: entry.content, parentId: entry.parentId, clientId: entry.id, retry: entry.attempts > 1, since: entry.createdAt, ...fileIds(entry) };
+}
+
+function fileIds(entry: OutboxEntry): { files?: string[] } {
+  return entry.files?.length ? { files: entry.files.map((file) => file.id) } : {};
 }
 
 // The same for a chat message.
 export function chatSendInput(entry: OutboxEntry) {
-  return { chatId: chatIdOf(entry)!, content: entry.content, clientId: entry.id, retry: entry.attempts > 1, since: entry.createdAt };
+  return { chatId: chatIdOf(entry)!, content: entry.content, clientId: entry.id, retry: entry.attempts > 1, since: entry.createdAt, ...fileIds(entry) };
 }
 
 // The line under a pending comment.
@@ -242,6 +251,6 @@ export function statusLine(entry: OutboxEntry, held: OutboxEntry | null, hostRea
   if (held) return isChatEntry(entry) ? "Waiting: the message above wasn't sent" : "Waiting: the comment above wasn't sent";
   if (entry.status === "queued" && entry.error?.startsWith(WAITING_PREFIX)) return entry.error;
   if (!hostReachable) return "Waiting for the host to connect";
-  if (entry.status === "sending") return entry.pr && !entry.pr.done ? "Posting on the pull request…" : "Sending…";
+  if (entry.status === "sending") return entry.pr && !entry.pr.done ? "Posting on the pull request…" : entry.files?.length ? `Sending with ${entry.files.length === 1 ? "1 image" : `${entry.files.length} images`}…` : "Sending…";
   return "Waiting to send";
 }

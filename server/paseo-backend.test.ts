@@ -1048,3 +1048,53 @@ test("chat: live updates tell the chat and the chat list, not the board, when a 
   const after = changedTopics(before, await localFingerprints(paseo, await readStore()));
   assert.equal(after.includes("issues"), false);
 });
+
+// ---- Images (SWE-1658) ----
+
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNgYPj/n4GBgYGB4f9/BgAh+QP9ZQlIRAAAAABJRU5ErkJggg==";
+
+test("images: a comment to the ticket's agent carries them as prompt images, and the comment shows them", async () => {
+  const paseo = stubPaseo();
+  const staged = await call("multica.attachment.stage", { name: "shot.png", contentType: "image/png", data: PNG }, paseo);
+  assert.deepEqual([staged.contentType, staged.width, staged.height], ["image/png", 2, 2]);
+  const sent = await call("multica.comment.add", { issueId: "LW-2", content: "", parentId: null, clientId: "client-image-1", files: [staged.id] }, paseo);
+  const last = paseo.sends.at(-1)!;
+  assert.equal(last.text, "(image attached)");
+  assert.deepEqual(last.images, [{ data: PNG, mimeType: "image/png" }]);
+  const threads = (await call("multica.comments", { issueId: "LW-2" }, paseo)).threads;
+  const comment = threads.flatMap((thread: { root: { id: string }; replies: { id: string }[] }) => [thread.root, ...thread.replies]).find((item: { id: string }) => item.id === sent.id);
+  assert.deepEqual(comment?.files?.map((file: { name: string }) => file.name), ["shot.png"]);
+  // Its file comes from this host.
+  const bytes = await call("multica.attachment", { attachmentId: staged.id }, paseo);
+  assert.equal(Buffer.from(bytes as Uint8Array).toString("base64"), PNG);
+  // The same entry again: nothing new reaches Paseo.
+  await call("multica.comment.add", { issueId: "LW-2", content: "", parentId: null, clientId: "client-image-1", files: [staged.id], retry: true }, paseo);
+  assert.equal(paseo.sends.filter((item) => item.messageId === "paseo-client-image-1" && item.delivered !== "duplicate").length, 1);
+  // Not an image, or too large: refused before anything is kept.
+  await assert.rejects(call("multica.attachment.stage", { name: "notes.txt", contentType: "image/png", data: Buffer.from("hello").toString("base64") }, paseo), /PNG, JPEG, GIF and WebP/);
+});
+
+test("images: a note on a ticket with no agent can't hold them, and says so", async () => {
+  const paseo = stubPaseo();
+  const created = await draft(paseo);
+  const staged = await call("multica.attachment.stage", { name: "shot.png", contentType: "image/png", data: PNG }, paseo);
+  await assert.rejects(call("multica.comment.add", { issueId: created.identifier, content: "With a picture", parentId: null, clientId: "note-image-1", files: [staged.id] }, paseo), /no agent, and its notes hold text only/);
+});
+
+test("images: a chat message waiting for its turn keeps its images and sends them with it", async () => {
+  const paseo = stubPaseo();
+  const { chat, agentId } = await startChat(paseo);
+  await call("multica.chat.send", { chatId: chat.id, content: "First", clientId: "chat-img-0001" }, paseo);
+  const staged = await call("multica.attachment.stage", { name: "chart.png", contentType: "image/png", data: PNG }, paseo);
+  const second = await call("multica.chat.send", { chatId: chat.id, content: "And this chart?", clientId: "chat-img-0002", files: [staged.id] }, paseo);
+  assert.equal(second.queued, true);
+  let open = await call("multica.chat", { chatId: chat.id }, paseo);
+  assert.deepEqual(open.messages.find((message: { id: string }) => message.id === second.id)?.files?.map((file: { name: string }) => file.name), ["chart.png"]);
+  paseo.finishTurn(agentId, "Done.");
+  await call("multica.chat", { chatId: chat.id }, paseo);
+  await idle();
+  const sent = paseo.sends.find((item) => item.text === "And this chart?");
+  assert.deepEqual(sent?.images, [{ data: PNG, mimeType: "image/png" }]);
+  open = await call("multica.chat", { chatId: chat.id }, paseo);
+  assert.deepEqual(open.messages.find((message: { id: string }) => message.id === second.id)?.files?.map((file: { name: string }) => file.name), ["chart.png"]);
+});

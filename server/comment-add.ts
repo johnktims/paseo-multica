@@ -60,3 +60,23 @@ export function failureMessage(error: Error, timedOut: boolean): string {
   if (timedOut) return `Multica didn't answer within ${COMMENT_TIMEOUT_MS / 1000} seconds. It may have been posted; Retry won't post it twice.`;
   return error.message;
 }
+
+// Each attached file's name in the folder the CLI uploads from: unique, so two "image.png" pastes
+// don't overwrite each other ("image.png", "image-2.png").
+export function attachmentNames(names: readonly string[]): string[] {
+  const used = new Set<string>();
+  return names.map((name) => {
+    const dot = name.lastIndexOf(".");
+    const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+    let candidate = name;
+    for (let n = 2; used.has(candidate.toLowerCase()); n++) candidate = `${base}-${n}${ext}`;
+    used.add(candidate.toLowerCase());
+    return candidate;
+  });
+}
+
+// A comment or message with images and no text: Multica wants some text, so the images are placed
+// in it (the CLI rewrites a local path to the uploaded file; chat gets the upload's address).
+export function imageOnlyBody(images: readonly { name: string; url: string }[]): string {
+  return images.map((image) => `![${image.name.replace(/[[\]\\]/g, "")}](${image.url})`).join("\n\n");
+}

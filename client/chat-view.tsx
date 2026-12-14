@@ -40,6 +40,7 @@ import { KeyboardAwareView } from "./keyboard";
 import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
 import { Modal } from "./modal";
 import { chatLane, type OutboxContext } from "./outbox";
+import type { StagedFile } from "../shared/contracts";
 import { forgetShown, queueComment, useOutboxEntries, useShownTicket } from "./outbox-store";
 import { PendingComment, useRecentlySent } from "./outbox-view";
 import { KeyHint } from "./shortcut-runtime";
@@ -782,7 +783,7 @@ function DraftChatView({ theme, compact, mode, draft, page, onBack, onNew, windo
   const draftKey = `${sourceKey(source)}:draft:${draft.agentId}`;
   const sourceId = sourceKey(source);
   const pageContext = usePageContext(theme, page, draftKey, ticketDraftPrefix(sourceId, chatLane(`new:${draft.agentId}`)));
-  const submit = (content: string, restore: () => void, context: OutboxContext | null) => {
+  const submit = (content: string, restore: () => void, context: OutboxContext | null, files: StagedFile[]) => {
     setStarting(true);
     create({ agentId: draft.agentId, ...(draft.projectId ? { projectId: draft.projectId } : {}) }).then(
       (chat) => {
@@ -790,7 +791,7 @@ function DraftChatView({ theme, compact, mode, draft, page, onBack, onNew, windo
         const used = declined.get(draftKey);
         if (used) declined.set(`${sourceId}:${chat.id}`, new Set(used));
         declined.delete(draftKey);
-        queueComment({ source: sourceId, issueId: chatLane(chat.id), identifier: chat.agentName, parentId: null, content, draftKey: ticketDraftPrefix(sourceId, chatLane(chat.id)), context });
+        queueComment({ source: sourceId, issueId: chatLane(chat.id), identifier: chat.agentName, parentId: null, content, draftKey: ticketDraftPrefix(sourceId, chatLane(chat.id)), context, files });
         void queryClient.invalidateQueries({ queryKey: keyFor(source, "chats") });
         onCreated(chat);
       },
