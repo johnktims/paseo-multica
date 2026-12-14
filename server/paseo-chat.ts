@@ -29,7 +29,8 @@ import { stopAgent, stopSupport } from "./local-stop.ts";
 import { chatSupport, queueOf, type AgentHandle, type LocalAgent, type LocalPaseo, type LocalProject, type QueueItem, type TimelineEntry } from "./paseo-api.ts";
 import { assigneeIdOf, encodeId, messageCommentId, providerName, splitTurns, type Turn } from "./paseo-model.ts";
 import { publish } from "./watch/hub.ts";
-import { agentImages, checkImagesTaken, fileOf, ImagesRefusedError, promptText, readMeta, recordSent, refusalFor, sendWithImages, sentFiles, withSentFiles } from "./uploads.ts";
+import { connectionKey } from "./connection.ts";
+import { agentImages, checkImagesTaken, fileOf, forgetSent, forgetStaged, ImagesRefusedError, promptText, readMeta, recordSent, refusalFor, sendWithImages, sentFiles, withSentFiles } from "./uploads.ts";
 
 const CHAT_AGENT = "This chat's agent";
 import { TOPICS } from "./watch/diff.ts";
@@ -135,7 +136,7 @@ async function drain(paseo: LocalPaseo, agentId: string): Promise<void> {
       if (!agent || isBusy(agent)) return;
     }
     try {
-      const { images } = await agentImages(next.files);
+      const { images } = await agentImages(next.files, next.connection);
       checkImagesTaken(agentId, CHAT_AGENT, images.length);
       await sendWithImages(agentId, CHAT_AGENT, images.length, () => handle.send!(promptText(next.text, images.length), { messageId: next.id, ...(waiting ? { activeTurnBehavior: "queue" as const } : {}), ...(images.length ? { images } : {}) }));
     } catch (error) {
@@ -303,7 +304,7 @@ export function localChats(context: ChatContext) {
         await updateStore((data) => {
           let chat = data.chats.find((item) => item.agentId === agent.id);
           if (!chat) data.chats.push((chat = { agentId: agent.id, createdAt: chatMetaOf(agent)?.createdAt ?? agent.createdAt, pending: [] }));
-          if (!chat.pending.some((item) => item.id === key)) chat.pending.push({ id: key, text: content, at: new Date().toISOString(), ...(files?.length ? { files: [...files] } : {}) });
+          if (!chat.pending.some((item) => item.id === key)) chat.pending.push({ id: key, text: content, at: new Date().toISOString(), ...(files?.length ? { files: [...files], connection: connectionKey() } : {}) });
         });
         if (attached.length) await recordSent(messageCommentId(agent.id, key), attached);
       }
@@ -312,7 +313,10 @@ export function localChats(context: ChatContext) {
       } catch (error) {
         // Not taken: the outbox keeps it (Retry sends it under the same key), so the store lets go.
         const after = (await readStore()).chats.find((chat) => chat.agentId === agent.id);
-        if (after?.pending.some((item) => item.id === key)) await drop(agent.id, key);
+        if (after?.pending.some((item) => item.id === key)) {
+          await drop(agent.id, key);
+          await forgetSent(messageCommentId(agent.id, key));
+        }
         throw new Error(`Paseo didn't take the message: ${(error as Error).message}`);
       }
       context.forget(agent.id);
@@ -321,6 +325,8 @@ export function localChats(context: ChatContext) {
       // Refused at once: the outbox holds it with the reason, where Edit takes the images off.
       if (mine?.failed) {
         await drop(agent.id, key);
+        // The outbox keeps it for Edit, with its staged images; only the shown record goes.
+        await forgetSent(messageCommentId(agent.id, key));
         throw new ImagesRefusedError(mine.failed);
       }
       const stillWaiting = Boolean(mine);
@@ -373,8 +379,12 @@ export function localChats(context: ChatContext) {
       const agent = find(current, chatId);
       const item = current.store.chats.find((chat) => chat.agentId === agent.id)?.pending.find((entry) => entry.failed && messageCommentId(agent.id, entry.id) === messageId);
       if (!item) throw new Error("That message is no longer waiting here");
-      const files = action === "edit" ? (await Promise.all((item.files ?? []).map((id) => readMeta(id).then(fileOf, () => null)))).filter((file) => file !== null) : [];
+      const files = action === "edit" ? (await Promise.all((item.files ?? []).map((id) => readMeta(id, item.connection).then(fileOf, () => null)))).filter((file) => file !== null) : [];
       await drop(agent.id, item.id);
+      // Not shown with its images any more. Edit keeps the staged copies for the composer (the
+      // week's sweep takes them if it is never sent); Discard removes them now.
+      await forgetSent(messageCommentId(agent.id, item.id));
+      if (action === "discard" && item.files?.length) await forgetStaged(item.files, item.connection);
       context.forget(agent.id);
       publish(chatTopics(agent.id));
       return { text: action === "edit" ? item.text : "", files };

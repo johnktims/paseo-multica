@@ -1156,3 +1156,64 @@ test("images: the composer hears that a local ticket with no agent takes text on
   assert.match((await call("multica.attachment.support", { issueId: created.identifier }, paseo)).reason, /no agent/);
   assert.deepEqual(await call("multica.attachment.support", { issueId: "LW-2" }, paseo), { reason: null });
 });
+
+// Review of PR #202 (second round): a queued image goes when a live subscription's look sends it,
+// read as the Local connection it was sent on.
+test("images: a queued chat image goes on from the live subscription's look", async () => {
+  const paseo = stubPaseo();
+  const { chat, agentId } = await startChat(paseo);
+  await call("multica.chat.send", { chatId: chat.id, content: "First", clientId: "chat-live-0001" }, paseo);
+  await call("multica.chat.send", { chatId: chat.id, content: "Second", clientId: "chat-live-0002" }, paseo);
+  const staged = await call("multica.attachment.stage", { name: "chart.png", contentType: "image/png", data: PNG }, paseo);
+  await call("multica.chat.send", { chatId: chat.id, content: "And this?", clientId: "chat-live-0003", files: [staged.id] }, paseo);
+  paseo.finishTurn(agentId, "One.");
+  paseo.finishTurn(agentId, "Two.");
+  // Nothing reopens the chat: only the subscription's looks move the queue.
+  const abort = new AbortController();
+  const running = handlers.get("multica.live")!.handler({ connection: "paseo" }, { paseo, signal: abort.signal, push: async () => {} });
+  try {
+    const sent = await until(() => paseo.sends.find((item) => item.text === "And this?"));
+    assert.deepEqual(sent.images, [{ data: PNG, mimeType: "image/png" }]);
+    const { readStore } = await import("./local-store.ts");
+    assert.equal((await readStore()).chats.find((item) => item.agentId === agentId)?.pending.some((item) => item.failed), false);
+  } finally {
+    abort.abort();
+    await running;
+    await idle();
+  }
+});
+
+test("images: a refused chat image's files are let go on Discard, and kept for Edit", async () => {
+  const { sentFiles, readStaged } = await import("./uploads.ts");
+  const { withConnection, DEFAULT_LOCAL_CONNECTION } = await import("./connection.ts");
+  const local = (run: () => Promise<unknown>) => withConnection(DEFAULT_LOCAL_CONNECTION, run);
+  const paseo = stubPaseo({ noImages: true });
+  const { chat, agentId } = await startChat(paseo);
+  await call("multica.chat.send", { chatId: chat.id, content: "First", clientId: "chat-gone-0001" }, paseo);
+  await call("multica.chat.send", { chatId: chat.id, content: "Second", clientId: "chat-gone-0002" }, paseo);
+  const shot = await call("multica.attachment.stage", { name: "shot.png", contentType: "image/png", data: PNG }, paseo);
+  const third = await call("multica.chat.send", { chatId: chat.id, content: "This?", clientId: "chat-gone-0003", files: [shot.id] }, paseo);
+  const other = await call("multica.attachment.stage", { name: "other.png", contentType: "image/png", data: PNG }, paseo);
+  const fourth = await call("multica.chat.send", { chatId: chat.id, content: "And this?", clientId: "chat-gone-0004", files: [other.id] }, paseo);
+  for (const reply of ["One.", "Two."]) {
+    paseo.finishTurn(agentId, reply);
+    await call("multica.chat", { chatId: chat.id }, paseo);
+    await idle();
+  }
+  const open = await call("multica.chat", { chatId: chat.id }, paseo);
+  assert.deepEqual(open.messages.filter((message: { failure: string | null; fromAgent: boolean }) => message.failure && !message.fromAgent).map((message: { id: string }) => message.id), [third.id, fourth.id]);
+  assert.ok((await sentFiles())[third.id]);
+  // Discard: neither shown with it nor kept on the host.
+  await call("multica.chat.unsent", { chatId: chat.id, messageId: third.id, action: "discard" }, paseo);
+  assert.equal((await sentFiles())[third.id], undefined);
+  await local(() => assert.rejects(readStaged(shot.id), /no longer on this host/));
+  // Edit: not shown with it either, but its image stays for the composer.
+  const edited = await call("multica.chat.unsent", { chatId: chat.id, messageId: fourth.id, action: "edit" }, paseo);
+  assert.deepEqual(edited.files.map((file: { id: string }) => file.id), [other.id]);
+  assert.equal((await sentFiles())[fourth.id], undefined);
+  await local(() => readStaged(other.id));
+  // Refused at once (now known): no record is left behind for a message the outbox still holds.
+  const again = await call("multica.attachment.stage", { name: "again.png", contentType: "image/png", data: PNG }, paseo);
+  await assert.rejects(call("multica.chat.send", { chatId: chat.id, content: "Again?", clientId: "chat-gone-0005", files: [again.id] }, paseo), /can't take images/);
+  assert.equal(Object.keys(await sentFiles()).some((id) => id.endsWith("chat-gone-0005")), false);
+});

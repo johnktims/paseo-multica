@@ -114,7 +114,7 @@ async function writeAtomic(path: string, text: string) {
 const STAGED_ID = /^up-[a-z0-9]+-[0-9a-f]{16}$/;
 
 // Only on the connection it was staged on.
-export async function readMeta(id: string): Promise<StagedMeta> {
+export async function readMeta(id: string, connection = connectionKey()): Promise<StagedMeta> {
   if (!STAGED_ID.test(id)) throw new Error(`"${id}" isn't an attached image`);
   let meta: StagedMeta;
   try {
@@ -122,12 +122,12 @@ export async function readMeta(id: string): Promise<StagedMeta> {
   } catch {
     throw new Error(GONE);
   }
-  if (meta.connection !== connectionKey()) throw new Error(OTHER_CONNECTION);
+  if (meta.connection !== connection) throw new Error(OTHER_CONNECTION);
   return meta;
 }
 
-export async function readStaged(id: string): Promise<{ meta: StagedMeta; bytes: Uint8Array }> {
-  const meta = await readMeta(id);
+export async function readStaged(id: string, connection = connectionKey()): Promise<{ meta: StagedMeta; bytes: Uint8Array }> {
+  const meta = await readMeta(id, connection);
   try {
     return { meta, bytes: new Uint8Array(await readFile(binPath(id))) };
   } catch {
@@ -143,8 +143,8 @@ export async function rememberUpload(id: string, connection: string, remoteId: s
 }
 
 // Sent to Multica: the copy here is no longer needed. Only this connection's files go.
-export async function forgetStaged(ids: readonly string[]): Promise<void> {
-  const mine = await Promise.all(ids.map((id) => readMeta(id).then(() => id, () => null)));
+export async function forgetStaged(ids: readonly string[], connection = connectionKey()): Promise<void> {
+  const mine = await Promise.all(ids.map((id) => readMeta(id, connection).then(() => id, () => null)));
   await Promise.all(mine.flatMap((id) => (id ? [rm(binPath(id), { force: true }), rm(metaPath(id), { force: true })] : [])));
 }
 
@@ -207,6 +207,19 @@ export function recordSent(messageId: string, files: StagedFile[]): Promise<void
   return next;
 }
 
+// A message that won't be shown with its files after all (refused, edited back, discarded): its
+// record goes, so its files are no longer kept for it.
+export function forgetSent(messageId: string): Promise<void> {
+  const next = sentWrites.then(async () => {
+    const all = await sentFiles();
+    if (!(messageId in all)) return;
+    delete all[messageId];
+    await writeAtomic(sentPath(), JSON.stringify(all));
+  });
+  sentWrites = next.catch(() => {});
+  return next;
+}
+
 // Adds the files a local message was sent with.
 export function withSentFiles<T extends { id: string; files?: Attachment[] }>(message: T, sent: Record<string, Attachment[]>): T {
   const files = sent[message.id];
@@ -224,11 +237,12 @@ async function sweep(now: Date): Promise<void> {
 }
 
 // What Paseo's agent send takes: each image's bytes in base64 with its type.
-export async function agentImages(ids: readonly string[] | undefined): Promise<{ files: StagedFile[]; images: { data: string; mimeType: string }[] }> {
+// `connection`: the one the message was sent on (a queued chat message goes later, from a tick).
+export async function agentImages(ids: readonly string[] | undefined, connection = connectionKey()): Promise<{ files: StagedFile[]; images: { data: string; mimeType: string }[] }> {
   const files: StagedFile[] = [];
   const images: { data: string; mimeType: string }[] = [];
   for (const id of ids ?? []) {
-    const { meta, bytes } = await readStaged(id);
+    const { meta, bytes } = await readStaged(id, connection);
     files.push(fileOf(meta));
     images.push({ data: Buffer.from(bytes).toString("base64"), mimeType: meta.contentType });
   }
