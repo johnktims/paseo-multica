@@ -851,7 +851,7 @@ export function Nav({
           0,
           `Pull requests, ${needsReview} need your review`,
         )}
-        {row("agents", "Agents", "Bot", on("agents"), () =>
+        {!onBackToInbox && row("agents", "Agents", "Bot", on("agents"), () =>
           onNavigate({ section: "agents" }),
         )}
         {pinnedRows.length > 0 && heading("Pinned")}

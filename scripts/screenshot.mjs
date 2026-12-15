@@ -4376,12 +4376,24 @@ async function shootPhoneInboxPoc(context, page) {
   await showDrawer();
   const drawerRow = drawer.getByRole("button", { name: /^Fix crash when rotating the camera screen.*, read$/ }).first();
   await drawerRow.waitFor();
-  const drawerOffset = await position(drawerRow, 50);
   const workspaceUrl = page.url();
-  const openMore = drawer.getByRole("button", { name: "Open Multica navigation", exact: true });
+  const openMore = drawer.getByRole("button", { name: "More", exact: true });
   const more = drawer.getByTestId("multica-sidebar-more");
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: viewport.height });
+  await openMore.click({ trial: true });
+  const moreBox = await openMore.boundingBox();
+  const searchBox = await drawer.getByRole("button", { name: "Search Multica tickets", exact: true }).boundingBox();
+  if (!moreBox || !searchBox || moreBox.x < 0 || moreBox.x + moreBox.width > 320 || moreBox.x >= searchBox.x || Math.abs(moreBox.y - searchBox.y) > 4) {
+    throw new Error(`More was not fully visible at the start of the toolbar on a narrow phone: ${JSON.stringify({ moreBox, searchBox })}`);
+  }
+  await shoot(page, "phone-inbox-poc-sidebar-narrow");
+  await page.setViewportSize(viewport);
+  await openMore.click({ trial: true });
+  const drawerOffset = await position(drawerRow, 50);
   await openMore.click();
   await more.getByRole("button", { name: "Issues", exact: true }).waitFor();
+  if (await more.getByRole("button", { name: "Agents", exact: true }).count()) throw new Error("Agents still takes a row in the phone drawer");
   if (page.url() !== workspaceUrl) throw new Error("More changed the workspace route");
   await shoot(page, "phone-inbox-poc-sidebar-more");
   await more.getByRole("button", { name: "Back to Inbox", exact: true }).click();

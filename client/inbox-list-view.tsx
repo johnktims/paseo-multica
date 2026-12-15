@@ -279,6 +279,14 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
     <View style={{ flex: 1, backgroundColor: colors.page }}>
       {onSearch && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], flexWrap: "wrap", paddingHorizontal: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
+          {onOpenNavigation && (
+            <Pressable accessibilityRole="button" accessibilityLabel="More" accessibilityHint="Open Multica navigation"
+              onPress={onOpenNavigation}
+              style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], flexShrink: 0, minHeight: heights.tap, paddingHorizontal: space[2.5], borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, backgroundColor: pressed ? colors.selected : colors.surface })}>
+              <Icon name="Menu" size={iconSize.sm} color={colors.text} />
+              <Text style={{ ...font.label, color: colors.text, fontWeight: weight.semibold }}>More</Text>
+            </Pressable>
+          )}
           {compactAction("Search", onSearch, undefined, sidebar ? "Search Multica tickets" : "Search")}
           {onActive && compactAction("Active", onActive, Boolean(active))}
           <View style={{ flex: 1 }} />
@@ -286,7 +294,6 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
             <Icon name="RefreshCw" size={iconSize.md} color={colors.textMuted} />
           </Pressable>
           {listActions}
-          {onOpenNavigation && compactAction("More", onOpenNavigation, undefined, "Open Multica navigation")}
         </View>
       )}
 
