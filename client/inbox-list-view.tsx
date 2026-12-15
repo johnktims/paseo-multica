@@ -287,7 +287,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
               <Text style={{ ...font.label, color: colors.text, fontWeight: weight.semibold }}>More</Text>
             </Pressable>
           )}
-          {compactAction("Search", onSearch, undefined, sidebar ? "Search Multica tickets" : "Search")}
+          {compactAction(sidebar ? "Search tickets" : "Search", onSearch, undefined, sidebar ? "Search Multica tickets" : "Search")}
           {onActive && compactAction("Active", onActive, Boolean(active))}
           <View style={{ flex: 1 }} />
           <Pressable accessibilityRole="button" accessibilityLabel="Refresh Inbox" accessibilityState={{ busy: pull.refreshing }} onPress={pull.onRefresh} style={{ width: heights.tap, height: heights.tap, alignItems: "center", justifyContent: "center" }}>

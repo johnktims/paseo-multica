@@ -9,7 +9,7 @@ import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useQueries } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, Text, View, type NativeSyntheticEvent, type TextInput as NativeTextInput, type TextInputKeyPressEventData } from "react-native";
-import { agentsRpc, prListRpc, searchRpc, treeRpc, type AgentSummary, type PrListRow, type RecentTicket, type SearchHit } from "../shared/contracts";
+import { agentsRpc, DEFAULT_CONNECTION_ID, prListRpc, searchRpc, treeRpc, type AgentSummary, type PrListRow, type RecentTicket, type SearchHit } from "../shared/contracts";
 import { Avatar } from "./avatar";
 import { HostTag } from "./host-tag";
 import { useShownHosts } from "./hosts";
@@ -54,6 +54,7 @@ interface SearchViewProps {
   // Esc on an empty input (wide layouts): leave Search.
   onClose?(): void;
   onOpenActive?(ticket: RecentTicket): void;
+  onChooseSources?(): void;
 }
 
 function withTimeout<T>(promise: Promise<T>, what: string): Promise<T> {
@@ -92,7 +93,7 @@ interface Row {
   open(): void;
 }
 
-export function SearchView({ theme, compact, open, focusRequest, onClose, onOpenActive }: SearchViewProps) {
+export function SearchView({ theme, compact, open, focusRequest, onClose, onOpenActive, onChooseSources }: SearchViewProps) {
   countRender("SearchView");
   const colors = paletteOf(theme);
   const hosts = useShownHosts();
@@ -137,6 +138,12 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
   }, [focusRequest]);
 
   const sources = hosts.shown;
+  const sourceNames = onChooseSources ? sources.map(({ hostId, connection }) => {
+    const name = hosts.hostName(hostId);
+    const workspace = hosts.connections(hostId).find((item) => item.id === (connection ?? DEFAULT_CONNECTION_ID))?.label;
+    return workspace && workspace !== name ? `${name} · ${workspace}` : name;
+  }) : [];
+  const canChooseSources = hosts.showButtons || sources.some(({ hostId }) => hosts.connections(hostId).length > 1);
   const keys = sources.map(sourceKey);
   const answers = useQueries({
     queries: sources.map((source, index) => {
@@ -497,7 +504,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
         {nothing && (
           <View style={{ alignItems: "center", gap: space[1.5], paddingVertical: space[8], paddingHorizontal: space[6] }}>
             <Text style={{ color: colors.text, ...font.body, fontWeight: weight.semibold, textAlign: "center" }}>Nothing matches “{term}”</Text>
-            <Text style={{ color: colors.textMuted, ...font.label, textAlign: "center" }}>Done and cancelled tickets were searched too.</Text>
+            <Text style={{ color: colors.textMuted, ...font.label, textAlign: "center" }}>{onChooseSources ? "Check the ticket key and the workspace above." : "Done and cancelled tickets were searched too."}</Text>
           </View>
         )}
       </>
@@ -510,7 +517,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
       <TextInput
         ref={input}
         accessibilityLabel="Search Multica"
-        placeholder={compact ? "Tickets, projects, agents, PRs" : hosts.multi ? "Search tickets, projects, agents and PRs on every host" : "Search tickets, projects, agents and PRs"}
+        placeholder={onChooseSources ? "Ticket key or title" : compact ? "Tickets, projects, agents, PRs" : hosts.multi ? "Search tickets, projects, agents and PRs on every host" : "Search tickets, projects, agents and PRs"}
         placeholderTextColor={colors.textMuted}
         value={text}
         onChangeText={setText}
@@ -551,6 +558,19 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
       )}
       <View style={{ paddingHorizontal: pad, paddingTop: compact ? space[2.5] : 0, paddingBottom: space[2], gap: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider, ...(compact ? {} : { maxWidth: WIDE_WIDTH, width: "100%", alignSelf: "center" as const }) }}>
         {compact ? <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>{searchBox}{onClose && <TapTarget size={44} label="Close search" onPress={onClose}><Icon name="X" size={iconSize.md} color={colors.textMuted} /></TapTarget>}</View> : null}
+        {onChooseSources && (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+            <Text numberOfLines={1} style={{ ...font.caption, color: colors.textMuted, flex: 1 }}>
+              Searching {sourceNames.join(", ")}
+            </Text>
+            {canChooseSources && (
+              <Pressable accessibilityRole="button" accessibilityLabel="Choose search sources" onPress={onChooseSources}
+                style={{ minHeight: 44, justifyContent: "center" }}>
+                <Text style={{ ...font.label, color: colors.link }}>Sources</Text>
+              </Pressable>
+            )}
+          </View>
+        )}
         {/* Closed tickets are always searched (issue #154), so the row only carries the keys. */}
         {!compact && (
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space[1.5] }}>

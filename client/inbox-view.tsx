@@ -7,8 +7,9 @@ import { applyNavTarget } from "./nav";
 import { selectionKey } from "./picker";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 import { useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Keyboard, Pressable, Text, View } from "react-native";
 import { CHAT_INBOX_PREFIX, isNoticeId, type RecentTicket } from "../shared/contracts";
+import { openDrawerSelection } from "./drawer-ticket";
 import { ListEmpty } from "./list-state";
 import { useCompactInboxSidebar } from "./sidebar-presence";
 import { NoticePane, NoticeSheet } from "./inbox-notice";
@@ -81,8 +82,16 @@ export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNaviga
   const hosts = useShownHosts();
   const opener = useOpener(openScreen);
   const open = (hostId: string, input: PluginOpenScreenInput) => {
-    beforeOpen?.();
-    opener.open(hostId, input);
+    if (beforeOpen) {
+      if (search) {
+        Keyboard.dismiss();
+        setSearch(false);
+      }
+      openDrawerSelection(hostId, input, opener.open);
+      beforeOpen();
+    } else {
+      opener.open(hostId, input);
+    }
   };
   const openActive = (ticket: RecentTicket) => {
     selectActive(ticket);
@@ -199,7 +208,12 @@ export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNaviga
         </View>
         {search && (
           <View style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}>
-            <SearchView theme={theme} compact open={searchOpen} onOpenActive={openActive} onClose={() => setSearch(false)} />
+            <SearchView theme={theme} compact open={searchOpen} onOpenActive={openActive} onClose={() => setSearch(false)}
+              onChooseSources={beforeOpen && onOpenNavigation ? () => {
+                Keyboard.dismiss();
+                setSearch(false);
+                onOpenNavigation();
+              } : undefined} />
           </View>
         )}
         <NoticeSheet theme={theme} row={notice} open={Boolean(notice)} onClose={() => setNoticeKey(null)} onArchive={() => notice && archiveNotice(notice)} onUnread={() => (notice && act(notice, "unread"), setNoticeKey(null))} onRead={() => notice && act(notice, "read")} />

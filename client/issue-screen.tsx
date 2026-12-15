@@ -1,4 +1,5 @@
 import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/client";
+import { useDrawerSelection } from "./drawer-ticket";
 import { useState } from "react";
 import type { TicketRef } from "./inbox-data";
 import { InboxTicket } from "./inbox-ticket";
@@ -24,13 +25,15 @@ export function isInboxScope(scope: string | undefined): boolean {
 // `host` and `connection` name where the ticket lives; without them (older links, pushes from the
 // host itself) it is the screen's host and the connection the push names, else the default one.
 export function IssueScreen(props: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void }) {
-  const { theme, layout, params, host, openScreen } = props;
+  const { theme, layout, params: initial, host, openScreen } = props;
+  const moved = movedByPicker(initial, host.id);
+  const params = useDrawerSelection(initial, layout.compact && !moved);
   const paseo = { kind: "screen" as const, hostId: host.id, navigation: props.navigation };
   const chat = { theme, compact: layout.compact, params, openScreen };
   const source = recordSource(params, host.id);
   // A ticket moved by Paseo's host picker (routing.ts). Lists aren't: they show the hosts the
   // navigation has on, whichever host renders them.
-  if (params.issueId && movedByPicker(params, host.id)) {
+  if (params.issueId && moved) {
     return <MovedScreen {...props} screenId="issue" label={params.identifier ?? null} draftKey={ticketDraftPrefix(sourceKey(source), params.issueId)} />;
   }
   if (LIST_SCOPES.has(params.scope ?? "")) {
@@ -45,7 +48,7 @@ export function IssueScreen(props: PluginScreenProps & { openScreen(input: Plugi
     params.scope === INBOX_TICKET_SCOPE && params.issueId ? (
       <InboxTicketScreen key={`${params.issueId}:${params.host ?? ""}:${params.connection ?? ""}`} theme={theme} compact={layout.compact} first={{ ...source, issueId: params.issueId }} hostKey={titleKey(params)} openScreen={openScreen} />
     ) : (
-      <TicketQueue key={params.latest} theme={theme} compact={layout.compact} scope={params.scope} issueId={params.issueId} hostKey={titleKey(params)} openScreen={openScreen} backToBoard={!layout.compact} forceLatest={Boolean(params.latest)} {...(params.comment ? { highlightCommentId: params.comment } : {})} />
+      <TicketQueue key={JSON.stringify([sourceKey(source), params.issueId, params.latest])} theme={theme} compact={layout.compact} scope={params.scope} issueId={params.issueId} hostKey={titleKey(params)} openScreen={openScreen} backToBoard={!layout.compact} forceLatest={Boolean(params.latest)} {...(params.comment ? { highlightCommentId: params.comment } : {})} />
     );
   return (
     <ScreenRoot screenHost={host.id} source={source} keys={{ theme, compact: layout.compact }} paseo={paseo} chat={chat}>

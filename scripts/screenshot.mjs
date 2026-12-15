@@ -4367,11 +4367,12 @@ async function shootPhoneInboxPoc(context, page) {
   await page.goto(url);
   const drawer = page.getByTestId("multica-sidebar-inbox").filter({ visible: true }).first();
   async function showDrawer() {
-    if (!(await drawer.isVisible())) {
-      const menu = page.getByTestId("menu-button").filter({ visible: true }).first();
-      await menu.click();
-    }
-    await drawer.getByRole("tab", { name: "Show Needs me", exact: true }).waitFor();
+    const tab = drawer.getByRole("tab", { name: "Show Needs me", exact: true });
+    const openMenu = page.getByRole("button", { name: "Open menu", exact: true }).filter({ visible: true }).first();
+    await tab.or(openMenu).first().waitFor({ timeout: 800 }).catch(() => {});
+    if (await openMenu.isVisible()) await openMenu.click();
+    else if (!(await tab.isVisible())) await page.keyboard.press("Control+b");
+    await tab.waitFor();
   }
   await showDrawer();
   const drawerRow = drawer.getByRole("button", { name: /^Fix crash when rotating the camera screen.*, read$/ }).first();
@@ -4414,6 +4415,33 @@ async function shootPhoneInboxPoc(context, page) {
   }
   if (drawerOffset <= 0 || Math.abs(drawerRestored - drawerOffset) > 1) throw new Error(`Drawer lost its scroll offset (${drawerOffset} -> ${drawerRestored})`);
   await shoot(page, "phone-inbox-poc-sidebar");
+
+  const find = drawer.getByRole("button", { name: "Search Multica tickets", exact: true });
+  await find.click();
+  await drawer.getByText("Searching Laptop · Lumen", { exact: true }).waitFor();
+  await search.fill("ZZZ-999");
+  await page.getByText("Nothing matches “ZZZ-999”", { exact: true }).waitFor();
+  await shoot(page, "phone-inbox-poc-search-sources");
+  await search.fill("LUM-4");
+  await drawer.getByRole("button", { name: /^LUM-4: / }).click();
+  await button(/^LUM-4: .*Scroll to the top/).waitFor();
+  const firstTicketUrl = page.url();
+  const firstHistoryLength = await page.evaluate(() => history.length);
+  for (const number of [5, 6, 3]) {
+    await drawer.waitFor({ state: "hidden" });
+    await page.keyboard.press("Control+b");
+    await find.click();
+    await search.fill(`LUM-${number}`);
+    await drawer.getByRole("button", { name: new RegExp(`^LUM-${number}: `) }).click();
+    await button(new RegExp(`^LUM-${number}: .*Scroll to the top`)).waitFor();
+    if (page.url() !== firstTicketUrl || await page.evaluate(() => history.length) !== firstHistoryLength) {
+      throw new Error("Choosing another drawer ticket added a Back step");
+    }
+  }
+  await page.goBack();
+  if (page.url() !== workspaceUrl || await composer.isVisible()) throw new Error("One Back did not return to the starting workspace");
+  await showDrawer();
+  console.log("phone POC: four exact-key ticket selections shared one Back step");
   await openMore.click();
   await more.getByRole("button", { name: "Issues", exact: true }).click();
   await boardReady(page);
