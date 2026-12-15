@@ -122,7 +122,7 @@ async function openApp(page, compact) {
       changed = true;
     }
     return changed;
-  }, { atLatest: only === "latest" || only === "attachments", splitInbox: ["inbox-home", "needs-me", "inbox-filters", "inbox-usability"].includes(only) });
+  }, { atLatest: only === "latest" || only === "attachments", splitInbox: ["inbox-home", "phone-inbox-poc", "priority-inbox", "needs-me", "inbox-filters", "inbox-usability"].includes(only) });
   if (relabelled) {
     await page.reload();
     await passOnboarding(page, compact);
@@ -3441,7 +3441,7 @@ async function checkPushInboxCreate(page, compact) {
   await passOnboarding(page, compact);
   await page.getByRole("button", { name: "Create ticket", exact: true }).click();
   await page.getByRole("radio", { name: "Write it myself" }).click();
-  const title = "Check the order confirmation email";
+  const title = compact ? "Check the order confirmation email on phone" : "Check the order confirmation email on desktop";
   await page.getByRole("textbox", { name: "Title", exact: true }).fill(title);
   await page.getByText("Create", { exact: true }).click();
   await page.getByText(title, { exact: true }).filter({ visible: true }).first().waitFor();
@@ -4089,6 +4089,7 @@ async function shootSearch(context, label, compact) {
   // the ids are random on each start, so half the runs began on Build box, where a Build box ticket
   // opens in place and Back leaves the page instead of returning to Search.
   await page.goto(`${url}h/${encodeURIComponent(readFileSync(join(home, "server-id"), "utf8").trim())}/plugin/multica/surface/board`);
+  if (compact) await phoneNavigation(page);
   await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
   await expectPicker(page, "Laptop", "Search's starting screen");
   await settle(page, 800);
@@ -4230,6 +4231,307 @@ async function columnState(page) {
     for (let el = first?.parentElement; el; el = el.parentElement) if (/(auto|scroll)/.test(getComputedStyle(el).overflowY)) page += el.scrollTop;
     return { columns: out, pageScroll: page, innerHeight };
   });
+}
+
+async function shootPhoneInboxPoc(context, page) {
+  const button = (name) => page.getByRole("button", { name, exact: typeof name === "string" }).filter({ visible: true }).first();
+  const search = page.getByRole("textbox", { name: "Search Multica" });
+  const activeRows = page.getByRole("button", { name: /^Active LUM-/ });
+  const composer = page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first();
+  const inboxRow = button(/^Retry failed card payments.*, (un)?read$/);
+  async function searchTicket(key) {
+    await button("Search").click();
+    await search.fill(key);
+    await button(new RegExp(`^${key}: `)).click();
+    await composer.waitFor();
+    await page.goBack();
+    if (await search.isVisible()) await button("Close search").click();
+    await button("Search").waitFor();
+  }
+
+  await openMultica(page, true);
+  await inboxRow.waitFor();
+  await shoot(page, "phone-inbox-poc-home");
+  const inbox = page.url();
+  await button("Active").click();
+  await page.getByText("No active tickets yet", { exact: true }).waitFor();
+  await button("Active").click();
+
+  const cdp = await context.newCDPSession(page);
+  const box = await inboxRow.boundingBox();
+  const x = Math.round(box.x + box.width / 2);
+  const y = Math.round(box.y + box.height / 2);
+  const touch = (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+  await touch("touchStart", [{ x, y }]);
+  for (let dy = 12; dy <= 108; dy += 12) await touch("touchMove", [{ x, y: y + dy }]);
+  await touch("touchEnd", []);
+  await search.waitFor({ timeout: 5_000 });
+  if (!(await search.evaluate((element) => element === document.activeElement))) throw new Error("Pull-down did not focus Search");
+  await button("Close search").click();
+  await inboxRow.waitFor();
+
+  for (let number = 1; number <= 6; number++) await searchTicket(`LUM-${number}`);
+  await button("Active").click();
+  if (await activeRows.count() !== 5 || await button(/^Active LUM-1:/).count()) throw new Error("The sixth ticket did not evict the oldest");
+  await shoot(page, "phone-inbox-poc-active");
+  await button(/^Active LUM-6:/).click();
+  await composer.waitFor();
+  await page.goBack();
+  if (await button("Active").getAttribute("aria-selected") !== "true") await button("Active").click();
+  await button(/^Remove LUM-2 from Active/).click();
+  await page.waitForFunction(() => document.querySelectorAll('[aria-label^="Active LUM-"]').length === 4);
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("@paseo:plugin-device-settings:multica/active-tickets") || "{}").values?.tickets?.length === 4);
+  await page.reload();
+  await passOnboarding(page, true);
+  if (await button("Active").getAttribute("aria-selected") !== "true") await button("Active").click();
+  await activeRows.nth(3).waitFor();
+  if (await activeRows.count() !== 4) throw new Error("Active did not survive relaunch");
+  await button(/^Active LUM-6:/).click();
+  await composer.waitFor();
+  await page.goBack();
+  if (await activeRows.count()) await button("Active").click();
+
+  // A notification preview is outside the active set. Next resumes from the last active ticket.
+  await inboxRow.click();
+  await composer.waitFor();
+  await button("Next active ticket").click();
+  await button(/^LUM-5: .*Scroll to the top/).waitFor();
+  await page.goBack();
+  await inboxRow.waitFor();
+  await button("Search").click();
+  await search.waitFor();
+  await shoot(page, "phone-inbox-poc-search");
+  await button("Close search").click();
+  const archive = button(/^Archive Retry failed card payments/);
+  for (const distance of [110, -110]) {
+    await swipeLeft(page, inboxRow, distance);
+    await archive.waitFor();
+    await archive.click();
+    await inboxRow.waitFor({ state: "hidden" });
+    await button("Undo").click();
+    await inboxRow.waitFor();
+  }
+
+  // Start with the server's settled Needs me list after the restored row's temporary pin.
+  await page.reload();
+  await passOnboarding(page, true);
+  const kept = button(/^Fix crash when rotating the camera screen.*, read$/);
+  function position(row, target) {
+    return row.evaluate((element, target) => {
+      let list = element.parentElement;
+      while (list && !["auto", "scroll"].includes(getComputedStyle(list).overflowY)) list = list.parentElement;
+      if (!list) throw new Error("Inbox scroller missing");
+      if (target !== null) list.scrollTop = target;
+      return list.scrollTop;
+    }, target);
+  }
+  await kept.waitFor();
+  const offset = await position(kept, 50);
+  if (offset <= 0) throw new Error("The Inbox fixture did not scroll");
+  await kept.click();
+  await composer.waitFor();
+  await page.goBack();
+  await kept.waitFor();
+  let restored = await position(kept, null);
+  for (let tries = 0; tries < 20 && Math.abs(restored - offset) > 1; tries++) {
+    await page.waitForTimeout(100);
+    restored = await position(kept, null);
+  }
+  if (Math.abs(restored - offset) > 1) throw new Error(`Back lost the Inbox scroll offset (${offset} -> ${restored})`);
+
+  const issue = fakeState().issues.find((item) => item.identifier === "LUM-1");
+  const push = new URL(inbox);
+  push.pathname = push.pathname.replace(/surface\/board$/, "surface/issue");
+  push.search = new URLSearchParams({ "param.issueId": issue.id, "param.scope": "all", "param.connection": "default", "param.latest": "notification-test" }).toString();
+  await page.goto(push.href);
+  await button(/^LUM-1: .*Scroll to the top/).waitFor();
+  const pushChangedActive = await page.evaluate(() => {
+    const settings = JSON.parse(localStorage.getItem("@paseo:plugin-device-settings:multica/active-tickets") || "{}");
+    return settings.values?.tickets?.some((ticket) => ticket.identifier === "LUM-1");
+  });
+  if (pushChangedActive) throw new Error("Opening a cold push promoted the notification ticket");
+  const message = "Confirmed from the phone Inbox trial.";
+  await composer.fill(message);
+  await button("Send comment").click();
+  await waitForComments("LUM-1", [message], 15_000);
+  await button("Open Inbox").click();
+  await page.getByRole("tab", { name: "Show Needs me", exact: true }).waitFor();
+  await button("Active").click();
+  await button(/^Active LUM-1:/).waitFor();
+  console.log("phone POC: pull-down Search and focus, six selections capped at five, removal and relaunch, preview interruption, both swipes and Undo, scroll restoration, cold push link to Inbox, comment promotion");
+
+  await page.goto(`${url}settings`);
+  await page.getByText("Sidebar", { exact: true }).first().click();
+  await page.getByText("Default view", { exact: true }).first().click();
+  await page.getByRole("menuitem", { name: "Multica", exact: true }).click();
+  await page.goto(url);
+  const drawer = page.getByTestId("multica-sidebar-inbox").filter({ visible: true }).first();
+  async function showDrawer() {
+    const tab = drawer.getByRole("tab", { name: "Show Needs me", exact: true });
+    const openMenu = page.getByRole("button", { name: "Open menu", exact: true }).filter({ visible: true }).first();
+    await tab.or(openMenu).first().waitFor({ timeout: 800 }).catch(() => {});
+    if (await openMenu.isVisible()) await openMenu.click();
+    else if (!(await tab.isVisible())) await page.keyboard.press("Control+b");
+    await tab.waitFor();
+  }
+  await showDrawer();
+  const drawerRow = drawer.getByRole("button", { name: /^Fix crash when rotating the camera screen.*, read$/ }).first();
+  await drawerRow.waitFor();
+  const workspaceUrl = page.url();
+  const openMore = drawer.getByRole("button", { name: "More", exact: true });
+  const more = drawer.getByTestId("multica-sidebar-more");
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: viewport.height });
+  await openMore.click({ trial: true });
+  const moreBox = await openMore.boundingBox();
+  const searchBox = await drawer.getByRole("button", { name: "Search Multica tickets", exact: true }).boundingBox();
+  if (!moreBox || !searchBox || moreBox.x < 0 || moreBox.x + moreBox.width > 320 || moreBox.x >= searchBox.x || Math.abs(moreBox.y - searchBox.y) > 4) {
+    throw new Error(`More was not fully visible at the start of the toolbar on a narrow phone: ${JSON.stringify({ moreBox, searchBox })}`);
+  }
+  await shoot(page, "phone-inbox-poc-sidebar-narrow");
+  await page.setViewportSize(viewport);
+  await openMore.click({ trial: true });
+  const drawerOffset = await position(drawerRow, 50);
+  await openMore.click();
+  await more.getByRole("button", { name: "Issues", exact: true }).waitFor();
+  if (await more.getByRole("button", { name: "Agents", exact: true }).count()) throw new Error("Agents still takes a row in the phone drawer");
+  if (page.url() !== workspaceUrl) throw new Error("More changed the workspace route");
+  await shoot(page, "phone-inbox-poc-sidebar-more");
+  await more.getByRole("button", { name: "Back to Inbox", exact: true }).click();
+  await drawerRow.waitFor();
+  if (Math.abs(await position(drawerRow, null) - drawerOffset) > 1) throw new Error("Closing More moved the Inbox");
+  await drawerRow.click();
+  await composer.waitFor();
+  await drawer.waitFor({ state: "hidden" });
+  if (await page.getByRole("tab", { name: "Show Needs me", exact: true }).count()) throw new Error("Inbox queue showed beside the full-width ticket");
+  if (await button("Archive this ticket").isVisible() || await button("Snooze this ticket").isVisible()) throw new Error("Inbox notification actions showed on the workspace ticket");
+  await page.goBack();
+  await showDrawer();
+  await drawerRow.waitFor();
+  let drawerRestored = await position(drawerRow, null);
+  for (let tries = 0; tries < 20 && Math.abs(drawerRestored - drawerOffset) > 1; tries++) {
+    await page.waitForTimeout(100);
+    drawerRestored = await position(drawerRow, null);
+  }
+  if (drawerOffset <= 0 || Math.abs(drawerRestored - drawerOffset) > 1) throw new Error(`Drawer lost its scroll offset (${drawerOffset} -> ${drawerRestored})`);
+  await shoot(page, "phone-inbox-poc-sidebar");
+
+  const find = drawer.getByRole("button", { name: "Search Multica tickets", exact: true });
+  await find.click();
+  await drawer.getByText("Searching Laptop · Lumen", { exact: true }).waitFor();
+  await search.fill("ZZZ-999");
+  await page.getByText("Nothing matches “ZZZ-999”", { exact: true }).waitFor();
+  await shoot(page, "phone-inbox-poc-search-sources");
+  await search.fill("LUM-4");
+  await drawer.getByRole("button", { name: /^LUM-4: / }).click();
+  await button(/^LUM-4: .*Scroll to the top/).waitFor();
+  const firstTicketUrl = page.url();
+  const firstHistoryLength = await page.evaluate(() => history.length);
+  for (const number of [5, 6, 3]) {
+    await drawer.waitFor({ state: "hidden" });
+    await page.keyboard.press("Control+b");
+    await find.click();
+    await search.fill(`LUM-${number}`);
+    await drawer.getByRole("button", { name: new RegExp(`^LUM-${number}: `) }).click();
+    await button(new RegExp(`^LUM-${number}: .*Scroll to the top`)).waitFor();
+    if (page.url() !== firstTicketUrl || await page.evaluate(() => history.length) !== firstHistoryLength) {
+      throw new Error("Choosing another drawer ticket added a Back step");
+    }
+  }
+  await page.goBack();
+  if (page.url() !== workspaceUrl || await composer.isVisible()) throw new Error("One Back did not return to the starting workspace");
+  await showDrawer();
+  console.log("phone POC: four exact-key ticket selections shared one Back step");
+  await openMore.click();
+  await more.getByRole("button", { name: "Issues", exact: true }).click();
+  await boardReady(page);
+  await drawer.waitFor({ state: "hidden" });
+  if (new URL(page.url()).searchParams.get("param.section") !== "board") throw new Error("Issues did not open its board in the workspace");
+  if (await button(/^Inbox, \d+ unread$/).isVisible()) throw new Error("The workspace board still showed an Inbox shortcut with the Multica sidebar selected");
+  console.log("phone POC: More stayed in the drawer, Back to Inbox kept the scroll offset, and Issues and tickets opened in the workspace");
+}
+
+async function shootPriorityInbox(context, page) {
+  await page.goto(`${url}settings`);
+  await page.getByText("Sidebar", { exact: true }).first().click();
+  await page.getByText("Default view", { exact: true }).first().click();
+  await page.getByRole("menuitem", { name: "Multica", exact: true }).click();
+  await page.goto(url);
+  const drawer = page.getByTestId("multica-sidebar-inbox").filter({ visible: true }).first();
+  const zone = drawer.getByTestId("priority-drop-zone");
+  async function showDrawer() {
+    const openMenu = page.getByRole("button", { name: "Open menu", exact: true }).filter({ visible: true }).first();
+    await openMenu.or(zone).first().waitFor();
+    if (await openMenu.isVisible()) await openMenu.click();
+    await zone.waitFor();
+  }
+  await showDrawer();
+  await zone.getByRole("heading", { name: "Priority · 0", exact: true }).waitFor();
+  const handle = drawer.getByRole("button", { name: /^Add Retry failed card payments.* to Priority$/ }).first();
+  await handle.click({ trial: true });
+  const from = await handle.boundingBox();
+  const to = await zone.boundingBox();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 14 });
+  await page.mouse.up();
+  await zone.getByRole("button", { name: /^Priority LUM-1:/ }).waitFor({ timeout: 5000 });
+  await zone.getByRole("button", { name: "Remove LUM-1 from Priority", exact: true }).click();
+  await zone.getByRole("heading", { name: "Priority · 0", exact: true }).waitFor();
+  await handle.click({ trial: true });
+  const cdp = await context.newCDPSession(page);
+  const touchFrom = await handle.boundingBox();
+  const touchTo = await zone.boundingBox();
+  const origin = { x: touchFrom.x + touchFrom.width / 2, y: touchFrom.y + touchFrom.height / 2 };
+  const target = { x: touchTo.x + touchTo.width / 2, y: touchTo.y + touchTo.height / 2 };
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [origin] });
+  for (let step = 1; step <= 14; step++) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{
+      x: origin.x + (target.x - origin.x) * step / 14,
+      y: origin.y + (target.y - origin.y) * step / 14,
+    }] });
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await zone.getByRole("button", { name: /^Priority LUM-1:/ }).waitFor({ timeout: 5000 });
+  await handle.waitFor({ state: "hidden" });
+  await drawer.getByRole("button", { name: "Running", exact: true }).click();
+  const running = drawer.getByRole("button", { name: /^Running LUM-/ }).first();
+  await running.waitFor();
+  const match = (await running.getAttribute("aria-label")).match(/^Running (LUM-\d+): (.*)$/);
+  const second = match[1];
+  await drawer.getByRole("button", { name: `Add ${match[2]} to Priority`, exact: true }).click();
+  await zone.getByRole("heading", { name: "Priority · 2", exact: true }).waitFor();
+  await drawer.getByRole("button", { name: new RegExp(`^Running ${second}:`) }).waitFor({ state: "hidden" });
+  await shoot(page, "phone-priority-inbox");
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("@paseo:plugin-device-settings:multica/priority-tickets") || "{}").values?.tickets?.length === 2);
+  await page.reload();
+  await showDrawer();
+  await zone.getByRole("heading", { name: "Priority · 2", exact: true }).waitFor();
+  await zone.getByRole("button", { name: /^Priority LUM-1:/ }).click();
+  const firstUrl = page.url();
+  const composer = page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first();
+  const send = page.getByRole("button", { name: "Send comment", exact: true }).filter({ visible: true }).first();
+  commentControl({ fail: "before", times: 1 });
+  await composer.fill("First priority response.");
+  await send.click();
+  const retry = page.getByRole("button", { name: "Retry sending", exact: true }).filter({ visible: true }).first();
+  await retry.waitFor();
+  await page.getByRole("button", { name: /^LUM-1: .*Scroll to the top/ }).waitFor();
+  if (fakeComments("LUM-1").includes("First priority response.")) throw new Error("A failed priority reply was posted");
+  await retry.click();
+  await waitForComments("LUM-1", ["First priority response."], 15_000);
+  await page.getByRole("button", { name: new RegExp(`^${second}: .*Scroll to the top`) }).waitFor({ timeout: 10000 });
+  if (page.url() !== firstUrl) throw new Error("Priority advance added a Back step on the same host");
+  await composer.fill("Second priority response.");
+  await send.click();
+  await waitForComments(second, ["Second priority response."], 15_000);
+  await page.getByText("Priority is empty", { exact: true }).waitFor();
+  await page.goBack();
+  await showDrawer();
+  await zone.getByRole("heading", { name: "Priority · 0", exact: true }).waitFor();
+  await drawer.getByRole("tab", { name: "Show Needs me", exact: true }).click();
+  await drawer.getByRole("button", { name: /^Retry failed card payments.*, (un)?read$/ }).first().waitFor();
+  console.log("phone Priority: dragged an Inbox ticket, added a running ticket, restored after reload, advanced on confirmed replies, and left the Inbox notification in place");
 }
 
 async function shootInboxHome(page, label, compact) {
@@ -7281,10 +7583,26 @@ try {
     }
     const viewport = SIZES[label];
     const compact = label === "phone";
-    const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, ...(only === "scroll" && compact ? { hasTouch: true } : {}) });
+    const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, ...((only === "scroll" || only === "phone-inbox-poc" || only === "priority-inbox") && compact ? { hasTouch: true } : {}) });
     const page = await context.newPage();
     await openApp(page, compact);
-    if (only === "inbox-home") {
+    if (only === "priority-inbox" && compact) {
+      await shootPriorityInbox(context, page).catch(async (error) => {
+        await shoot(page, "phone-priority-inbox-failure");
+        throw error;
+      });
+      await context.close();
+      continue;
+    }
+    if (only === "phone-inbox-poc" && compact) {
+      await shootPhoneInboxPoc(context, page).catch(async (error) => {
+        await shoot(page, "phone-inbox-poc-failure");
+        throw error;
+      });
+      await context.close();
+      continue;
+    }
+    if (only === "inbox-home" || only === "phone-inbox-poc") {
       await shootInboxHome(page, label, compact).catch(async (error) => {
         await shoot(page, `${label}-inbox-home-failure`);
         throw error;

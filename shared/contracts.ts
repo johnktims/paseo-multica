@@ -863,6 +863,20 @@ export const searchSettings = defineSettings({
 });
 export type SearchSettings = z.infer<typeof searchSettings.schema>;
 
+export const activeTicketSettings = defineSettings({
+  id: "active-tickets",
+  scope: "device",
+  version: 1,
+  schema: z.object({ tickets: z.array(recentTicket).max(5).catch([]).default([]) }),
+});
+
+export const priorityTicketSettings = defineSettings({
+  id: "priority-tickets",
+  scope: "device",
+  version: 1,
+  schema: z.object({ tickets: z.array(recentTicket).catch([]).default([]) }),
+});
+
 // Inbox filters (issue #138, client/inbox-filter.ts), a superset of Multica's own inbox filters with
 // its names. Values are never a bare id, since several hosts are several workspaces: a person or agent
 // carries its connection's source key ("<source>|agent:<id>", "<source>|member:<user id>"), or is
@@ -964,6 +978,7 @@ const outboxEntrySchema = z.object({
   sentAt: z.string().nullable(),
   pr: z.object({ repo: z.string(), number: z.number(), body: z.string(), done: z.boolean() }).nullable(),
   dismissed: z.boolean(),
+  priorityAt: z.string().optional(),
   // A chat message's typed text and the page it went with (issue #157), for Edit.
   context: z
     .object({

@@ -1,3 +1,4 @@
+import { PriorityReply } from "./priority-tickets";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { sourceKey, useSource } from "./source";
 import { ticketDraftPrefix } from "./drafts";
@@ -5,7 +6,7 @@ import { useDraft, useDraftFocus } from "./use-draft";
 import type { ChatPage } from "../shared/chat-page";
 import type { OutboxContext } from "./outbox";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { TapTarget } from "./tap-target";
 
@@ -88,6 +89,7 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
   // The outbox's Edit put a comment back here: focused, caret at the end (issue #157).
   useDraftFocus(draftKey, inputRef, () => box.value.length, reply ? () => setOpen(true) : undefined);
 
+  const priority = useContext(PriorityReply);
   const send = () => {
     const content = latest();
     if (!content.trim()) return;
@@ -99,7 +101,8 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
       submit(wrapped, () => setDraft(content), went);
       return;
     }
-    const id = queueComment({ source, issueId, identifier, parentId, content: wrapped, draftKey, context: went }, onSent);
+    const review = priority?.source === source && priority.issueId === issueId ? priority : null;
+    const id = queueComment({ source, issueId, identifier, parentId, content: wrapped, draftKey, context: went, ...(review ? { priorityAt: review.at } : {}) }, review?.onSent ?? onSent);
     onQueued?.(id);
     // Ready for the next one.
     inputRef.current?.focus();

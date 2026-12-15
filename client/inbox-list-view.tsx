@@ -1,10 +1,14 @@
+import { PriorityHandle, type PriorityDrop } from "./priority-drag";
+import { addPriority } from "./priority-tickets";
+import { UndoToastRow } from "./inbox-ticket";
+import { showUndoToast } from "./undo-toast";
 import { usePullRefresh } from "./pull-refresh";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { ConfirmButtons } from "./pr-ui";
-import { useDeferredValue, useEffect, useRef, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
+import { Platform, Pressable, RefreshControl, ScrollView, Text, View, type ViewStyle } from "react-native";
 import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
 import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
@@ -38,6 +42,13 @@ interface InboxListProps {
   list: FilteredInboxRows;
   onNewIssue(): void;
   onOpenNavigation?(): void;
+  onSearch?(): void;
+  onActive?(): void;
+  active?: ReactNode;
+  sidebar?: boolean;
+  priorityDrop?: PriorityDrop;
+  prioritySeparated?: boolean;
+  activeLabel?: string;
   onTab(tab: InboxPage): void;
   // The open row's key (host and ticket), on wide layouts.
   selectedKey: string | null;
@@ -52,7 +63,7 @@ const ROW_SHORTCUTS: Partial<Record<string, string>> = { archive: "inbox.archive
 
 type Menu = { kind: "row"; row: HostRow; stage: "main" | "snooze" } | { kind: "header"; stage: "main" | "confirm" } | null;
 
-export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue, onOpenNavigation, selectedKey, onOpen, chatButton = false }: InboxListProps) {
+export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue, onOpenNavigation, onSearch, onActive, active, sidebar, priorityDrop, prioritySeparated = false, activeLabel = "Active", selectedKey, onOpen, chatButton = false }: InboxListProps) {
   const colors = paletteOf(theme);
   const [menu, setMenu] = useState<Menu>(null);
   const [swiped, setSwiped] = useState<string | null>(null);
@@ -76,9 +87,13 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   const counts = useUnreadCounts(hosts.shown);
   // The whole inbox's, filters or not.
   const unread = !split && tab === "inbox" ? unreadCount(list.all) : counts.total;
-  const { act, bulk, bulkRows: bulkSome } = useInboxActions();
+  const { act, restore, bulk, bulkRows: bulkSome } = useInboxActions();
   // Another filter is another list: its place starts at the top, and "N new" counts matching rows only.
-  const keep = useKeptPlace(viewId, rows.map((row) => row.key), list.loading, selectedKey);
+  const keep = useKeptPlace(viewId, rows.map((row) => row.key), list.loading, selectedKey, compact ? sidebar ? "sidebar" : "screen" : null);
+  const [atTop, setAtTop] = useState(true);
+  const webSearch = Boolean(onSearch) && Platform.OS === "web";
+  useEffect(() => { if (webSearch) setAtTop(true); }, [viewId, webSearch]);
+  const webPull = useRef<{ x: number; y: number } | null>(null);
   // Motion (issue #104): a row you archive or snooze folds away where it was (150 ms, as Multica's); a row that arrives
   // later (a new notification, Undo bringing one back) fades and rises in. The 10 s refresh brings
   // the same keys back, so it animates nothing.
@@ -100,6 +115,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   const hover = useWebHover();
 
   function open(row: HostRow) {
+    keep.save();
     rememberTicketHint(row.issueId, { identifier: row.identifier, title: row.title });
     if (row.unread) act(row, "read");
     onOpen(row);
@@ -124,7 +140,11 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
     setMenu(null);
     setSwiped(null);
     if (action === "snooze" && until) act(row, "snooze", until);
-    else act(row, action === "archive" ? "archive" : (action as "read" | "unread" | "unsnooze" | "unarchive"));
+    else if (action === "archive") {
+      void act(row, "archive").then((ok) => {
+        if (ok && compact) showUndoToast(`Archived ${row.identifier || row.title}.`, () => restore(row, "archive"));
+      });
+    } else act(row, action as "read" | "unread" | "unsnooze" | "unarchive");
   }
 
   // One set of handlers per row key, the same across renders (so a memoised row isn't drawn again for
@@ -154,7 +174,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   // plugin predates it.
   // An update that became a question stays in place, but a bulk read must never clear it.
   const scope = bulkScope(rows.filter((row) => !row.changedSide), list.catalogs.legacy);
-  const scoped = split || list.filtered;
+  const scoped = split || list.filtered || prioritySeparated;
   const canRead = scope.rows.some((row) => row.unread);
   function runBulk(action: BulkAction) {
     setMenu(null);
@@ -207,7 +227,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
       // "Archive 12 matching": what each would change among the rows shown; nothing to change, greyed.
       return (
         <View>
-          <Text style={{ paddingBottom: space[2], color: colors.textMuted, ...font.label }}>{list.filtered ? `Only the ${rows.length} matching the filters.` : `Only tickets in ${page === "updates" ? "Updates" : "Needs me"}.`}</Text>
+          <Text style={{ paddingBottom: space[2], color: colors.textMuted, ...font.label }}>{prioritySeparated ? "Only notifications shown in Inbox." : list.filtered ? `Only the ${rows.length} matching the filters.` : `Only tickets in ${page === "updates" ? "Updates" : "Needs me"}.`}</Text>
           {scope.skipped.map((source) => (
             <Text key={source} style={{ paddingBottom: space[2], color: colors.textMuted, ...font.label }}>
               {filterContext.hostLabel(source)} needs a plugin update for bulk actions on filtered rows; its rows stay as they are.
@@ -241,34 +261,62 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   for (const key of list.olderSources) notes.push(`${filterContext.hostLabel(key)} needs a plugin update to sort its updates`);
   // Hosts on an older plugin that a note says need an update: the Update button under the notes
   // (issue #189), or how to update by hand.
+  const compactAction = (label: string, onPress: () => void, selected?: boolean, accessibilityLabel = label) => (
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ selected }} aria-selected={selected} onPress={onPress} style={{ minHeight: heights.tap, paddingHorizontal: space[2], justifyContent: "center", borderRadius: radii.md, backgroundColor: selected ? colors.selected : colors.page }}>
+      <Text style={{ ...font.label, color: colors.text }}>{label}</Text>
+    </Pressable>
+  );
   const oldHosts = notes.some((note) => note.includes("needs a plugin update")) ? [...new Set([...[...list.catalogs.legacy, ...list.olderSources].map((key) => parseSourceKey(key).hostId), ...list.all.filter((row) => row.legacy).map((row) => row.hostId)])] : [];
+  const listActions = (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Create ticket" onPress={onNewIssue} style={{ padding: compact ? (heights.tap - iconSize.md) / 2 : space[1.5], borderRadius: radii.md, ...hover }}>
+        <Icon name="Plus" size={iconSize.md} color={colors.textMuted} />
+      </Pressable>
+      {tab === "inbox" && (
+        <Pressable accessibilityRole="button" accessibilityLabel="Inbox actions" onPress={() => setMenu({ kind: "header", stage: "main" })} style={{ padding: compact ? (heights.tap - iconSize.md) / 2 : space[1.5], borderRadius: radii.md }}>
+          <Icon name="Ellipsis" size={iconSize.md} color={colors.textMuted} />
+        </Pressable>
+      )}
+      {chatButton && <View style={{ marginRight: space[3] }}><HeaderChatButton theme={theme} /></View>}
+    </View>
+  );
   return (
     <View style={{ flex: 1, backgroundColor: colors.page }}>
+      {onSearch && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], flexWrap: "wrap", paddingHorizontal: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
+          {onOpenNavigation && (
+            <Pressable accessibilityRole="button" accessibilityLabel="More" accessibilityHint="Open Multica navigation"
+              onPress={onOpenNavigation}
+              style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], flexShrink: 0, minHeight: heights.tap, paddingHorizontal: space[2.5], borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, backgroundColor: pressed ? colors.selected : colors.surface })}>
+              <Icon name="Menu" size={iconSize.sm} color={colors.text} />
+              <Text style={{ ...font.label, color: colors.text, fontWeight: weight.semibold }}>More</Text>
+            </Pressable>
+          )}
+          {compactAction(sidebar ? "Search tickets" : "Search", onSearch, undefined, sidebar ? "Search Multica tickets" : "Search")}
+          {onActive && compactAction(activeLabel, onActive, Boolean(active))}
+          <View style={{ flex: 1 }} />
+          {!(sidebar && active) && <Pressable accessibilityRole="button" accessibilityLabel="Refresh Inbox" accessibilityState={{ busy: pull.refreshing }} onPress={pull.onRefresh} style={{ width: heights.tap, height: heights.tap, alignItems: "center", justifyContent: "center" }}>
+            <Icon name="RefreshCw" size={iconSize.md} color={colors.textMuted} />
+          </Pressable>}
+          {!sidebar && listActions}
+        </View>
+      )}
+
       <View
         style={{
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          paddingLeft: onOpenNavigation ? space[1] : compact ? space[2] : space[3],
+          paddingLeft: compact ? space[2] : space[3],
           paddingRight: space[1],
           paddingVertical: compact ? 0 : space[2],
           borderBottomWidth: 1,
           borderBottomColor: colors.divider,
         }}
       >
-        {onOpenNavigation && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Open Multica navigation"
-            onPress={onOpenNavigation}
-            style={{ width: heights.tap, height: heights.tap, alignItems: "center", justifyContent: "center" }}
-          >
-            <Icon name="Menu" size={iconSize.md} color={colors.textMuted} />
-          </Pressable>
-        )}
         <ScrollView ref={strip} horizontal showsHorizontalScrollIndicator={false} style={{ flexShrink: 1, flexGrow: 0 }} onContentSizeChange={reveal} contentContainerStyle={{ gap: space[0.5] }}>
           {tabs.map((value) => {
-            const selected = page === value;
+            const selected = !active && page === value;
             const label = value === "updates" ? "Updates" : value === "inbox" && split ? "Needs me" : TAB_LABELS[value];
             const count = value === "inbox" ? unread : value === "updates" ? counts.updates : 0;
             return (
@@ -303,22 +351,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
             );
           })}
         </ScrollView>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Create ticket" onPress={onNewIssue} style={{ padding: compact ? (heights.tap - iconSize.md) / 2 : space[1.5], borderRadius: radii.md, ...hover }}>
-            <Icon name="Plus" size={iconSize.md} color={colors.textMuted} />
-          </Pressable>
-          {tab === "inbox" && (
-            <Pressable accessibilityRole="button" accessibilityLabel="Inbox actions" onPress={() => setMenu({ kind: "header", stage: "main" })} style={{ padding: compact ? (heights.tap - iconSize.md) / 2 : space[1.5], borderRadius: radii.md }}>
-              <Icon name="Ellipsis" size={iconSize.md} color={colors.textMuted} />
-            </Pressable>
-          )}
-          {/* 16 from the edge, as ScreenBar puts it (the row's own padding is 4). */}
-          {chatButton ? (
-            <View style={{ marginRight: space[3] }}>
-              <HeaderChatButton theme={theme} />
-            </View>
-          ) : null}
-        </View>
+        {(!onSearch || (sidebar && !active)) && listActions}
       </View>
       {page === "updates" && (
         <Pressable accessibilityRole="button" accessibilityLabel="Mark all updates as read" accessibilityState={{ disabled: !canRead }} disabled={!canRead} onPress={() => runBulk("read_all")}
@@ -326,16 +359,36 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
           <Text style={{ ...font.label, color: canRead ? colors.link : colors.textFaint }}>{list.filtered ? "Mark matching as read" : "Mark all read"}</Text>
         </Pressable>
       )}
-      <InboxFilterBar theme={theme} compact={compact} tab={tab} prefs={list.prefs} filters={list.filters} presets={presets} rows={list.all} context={filterContext} page={filterPage} setPage={setFilterPage} />
+      {!active && <InboxFilterBar theme={theme} compact={compact} tab={tab} prefs={list.prefs} filters={list.filters} presets={presets} rows={list.all} context={filterContext} page={filterPage} setPage={setFilterPage} />}
       <View style={{ flex: 1 }}>
+      <View style={{ flex: 1 }} pointerEvents={active ? "none" : "auto"} accessibilityElementsHidden={Boolean(active)} importantForAccessibility={active ? "no-hide-descendants" : "auto"} aria-hidden={Boolean(active)}>
       <ScrollView
         ref={keep.scrollRef}
-        style={{ flex: 1 }}
+        style={webSearch ? ({ flex: 1, touchAction: atTop ? "pan-down pinch-zoom" : "pan-y pinch-zoom" } as ViewStyle) : { flex: 1 }}
         keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.textMuted} />}
+        refreshControl={<RefreshControl refreshing={onSearch ? false : pull.refreshing} onRefresh={onSearch ?? pull.onRefresh} tintColor={colors.textMuted} />}
+        {...(onSearch && webSearch ? {
+          onTouchStart: (event: import("react-native").GestureResponderEvent) => {
+            const { touches } = event.nativeEvent;
+            const touch = touches[0];
+            webPull.current = keep.atTop() && touches.length === 1 && touch && touch.pageX > 32 ? { x: touch.pageX, y: touch.pageY } : null;
+          },
+          onTouchCancel: () => { webPull.current = null; },
+          onTouchEnd: (event: import("react-native").GestureResponderEvent) => {
+            const start = webPull.current;
+            webPull.current = null;
+            const touch = event.nativeEvent.changedTouches[0];
+            if (!start || !touch) return;
+            const dy = touch.pageY - start.y;
+            if (dy >= 64 && dy > Math.abs(touch.pageX - start.x) * 1.5) onSearch();
+          },
+        } : {})}
         contentContainerStyle={{ paddingBottom: Math.max(space[6], fabInset), minHeight: keep.minHeight }}
         scrollEventThrottle={32}
-        onScroll={keep.onScroll}
+        onScroll={(event) => {
+          keep.onScroll(event);
+          if (webSearch && atTop !== keep.atTop()) setAtTop(keep.atTop());
+        }}
         onLayout={keep.onViewport}
         onContentSizeChange={keep.onContent}
       >
@@ -359,6 +412,8 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
           <View onLayout={leaving ? undefined : (event) => keep.onRow(row.key, event.nativeEvent.layout.y, event.nativeEvent.layout.height)} pointerEvents={leaving ? "none" : "auto"}>
           <SourceProvider source={sourceOf(row)}>
           <StaleRow stale={hosts.isStale(row.hostId)}>
+          <View style={{ flexDirection: "row", alignItems: "center" }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
           <InboxRowView
             theme={theme}
             row={row}
@@ -370,6 +425,12 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
             swipeOpen={swiped === row.key}
             {...handlersFor(row.key)}
           />
+          </View>
+          {priorityDrop && !isNoticeId(row.issueId) && !row.chatId && (
+            <PriorityHandle theme={theme} title={row.title} drop={priorityDrop}
+              add={() => addPriority(row, { issueId: row.issueId, identifier: row.identifier, title: row.title })} />
+          )}
+          </View>
           </StaleRow>
           </SourceProvider>
           </View>
@@ -398,6 +459,9 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
         </View>
       </Fade>
       </View>
+      {active && <View style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: colors.page }}>{active}</View>}
+      </View>
+      {compact && <UndoToastRow theme={theme} compact />}
       <Modal title={menu?.kind === "row" ? menu.row.title : "Inbox"} open={menu !== null} onOpenChange={(isOpen) => !isOpen && setMenu(null)}>
         <Modal.Content>{menuBody()}</Modal.Content>
       </Modal>
@@ -416,7 +480,12 @@ const FIRST_SCREEN = 16;
 // Undo (issue #151) is the exception: the row it brings back is not "new", and when it goes back just
 // above the first row in view it takes that row's place on screen, so you see it. The open row
 // (wide layouts: J / K, Undo, a click) is scrolled into view when it isn't.
-function useKeptPlace(listId: string, keys: readonly string[], loading: boolean, selectedKey: string | null = null) {
+const compactOffsets = new Map<string, number>();
+
+function useKeptPlace(listId: string, keys: readonly string[], loading: boolean, selectedKey: string | null, surface: string | null) {
+  const offsetKey = surface ? `${surface}:${listId}` : null;
+  const restoreOffset = useRef(offsetKey ? compactOffsets.get(offsetKey) ?? 0 : 0);
+  const needsRestore = useRef(restoreOffset.current > 0);
   const scrollRef = useRef<ScrollView>(null);
   const rows = useRef(new Map<string, { y: number; height: number }>());
   const y = useRef(0);
@@ -441,13 +510,25 @@ function useKeptPlace(listId: string, keys: readonly string[], loading: boolean,
     shown.current = null;
     leftAt.current = y.current;
     y.current = 0;
+    restoreOffset.current = offsetKey ? compactOffsets.get(offsetKey) ?? 0 : 0;
+    needsRestore.current = restoreOffset.current > 0;
   }
   useEffect(() => {
     setFresh([]);
     setSpare(0);
-    if (leftAt.current > 0) scrollRef.current?.scrollTo({ y: 0, animated: false });
+    if (needsRestore.current) hold();
+    else if (leftAt.current > 0) scrollRef.current?.scrollTo({ y: 0, animated: false });
     leftAt.current = 0;
   }, [listId]);
+
+  function restorePlace() {
+    if (!needsRestore.current || loading || !viewport.current || !content.current) return;
+    const target = Math.min(restoreOffset.current, Math.max(0, content.current - viewport.current));
+    needsRestore.current = false;
+    y.current = target;
+    scrollRef.current?.scrollTo({ y: target, animated: false });
+    measureAnchor();
+  }
 
   // Where each row is now. Worked out from the order and the rows' heights, because a row that only
   // moves down doesn't report it (on the web, layout events come from size changes).
@@ -477,6 +558,7 @@ function useKeptPlace(listId: string, keys: readonly string[], loading: boolean,
     pending.current = true;
     setTimeout(() => {
       pending.current = false;
+      if (needsRestore.current) return restorePlace();
       const kept = anchor.current;
       const at = kept ? positions().get(kept.key) : undefined;
       if (!kept || at === undefined || !rows.current.has(kept.key)) return measureAnchor();
@@ -537,6 +619,12 @@ function useKeptPlace(listId: string, keys: readonly string[], loading: boolean,
 
   return {
     scrollRef,
+    atTop: () => y.current <= 1,
+    save() {
+      if (!offsetKey) return;
+      if (!compactOffsets.has(offsetKey) && compactOffsets.size >= 24) compactOffsets.delete(compactOffsets.keys().next().value!);
+      compactOffsets.set(offsetKey, Math.max(0, y.current));
+    },
     minHeight: spare || undefined,
     fresh: fresh.length,
     onRow(key: string, rowY: number, height: number) {
@@ -546,6 +634,7 @@ function useKeptPlace(listId: string, keys: readonly string[], loading: boolean,
       if (key === selectedKey && revealed.current !== key) setTimeout(reveal, 0);
     },
     onScroll(event: { nativeEvent: { contentOffset: { y: number } } }) {
+      if (needsRestore.current) return;
       y.current = event.nativeEvent.contentOffset.y;
       measureAnchor();
       // Back at the top: the new rows are in view.
@@ -556,6 +645,7 @@ function useKeptPlace(listId: string, keys: readonly string[], loading: boolean,
     },
     onViewport(event: { nativeEvent: { layout: { height: number } } }) {
       viewport.current = event.nativeEvent.layout.height;
+      if (needsRestore.current) hold();
     },
     onContent(_width: number, height: number) {
       content.current = height;

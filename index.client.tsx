@@ -14,10 +14,12 @@ import { CommandSettings } from "./client/command-settings";
 import { RapidSettings, toggleJumpToNext, useJumpToNext } from "./client/rapid-view";
 import { registerShortcuts } from "./client/shortcut-runtime";
 import { MulticaScreen } from "./client/screen";
+import { useCompactInboxSidebar } from "./client/sidebar-presence";
 import { MulticaSidebarView } from "./client/sidebar-view";
 import { updateViewSettings } from "./client/view-prefs";
 import { movedByPicker } from "./client/routing";
 import { ownHostId } from "./client/host-links";
+import { useVisibleDrawerTicket } from "./client/drawer-ticket";
 import { boardScreenTitle, issueScreenTitle } from "./client/screen-title";
 import { SettingsChatRow } from "./client/chat-sidebar";
 import { PASEO_THEMES, usePaletteTheme } from "./client/palette";
@@ -37,9 +39,12 @@ function themed<P extends { theme: PluginTheme }>(Component: ComponentType<P>): 
   };
 }
 
-function MulticaItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
+function MulticaItem({ currentScreen, openScreen, layout, host }: PluginSidebarItemProps) {
   // Keeps Jump to next readable for the Command Center's toggle while no Multica screen is open.
   useJumpToNext();
+  useVisibleDrawerTicket(host.id, currentScreen);
+  const inboxInSidebar = useCompactInboxSidebar();
+  if (layout.compact && inboxInSidebar) return null;
   const open = () => openScreen({ screenId: "board", params: { section: "inbox", at: String(Date.now()) } });
   return <SidebarRow icon="LayoutDashboard" active={currentScreen !== null} onPress={open} />;
 }

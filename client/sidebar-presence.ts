@@ -6,6 +6,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 
 interface Presence {
   count: number;
+  compactInbox: number;
   // What the wide Multica screen shows, so the sidebar view can highlight it in place of the rail.
   current: unknown;
   listeners: Set<() => void>;
@@ -15,7 +16,7 @@ const KEY = Symbol.for("paseo-plugin-multica.sidebar-view");
 
 function presence(): Presence {
   const scope = globalThis as unknown as Record<symbol, Presence | undefined>;
-  return (scope[KEY] ??= { count: 0, current: null, listeners: new Set() });
+  return (scope[KEY] ??= { count: 0, compactInbox: 0, current: null, listeners: new Set() });
 }
 
 function notify() {
@@ -55,6 +56,23 @@ export function useSidebarViewPresence(): (width: number) => void {
 
 export function useSidebarViewShown(): boolean {
   return useSyncExternalStore(subscribe, () => presence().count > 0);
+}
+
+// On compact layouts the Inbox belongs to the selected sidebar view. The host can keep
+// that view mounted while its drawer is closed, so this signal is independent of its width.
+export function useRegisterCompactInboxSidebar(): void {
+  useEffect(() => {
+    presence().compactInbox = (presence().compactInbox ?? 0) + 1;
+    notify();
+    return () => {
+      presence().compactInbox -= 1;
+      notify();
+    };
+  }, []);
+}
+
+export function useCompactInboxSidebar(): boolean {
+  return useSyncExternalStore(subscribe, () => (presence().compactInbox ?? 0) > 0);
 }
 
 // The wide screen says what it shows (null when it closes); the sidebar view reads it.

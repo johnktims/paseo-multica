@@ -44,6 +44,8 @@ export interface OutboxEntry {
   // so Edit puts the text back with the page as the composer's chip (issue #157). Missing from
   // entries saved by an older version.
   context?: OutboxContext | null;
+  // The specific Priority entry this reply finishes when acknowledged.
+  priorityAt?: string;
 }
 
 export interface OutboxContext {
@@ -51,7 +53,7 @@ export interface OutboxContext {
   page: ChatPage;
 }
 
-export type NewEntry = Pick<OutboxEntry, "id" | "source" | "issueId" | "identifier" | "parentId" | "content" | "draftKey"> & { pr?: Omit<OutboxPrStep, "done"> | null; context?: OutboxContext | null };
+export type NewEntry = Pick<OutboxEntry, "id" | "source" | "issueId" | "identifier" | "parentId" | "content" | "draftKey" | "priorityAt"> & { pr?: Omit<OutboxPrStep, "done"> | null; context?: OutboxContext | null };
 
 // A sent entry is shown until the ticket's comments include it; one nobody looks at goes after this.
 export const SENT_KEEP_MS = 120_000;

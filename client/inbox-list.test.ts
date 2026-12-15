@@ -133,12 +133,15 @@ test("the row menu depends on the tab and read state", () => {
 test("a swipe only reveals Archive; it never goes past it", () => {
   assert.equal(swipeOffset(0, -30), -30);
   assert.equal(swipeOffset(0, -200), -80);
-  assert.equal(swipeOffset(0, 40), 0);
+  assert.equal(swipeOffset(0, 40), 40);
   assert.equal(swipeOffset(-80, 50), -30);
   assert.equal(settleSwipe(-50, 0), -80);
   assert.equal(settleSwipe(-20, 0), 0);
   assert.equal(settleSwipe(-20, -0.8), -80);
   assert.equal(settleSwipe(-70, 0.8), 0);
+  assert.equal(settleSwipe(50, 0), 80);
+  assert.equal(settleSwipe(70, -0.8), 0);
+  assert.equal(isHorizontalDrag(30, 4, 10), false);
   assert.equal(isHorizontalDrag(-30, 4), true);
   assert.equal(isHorizontalDrag(-30, 30), false);
   assert.equal(isHorizontalDrag(3, 0), false);

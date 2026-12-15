@@ -394,6 +394,7 @@ interface NavProps {
   // Wide layouts: the chat side panel is open (the Chat entry toggles it).
   chatOpen?: boolean;
   onNavigate(target: NavTarget): void;
+  onBackToInbox?(): void;
   onNewIssue(): void;
   // The Chat button beside New issue: pops the chat open (panel, sheet) over whatever is showing.
   onChat?(): void;
@@ -448,6 +449,7 @@ export function Nav({
   current,
   chatOpen = false,
   onNavigate,
+  onBackToInbox,
   onNewIssue,
   onChat,
 }: NavProps) {
@@ -713,6 +715,7 @@ export function Nav({
         backgroundColor: compact ? colors.page : colors.sidebar,
       }}
     >
+      {onBackToInbox && row("back-inbox", "Back to Inbox", "ArrowLeft", false, onBackToInbox)}
       <HostButtons theme={theme} compact={compact} />
       <ConnectionSwitcher theme={theme} compact={compact} />
       <ScrollView
@@ -776,7 +779,7 @@ export function Nav({
             />
           ) : null}
         </View>
-        {row(
+        {!onBackToInbox && row(
           "inbox",
           "Inbox",
           "Inbox",
@@ -786,7 +789,7 @@ export function Nav({
           0,
           `Inbox, ${unread} unread`,
         )}
-        {row(
+        {!onBackToInbox && row(
           "search",
           "Search",
           "Search",
@@ -848,7 +851,7 @@ export function Nav({
           0,
           `Pull requests, ${needsReview} need your review`,
         )}
-        {row("agents", "Agents", "Bot", on("agents"), () =>
+        {!onBackToInbox && row("agents", "Agents", "Bot", on("agents"), () =>
           onNavigate({ section: "agents" }),
         )}
         {pinnedRows.length > 0 && heading("Pinned")}

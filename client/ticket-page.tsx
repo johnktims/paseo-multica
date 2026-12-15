@@ -1,4 +1,7 @@
 import { countRender } from "./perf";
+import { adjacentActive, keepActive, removeActive, selectActive, useActiveTickets } from "./active-tickets";
+import { sameActiveTicket } from "./active-tickets-model";
+import type { RecentTicket } from "../shared/contracts";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { sourceKey, useRpc, useKey, useSource } from "./source";
 import { useCommentsLoader } from "./issues-query";
@@ -97,6 +100,8 @@ export interface TicketPageProps {
   backLabel?: string;
   // The one previous / next pair (client/rapid.ts pickNavigation), as ‹ › in the header bar.
   navigation?: TicketNav;
+  onOpenActive?(ticket: RecentTicket): void;
+  onOpenInbox?(): void;
   // The "…" menu at the end of the header bar: Mark unread, Jump to next (checkable) and the like.
   menu?: TicketMenuItem[];
   // Above the composer: an Undo toast after archiving or snoozing, say.
@@ -185,7 +190,7 @@ function JumpToLatest({ theme, compact, unseen, onPress }: { theme: PluginTheme;
 // The ticket as one page, like Multica's own: title and description first, then the Activity timeline
 // with a live row for each run in flight, a composer docked at the bottom, and the properties in a side
 // panel (wide) or a collapsible section (phone). Hosts: the ticket screen and the inbox's detail pane.
-export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, forceLatest, onBack, backLabel = "Back to board", navigation, menu: givenMenu, footer, onOpenPr, onOpenIssue, rapid, onCommentSent, actions: givenActions, actionsPanel, actionIcons, actionItems }: TicketPageProps) {
+export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, forceLatest, onBack, backLabel = "Back to board", navigation: usualNavigation, onOpenActive, onOpenInbox, menu: givenMenu, footer, onOpenPr, onOpenIssue, rapid, onCommentSent, actions: givenActions, actionsPanel, actionIcons, actionItems }: TicketPageProps) {
   countRender("TicketPage");
   const qk = useKey();
   const source = useSource();
@@ -256,6 +261,24 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const webUrl = ticketWebUrl(useLinkScope(source), issue.data?.identifier);
   const ticketKey = issue.data?.identifier ?? null;
   const ticketTitle = issue.data?.title ?? null;
+  const { values: { tickets: activeTickets } } = useActiveTickets();
+  const currentActive = { source: sourceKey(source), issueId };
+  const inActive = activeTickets.some((ticket) => sameActiveTicket(ticket, currentActive));
+  function activeStep(step: -1 | 1, label: string) {
+    const next = adjacentActive(activeTickets, currentActive, step);
+    return next && onOpenActive ? { label, accent: false, go: () => { selectActive(next); onOpenActive(next); } } : null;
+  }
+  const navigation: TicketNav | undefined = compact && onOpenActive ? {
+    caughtUp: false,
+    previous: activeStep(-1, "Previous active ticket"),
+    next: activeStep(1, "Next active ticket"),
+  } : usualNavigation;
+  const activeItems: TicketMenuItem[] = compact && onOpenActive && ticketKey && ticketTitle
+    ? [{ label: inActive ? "Remove from Active" : "Keep in Active", onPress: () => {
+        if (inActive) removeActive(currentActive);
+        else keepActive(source, { issueId, identifier: ticketKey, title: ticketTitle });
+      } }]
+    : [];
   const copied = (done: boolean, what: string) => (done ? `${what} copied` : "Couldn't copy");
   const copyLink = webUrl && canCopy ? async () => copied(await copy(webUrl), "Link") : null;
   const linkItems: TicketMenuItem[] = [
@@ -269,7 +292,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const actionsForm = compact ? "buttons" : headerActionsForm(pageWidth);
   const actions = actionsForm === "icons" && actionIcons ? actionIcons : actionsForm === "menu" && actionItems ? null : givenActions;
   const overflow = actionsForm === "menu" && actionItems ? actionItems : [];
-  const menu = linkItems.length || overflow.length ? [...overflow, ...(givenMenu ?? []), ...linkItems] : givenMenu;
+  const menu = linkItems.length || overflow.length || activeItems.length ? [...overflow, ...activeItems, ...(givenMenu ?? []), ...linkItems] : givenMenu;
   // A copy's confirmation shows in place of the item pressed, in the menu row under the header (it
   // covers nothing), then the row closes.
   const [confirmed, setConfirmed] = useState<{ label: string; text: string } | null>(null);
@@ -573,7 +596,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const hasNav = Boolean(navigation && (navigation.previous || navigation.next || navigation.caughtUp));
   // On a phone whose host title already names the ticket, a bar with nothing to hold is dropped
   // until the title scrolls away; then it floats over the page, so nothing below moves.
-  const barEmpty = hostShowsKey && !onBack && !chip && !hasNav && !actions && !menu?.length && !hostTagShown;
+  const barEmpty = hostShowsKey && !onBack && !onOpenInbox && !chip && !hasNav && !actions && !menu?.length && !hostTagShown;
   const barFloats = barEmpty && floating.bar;
   // The title sits in large type right under the bar; where the bar is short of room (a phone, or a
   // bar that also holds the inbox's buttons) it names just the key.
@@ -651,6 +674,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const compactBar = (
     <View style={barStyle}>
       {onBack && <HeaderButton theme={theme} compact icon="ArrowLeft" label={backLabel} onPress={onBack} />}
+      {onOpenInbox && <HeaderButton theme={theme} compact icon="Inbox" label="Open Inbox" onPress={onOpenInbox} />}
       {data ? (
         <Pressable
           accessibilityRole="button"

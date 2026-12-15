@@ -138,7 +138,7 @@ export function pushMessage(notification: RawNotification & { issue_identifier?:
     title: clip(titled(from, `${identifier} · ${actionText(actorName(notification), notification.type ?? "")}`), TITLE_LIMIT),
     body: clip(body, BODY_LIMIT),
     key: notification.id,
-    open: { type: "screen", screenId: "issue", params: { issueId: notification.issue_id!, scope: "all", connection: from.connection, latest: notification.id } },
+    open: { type: "screen", screenId: "issue", params: { issueId: notification.issue_id!, scope: "all", connection: from.connection, latest: notification.id, ...(notification.comment_id ? { comment: notification.comment_id } : {}) } },
   };
 }
 
@@ -150,6 +150,6 @@ export function summaryMessage(notifications: (RawNotification & { issue_identif
     title: titled(from, `${notifications.length} new items in your Multica inbox`),
     body: clip(identifiers.length ? identifiers.join(", ") : "New inbox items", BODY_LIMIT),
     key: `inbox-summary:${newest.id}`,
-    open: { type: "screen", screenId: "issue", params: { issueId: newest.issue_id!, scope: "all", connection: from.connection, latest: newest.id } },
+    open: { type: "screen", screenId: "issue", params: { issueId: newest.issue_id!, scope: "all", connection: from.connection, latest: newest.id, ...(newest.comment_id ? { comment: newest.comment_id } : {}) } },
   };
 }

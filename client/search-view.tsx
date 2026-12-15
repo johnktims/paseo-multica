@@ -9,7 +9,7 @@ import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useQueries } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, Text, View, type NativeSyntheticEvent, type TextInput as NativeTextInput, type TextInputKeyPressEventData } from "react-native";
-import { agentsRpc, prListRpc, searchRpc, treeRpc, type AgentSummary, type PrListRow, type RecentTicket, type SearchHit } from "../shared/contracts";
+import { agentsRpc, DEFAULT_CONNECTION_ID, prListRpc, searchRpc, treeRpc, type AgentSummary, type PrListRow, type RecentTicket, type SearchHit } from "../shared/contracts";
 import { Avatar } from "./avatar";
 import { HostTag } from "./host-tag";
 import { useShownHosts } from "./hosts";
@@ -19,6 +19,7 @@ import { rememberTicketHint } from "./ticket-hint";
 import { HostDownBanner, ListError } from "./list-state";
 import { timeAgo } from "./format";
 import { DEBOUNCE_MS, FIRST_PAGE, isFresh, matchAgents, matchLabel, matchProjects, matchPrs, MAX_PAGE, mergeHits, MORE_PAGE, narrowAnswer, moveHighlight, searchTerm, splitHits, type HostAnswer, type MergedHit } from "./search-model";
+import { ActiveTicketsView } from "./active-tickets-view";
 import { clearSearchRecents, rememberQuery, searchMemory, useSearchSettings } from "./search-prefs";
 import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { callOn, keyFor, parseSourceKey, sourceKey, type Source } from "./source";
@@ -52,6 +53,8 @@ interface SearchViewProps {
   focusRequest?: number;
   // Esc on an empty input (wide layouts): leave Search.
   onClose?(): void;
+  onOpenActive?(ticket: RecentTicket): void;
+  onChooseSources?(): void;
 }
 
 function withTimeout<T>(promise: Promise<T>, what: string): Promise<T> {
@@ -90,11 +93,12 @@ interface Row {
   open(): void;
 }
 
-export function SearchView({ theme, compact, open, focusRequest, onClose }: SearchViewProps) {
+export function SearchView({ theme, compact, open, focusRequest, onClose, onOpenActive, onChooseSources }: SearchViewProps) {
   countRender("SearchView");
   const colors = paletteOf(theme);
   const hosts = useShownHosts();
-  const memory = searchMemory();
+  const [localMemory] = useState(() => ({ text: "", scrollY: 0, limits: {} as Record<string, number> }));
+  const memory = onOpenActive ? localMemory : searchMemory();
   const { settings } = useSearchSettings();
   const [text, setTextState] = useState(memory.text);
   const typed = searchTerm(text);
@@ -134,6 +138,12 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
   }, [focusRequest]);
 
   const sources = hosts.shown;
+  const sourceNames = onChooseSources ? sources.map(({ hostId, connection }) => {
+    const name = hosts.hostName(hostId);
+    const workspace = hosts.connections(hostId).find((item) => item.id === (connection ?? DEFAULT_CONNECTION_ID))?.label;
+    return workspace && workspace !== name ? `${name} · ${workspace}` : name;
+  }) : [];
+  const canChooseSources = hosts.showButtons || sources.some(({ hostId }) => hosts.connections(hostId).length > 1);
   const keys = sources.map(sourceKey);
   const answers = useQueries({
     queries: sources.map((source, index) => {
@@ -187,7 +197,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
   const ticketRow = (row: MergedHit): Row => ({ key: `t:${row.source}:${row.hit.id}`, open: () => openTicket({ source: row.source, issueId: row.hit.id, identifier: row.hit.identifier, title: row.hit.title }) });
   const rows: Row[] =
     term === null
-      ? settings.tickets.map((ticket) => ({ key: `r:${ticket.source}:${ticket.issueId}`, open: () => open.ticket(parseSourceKey(ticket.source), { issueId: ticket.issueId, identifier: ticket.identifier, title: ticket.title }) }))
+      ? (onOpenActive ? [] : settings.tickets).map((ticket) => ({ key: `r:${ticket.source}:${ticket.issueId}`, open: () => open.ticket(parseSourceKey(ticket.source), { issueId: ticket.issueId, identifier: ticket.identifier, title: ticket.title }) }))
       : [
           ...exact.map(ticketRow),
           ...local.projects.map((project) => ({ key: `p:${project.source}:${project.id}`, open: () => (rememberQuery(text), open.project(parseSourceKey(project.source), project.id)) })),
@@ -379,7 +389,12 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
   let body: ReactNode;
   if (term === null) {
     const tooShort = text.trim().length > 0;
-    body = (
+    body = onOpenActive ? (
+      <>
+        {heading("Active tickets")}
+        <ActiveTicketsView theme={theme} onOpen={onOpenActive} />
+      </>
+    ) : (
       <>
         {tooShort && <Text style={{ color: colors.textMuted, ...font.label, paddingHorizontal: pad, paddingVertical: space[3] }}>Type at least two characters, or a ticket key like LUM-12.</Text>}
         {settings.queries.length > 0 &&
@@ -489,7 +504,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
         {nothing && (
           <View style={{ alignItems: "center", gap: space[1.5], paddingVertical: space[8], paddingHorizontal: space[6] }}>
             <Text style={{ color: colors.text, ...font.body, fontWeight: weight.semibold, textAlign: "center" }}>Nothing matches “{term}”</Text>
-            <Text style={{ color: colors.textMuted, ...font.label, textAlign: "center" }}>Done and cancelled tickets were searched too.</Text>
+            <Text style={{ color: colors.textMuted, ...font.label, textAlign: "center" }}>{onChooseSources ? "Check the ticket key and the workspace above." : "Done and cancelled tickets were searched too."}</Text>
           </View>
         )}
       </>
@@ -502,7 +517,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
       <TextInput
         ref={input}
         accessibilityLabel="Search Multica"
-        placeholder={compact ? "Tickets, projects, agents, PRs" : hosts.multi ? "Search tickets, projects, agents and PRs on every host" : "Search tickets, projects, agents and PRs"}
+        placeholder={onChooseSources ? "Ticket key or title" : compact ? "Tickets, projects, agents, PRs" : hosts.multi ? "Search tickets, projects, agents and PRs on every host" : "Search tickets, projects, agents and PRs"}
         placeholderTextColor={colors.textMuted}
         value={text}
         onChangeText={setText}
@@ -542,7 +557,20 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
         </ScreenBar>
       )}
       <View style={{ paddingHorizontal: pad, paddingTop: compact ? space[2.5] : 0, paddingBottom: space[2], gap: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider, ...(compact ? {} : { maxWidth: WIDE_WIDTH, width: "100%", alignSelf: "center" as const }) }}>
-        {compact ? <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>{searchBox}</View> : null}
+        {compact ? <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>{searchBox}{onClose && <TapTarget size={44} label="Close search" onPress={onClose}><Icon name="X" size={iconSize.md} color={colors.textMuted} /></TapTarget>}</View> : null}
+        {onChooseSources && (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+            <Text numberOfLines={1} style={{ ...font.caption, color: colors.textMuted, flex: 1 }}>
+              Searching {sourceNames.join(", ")}
+            </Text>
+            {canChooseSources && (
+              <Pressable accessibilityRole="button" accessibilityLabel="Choose search sources" onPress={onChooseSources}
+                style={{ minHeight: 44, justifyContent: "center" }}>
+                <Text style={{ ...font.label, color: colors.link }}>Sources</Text>
+              </Pressable>
+            )}
+          </View>
+        )}
         {/* Closed tickets are always searched (issue #154), so the row only carries the keys. */}
         {!compact && (
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space[1.5] }}>
