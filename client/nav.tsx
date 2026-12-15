@@ -1,7 +1,5 @@
-// The Multica navigation, like the left rail of Multica's desktop app: host buttons, then Search,
-// My issues, Working, the workspace (Issues, Projects, Agents), pins and New issue. One component,
-// shown as a rail beside the Multica screen on wide layouts, as the Multica home screen on phones,
-// and as an optional Paseo sidebar view.
+// The Multica navigation is shown as a rail on wide layouts, a screen opened from Inbox on phones,
+// and an optional Paseo sidebar view.
 import { HostDownBanner, StaleRow } from "./list-state";
 import type { PluginTheme } from "@getpaseo/plugin";
 import {
@@ -29,7 +27,7 @@ import type { HostButton } from "./host-selection";
 import { useHostWaves, waveOrder } from "./host-waves";
 import { useShownHosts, type ShownHosts } from "./hosts";
 import { blurAfterPointerPress } from "./pointer-focus";
-import type { TicketRef } from "./inbox-data";
+import { useUnreadCounts, type TicketRef } from "./inbox-data";
 import { selectionKey } from "./picker";
 import { callOn, keyFor, type Source, sourceKey } from "./source";
 import { loadIssues } from "./issues-query";
@@ -78,7 +76,6 @@ export function applyNavTarget(
     if (target.selection)
       next = applyChange(next, source, {
         selection: target.selection,
-        lastTicket: null,
       });
     return next;
   });
@@ -456,6 +453,7 @@ export function Nav({
 }: NavProps) {
   const colors = paletteOf(theme);
   const hosts = useShownHosts();
+  const { total: unread } = useUnreadCounts(hosts.shown);
   const working = useWorking(hosts.shown);
   const needsReview = usePrNeedsReviewAcross(hosts.shown);
   const chatLists = useChatLists(hosts.shown);
@@ -555,8 +553,7 @@ export function Nav({
       {label}
     </Text>
   );
-  const on = (section: Section, view?: BoardViewName) =>
-    current?.section === section && (!view || current.view === view);
+  const on = (section: Section) => current?.section === section;
   const tag = (hostId: string) =>
     hosts.multi ? (
       <HostTag theme={theme} label={hosts.label(hostId)} hostId={hostId} />
@@ -573,7 +570,6 @@ export function Nav({
             "Issues",
             "LayoutDashboard",
             on("board") &&
-              current?.view !== "mine" &&
               hosts.board.hostId === source.hostId,
             () =>
               onNavigate({
@@ -592,7 +588,7 @@ export function Nav({
           "issues",
           "Issues",
           "LayoutDashboard",
-          on("board") && current?.view !== "mine",
+          on("board"),
           () => onNavigate({ section: "board", view: "all" }),
         ),
       ];
@@ -781,6 +777,16 @@ export function Nav({
           ) : null}
         </View>
         {row(
+          "inbox",
+          "Inbox",
+          "Inbox",
+          on("inbox"),
+          () => onNavigate({ section: "inbox" }),
+          count(unread, true),
+          0,
+          `Inbox, ${unread} unread`,
+        )}
+        {row(
           "search",
           "Search",
           "Search",
@@ -803,9 +809,6 @@ export function Nav({
               `Chat, ${chats.unread} unread`,
             )
           : null}
-        {row("mine", "My issues", "CircleUser", on("board", "mine"), () =>
-          onNavigate({ section: "board", view: "mine" }),
-        )}
         {row(
           "working",
           "Working",

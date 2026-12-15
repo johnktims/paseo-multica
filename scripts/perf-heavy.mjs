@@ -345,7 +345,7 @@ export function heavySteps(ctx) {
     page.evaluate((value) => {
       const key = "@paseo:plugin-device-settings:multica/navigation";
       const saved = JSON.parse(localStorage.getItem(key) || '{"version":1,"values":{}}');
-      localStorage.setItem(key, JSON.stringify({ version: saved.version, values: { ...saved.values, openAtLatest: value } }));
+      localStorage.setItem(key, JSON.stringify({ version: saved.version, values: { ...saved.values, openTicketsAtTop: !value } }));
     }, on);
 
   // perf.mjs's navTo, but a phone that can't get back to the navigation in a few steps (Back may

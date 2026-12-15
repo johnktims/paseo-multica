@@ -5,7 +5,6 @@ import { useShownHosts } from "./hosts";
 import { applyNavTarget, Nav, type NavTarget, type Section } from "./nav";
 import type { BoardViewName } from "../shared/contracts";
 import { ScreenRoot } from "./screen-root";
-import { rememberTicket } from "./screen";
 import { useCurrentOnScreen, useSidebarViewPresence } from "./sidebar-presence";
 import { sourceParams } from "./source";
 import { useOpener } from "./open-on";
@@ -35,12 +34,11 @@ function SidebarNav({ theme, layout, dismiss, openScreen }: PluginSidebarViewPro
   const current = useCurrentOnScreen<{ section: Section; view: BoardViewName }>();
   function navigate(target: NavTarget) {
     if (target.section === "ticket") {
-      rememberTicket({ ...target.ticket, scope: "all" });
       opener.open(target.ticket.hostId, { screenId: "issue", params: { issueId: target.ticket.issueId, scope: "all", ...sourceParams(target.ticket), ...(target.ticket.identifier ? { identifier: target.ticket.identifier } : {}), ...(layout.compact && target.ticket.title ? { title: target.ticket.title } : {}), ...(layout.compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } });
     } else {
       const board = target.section === "board" ? (target.hostId ?? hosts.board.hostId) : hosts.board.hostId;
       const section = applyNavTarget(target, hosts);
-      if (section !== "ticket") opener.open(sectionHost(section, { here: opener.here, board, shown: hosts.shown.map((source) => source.hostId) }), { screenId: "board", params: { section } });
+      if (section !== "ticket") opener.open(sectionHost(section, { here: opener.here, board, shown: hosts.shown.map((source) => source.hostId) }), { screenId: "board", params: { section, ...(section === "inbox" ? { at: String(Date.now()) } : {}) } });
     }
     dismiss();
   }

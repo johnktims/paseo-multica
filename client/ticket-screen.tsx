@@ -8,18 +8,17 @@ import { RapidBanner, RapidBar, ticketNavigation, useRapid, type RapidTarget } f
 import { TicketPage } from "./ticket-page";
 import { sourceKey, sourceParams, useSource } from "./source";
 import { useOpener } from "./open-on";
-import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
+import { useViewPrefs } from "./view-prefs";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 
 interface TicketScreenProps {
   theme: PluginTheme;
   compact: boolean;
-  // The board selection the ticket was opened from; previous / next move through its tickets.
-  scope: string;
   issueId: string;
   // The ticket key the host shows in its title (phone), so the page need not repeat it.
   hostKey?: string;
   highlightCommentId?: string;
+  forceLatest?: boolean;
   issues: IssueCard[] | undefined;
   onBack?(): void;
   backLabel?: string;
@@ -30,10 +29,9 @@ interface TicketScreenProps {
 
 // A ticket opened from the board or search: the ticket page, with previous / next through the same
 // selection (the saved status chips and assignee filter, ordered by status then newest activity).
-export function TicketScreen({ theme, compact, scope, issueId, hostKey, highlightCommentId, issues, onBack, backLabel, openScreen, onOpenPr }: TicketScreenProps) {
+export function TicketScreen({ theme, compact, issueId, hostKey, highlightCommentId, forceLatest, issues, onBack, backLabel, openScreen, onOpenPr }: TicketScreenProps) {
   const source = useSource();
   const opener = useOpener(openScreen);
-  const updateViewPrefs = useUpdateViewPrefs();
   const me = useMe();
   const { categories, boardView } = useViewPrefs().prefs;
   const [current, setCurrent] = useState(issueId);
@@ -42,17 +40,15 @@ export function TicketScreen({ theme, compact, scope, issueId, hostKey, highligh
   const queue = frozen ?? (assigned && me ? buildNavigationQueue(assigned, boardView, me, categories, issueId) : []);
   const index = queue.findIndex((issue) => issue.id === current);
 
-  function open(id: string, known?: string) {
+  function open(id: string) {
     if (!frozen) setFrozen(queue);
     setCurrent(id);
-    const identifier = known ?? queue.find((issue) => issue.id === id)?.identifier;
-    updateViewPrefs({ lastTicket: { issueId: id, scope, ...(identifier ? { identifier } : {}) } });
   }
 
   // Next can lead to another host's ticket (an unread inbox item there): that opens its own screen,
   // on its host.
   const jump = (target: RapidTarget) =>
-    sourceKey(target.source) === sourceKey(source) ? open(target.issueId, target.identifier) : opener.open(target.source.hostId, { screenId: "issue", params: { issueId: target.issueId, scope: "all", ...sourceParams(target.source), ...(target.identifier ? { identifier: target.identifier } : {}), ...(compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } });
+    sourceKey(target.source) === sourceKey(source) ? open(target.issueId) : opener.open(target.source.hostId, { screenId: "issue", params: { issueId: target.issueId, scope: "all", ...sourceParams(target.source), ...(target.identifier ? { identifier: target.identifier } : {}), ...(compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } });
   const rapid = useRapid({ currentId: current, jump, openBoard: () => (onBack ? onBack() : opener.openBoard()) });
 
   function move(delta: number) {
@@ -67,6 +63,7 @@ export function TicketScreen({ theme, compact, scope, issueId, hostKey, highligh
       compact={compact}
       issueId={current}
       hostKey={hostKey}
+      forceLatest={forceLatest}
       {...(highlightCommentId && current === issueId ? { highlightCommentId } : {})}
       onBack={onBack}
       {...(backLabel ? { backLabel } : {})}

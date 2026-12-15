@@ -21,9 +21,9 @@
 //           bundle (Paseo's own start-up, the floor no plugin can beat), how long that evaluation
 //           took, the screen's first render, the board's data, the first card drawn; and the longest
 //           task after it until the page is quiet
-//   open    from Paseo's home: the Multica sidebar item to the first card (first content; a phone
-//           goes through the navigation's Issues), the longest task after it, interactive (no long
-//           task for 500 ms); then the board again from the Inbox (cachedMs)
+//   open    from Paseo's home: the Multica sidebar item to the first Inbox row, the longest task
+//           after it and the time until interactive (no long task for 500 ms). Then visit the board,
+//           return to Inbox and time the cached board opening.
 //   views   My work and Working from the view menu, and back to All issues
 //   ticket  board -> ticket (first paint: the title; loaded: the comment box), back to the board
 //           (first card) and whether the board kept its scroll position; a different card each run
@@ -61,7 +61,7 @@
 //
 // Against a real Multica (PASEO_DEV_REAL_MULTICA=1) the tick step only retitles (and puts back) a
 // ticket titled "[testbed] perf ..." on screen, or PERF_TICK_TICKET=<key>; search types PERF_SEARCH.
-import { boardInbox } from "./board-inbox.mjs";
+import { boardInbox, phoneNavigation } from "./board-inbox.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { cpus, loadavg, tmpdir } from "node:os";
@@ -436,13 +436,7 @@ const visibleCard = (page) => page.getByRole("button", { name: CARD }).filter({ 
 async function navTo(page, name) {
   const inbox = name instanceof RegExp && name.test("Inbox, 1 unread");
   if (inbox) await boardInbox(page, compact);
-  else if (compact) {
-    const homeButton = page.getByRole("button", { name: "New issue", exact: true });
-    for (let i = 0; i < 4 && !(await homeButton.isVisible().catch(() => false)); i++) {
-      await page.goBack();
-      await page.waitForTimeout(300);
-    }
-  }
+  else if (compact) await phoneNavigation(page);
   await page
     .getByRole("button", { name })
     .filter({ visible: true })
@@ -607,8 +601,6 @@ async function measure(name, page, cdp, wire, work) {
 const target = {
   card: { name: "card", kind: "label", pattern: CARD.source },
   inboxRow: { name: "row", kind: "label", pattern: INBOX_ROW.source },
-  // The phone's navigation (its New issue button).
-  nav: { name: "nav", kind: "label", pattern: "^New issue$" },
   // Text drawn outside any card or inbox row (the ticket's title, not the card it was opened from).
   text: (text, name = "text") => ({ name, kind: "text", text, notInside: `${CARD.source}|${INBOX_ROW.source}` }),
   comment: { name: "comment", kind: "selector", selector: '[aria-label="Comment"]' },
@@ -1068,13 +1060,13 @@ async function main() {
       // Ticket shots open at the top: the "latest update" setting off on this browser.
       const key = "@paseo:plugin-device-settings:multica/navigation";
       const saved = JSON.parse(localStorage.getItem(key) || '{"version":1,"values":{}}');
-      localStorage.setItem(key, JSON.stringify({ version: saved.version, values: { ...saved.values, openAtLatest: false } }));
+      localStorage.setItem(key, JSON.stringify({ version: saved.version, values: { ...saved.values, openTicketsAtTop: true } }));
     });
     await context.storageState({ path: statePath() });
 
     // Warm the host (the daemon may have just started), then measure fresh page loads.
     await openMultica(page);
-    if (compact) await navTo(page, /^Issues/);
+    await navTo(page, /^Issues/);
     await waitCard(page, 120_000);
     await page.waitForTimeout(1500);
 
@@ -1108,30 +1100,21 @@ async function main() {
       if (values.profile) await profiled(cdp, "start.cpuprofile", startOnce);
     }
 
-    // From Paseo's home, with the plugin loaded: the sidebar item to the board.
+    // From Paseo's home, with the plugin loaded: the sidebar item opens the Inbox.
     const openOnce = async () => {
       await page.goto(url);
       await passOnboarding(page);
       const driver0 = Date.now();
-      let firstContentMs;
-      if (compact) {
-        await openMultica(page, false);
-        await arm(page, [target.nav]);
-        await page.getByTestId("plugin-sidebar-multica-board").click();
-        const toNav = (await watched(page)).nav;
-        await arm(page, [target.card]);
-        await page.getByRole("button", { name: /^Issues/ }).filter({ visible: true }).first().click();
-        firstContentMs = toNav + (await watched(page)).card;
-      } else {
-        await arm(page, [target.card]);
-        await page.getByTestId("plugin-sidebar-multica-board").click();
-        firstContentMs = (await watched(page)).card;
-      }
+      if (compact) await openMultica(page, false);
+      await arm(page, [target.inboxRow]);
+      await page.getByTestId("plugin-sidebar-multica-board").click();
+      const firstContentMs = (await watched(page)).row;
       const driverMs = Date.now() - driver0;
-      const cardAt = await page.evaluate(() => globalThis.__perfWatch.seen.card);
+      const rowAt = await page.evaluate(() => globalThis.__perfWatch.seen.row);
       const pageT0 = await page.evaluate(() => globalThis.__perfWatch.start);
-      const longest = await longestAfter(page, cardAt);
+      const longest = await longestAfter(page, rowAt);
       const quietAt = await untilQuiet(page);
+      await navTo(page, /^Issues/);
       return { firstContentMs, driverMs, longest, interactiveMs: Math.max(firstContentMs, Math.round(quietAt - pageT0)) };
     };
 
@@ -1150,14 +1133,7 @@ async function main() {
           await navTo(page, /^Inbox/);
           await page.waitForTimeout(1500);
           const t1 = Date.now();
-          if (compact) {
-            // Back to the navigation first (not timed), then its Issues.
-            const homeButton = page.getByRole("button", { name: "New issue", exact: true });
-            for (let i = 0; i < 4 && !(await homeButton.isVisible().catch(() => false)); i++) {
-              await page.goBack();
-              await page.waitForTimeout(300);
-            }
-          }
+          if (compact) await phoneNavigation(page);
           await arm(page, [target.card]);
           await page.getByRole("button", { name: /^Issues/ }).filter({ visible: true }).first().click();
           out.cachedMs.push((await watched(page)).card);
@@ -1172,7 +1148,7 @@ async function main() {
       // A phone may come back already on a Multica screen, with Paseo's sidebar closed.
       const already = compact && ((await page.getByRole("button", { name: "New issue", exact: true }).isVisible().catch(() => false)) || (await visibleCard(page).isVisible().catch(() => false)));
       if (!already) await openMultica(page);
-      if (compact) await navTo(page, /^Issues/);
+      await navTo(page, /^Issues/);
       await waitCard(page);
     }
 

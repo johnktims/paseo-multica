@@ -7,7 +7,7 @@
 // dev-daemon.sh). Uses the Playwright Chromium build that matches the pinned playwright package.
 // The inbox shots archive and snooze tickets and finally archive everything, so restart the dev daemon before each
 // run (and between sizes, with --size) to reseed the fixtures.
-import { boardInbox } from "./board-inbox.mjs";
+import { boardInbox, phoneNavigation } from "./board-inbox.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -117,12 +117,12 @@ async function openApp(page, compact) {
     }
     const key = "@paseo:plugin-device-settings:multica/navigation";
     const saved = JSON.parse(localStorage.getItem(key) || '{"version":1,"values":{}}');
-    if ((saved.values.openAtLatest ?? true) !== atLatest || (saved.values.splitInbox ?? true) !== splitInbox) {
-      localStorage.setItem(key, JSON.stringify({ version: saved.version, values: { ...saved.values, openAtLatest: atLatest, splitInbox: splitInbox ? undefined : false } }));
+    if ((saved.values.openTicketsAtTop ?? false) === atLatest || (saved.values.splitInbox ?? true) !== splitInbox) {
+      localStorage.setItem(key, JSON.stringify({ version: saved.version, values: { ...saved.values, openTicketsAtTop: !atLatest, splitInbox: splitInbox ? undefined : false } }));
       changed = true;
     }
     return changed;
-  }, { atLatest: only === "latest" || only === "attachments", splitInbox: ["needs-me", "inbox-filters", "inbox-usability"].includes(only) });
+  }, { atLatest: only === "latest" || only === "attachments", splitInbox: ["inbox-home", "needs-me", "inbox-filters", "inbox-usability"].includes(only) });
   if (relabelled) {
     await page.reload();
     await passOnboarding(page, compact);
@@ -153,23 +153,15 @@ async function openMultica(page, compact) {
     if (await menu.isVisible().catch(() => false)) await menu.click();
   }
   await page.getByTestId("plugin-sidebar-multica-board").click();
-  // An older build reopened the last ticket from the sidebar; go back to the board if so.
-  const comment = page.getByRole("textbox", { name: "Comment", exact: true });
-  if (await comment.isVisible({ timeout: 3000 }).catch(() => false)) await closeTicket(page, compact);
 }
 
-// The Multica navigation: a rail on wide layouts, the home screen on a phone (back returns to it).
+// The Multica navigation is in the desktop rail and the phone's Multica menu.
 async function navTo(page, compact, name, { track = false } = {}) {
   const inbox = name instanceof RegExp && name.test("Inbox, 1 unread");
+  const inboxList = page.getByRole("tab", { name: "Show Archived", exact: true }).filter({ visible: true }).first();
+  if (compact && inbox && await inboxList.isVisible()) return;
   if (inbox) await boardInbox(page, compact);
-  else if (compact) {
-    const home = page.getByRole("button", { name: "New issue", exact: true });
-    // Undo across hosts can leave three ticket screens above Inbox and Issues.
-    for (let i = 0; i < 5 && !(await home.isVisible().catch(() => false)); i++) {
-      await page.goBack();
-      await settle(page, 500);
-    }
-  }
+  else if (compact) await phoneNavigation(page);
   await page.getByRole("button", { name }).filter({ visible: true }).first().click();
   if (track) {
     await page.waitForTimeout(150);
@@ -178,23 +170,19 @@ async function navTo(page, compact, name, { track = false } = {}) {
   await settle(page, 500);
 }
 
-// The phone keeps Issues between Inbox and the host and connection controls.
 async function phoneHomeFromInbox(page) {
-  await page.goBack();
-  await boardReady(page);
-  await page.goBack();
-  await page.getByRole("button", { name: "Open Search", exact: true }).waitFor();
+  await phoneNavigation(page);
   await settle(page, 600);
 }
 
 async function openBoard(page, compact) {
   await openMultica(page, compact);
   if (compact) {
-    await page.getByRole("button", { name: "New issue", exact: true }).waitFor({ timeout: 30_000 });
+    await phoneNavigation(page);
     await settle(page, 800);
-    await shoot(page, `${compact ? "phone" : "desktop"}-nav`);
-    await navTo(page, compact, /^Issues/);
+    await shoot(page, "phone-nav");
   }
+  await navTo(page, compact, /^Issues/);
   await boardReady(page);
   await settle(page);
 }
@@ -206,8 +194,8 @@ async function closeTicket(page, compact) {
 }
 
 async function openTicket(page, name, waitForText) {
-  await page.getByRole("button", { name }).first().click();
-  await page.getByText(waitForText, { exact: false }).first().waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name }).filter({ visible: true }).first().click();
+  await page.getByText(waitForText, { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page);
 }
 
@@ -287,7 +275,7 @@ async function shootLatest(page, label, compact) {
     }
   };
   const runRow = page.getByLabel("Builder is working", { exact: true })
-    .filter({ has: page.getByRole("button", { name: "Show transcript", exact: true }) });
+    .filter({ has: page.getByRole("button", { name: "Show transcript", exact: true }), visible: true }).first();
   await openDelayed(TICKET, "Card declines caused by network blips");
   await expectInViewport(runRow, "The delayed live run row");
   const bar = page.getByRole("button", { name: /Scroll to the top$/ }).filter({ visible: true }).first();
@@ -316,11 +304,6 @@ async function shootLatest(page, label, compact) {
   await expectInViewport(visibleText("Yes, pushing a fix for the coupon."), "The delayed newest reply");
   await closeTicket(page, compact);
 
-  await navTo(page, compact, /^Inbox, \d+ unread$/);
-  await page.getByRole("button", { name: /^Retry failed card payments.*?, (un)?read$/ }).first().click();
-  await expectInViewport(visibleText("please pick this up. The retry should reuse"), "The older comment targeted by the inbox");
-  console.log(`${label}: board opened at the delayed live row and newest reply, Jump to latest reached the row, and Inbox reached the older comment`);
-
   const openNavigationSettings = async () => {
     await page.goto(`${url}settings`);
     await page.getByText("Plugins", { exact: true }).first().click();
@@ -344,6 +327,41 @@ async function shootLatest(page, label, compact) {
   await openTicket(page, TICKET, "Understood, timeouts only");
   await expectInViewport(visibleText("Card declines caused by network blips"), "The description with opening at the latest switched off");
   console.log(`${label}: the off setting persisted after reload and a board open stayed at the top`);
+
+  await closeTicket(page, compact);
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await page.getByRole("button", { name: /^Retry failed card payments.*?, (un)?read$/ }).filter({ visible: true }).first().click();
+  await expectInViewport(runRow, "The latest activity after opening from Inbox");
+  await shoot(page, `${label}-inbox-latest`);
+
+  const state = fakeState();
+  const ticket = state.issues.find((issue) => issue.identifier === "LUM-1");
+  const serverId = readFileSync(join(home, "server-id"), "utf8").trim();
+  const params = new URLSearchParams({ "param.issueId": ticket.id, "param.scope": "all", "param.connection": "default", "param.latest": "push-lum-1" });
+  await page.goto(`${url}h/${serverId}/plugin/multica/surface/issue?${params}`);
+  await expectInViewport(runRow, "The latest activity after following a push deep link");
+  await shoot(page, `${label}-push-ticket-latest`);
+  console.log(`${label}: Inbox and push deep links reach latest activity with the board preference off`);
+
+  const comment = state.comments.find((row) => row.content.startsWith("@Builder please pick this up."));
+  params.delete("param.latest");
+  params.set("param.comment", comment.id);
+  await page.goto(`${url}h/${serverId}/plugin/multica/surface/issue?${params}`);
+  await expectInViewport(visibleText("please pick this up. The retry should reuse"), "The comment named in an explicit link");
+
+  const review = state.issues.find((issue) => issue.identifier === "LUM-3");
+  state.activities.push({
+    id: "latest-test-priority", issue_id: review.id, type: "activity", action: "priority_changed",
+    actor_type: "member", actor_id: state.me, actor_name: "Team member",
+    details: { to: "urgent" }, created_at: new Date().toISOString(),
+  });
+  writeFileSync(join(home, "fake-multica", "state.json"), JSON.stringify(state));
+  params.delete("param.comment");
+  params.set("param.issueId", review.id);
+  params.set("param.latest", "push-lum-3");
+  await page.goto(`${url}h/${serverId}/plugin/multica/surface/issue?${params}`);
+  await expectInViewport(visibleText("set priority to Urgent"), "The latest field change after an older reply");
+  console.log(`${label}: an explicit comment link kept its target and a newer timeline event took precedence over an older reply`);
 }
 
 // The ticket page: LUM-1 has a running agent, LUM-3 older activities and a review thread.
@@ -946,6 +964,7 @@ async function checkHop(context, label, compact) {
   await openApp(page, compact);
   await addSecondHost(page, compact);
   await openMultica(page, compact);
+  if (compact) await phoneNavigation(page);
   await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
   await navTo(page, compact, /^Inbox, \d+ unread$/);
   const rows = page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true });
@@ -3777,6 +3796,7 @@ function secondDaemon(command) {
 
 async function openInbox(page, compact) {
   await openMultica(page, compact);
+  if (compact) await phoneNavigation(page);
   await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
   await navTo(page, compact, /^Inbox, \d+ unread$/);
 }
@@ -4097,7 +4117,6 @@ async function shootHosts(context, label, compact) {
   const page = await context.newPage();
   await openApp(page, compact);
   await openMultica(page, compact);
-  await page.getByRole("button", { name: "New issue", exact: true }).waitFor({ timeout: 30_000 });
   await navTo(page, compact, /^Inbox, \d+ unread$/);
   await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
   await settle(page, 1200);
@@ -4105,6 +4124,7 @@ async function shootHosts(context, label, compact) {
 
   await addSecondHost(page, compact);
   await openMultica(page, compact);
+  if (compact) await phoneNavigation(page);
   await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
   await settle(page, 500);
   await navTo(page, compact, /^Inbox, \d+ unread$/);
@@ -4366,16 +4386,59 @@ async function columnState(page) {
   });
 }
 
+async function shootInboxHome(page, label, compact) {
+  const row = page.getByRole("button", { name: /^Retry failed card payments.*, (un)?read$/ }).filter({ visible: true }).first();
+  const ticket = page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first();
+  const list = async () => {
+    await page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    await ticket.waitFor({ state: "hidden", timeout: 15_000 });
+  };
+
+  await openMultica(page, compact);
+  await list();
+  const needsMe = page.getByRole("tab", { name: "Show Needs me", exact: true }).filter({ visible: true }).first();
+  const first = await needsMe.boundingBox();
+  await row.waitFor({ timeout: 15_000 });
+  const item = await row.boundingBox();
+  if (!first || !item || first.y > 180 || item.x > (compact ? 20 : 580) || (compact && item.width < 340)) {
+    throw new Error(`${label}: Inbox is outside the upper-left content area or too narrow: ${JSON.stringify({ first, item })}`);
+  }
+  await settle(page);
+  await shoot(page, `${label}-inbox-home`);
+  await row.click();
+  await page.getByText("Card declines caused by network blips", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await ticket.waitFor({ timeout: 15_000 });
+  if (compact) await page.goBack();
+  else await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await list();
+
+  await navTo(page, compact, /^Issues/);
+  await boardReady(page);
+  if (await page.getByRole("button", { name: "My issues", exact: true }).count()) throw new Error("My issues is still in the navigation");
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await list();
+
+  const legacy = new URL(page.url());
+  legacy.search = new URLSearchParams({ "param.section": "board", "param.boardView": "mine", "param.entry": "mine" }).toString();
+  await page.goto(legacy.href);
+  await boardReady(page);
+  await page.getByRole("button", { name: "View: All issues" }).filter({ visible: true }).first().click();
+  await page.getByRole("menuitem", { name: "Show My work", exact: true }).filter({ visible: true }).first().click();
+  await page.getByRole("button", { name: "View: My work" }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  // A phone reached by a direct link has a Back button, so start the sidebar flow again.
+  if (compact) {
+    await page.goto(url);
+    await passOnboarding(page, compact);
+  }
+  await openMultica(page, compact);
+  await list();
+  console.log(`${label}: first entry, notification ticket, return to list, Issues, legacy My issues link, and entry with saved My work verified`);
+}
+
 async function shootBoard(context, label, compact) {
   const page = await context.newPage();
   await openApp(page, compact);
   await openBoard(page, compact);
-  const entry = await boardInbox(page, compact);
-  const box = await entry.boundingBox();
-  const card = await page.getByRole("button", { name: /^LUM-\d+: / }).filter({ visible: true }).first().boundingBox();
-  if (!box || !card || box.x > card.x + 12 || box.x < card.x - 16 || box.y + box.height > card.y || (compact && box.height < 44)) {
-    throw new Error(`Inbox is not at the top left of the board: ${JSON.stringify({ box, card })}`);
-  }
   if (compact) {
     await checkSwitcher(page, label, "board");
     await checkPhoneTitles(page, label);
@@ -4429,15 +4492,15 @@ async function checkPhoneTitles(page, label) {
       const r = el.getBoundingClientRect();
       return r.width > 0 && r.top >= 0 && r.bottom <= 60;
     }), title, { timeout: 15_000 }).then(() => true, () => false);
-  for (const [entry, title] of [[/^Inbox, \d+ unread$/, "Inbox"], [/^Working, /, "Working"], [/^Agents$/, "Agents"], [/^Pull requests/, "Pull requests"], [/^Issues/, "Issues"], [/^My issues/, "My issues"]]) {
+  for (const [entry, title] of [[/^Inbox, \d+ unread$/, "Inbox"], [/^Working, /, "Working"], [/^Agents$/, "Agents"], [/^Pull requests/, "Pull requests"], [/^Issues/, "Issues"]]) {
     await navTo(page, true, entry);
     if (!(await titled(title))) {
       await shoot(page, `${label}-title-failed`);
       throw new Error(`${label}: the ${title} screen's header doesn't say "${title}"`);
     }
   }
-  console.log(`${label}: Inbox, Working, Agents, Pull requests, Issues and My issues each name themselves in the header`);
-  await shoot(page, `${label}-title-my-issues`);
+  console.log(`${label}: Inbox, Working, Agents, Pull requests, and Issues each name themselves in the header`);
+  await shoot(page, `${label}-title-issues`);
 }
 
 // The create form says that an agent assigned there starts at once, except in Backlog (issue #154).
@@ -4458,7 +4521,7 @@ async function checkCreateNote(page, label) {
   console.log(`${label}: the create form says Builder starts in Todo, and nothing in Backlog`);
 }
 
-// With the chat panel open on the Inbox, the rail has no Inbox or active Chat entry (issue #154).
+// With the chat panel open on the Inbox, the rail keeps Inbox selected (issue #154).
 async function checkRailHighlight(page, label) {
   await navTo(page, false, /^Inbox, \d+ unread$/);
   await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
@@ -4473,8 +4536,8 @@ async function checkRailHighlight(page, label) {
     return { inbox: bg(/^Inbox, \d+ unread$/), chat: bg(/^Chat, \d+ unread$/), working: bg(/^Working, /) };
   });
   await shoot(page, `${label}-rail-chat-open`);
-  if (!rows.chat || rows.inbox !== null || rows.chat !== rows.working) throw new Error(`${label}: with the chat panel open the rail highlights ${JSON.stringify(rows)}`);
-  console.log(`${label}: with the chat panel open the rail has no Inbox or active Chat entry`);
+  if (!rows.chat || !rows.inbox || rows.inbox === rows.chat || rows.chat !== rows.working) throw new Error(`${label}: with the chat panel open the rail highlights ${JSON.stringify(rows)}`);
+  console.log(`${label}: with the chat panel open the rail keeps Inbox selected`);
   await headerChat.click();
   await settle(page, 600);
 }
@@ -4657,6 +4720,7 @@ async function shootConnections(context, label, compact) {
   await page.goto(url);
   await passOnboarding(page, compact);
   await openMultica(page, compact);
+  if (compact) await phoneNavigation(page);
   const operations = page.getByRole("button", { name: "Connection Operations", exact: true }).first();
   await operations.waitFor({ timeout: 30_000 });
   await page.getByRole("button", { name: "Connection Lumen", exact: true }).first().waitFor({ timeout: 15_000 });
@@ -4708,6 +4772,7 @@ async function shootLocal(context, label, compact) {
   await page.goto(url);
   await passOnboarding(page, compact);
   await openMultica(page, compact);
+  if (compact) await phoneNavigation(page);
   const local = page.getByRole("button", { name: "Connection Local", exact: true }).first();
   await local.waitFor({ timeout: 30_000 });
   if (compact) {
@@ -5772,6 +5837,7 @@ async function shootPaseo(context, label, compact) {
   await openApp(page, compact);
   await addSecondHost(page, compact);
   await openMultica(page, compact);
+  if (compact) await phoneNavigation(page);
   await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
   await scrollToPaseo(page);
   await shoot(page, `${label}-paseo-nav`);
@@ -5855,6 +5921,7 @@ async function shootCommand(context, label, compact) {
   await openApp(page, compact);
   await addSecondHost(page, compact);
   await openMultica(page, compact);
+  if (compact) await phoneNavigation(page);
   await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
   await navTo(page, compact, /^Issues on Laptop/);
   await boardReady(page);
@@ -6093,6 +6160,7 @@ async function shootInboxFiltersHosts(context, label, compact) {
   await openApp(page, compact);
   await addSecondHost(page, compact);
   await openMultica(page, compact);
+  if (compact) await phoneNavigation(page);
   await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
   await toInbox();
   await page.getByLabel("On Build box", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
@@ -6214,6 +6282,7 @@ async function shootInboxFiltersOld(context, label, compact) {
   await openApp(page, compact);
   await addSecondHost(page, compact);
   await openMultica(page, compact);
+  if (compact) await phoneNavigation(page);
   await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
   await navTo(page, compact, /^Inbox, \d+ unread$/);
   await buildBoxRows().first().waitFor({ timeout: 30_000 });
@@ -6335,7 +6404,6 @@ async function shootInboxFilters(context, label, compact) {
   };
   await openApp(page, compact);
   await openMultica(page, compact);
-  if (compact) await page.getByRole("button", { name: "New issue", exact: true }).waitFor({ timeout: 30_000 });
   await navTo(page, compact, /^Inbox, \d+ unread$/);
   await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
   await settle(page, 1200);
@@ -6582,7 +6650,6 @@ async function shootNotices(context, label, compact) {
   const noticeId = JSON.parse(readFileSync(join(home, "fake-multica", "state.json"), "utf8")).notifications.find((item) => item.type === "quick_create_failed").id;
   await openApp(page, compact);
   await openMultica(page, compact);
-  if (compact) await page.getByRole("button", { name: "New issue", exact: true }).waitFor({ timeout: 30_000 });
   await navTo(page, compact, /^Inbox, \d+ unread$/);
   await row("unread").waitFor({ timeout: 30_000 });
   await settle(page, 800);
@@ -6652,9 +6719,9 @@ async function shootNotices(context, label, compact) {
 }
 
 async function checkInboxCreateTarget(page, compact) {
-  const create = page.getByRole("button", { name: "Create ticket", exact: true });
+  const create = page.getByRole("button", { name: "Create ticket", exact: true }).filter({ visible: true }).first();
   const box = await create.boundingBox();
-  const actions = await page.getByLabel("Inbox actions", { exact: true }).first().boundingBox();
+  const actions = await page.getByLabel("Inbox actions", { exact: true }).filter({ visible: true }).first().boundingBox();
   const { width, height } = page.viewportSize();
   if (!box || !actions || box.x < 0 || box.y < 0 || box.x + box.width > actions.x || actions.x + actions.width > width || box.y + box.height > height || (compact && (box.width < 44 || box.height < 44))) {
     throw new Error(`Inbox create target is clipped or too small at ${width}: ${JSON.stringify({ box, actions })}`);
@@ -6691,10 +6758,32 @@ async function shootInboxUsability(context, label, compact) {
   const LUM2 = "Show the order summary above the fold on small screens";
   await openApp(page, compact);
   await openMultica(page, compact);
-  if (compact) await page.getByRole("button", { name: "New issue", exact: true }).waitFor({ timeout: 30_000 });
   await navTo(page, compact, /^Inbox, \d+ unread$/);
   await page.getByRole("button", { name: /, (un)?read$/ }).first().waitFor({ timeout: 30_000 });
   await settle(page, 1200);
+
+  const notification = button(rowName(LUM2));
+  const comment = visible(page.getByRole("textbox", { name: "Comment", exact: true }));
+  await notification.click();
+  await comment.waitFor();
+  if (compact) {
+    await page.goBack();
+  } else {
+    // Go to Inbox while its detail pane is still open.
+    await page.keyboard.press("g");
+    await page.keyboard.press("i");
+  }
+  await comment.waitFor({ state: "hidden", timeout: 5000 });
+  await notification.waitFor();
+  if (!compact) {
+    await notification.click();
+    await comment.waitFor();
+  }
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await notification.waitFor();
+  await comment.waitFor({ state: "hidden" });
+  await shoot(page, `${label}-inbox-return`);
+  console.log(`${label}: returning to Inbox shows the list with no ticket open`);
 
   // Create from the header. Closing keeps the Inbox and its unsent draft.
   const create = button("Create ticket");
@@ -7074,12 +7163,13 @@ async function shootNeedsMe(context, label, compact) {
   const nav = await boardInbox(page, compact);
   await settle(page, 1500);
   const badge = Number((await nav.getAttribute("aria-label")).match(/\d+/)[0]);
-  await nav.click();
+  if (compact) await page.goBack();
+  else await nav.click();
   await rows().first().waitFor({ timeout: 30_000 });
   await settle(page, 1000);
   if (await mark.count()) throw new Error("Needs me must open first");
   for (const reason of ["Asked you", "Blocked", "Failed", "Mentioned you", "Assigned to you", "Replied"]) {
-    await page.getByLabel(`Reason: ${reason}`, { exact: true }).first().waitFor({ timeout: 5000 });
+    await page.getByLabel(`Reason: ${reason}`, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 5000 });
   }
   if (secondHome) await page.getByLabel("On Build box", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 5000 });
   const names = () => rows(true).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")).sort().join("|"));
@@ -7092,7 +7182,7 @@ async function shootNeedsMe(context, label, compact) {
   const reads = lists();
   await tab("Updates").click();
   await settle(page, 600);
-  if (updates !== await rows(true).count() || await page.getByLabel(/^Reason: /).count()) throw new Error("Unexpected Updates rows");
+  if (updates !== await rows(true).count() || await page.getByLabel(/^Reason: /).filter({ visible: true }).count()) throw new Error("Unexpected Updates rows");
   if (lists() !== reads) throw new Error("Switching sides fetched another inbox list");
   await shoot(page, `${label}-updates`);
   if (compact) {
@@ -7134,7 +7224,7 @@ async function shootNeedsMe(context, label, compact) {
   await openMultica(page, compact);
   await navTo(page, compact, /^Inbox, \d+ unread$/);
   await tab("Inbox").waitFor({ timeout: 10_000 });
-  if (await tab("Updates").count() || await page.getByLabel(/^Reason: /).count()) throw new Error("Split still visible when switched off");
+  if (await tab("Updates").count() || await page.getByLabel(/^Reason: /).filter({ visible: true }).count()) throw new Error("Split still visible when switched off");
   await shoot(page, `${label}-needs-me-off`);
 }
 
@@ -7348,6 +7438,14 @@ try {
     const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, ...(only === "scroll" && compact ? { hasTouch: true } : {}) });
     const page = await context.newPage();
     await openApp(page, compact);
+    if (only === "inbox-home") {
+      await shootInboxHome(page, label, compact).catch(async (error) => {
+        await shoot(page, `${label}-inbox-home-failure`);
+        throw error;
+      });
+      await context.close();
+      continue;
+    }
     await openBoard(page, compact);
     if (only === "rotate") {
       await shootRotate(context, page, label, compact);

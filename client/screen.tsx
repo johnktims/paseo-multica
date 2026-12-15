@@ -13,7 +13,7 @@ import { InboxView } from "./inbox-view";
 import { PrListView } from "./pr-list";
 import { PrBody } from "./pr-screen";
 import { useLiveUpdates } from "./live";
-import { applyNavTarget, Nav, parseSection, type NavTarget, type Section } from "./nav";
+import { applyNavTarget, Nav, type NavTarget, type Section } from "./nav";
 import { useSharedCurrent, useSidebarViewShown } from "./sidebar-presence";
 import { useIsLocal } from "./local";
 import { ListEmpty, ListError } from "./list-state";
@@ -24,15 +24,15 @@ import { callOn, keyFor, recordSource, SourceProvider, useKey, useRpc, useSource
 import { useOpenOn } from "./open-on";
 import { MovedNote } from "./moved-note";
 import { hasDraft, ticketDraftPrefix } from "./drafts";
-import { movedByPicker, sectionHost } from "./routing";
+import { movedByPicker, movedSection, sectionHost } from "./routing";
 import { TicketScreen } from "./ticket-screen";
-import { applyChange } from "./view-prefs-model";
 import { updateViewSettings, useViewSettings } from "./view-prefs";
 import { WorkingView } from "./working-view";
 import { useShortcut } from "./shortcut-runtime";
 import { SearchView, type SearchOpen } from "./search-view";
 import { selectionKey } from "./picker";
-import { ENTRY_PARAM, LIST_PARAM, sectionTitle } from "./screen-title";
+import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
+import { boardSectionFromParams } from "./nav-sections";
 import { ChatHome } from "./chat-view";
 import { useChatHost, useFabInset, useOpenChat } from "./chat-panel";
 import { ScreenBar } from "./screen-bar";
@@ -50,11 +50,9 @@ type OpenTicket = TicketRef & { scope: string; identifier?: string };
 // A pull request shown in place: where it lives, and what it was opened from ("prs", "search", "ticket").
 type OpenPr = { source: Source; repo: string; number: number; issueId: string | null; from: string };
 
-// Kept while the app runs, so coming back to the Multica screen lands on the same section.
+// Only an explicit wide Chat request uses the last section under its side panel.
 let rememberedSection: Section = "board";
-
-// Chat is never a section on a wide layout (it is the side panel); a phone may have left it here.
-const wideSection = (section: Section): Section => (section === "chat" ? "board" : section);
+const wideSection = (section: Section): Section => section === "chat" ? "board" : section === "navigation" ? "inbox" : section;
 
 export function MulticaScreen(props: PluginScreenProps & { openScreen: OpenScreen }) {
   perfMark("screen");
@@ -66,10 +64,6 @@ export function MulticaScreen(props: PluginScreenProps & { openScreen: OpenScree
 }
 
 // Remembers a ticket as the one to reopen from the sidebar, on its own host.
-export function rememberTicket(ticket: OpenTicket) {
-  updateViewSettings((current) => applyChange(current, sourceKey(ticket), { lastTicket: { issueId: ticket.issueId, scope: ticket.scope, ...(ticket.identifier ? { identifier: ticket.identifier } : {}) } }));
-}
-
 // `params.ticket` (with `scope`, `host`, `connection`, `identifier`) opens with that ticket shown, on
 // wide layouts: a ticket of another host opens this screen on that host (routing.ts).
 export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginScreenProps, "theme" | "layout" | "params"> & { openScreen: OpenScreen }) {
@@ -88,16 +82,16 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   // The Multica sidebar view, when it is the selected Paseo sidebar view, replaces the rail.
   const sidebarShown = useSidebarViewShown();
   const { settings } = useViewSettings();
-  // `section` in the params comes from the phone home screen, the sidebar view and older pushes
-  // (`view: "inbox"`). On a phone, no section means the navigation itself.
-  const paramSection = parseSection(params.section) ?? (params.view === "inbox" ? "inbox" : null);
+  const paramSection = moved ? movedSection("board", params) : boardSectionFromParams(params);
   // Chat on a wide layout is the side panel every Multica screen has (chat-host.tsx, issue #105):
   // asking for the chat section opens it and keeps the section. A phone's Chat is a screen of its own.
   const wideChat = paramSection === "chat" && !layout.compact;
-  const [section, setSectionState] = useState<Section>(wideChat ? wideSection(rememberedSection) : (paramSection ?? wideSection(rememberedSection)));
+  const incomingSection = !layout.compact && paramSection === "navigation" ? "inbox" : paramSection;
+  const [section, setSectionState] = useState<Section>(wideChat ? wideSection(rememberedSection) : incomingSection);
+  const [inboxEntry, setInboxEntry] = useState(0);
   const chat = useChatHost();
   // The phone's home has the Chat button beside New issue (issue #120), so no floating one.
-  const onPhoneHome = layout.compact && !paramSection;
+  const onPhoneHome = layout.compact && section === "navigation";
   const { setFabHidden } = chat;
   useEffect(() => {
     setFabHidden(onPhoneHome);
@@ -122,6 +116,8 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
 
   function setSection(next: Section) {
     if (next === "search" && section !== "search") setBeforeSearch(section);
+    // An explicit return to Inbox clears its detail pane even when the list is already mounted.
+    if (next === "inbox" && section === "inbox") setInboxEntry((entry) => entry + 1);
     rememberedSection = next;
     setSectionState(next);
     setTicket(null);
@@ -133,15 +129,15 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   // repeat of the same one count.
   useEffect(() => {
     if (params.boardView === "all" || params.boardView === "mine") {
-      applyNavTarget({ section: "board", view: params.boardView }, hosts);
+      applyNavTarget({ section: "board", view: "all" }, hosts);
       setSection("board");
     } else if (wideChat) chat.openChat({ startNew: params.chatNew === "1" });
-    else if (paramSection) setSection(paramSection);
+    else setSection(incomingSection);
     if (paramSection === "chat" && layout.compact && params.chatNew === "1") setChatNewRequest(Date.now());
     if (params.projects === "1") setPickerRequest(Date.now());
     // After the section, which clears the ticket.
     if (paramTicket) setTicket(paramTicket);
-  }, [paramSection, params.boardView, params.projects, params.at, params.ticket]);
+  }, [paramSection, layout.compact, params.boardView, params.projects, params.at, params.ticket]);
 
   // The chat opens on the host of the ticket shown in place, and a ticket made from a chat opens here.
   useEffect(() => chat.setViewHost(ticket && !layout.compact ? ticket.hostId : null), [ticket?.hostId, layout.compact]);
@@ -153,7 +149,6 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
 
   // Keyboard: go to a section in place, on the hosts the navigation shows.
   useShortcut("go.inbox", () => navigate({ section: "inbox" }));
-  useShortcut("go.my-issues", () => navigate({ section: "board", view: "mine" }));
   useShortcut("go.issues", () => navigate({ section: "board", view: "all" }));
   useShortcut("go.projects", () => {
     navigate({ section: "board" });
@@ -166,7 +161,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   // The Paseo section is part of the navigation: expand it, and on a phone show the navigation.
   useShortcut("go.paseo", () => {
     updateViewSettings((current) => (current.paseoOpen ? current : { ...current, paseoOpen: true }));
-    if (layout.compact && paramSection) open(here, { screenId: "board", params: {} });
+    if (layout.compact && !onPhoneHome) open(here, { screenId: "board", params: { section: "navigation" } });
   });
   useShortcut("search", () => {
     navigate({ section: "search" });
@@ -183,8 +178,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   function showTicket(next: OpenTicket) {
     setMovedNote(false);
     setPr(null);
-    rememberTicket(next);
-    const ref = { scope: next.scope, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}), ...(layout.compact && next.title ? { title: next.title } : {}), ...(layout.compact ? { [LIST_PARAM]: sectionTitle("board", section === "board" ? settings.boardView : undefined) } : {}) };
+    const ref = { scope: next.scope, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}), ...(layout.compact && next.title ? { title: next.title } : {}), ...(layout.compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) };
     if (layout.compact) open(next.hostId, { screenId: "issue", params: { issueId: next.issueId, ...ref } });
     else if (next.hostId === here) setTicket(next);
     else open(next.hostId, { screenId: "board", params: { section, ticket: next.issueId, ...ref, at: String(Date.now()) } });
@@ -208,9 +202,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
     const next = applyNavTarget(target, hosts);
     if (next === "ticket") return;
     const host = sectionHost(next, { here, board, shown: hosts.shown.map((source) => source.hostId) });
-    // A phone's title names the entry (issue #154): My issues and Issues are both the board.
-    const entry: Record<string, string> = next === "board" && target.section === "board" && target.view ? { [ENTRY_PARAM]: target.view } : {};
-    if (layout.compact || host !== here) open(host, { screenId: "board", params: { section: next, ...entry } });
+    if (layout.compact || host !== here) open(host, { screenId: "board", params: { section: next, ...(next === "inbox" ? { at: String(Date.now()) } : {}) } });
     else setSection(next);
   }
 
@@ -238,16 +230,6 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
       onChat={() => chat.openChat()}
     />
   );
-
-  // Phone home: the navigation.
-  if (layout.compact && !paramSection) {
-    return (
-      <View style={{ flex: 1, backgroundColor: colors.page }}>
-        {nav}
-        {dialogs}
-      </View>
-    );
-  }
 
   // Wide layouts keep the board once drawn, hidden under a ticket or another section, so coming back
   // to it shows it at once, scrolled where it was (issue #135). A phone's sections are screens of
@@ -277,13 +259,15 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
         <TicketPane theme={theme} ticket={ticket} onBack={() => setTicket(null)} backLabel={section === "search" ? "Back to search" : undefined} openScreen={openScreen} onOpenPr={(repo, number, issueId) => showPr(sourceOf(ticket), { repo, number, issueId }, "ticket")} />
       </SourceProvider>
     );
+  } else if (onPhoneHome) {
+    content = nav;
   } else if (section === "search") {
     content = <SearchView theme={theme} compact={layout.compact} open={searchOpen} focusRequest={searchRequest} onClose={layout.compact ? undefined : () => setSection(beforeSearch)} />;
   } else if (section === "chat" && layout.compact) {
     // A phone's Chat screen (the navigation's Chat); elsewhere the chat is the sheet or the panel.
     content = <ChatHome theme={theme} compact mode="screen" newRequest={chatNewRequest} onOpenTicket={(source, issueId) => showTicket({ ...source, issueId, scope: "all" })} />;
   } else if (section === "inbox") {
-    content = <InboxView onNewIssue={newIssue} theme={theme} compact={layout.compact} openScreen={openScreen} />;
+    content = <InboxView key={inboxEntry} onOpenNavigation={layout.compact ? () => open(here, { screenId: "board", params: { section: "navigation" } }) : undefined} onNewIssue={newIssue} theme={theme} compact={layout.compact} openScreen={openScreen} />;
   } else if (section === "working") {
     content = <WorkingView theme={theme} compact={layout.compact} onOpen={(target) => showTicket({ ...target, scope: "all" })} />;
   } else if (section === "prs") {
@@ -336,7 +320,7 @@ function TicketPane({ theme, ticket, onBack, backLabel, openScreen, onOpenPr }: 
   const queryClient = useQueryClient();
   const issues = queryClient.getQueryData<IssueCard[]>(keyFor(sourceOf(ticket), "issues", ticket.scope));
   useLiveUpdates();
-  return <TicketScreen key={ticket.issueId} theme={theme} compact={false} scope={ticket.scope} issueId={ticket.issueId} issues={issues} onBack={onBack} backLabel={backLabel} openScreen={openScreen} onOpenPr={onOpenPr} />;
+  return <TicketScreen key={ticket.issueId} theme={theme} compact={false} issueId={ticket.issueId} issues={issues} onBack={onBack} backLabel={backLabel} openScreen={openScreen} onOpenPr={onOpenPr} />;
 }
 
 // Pull requests linked to tickets, one list per shown host (each host runs its own gh).

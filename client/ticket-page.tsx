@@ -67,7 +67,7 @@ const SETTLE_MS = 1500;
 // the page waits for that comment to be laid out at all.
 const FOLLOW_SETTLE_MS = 800;
 const FOLLOW_MAX_MS = 5_000;
-// Opening at a highlighted comment (an inbox item): a frame's wait, a little room above it.
+// Opening at a highlighted comment from a link: a frame's wait, a little room above it.
 const HIGHLIGHT_MS = 1_000;
 const HIGHLIGHT_MARGIN = 8;
 // The user has stopped scrolling this long: the page notes what they are reading.
@@ -89,8 +89,9 @@ export interface TicketPageProps {
   // The ticket key the host shows in its own title (a phone). While the page shows that ticket, the
   // header bar leaves the key and title out, so there is one header, not two.
   hostKey?: string;
-  // Scroll to this comment and tint it, e.g. the one an inbox item points at.
+  // Scroll to this comment and tint it, when a link names it.
   highlightCommentId?: string;
+  forceLatest?: boolean;
   // Shows a back button at the start of the header bar, labelled `backLabel` (default "Back to board").
   onBack?(): void;
   backLabel?: string;
@@ -184,7 +185,7 @@ function JumpToLatest({ theme, compact, unseen, onPress }: { theme: PluginTheme;
 // The ticket as one page, like Multica's own: title and description first, then the Activity timeline
 // with a live row for each run in flight, a composer docked at the bottom, and the properties in a side
 // panel (wide) or a collapsible section (phone). Hosts: the ticket screen and the inbox's detail pane.
-export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, onBack, backLabel = "Back to board", navigation, menu: givenMenu, footer, onOpenPr, onOpenIssue, rapid, onCommentSent, actions: givenActions, actionsPanel, actionIcons, actionItems }: TicketPageProps) {
+export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, forceLatest, onBack, backLabel = "Back to board", navigation, menu: givenMenu, footer, onOpenPr, onOpenIssue, rapid, onCommentSent, actions: givenActions, actionsPanel, actionIcons, actionItems }: TicketPageProps) {
   countRender("TicketPage");
   const qk = useKey();
   const source = useSource();
@@ -216,7 +217,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   // Scrolling (client/ticket-scroll.ts): where the page is, where the title ends and the newest
   // activity starts; what floats over it (the context bar, Jump to latest and its dot).
   const nav = useSettings(navSettings);
-  const openAtLatest = nav.status === "ready" ? nav.values.openAtLatest : true;
+  const openAtLatest = forceLatest || nav.status !== "ready" || !nav.values.openTicketsAtTop;
   const padTop = compact ? space[4] : space[8];
   const geometry = useRef<ScrollGeometry>({ y: 0, viewport: 0, content: 0, titleBottom: null, latestTop: null });
   const latestRef = useRef<View>(null);
@@ -243,7 +244,11 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const userScrollAt = useRef(0);
 
   const hint = ticketHint(issueId) ?? (hostKey ? { identifier: hostKey } : undefined);
-  const issue = useQuery({ queryKey: qk("issue", issueId), queryFn: () => getIssue({ id: issueId }) });
+  const issue = useQuery({
+    queryKey: qk("issue", issueId),
+    queryFn: () => getIssue({ id: issueId }),
+    refetchInterval: live ? false : IDLE_REFRESH_MS,
+  });
   // "Open in browser" in the "…" menu: Multica's own page for the ticket, when the connection's web
   // app is known (issue #126; a local connection has none).
   // Copy link, Copy key, Copy as Markdown, Share… (phone) and Open in browser (issue #127). A local
@@ -366,9 +371,10 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   // comment is out of view, so the page never jumps again (not when the send completes either).
   const [following, setFollowing] = useState<string | null>(null);
   const followRef = useRef<View>(null);
-  // Keep the opening jump pending while the settings or the first timeline are still loading.
+  // Wait for the opening fetch even when the previous timeline is already in cache.
   const timelineReady = Boolean(comments.data && activity.data);
-  const start = nav.status === "loading" || (openAtLatest && !highlightCommentId && !timelineReady)
+  const timelineRefetching = (comments.isFetching && !comments.isFetchedAfterMount) || (activity.isFetching && !activity.isFetchedAfterMount);
+  const start = (!forceLatest && nav.status === "loading") || (openAtLatest && !highlightCommentId && (!timelineReady || timelineRefetching))
     ? null
     : initialScroll({ highlightCommentId, openAtLatest, hasLatest: latestKey !== null });
 
