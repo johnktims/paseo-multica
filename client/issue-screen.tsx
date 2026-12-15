@@ -1,4 +1,6 @@
 import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/client";
+import { PRIORITY_SCOPE } from "./priority-tickets";
+import { PriorityReview } from "./priority-review";
 import { useDrawerSelection } from "./drawer-ticket";
 import { useState } from "react";
 import type { TicketRef } from "./inbox-data";
@@ -35,6 +37,9 @@ export function IssueScreen(props: PluginScreenProps & { openScreen(input: Plugi
   // navigation has on, whichever host renders them.
   if (params.issueId && moved) {
     return <MovedScreen {...props} screenId="issue" label={params.identifier ?? null} draftKey={ticketDraftPrefix(sourceKey(source), params.issueId)} />;
+  }
+  if (params.scope === PRIORITY_SCOPE && params.issueId) {
+    return <PriorityReview key={JSON.stringify([sourceKey(source), params.issueId])} {...props} openScreen={openScreen} params={params} />;
   }
   if (LIST_SCOPES.has(params.scope ?? "")) {
     // A connection's burst push opens that connection's inbox; older pushes the usual merged one.

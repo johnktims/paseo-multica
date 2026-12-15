@@ -1,3 +1,5 @@
+import { PriorityHandle, type PriorityDrop } from "./priority-drag";
+import { addPriority } from "./priority-tickets";
 import { UndoToastRow } from "./inbox-ticket";
 import { showUndoToast } from "./undo-toast";
 import { usePullRefresh } from "./pull-refresh";
@@ -44,6 +46,9 @@ interface InboxListProps {
   onActive?(): void;
   active?: ReactNode;
   sidebar?: boolean;
+  priorityDrop?: PriorityDrop;
+  prioritySeparated?: boolean;
+  activeLabel?: string;
   onTab(tab: InboxPage): void;
   // The open row's key (host and ticket), on wide layouts.
   selectedKey: string | null;
@@ -58,7 +63,7 @@ const ROW_SHORTCUTS: Partial<Record<string, string>> = { archive: "inbox.archive
 
 type Menu = { kind: "row"; row: HostRow; stage: "main" | "snooze" } | { kind: "header"; stage: "main" | "confirm" } | null;
 
-export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue, onOpenNavigation, onSearch, onActive, active, sidebar, selectedKey, onOpen, chatButton = false }: InboxListProps) {
+export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue, onOpenNavigation, onSearch, onActive, active, sidebar, priorityDrop, prioritySeparated = false, activeLabel = "Active", selectedKey, onOpen, chatButton = false }: InboxListProps) {
   const colors = paletteOf(theme);
   const [menu, setMenu] = useState<Menu>(null);
   const [swiped, setSwiped] = useState<string | null>(null);
@@ -169,7 +174,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   // plugin predates it.
   // An update that became a question stays in place, but a bulk read must never clear it.
   const scope = bulkScope(rows.filter((row) => !row.changedSide), list.catalogs.legacy);
-  const scoped = split || list.filtered;
+  const scoped = split || list.filtered || prioritySeparated;
   const canRead = scope.rows.some((row) => row.unread);
   function runBulk(action: BulkAction) {
     setMenu(null);
@@ -222,7 +227,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
       // "Archive 12 matching": what each would change among the rows shown; nothing to change, greyed.
       return (
         <View>
-          <Text style={{ paddingBottom: space[2], color: colors.textMuted, ...font.label }}>{list.filtered ? `Only the ${rows.length} matching the filters.` : `Only tickets in ${page === "updates" ? "Updates" : "Needs me"}.`}</Text>
+          <Text style={{ paddingBottom: space[2], color: colors.textMuted, ...font.label }}>{prioritySeparated ? "Only notifications shown in Inbox." : list.filtered ? `Only the ${rows.length} matching the filters.` : `Only tickets in ${page === "updates" ? "Updates" : "Needs me"}.`}</Text>
           {scope.skipped.map((source) => (
             <Text key={source} style={{ paddingBottom: space[2], color: colors.textMuted, ...font.label }}>
               {filterContext.hostLabel(source)} needs a plugin update for bulk actions on filtered rows; its rows stay as they are.
@@ -288,12 +293,12 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
             </Pressable>
           )}
           {compactAction(sidebar ? "Search tickets" : "Search", onSearch, undefined, sidebar ? "Search Multica tickets" : "Search")}
-          {onActive && compactAction("Active", onActive, Boolean(active))}
+          {onActive && compactAction(activeLabel, onActive, Boolean(active))}
           <View style={{ flex: 1 }} />
-          <Pressable accessibilityRole="button" accessibilityLabel="Refresh Inbox" accessibilityState={{ busy: pull.refreshing }} onPress={pull.onRefresh} style={{ width: heights.tap, height: heights.tap, alignItems: "center", justifyContent: "center" }}>
+          {!(sidebar && active) && <Pressable accessibilityRole="button" accessibilityLabel="Refresh Inbox" accessibilityState={{ busy: pull.refreshing }} onPress={pull.onRefresh} style={{ width: heights.tap, height: heights.tap, alignItems: "center", justifyContent: "center" }}>
             <Icon name="RefreshCw" size={iconSize.md} color={colors.textMuted} />
-          </Pressable>
-          {listActions}
+          </Pressable>}
+          {!sidebar && listActions}
         </View>
       )}
 
@@ -346,7 +351,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
             );
           })}
         </ScrollView>
-        {!onSearch && listActions}
+        {(!onSearch || (sidebar && !active)) && listActions}
       </View>
       {page === "updates" && (
         <Pressable accessibilityRole="button" accessibilityLabel="Mark all updates as read" accessibilityState={{ disabled: !canRead }} disabled={!canRead} onPress={() => runBulk("read_all")}
@@ -407,6 +412,8 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
           <View onLayout={leaving ? undefined : (event) => keep.onRow(row.key, event.nativeEvent.layout.y, event.nativeEvent.layout.height)} pointerEvents={leaving ? "none" : "auto"}>
           <SourceProvider source={sourceOf(row)}>
           <StaleRow stale={hosts.isStale(row.hostId)}>
+          <View style={{ flexDirection: "row", alignItems: "center" }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
           <InboxRowView
             theme={theme}
             row={row}
@@ -418,6 +425,12 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
             swipeOpen={swiped === row.key}
             {...handlersFor(row.key)}
           />
+          </View>
+          {priorityDrop && !isNoticeId(row.issueId) && !row.chatId && (
+            <PriorityHandle theme={theme} title={row.title} drop={priorityDrop}
+              add={() => addPriority(row, { issueId: row.issueId, identifier: row.identifier, title: row.title })} />
+          )}
+          </View>
           </StaleRow>
           </SourceProvider>
           </View>

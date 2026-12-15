@@ -2,6 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { adoptHandoff } from "./open-on";
+import { usePriorityTickets } from "./priority-tickets";
 import { useActiveTickets } from "./active-tickets";
 import { useOutboxRuntime } from "./outbox-store";
 import { noteOwnHost } from "./host-links";
@@ -30,6 +31,7 @@ export function ScreenRoot({ screenHost, source, pin, keys, paseo, chat, childre
   useState(() => adoptHandoff(screenHost, cache));
   // The comment outbox: loaded, saved and sending whatever screen is open (outbox-store.ts).
   useActiveTickets();
+  usePriorityTickets();
   useOutboxRuntime(cache);
   // Chips under text bodies open pull requests and tickets with the screen's openScreen (issue #126).
   const links = useMemo(() => (chat ? { openScreen: chat.openScreen, screenHost, compact: chat.compact } : null), [chat?.openScreen, screenHost, chat?.compact]);

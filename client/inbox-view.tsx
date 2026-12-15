@@ -6,10 +6,13 @@ import { SearchView, type SearchOpen } from "./search-view";
 import { applyNavTarget } from "./nav";
 import { selectionKey } from "./picker";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Keyboard, Pressable, Text, View } from "react-native";
 import { CHAT_INBOX_PREFIX, isNoticeId, type RecentTicket } from "../shared/contracts";
 import { openDrawerSelection } from "./drawer-ticket";
+import { PriorityDrawer, RunningDrawer } from "./priority-drawer";
+import { priorityInput, usePriorityTickets } from "./priority-tickets";
+import type { PriorityDrop } from "./priority-drag";
 import { ListEmpty } from "./list-state";
 import { useCompactInboxSidebar } from "./sidebar-presence";
 import { NoticePane, NoticeSheet } from "./inbox-notice";
@@ -65,6 +68,18 @@ export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNaviga
     setActiveState(next);
   };
   const [search, setSearch] = useState(false);
+  const priorityZone = useRef<View>(null);
+  const [dragging, setDragging] = useState(false);
+  const drop: PriorityDrop = {
+    start: () => setDragging(true),
+    cancel: () => setDragging(false),
+    end(x, y, add) {
+      setDragging(false);
+      priorityZone.current?.measureInWindow((left, top, width, height) => {
+        if (width > 0 && height > 0 && x >= left && x <= left + width && y >= top && y <= top + height) add();
+      });
+    },
+  };
   const [page, setTabState] = useState<InboxPage>(currentPage);
   const tab = !split && page === "updates" ? "inbox" : page;
   const [selected, setSelected] = useState<TicketRef | null>(null);
@@ -124,7 +139,13 @@ export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNaviga
     resetKept(listId);
     orderedFor.current = key;
   }
-  const listData = useFilteredInboxRows(tab, hosts.shown);
+  const { values: { tickets: priorityTickets } } = usePriorityTickets();
+  const priorityEnabled = Boolean(beforeOpen);
+  const excluded = useMemo(() => priorityEnabled ? new Set(priorityTickets.map((ticket) => {
+    const source = parseSourceKey(ticket.source);
+    return rowKey(source.hostId, ticket.issueId, source.connection);
+  })) : undefined, [priorityEnabled, priorityTickets]);
+  const listData = useFilteredInboxRows(tab, hosts.shown, excluded);
   const { rows } = listData;
   const { act, undo } = useInboxActions();
   const scope = useShortcutScope("inbox", !compact);
@@ -180,7 +201,12 @@ export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNaviga
       onTab={(next) => { setActive(false); setTab(next); }}
       onSearch={compact ? () => setSearch(true) : undefined}
       sidebar={Boolean(beforeOpen)}
-      active={compact && active ? <ActiveTicketsView theme={theme} onOpen={openActive} /> : null}
+      priorityDrop={beforeOpen ? drop : undefined}
+      prioritySeparated={Boolean(excluded?.size)}
+      activeLabel={beforeOpen ? "Running" : undefined}
+      active={compact && active ? (beforeOpen
+        ? <RunningDrawer theme={theme} drop={drop} onOpen={openActive} />
+        : <ActiveTicketsView theme={theme} onOpen={openActive} />) : null}
       onActive={compact ? () => setActive(!active) : undefined}
       onNewIssue={onNewIssue}
       onOpenNavigation={onOpenNavigation}
@@ -204,6 +230,13 @@ export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNaviga
     return (
       <View style={{ flex: 1 }}>
         <View style={{ flex: 1 }} pointerEvents={search ? "none" : "auto"} accessibilityElementsHidden={search} importantForAccessibility={search ? "no-hide-descendants" : "auto"} aria-hidden={search}>
+          {beforeOpen && (
+            <PriorityDrawer theme={theme} zone={priorityZone} dragging={dragging} onOpen={(ticket) => {
+              // The priority review stays with the installation that owns the drawer.
+              // The input still carries the ticket's own host and connection for its actions.
+              open(opener.here, priorityInput(ticket));
+            }} />
+          )}
           {list}
         </View>
         {search && (

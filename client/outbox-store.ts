@@ -8,6 +8,7 @@
 import { useSettings } from "@getpaseo/plugin/client";
 import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
+import { removePriority } from "./priority-tickets";
 import { keepActive } from "./active-tickets";
 import { addCommentRpc, type IssueCard, chatSendRpc, outboxSettings, prOpRunRpc, prPageRpc } from "../shared/contracts";
 import { draftPageKey, readDraft, requestDraftFocus, writeDraft } from "./drafts";
@@ -188,6 +189,7 @@ async function send(entry: OutboxEntry) {
     refresh(entry);
     const done = state.onSent.get(entry.id);
     state.onSent.delete(entry.id);
+    if (entry.priorityAt) removePriority({ source: entry.source, issueId: entry.issueId, at: entry.priorityAt });
     done?.();
   } catch (error) {
     if (error instanceof HostUnavailableError) update((entries) => markWaiting(entries, entry.id));
@@ -293,6 +295,11 @@ export function useOutboxRuntime(client: QueryClient) {
     if (!state.hydrated) {
       state.hydrated = true;
       const merged = merge(state.entries, settings.values.entries, state.removed);
+      for (const entry of merged) {
+        if (entry.priorityAt && entry.status === "sent") {
+          removePriority({ source: entry.source, issueId: entry.issueId, at: entry.priorityAt });
+        }
+      }
       if (merged !== state.entries) {
         update(() => merged);
         // What was saved needs no saving again.
