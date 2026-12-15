@@ -9,7 +9,7 @@ import { AgentsView } from "./agents-view";
 import { BoardSection, type DialogTarget } from "./board-section";
 import { useShownHosts } from "./hosts";
 import type { TicketRef } from "./inbox-data";
-import { InboxView } from "./inbox-view";
+import { InboxScreenView } from "./inbox-view";
 import { PrListView } from "./pr-list";
 import { PrBody } from "./pr-screen";
 import { useLiveUpdates } from "./live";
@@ -274,7 +274,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
     // A phone's Chat screen (the navigation's Chat); elsewhere the chat is the sheet or the panel.
     content = <ChatHome theme={theme} compact mode="screen" newRequest={chatNewRequest} onOpenTicket={(source, issueId) => showTicket({ ...source, issueId, scope: "all" })} />;
   } else if (section === "inbox") {
-    content = <InboxView key={inboxEntry} onOpenNavigation={layout.compact ? () => open(here, { screenId: "board", params: { section: "navigation" } }) : undefined} onNewIssue={newIssue} theme={theme} compact={layout.compact} openScreen={openScreen} />;
+    content = <InboxScreenView key={inboxEntry} onOpenNavigation={layout.compact ? () => open(here, { screenId: "board", params: { section: "navigation" } }) : undefined} onNewIssue={newIssue} theme={theme} compact={layout.compact} openScreen={openScreen} />;
   } else if (section === "working") {
     content = <WorkingView theme={theme} compact={layout.compact} onOpen={(target) => showTicket({ ...target, scope: "all" })} />;
   } else if (section === "prs") {

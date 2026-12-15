@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { TicketRef } from "./inbox-data";
 import { InboxTicket } from "./inbox-ticket";
 import { useScreenCreate } from "./screen-create";
-import { InboxView, type InboxViewProps } from "./inbox-view";
+import { InboxScreenView, type InboxViewProps } from "./inbox-view";
 import { ScreenRoot } from "./screen-root";
 import { recordSource, sourceKey, sourceParams } from "./source";
 import { ticketDraftPrefix } from "./drafts";
@@ -84,7 +84,7 @@ function StandaloneInbox({ theme, compact, openScreen }: Omit<InboxViewProps, "o
   );
   return (
     <>
-      <InboxView theme={theme} compact={compact} openScreen={openScreen} onNewIssue={newIssue} onOpenNavigation={compact ? () => opener.open(opener.here, { screenId: "board", params: { section: "navigation" } }) : undefined} />
+      <InboxScreenView theme={theme} compact={compact} openScreen={openScreen} onNewIssue={newIssue} onOpenNavigation={compact ? () => opener.open(opener.here, { screenId: "board", params: { section: "navigation" } }) : undefined} />
       {dialogs}
     </>
   );

@@ -110,6 +110,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   const hover = useWebHover();
 
   function open(row: HostRow) {
+    keep.save();
     rememberTicketHint(row.issueId, { identifier: row.identifier, title: row.title });
     if (row.unread) act(row, "read");
     onOpen(row);
@@ -277,8 +278,8 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   return (
     <View style={{ flex: 1, backgroundColor: colors.page }}>
       {onSearch && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], paddingHorizontal: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
-          {compactAction("Search", onSearch)}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], flexWrap: "wrap", paddingHorizontal: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
+          {compactAction("Search", onSearch, undefined, sidebar ? "Search Multica tickets" : "Search")}
           {onActive && compactAction("Active", onActive, Boolean(active))}
           <View style={{ flex: 1 }} />
           <Pressable accessibilityRole="button" accessibilityLabel="Refresh Inbox" accessibilityState={{ busy: pull.refreshing }} onPress={pull.onRefresh} style={{ width: heights.tap, height: heights.tap, alignItems: "center", justifyContent: "center" }}>
@@ -489,13 +490,14 @@ function useKeptPlace(listId: string, keys: readonly string[], loading: boolean,
     shown.current = null;
     leftAt.current = y.current;
     y.current = 0;
-    needsRestore.current = false;
-    if (offsetKey) compactOffsets.delete(offsetKey);
+    restoreOffset.current = offsetKey ? compactOffsets.get(offsetKey) ?? 0 : 0;
+    needsRestore.current = restoreOffset.current > 0;
   }
   useEffect(() => {
     setFresh([]);
     setSpare(0);
-    if (leftAt.current > 0) scrollRef.current?.scrollTo({ y: 0, animated: false });
+    if (needsRestore.current) hold();
+    else if (leftAt.current > 0) scrollRef.current?.scrollTo({ y: 0, animated: false });
     leftAt.current = 0;
   }, [listId]);
 
@@ -598,6 +600,11 @@ function useKeptPlace(listId: string, keys: readonly string[], loading: boolean,
   return {
     scrollRef,
     atTop: () => y.current <= 1,
+    save() {
+      if (!offsetKey) return;
+      if (!compactOffsets.has(offsetKey) && compactOffsets.size >= 24) compactOffsets.delete(compactOffsets.keys().next().value!);
+      compactOffsets.set(offsetKey, Math.max(0, y.current));
+    },
     minHeight: spare || undefined,
     fresh: fresh.length,
     onRow(key: string, rowY: number, height: number) {
@@ -609,10 +616,6 @@ function useKeptPlace(listId: string, keys: readonly string[], loading: boolean,
     onScroll(event: { nativeEvent: { contentOffset: { y: number } } }) {
       if (needsRestore.current) return;
       y.current = event.nativeEvent.contentOffset.y;
-      if (offsetKey) {
-        if (!compactOffsets.has(offsetKey) && compactOffsets.size >= 24) compactOffsets.delete(compactOffsets.keys().next().value!);
-        compactOffsets.set(offsetKey, Math.max(0, y.current));
-      }
       measureAnchor();
       // Back at the top: the new rows are in view.
       if (y.current <= 1 && fresh.length) {

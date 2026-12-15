@@ -3441,7 +3441,7 @@ async function checkPushInboxCreate(page, compact) {
   await passOnboarding(page, compact);
   await page.getByRole("button", { name: "Create ticket", exact: true }).click();
   await page.getByRole("radio", { name: "Write it myself" }).click();
-  const title = "Check the order confirmation email";
+  const title = compact ? "Check the order confirmation email on phone" : "Check the order confirmation email on desktop";
   await page.getByRole("textbox", { name: "Title", exact: true }).fill(title);
   await page.getByText("Create", { exact: true }).click();
   await page.getByText(title, { exact: true }).filter({ visible: true }).first().waitFor();
@@ -4311,15 +4311,86 @@ async function shootPhoneInboxPoc(context, page) {
     await inboxRow.waitFor();
   }
 
+  // Start with the server's settled Needs me list after the restored row's temporary pin.
+  await page.reload();
+  await passOnboarding(page, true);
+  const kept = button(/^Fix crash when rotating the camera screen.*, read$/);
+  function position(row, target) {
+    return row.evaluate((element, target) => {
+      let list = element.parentElement;
+      while (list && !["auto", "scroll"].includes(getComputedStyle(list).overflowY)) list = list.parentElement;
+      if (!list) throw new Error("Inbox scroller missing");
+      if (target !== null) list.scrollTop = target;
+      return list.scrollTop;
+    }, target);
+  }
+  await kept.waitFor();
+  const offset = await position(kept, 50);
+  if (offset <= 0) throw new Error("The Inbox fixture did not scroll");
+  await kept.click();
+  await composer.waitFor();
+  await page.goBack();
+  await kept.waitFor();
+  let restored = await position(kept, null);
+  for (let tries = 0; tries < 20 && Math.abs(restored - offset) > 1; tries++) {
+    await page.waitForTimeout(100);
+    restored = await position(kept, null);
+  }
+  if (Math.abs(restored - offset) > 1) throw new Error(`Back lost the Inbox scroll offset (${offset} -> ${restored})`);
+
   const issue = fakeState().issues.find((item) => item.identifier === "LUM-1");
   const push = new URL(inbox);
   push.pathname = push.pathname.replace(/surface\/board$/, "surface/issue");
   push.search = new URLSearchParams({ "param.issueId": issue.id, "param.scope": "all", "param.connection": "default", "param.latest": "notification-test" }).toString();
   await page.goto(push.href);
   await button(/^LUM-1: .*Scroll to the top/).waitFor();
+  const pushChangedActive = await page.evaluate(() => {
+    const settings = JSON.parse(localStorage.getItem("@paseo:plugin-device-settings:multica/active-tickets") || "{}");
+    return settings.values?.tickets?.some((ticket) => ticket.identifier === "LUM-1");
+  });
+  if (pushChangedActive) throw new Error("Opening a cold push promoted the notification ticket");
+  const message = "Confirmed from the phone Inbox trial.";
+  await composer.fill(message);
+  await button("Send comment").click();
+  await waitForComments("LUM-1", [message], 15_000);
   await button("Open Inbox").click();
-  await inboxRow.waitFor();
-  console.log("phone POC: pull-down Search and focus, six selections capped at five, removal and relaunch, preview interruption, both swipes and Undo, cold push link to Inbox");
+  await page.getByRole("tab", { name: "Show Needs me", exact: true }).waitFor();
+  await button("Active").click();
+  await button(/^Active LUM-1:/).waitFor();
+  console.log("phone POC: pull-down Search and focus, six selections capped at five, removal and relaunch, preview interruption, both swipes and Undo, scroll restoration, cold push link to Inbox, comment promotion");
+
+  await page.goto(`${url}settings`);
+  await page.getByText("Sidebar", { exact: true }).first().click();
+  await page.getByText("Default view", { exact: true }).first().click();
+  await page.getByRole("menuitem", { name: "Multica", exact: true }).click();
+  await page.goto(url);
+  const drawer = page.getByTestId("multica-sidebar-inbox").filter({ visible: true }).first();
+  async function showDrawer() {
+    if (!(await drawer.isVisible())) {
+      const menu = page.getByTestId("menu-button").filter({ visible: true }).first();
+      await menu.click();
+    }
+    await drawer.getByRole("tab", { name: "Show Needs me", exact: true }).waitFor();
+  }
+  await showDrawer();
+  const drawerRow = drawer.getByRole("button", { name: /^Fix crash when rotating the camera screen.*, read$/ }).first();
+  await drawerRow.waitFor();
+  const drawerOffset = await position(drawerRow, 50);
+  await drawerRow.click();
+  await composer.waitFor();
+  await drawer.waitFor({ state: "hidden" });
+  if (await page.getByRole("tab", { name: "Show Needs me", exact: true }).count()) throw new Error("Inbox queue showed beside the full-width ticket");
+  await page.goBack();
+  await showDrawer();
+  await drawerRow.waitFor();
+  let drawerRestored = await position(drawerRow, null);
+  for (let tries = 0; tries < 20 && Math.abs(drawerRestored - drawerOffset) > 1; tries++) {
+    await page.waitForTimeout(100);
+    drawerRestored = await position(drawerRow, null);
+  }
+  if (drawerOffset <= 0 || Math.abs(drawerRestored - drawerOffset) > 1) throw new Error(`Drawer lost its scroll offset (${drawerOffset} -> ${drawerRestored})`);
+  await shoot(page, "phone-inbox-poc-sidebar");
+  console.log("phone POC: selecting a drawer row opened a full-width ticket, and reopening the drawer restored the list position");
 }
 
 async function shootInboxHome(page, label, compact) {

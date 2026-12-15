@@ -6,7 +6,7 @@ import { useShownHosts } from "./hosts";
 import { applyNavTarget, Nav, type NavTarget, type Section } from "./nav";
 import type { BoardViewName } from "../shared/contracts";
 import { ScreenRoot } from "./screen-root";
-import { useCurrentOnScreen, useSidebarViewPresence } from "./sidebar-presence";
+import { useCurrentOnScreen, useRegisterCompactInboxSidebar, useSidebarViewPresence } from "./sidebar-presence";
 import { sourceParams } from "./source";
 import { useOpener } from "./open-on";
 import { sectionHost } from "./routing";
@@ -30,15 +30,18 @@ export function MulticaSidebarView(props: PluginSidebarViewProps & { openScreen(
 }
 
 function SidebarInbox({ theme, dismiss, openScreen }: PluginSidebarViewProps & { openScreen(input: PluginOpenScreenInput): void }) {
+  useRegisterCompactInboxSidebar();
   const opener = useOpener(openScreen);
   function openBoard(params: Record<string, string>) {
     dismiss();
     opener.open(opener.here, { screenId: "board", params });
   }
   return (
-    <InboxView theme={theme} compact openScreen={openScreen} beforeOpen={dismiss}
-      onOpenNavigation={() => openBoard({ section: "navigation" })}
-      onNewIssue={() => openBoard({ section: "board", create: "1" })} />
+    <View testID="multica-sidebar-inbox" style={{ flex: 1 }}>
+      <InboxView theme={theme} compact openScreen={openScreen} beforeOpen={dismiss}
+        onOpenNavigation={() => openBoard({ section: "navigation" })}
+        onNewIssue={() => openBoard({ section: "board", create: "1" })} />
+    </View>
   );
 }
 

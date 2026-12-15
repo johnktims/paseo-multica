@@ -9,6 +9,8 @@ import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { CHAT_INBOX_PREFIX, isNoticeId, type RecentTicket } from "../shared/contracts";
+import { ListEmpty } from "./list-state";
+import { useCompactInboxSidebar } from "./sidebar-presence";
 import { NoticePane, NoticeSheet } from "./inbox-notice";
 import { nextAfter } from "./inbox-list";
 import { useOpenChat } from "./chat-panel";
@@ -37,12 +39,26 @@ export interface InboxViewProps {
   beforeOpen?(): void;
 }
 
+let sidebarActive = false;
+
+export function InboxScreenView(props: InboxViewProps) {
+  const sidebar = useCompactInboxSidebar();
+  if (props.compact && sidebar) {
+    return <ListEmpty theme={props.theme} title="Inbox is in the Paseo sidebar" hint="Open the sidebar to choose a ticket." />;
+  }
+  return <InboxView {...props} />;
+}
+
 // Wide layouts: the list on the left and the selected ticket on the right. Compact: the list, and a
 // tap pushes the ticket screen.
 export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNavigation, beforeOpen }: InboxViewProps) {
   const colors = paletteOf(theme);
   const split = useSplitInbox();
-  const [active, setActive] = useState(false);
+  const [active, setActiveState] = useState(() => Boolean(beforeOpen) && sidebarActive);
+  const setActive = (next: boolean) => {
+    if (beforeOpen) sidebarActive = next;
+    setActiveState(next);
+  };
   const [search, setSearch] = useState(false);
   const [page, setTabState] = useState<InboxPage>(currentPage);
   const tab = !split && page === "updates" ? "inbox" : page;
