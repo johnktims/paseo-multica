@@ -1,4 +1,7 @@
 import { countRender } from "./perf";
+import { adjacentActive, keepActive, removeActive, selectActive, useActiveTickets } from "./active-tickets";
+import { sameActiveTicket } from "./active-tickets-model";
+import type { RecentTicket } from "../shared/contracts";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { sourceKey, useRpc, useKey, useSource } from "./source";
 import { useCommentsLoader } from "./issues-query";
@@ -67,7 +70,7 @@ const SETTLE_MS = 1500;
 // the page waits for that comment to be laid out at all.
 const FOLLOW_SETTLE_MS = 800;
 const FOLLOW_MAX_MS = 5_000;
-// Opening at a highlighted comment (an inbox item): a frame's wait, a little room above it.
+// Opening at a highlighted comment from a link: a frame's wait, a little room above it.
 const HIGHLIGHT_MS = 1_000;
 const HIGHLIGHT_MARGIN = 8;
 // The user has stopped scrolling this long: the page notes what they are reading.
@@ -89,13 +92,16 @@ export interface TicketPageProps {
   // The ticket key the host shows in its own title (a phone). While the page shows that ticket, the
   // header bar leaves the key and title out, so there is one header, not two.
   hostKey?: string;
-  // Scroll to this comment and tint it, e.g. the one an inbox item points at.
+  // Scroll to this comment and tint it, when a link names it.
   highlightCommentId?: string;
+  forceLatest?: boolean;
   // Shows a back button at the start of the header bar, labelled `backLabel` (default "Back to board").
   onBack?(): void;
   backLabel?: string;
   // The one previous / next pair (client/rapid.ts pickNavigation), as ‹ › in the header bar.
   navigation?: TicketNav;
+  onOpenActive?(ticket: RecentTicket): void;
+  onOpenInbox?(): void;
   // The "…" menu at the end of the header bar: Mark unread, Jump to next (checkable) and the like.
   menu?: TicketMenuItem[];
   // Above the composer: an Undo toast after archiving or snoozing, say.
@@ -184,7 +190,7 @@ function JumpToLatest({ theme, compact, unseen, onPress }: { theme: PluginTheme;
 // The ticket as one page, like Multica's own: title and description first, then the Activity timeline
 // with a live row for each run in flight, a composer docked at the bottom, and the properties in a side
 // panel (wide) or a collapsible section (phone). Hosts: the ticket screen and the inbox's detail pane.
-export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, onBack, backLabel = "Back to board", navigation, menu: givenMenu, footer, onOpenPr, onOpenIssue, rapid, onCommentSent, actions: givenActions, actionsPanel, actionIcons, actionItems }: TicketPageProps) {
+export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentId, forceLatest, onBack, backLabel = "Back to board", navigation: usualNavigation, onOpenActive, onOpenInbox, menu: givenMenu, footer, onOpenPr, onOpenIssue, rapid, onCommentSent, actions: givenActions, actionsPanel, actionIcons, actionItems }: TicketPageProps) {
   countRender("TicketPage");
   const qk = useKey();
   const source = useSource();
@@ -216,7 +222,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   // Scrolling (client/ticket-scroll.ts): where the page is, where the title ends and the newest
   // activity starts; what floats over it (the context bar, Jump to latest and its dot).
   const nav = useSettings(navSettings);
-  const openAtLatest = nav.status === "ready" ? nav.values.openAtLatest : true;
+  const openAtLatest = forceLatest || nav.status !== "ready" || !nav.values.openTicketsAtTop;
   const padTop = compact ? space[4] : space[8];
   const geometry = useRef<ScrollGeometry>({ y: 0, viewport: 0, content: 0, titleBottom: null, latestTop: null });
   const latestRef = useRef<View>(null);
@@ -243,7 +249,11 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const userScrollAt = useRef(0);
 
   const hint = ticketHint(issueId) ?? (hostKey ? { identifier: hostKey } : undefined);
-  const issue = useQuery({ queryKey: qk("issue", issueId), queryFn: () => getIssue({ id: issueId }) });
+  const issue = useQuery({
+    queryKey: qk("issue", issueId),
+    queryFn: () => getIssue({ id: issueId }),
+    refetchInterval: live ? false : IDLE_REFRESH_MS,
+  });
   // "Open in browser" in the "…" menu: Multica's own page for the ticket, when the connection's web
   // app is known (issue #126; a local connection has none).
   // Copy link, Copy key, Copy as Markdown, Share… (phone) and Open in browser (issue #127). A local
@@ -251,6 +261,24 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const webUrl = ticketWebUrl(useLinkScope(source), issue.data?.identifier);
   const ticketKey = issue.data?.identifier ?? null;
   const ticketTitle = issue.data?.title ?? null;
+  const { values: { tickets: activeTickets } } = useActiveTickets();
+  const currentActive = { source: sourceKey(source), issueId };
+  const inActive = activeTickets.some((ticket) => sameActiveTicket(ticket, currentActive));
+  function activeStep(step: -1 | 1, label: string) {
+    const next = adjacentActive(activeTickets, currentActive, step);
+    return next && onOpenActive ? { label, accent: false, go: () => { selectActive(next); onOpenActive(next); } } : null;
+  }
+  const navigation: TicketNav | undefined = compact && onOpenActive ? {
+    caughtUp: false,
+    previous: activeStep(-1, "Previous active ticket"),
+    next: activeStep(1, "Next active ticket"),
+  } : usualNavigation;
+  const activeItems: TicketMenuItem[] = compact && onOpenActive && ticketKey && ticketTitle
+    ? [{ label: inActive ? "Remove from Active" : "Keep in Active", onPress: () => {
+        if (inActive) removeActive(currentActive);
+        else keepActive(source, { issueId, identifier: ticketKey, title: ticketTitle });
+      } }]
+    : [];
   const copied = (done: boolean, what: string) => (done ? `${what} copied` : "Couldn't copy");
   const copyLink = webUrl && canCopy ? async () => copied(await copy(webUrl), "Link") : null;
   const linkItems: TicketMenuItem[] = [
@@ -264,7 +292,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const actionsForm = compact ? "buttons" : headerActionsForm(pageWidth);
   const actions = actionsForm === "icons" && actionIcons ? actionIcons : actionsForm === "menu" && actionItems ? null : givenActions;
   const overflow = actionsForm === "menu" && actionItems ? actionItems : [];
-  const menu = linkItems.length || overflow.length ? [...overflow, ...(givenMenu ?? []), ...linkItems] : givenMenu;
+  const menu = linkItems.length || overflow.length || activeItems.length ? [...overflow, ...activeItems, ...(givenMenu ?? []), ...linkItems] : givenMenu;
   // A copy's confirmation shows in place of the item pressed, in the menu row under the header (it
   // covers nothing), then the row closes.
   const [confirmed, setConfirmed] = useState<{ label: string; text: string } | null>(null);
@@ -366,9 +394,10 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   // comment is out of view, so the page never jumps again (not when the send completes either).
   const [following, setFollowing] = useState<string | null>(null);
   const followRef = useRef<View>(null);
-  // Keep the opening jump pending while the settings or the first timeline are still loading.
+  // Wait for the opening fetch even when the previous timeline is already in cache.
   const timelineReady = Boolean(comments.data && activity.data);
-  const start = nav.status === "loading" || (openAtLatest && !highlightCommentId && !timelineReady)
+  const timelineRefetching = (comments.isFetching && !comments.isFetchedAfterMount) || (activity.isFetching && !activity.isFetchedAfterMount);
+  const start = (!forceLatest && nav.status === "loading") || (openAtLatest && !highlightCommentId && (!timelineReady || timelineRefetching))
     ? null
     : initialScroll({ highlightCommentId, openAtLatest, hasLatest: latestKey !== null });
 
@@ -567,7 +596,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const hasNav = Boolean(navigation && (navigation.previous || navigation.next || navigation.caughtUp));
   // On a phone whose host title already names the ticket, a bar with nothing to hold is dropped
   // until the title scrolls away; then it floats over the page, so nothing below moves.
-  const barEmpty = hostShowsKey && !onBack && !chip && !hasNav && !actions && !menu?.length && !hostTagShown;
+  const barEmpty = hostShowsKey && !onBack && !onOpenInbox && !chip && !hasNav && !actions && !menu?.length && !hostTagShown;
   const barFloats = barEmpty && floating.bar;
   // The title sits in large type right under the bar; where the bar is short of room (a phone, or a
   // bar that also holds the inbox's buttons) it names just the key.
@@ -645,6 +674,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const compactBar = (
     <View style={barStyle}>
       {onBack && <HeaderButton theme={theme} compact icon="ArrowLeft" label={backLabel} onPress={onBack} />}
+      {onOpenInbox && <HeaderButton theme={theme} compact icon="Inbox" label="Open Inbox" onPress={onOpenInbox} />}
       {data ? (
         <Pressable
           accessibilityRole="button"

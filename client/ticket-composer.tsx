@@ -1,3 +1,4 @@
+import { PriorityReply } from "./priority-tickets";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { sourceKey, useSource } from "./source";
 import { ticketDraftPrefix } from "./drafts";
@@ -5,7 +6,7 @@ import { useDraft, useDraftFocus } from "./use-draft";
 import type { ChatPage } from "../shared/chat-page";
 import type { OutboxContext } from "./outbox";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { TapTarget } from "./tap-target";
 import type { StagedFile } from "../shared/contracts";
@@ -94,6 +95,7 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
 
   // Images waiting to go with it (SWE-1658), staged on this source's host as they are picked.
   const images = usePendingImages(draftKey);
+  const priority = useContext(PriorityReply);
   const send = () => {
     const content = latest();
     const current = pendingImages(draftKey);
@@ -112,7 +114,8 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
       }, went, files);
       return;
     }
-    const id = queueComment({ source, issueId, identifier, parentId, content: wrapped, draftKey, context: went, files }, onSent);
+    const review = priority?.source === source && priority.issueId === issueId ? priority : null;
+    const id = queueComment({ source, issueId, identifier, parentId, content: wrapped, draftKey, context: went, files, ...(review ? { priorityAt: review.at } : {}) }, review?.onSent ?? onSent);
     onQueued?.(id);
     // Ready for the next one.
     inputRef.current?.focus();

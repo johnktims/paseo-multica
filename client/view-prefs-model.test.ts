@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LEGACY_SOURCE, migrateViewSettings, viewSettings } from "../shared/contracts.ts";
-import { applyChange, lastTicketSource, prefsFor } from "./view-prefs-model.ts";
+import { LEGACY_SOURCE, migrateViewSettings, navSettings, viewSettings } from "../shared/contracts.ts";
+import { applyChange, prefsFor } from "./view-prefs-model.ts";
 
 const v1 = {
   selection: "project:p1",
@@ -19,7 +19,7 @@ test("version 1 settings move under the legacy source; device-wide ones stay", (
   assert.deepEqual(settings.sources[LEGACY_SOURCE], { selection: "project:p1", assignees: ["me"], quickCreateAgentId: "agent-1" });
   assert.deepEqual(settings.categories, ["todo"]);
   assert.equal(settings.boardView, "mine");
-  assert.deepEqual(settings.lastTicket, { source: LEGACY_SOURCE, issueId: "i1", scope: "project:p1" });
+  assert.equal("lastTicket" in settings, false);
   assert.deepEqual(settings.hostSelection, { all: true, hosts: [] });
   assert.equal(settings.hostsOff, null);
 });
@@ -27,7 +27,6 @@ test("version 1 settings move under the legacy source; device-wide ones stay", (
 test("empty version 1 settings migrate to the defaults", () => {
   const settings = viewSettings.schema.parse(migrateViewSettings({}, 1));
   assert.equal(prefsFor(settings, "srv_a").selection, "all");
-  assert.equal(settings.lastTicket, null);
 });
 
 test("every host reads the legacy values until it saves its own", () => {
@@ -37,15 +36,6 @@ test("every host reads the legacy values until it saves its own", () => {
   assert.equal(prefsFor(changed, "srv_b").selection, "folder:f2");
   assert.deepEqual(prefsFor(changed, "srv_b").assignees, ["me"]);
   assert.equal(prefsFor(changed, "srv_a").selection, "project:p1");
-});
-
-test("the last ticket remembers its host", () => {
-  const changed = applyChange(migrated(), "srv_b", { lastTicket: { issueId: "i9", scope: "all" } });
-  assert.deepEqual(changed.lastTicket, { source: "srv_b", issueId: "i9", scope: "all" });
-  assert.deepEqual(prefsFor(changed, "srv_b").lastTicket, { issueId: "i9", scope: "all" });
-  assert.equal(prefsFor(changed, "srv_a").lastTicket, null);
-  assert.equal(lastTicketSource(changed, "srv_a"), "srv_b");
-  assert.equal(lastTicketSource(migrated(), "srv_a"), "srv_a");
 });
 
 test("device-wide values change everywhere", () => {
@@ -67,4 +57,11 @@ test("the Projects entry starts open: absent in settings saved before it existed
   assert.equal(viewSettings.schema.parse(migrateViewSettings({ boardView: "all", sources: {} }, 3)).projectsOpen, true);
   assert.equal(viewSettings.schema.parse({ projectsOpen: false }).projectsOpen, false);
   assert.equal(viewSettings.schema.parse({ projectsOpen: "nope" }).projectsOpen, true);
+});
+
+test("older navigation settings start tickets at latest without discarding other choices", () => {
+  const old = navSettings.schema.parse({ openAtLatest: false, splitInbox: false });
+  assert.equal(old.openTicketsAtTop, false);
+  assert.equal(old.splitInbox, false);
+  assert.equal(navSettings.schema.parse({ openTicketsAtTop: true }).openTicketsAtTop, true);
 });

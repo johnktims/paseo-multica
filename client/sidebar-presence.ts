@@ -1,11 +1,10 @@
-// "The Multica sidebar view is on screen": the sidebar view counts itself in while mounted, and a
-// wide Multica screen then drops its own rail, which would show the same navigation twice. The
-// sidebar view and the screen can come from different installations of the plugin (one per host,
-// each with its own copy of this module), so the count lives on globalThis like the host links.
+// The sidebar and workspace may come from different hosts' installations, so their shared state
+// lives on globalThis like the host links.
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
 interface Presence {
   count: number;
+  compactInbox: number;
   // What the wide Multica screen shows, so the sidebar view can highlight it in place of the rail.
   current: unknown;
   listeners: Set<() => void>;
@@ -15,7 +14,7 @@ const KEY = Symbol.for("paseo-plugin-multica.sidebar-view");
 
 function presence(): Presence {
   const scope = globalThis as unknown as Record<symbol, Presence | undefined>;
-  return (scope[KEY] ??= { count: 0, current: null, listeners: new Set() });
+  return (scope[KEY] ??= { count: 0, compactInbox: 0, current: null, listeners: new Set() });
 }
 
 function notify() {
@@ -53,8 +52,21 @@ export function useSidebarViewPresence(): (width: number) => void {
   };
 }
 
-export function useSidebarViewShown(): boolean {
-  return useSyncExternalStore(subscribe, () => presence().count > 0);
+// The selected Paseo sidebar keeps ownership of Inbox when collapsed. Keep the shared field name
+// used by older installations on other hosts.
+export function useRegisterInboxSidebar(): void {
+  useEffect(() => {
+    presence().compactInbox = (presence().compactInbox ?? 0) + 1;
+    notify();
+    return () => {
+      presence().compactInbox -= 1;
+      notify();
+    };
+  }, []);
+}
+
+export function useInboxSidebar(): boolean {
+  return useSyncExternalStore(subscribe, () => (presence().compactInbox ?? 0) > 0);
 }
 
 // The wide screen says what it shows (null when it closes); the sidebar view reads it.

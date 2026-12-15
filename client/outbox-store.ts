@@ -8,7 +8,9 @@
 import { useSettings } from "@getpaseo/plugin/client";
 import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
-import { addCommentRpc, chatSendRpc, outboxSettings, prOpRunRpc, prPageRpc, type StagedFile } from "../shared/contracts";
+import { removePriority } from "./priority-tickets";
+import { keepActive } from "./active-tickets";
+import { addCommentRpc, type IssueCard, chatSendRpc, outboxSettings, prOpRunRpc, prPageRpc, type StagedFile } from "../shared/contracts";
 import { draftPageKey, readDraft, requestDraftFocus, writeDraft } from "./drafts";
 import { releasePreviews, restoreImages } from "./pending-images-store";
 import { subscribeLinks, transportFor } from "./host-links";
@@ -180,9 +182,16 @@ async function send(entry: OutboxEntry) {
       : await withTimeout(callOn(parseSourceKey(entry.source), addCommentRpc, sendInput(current())));
     update((entries) => markSent(entries, entry.id, posted.id));
     if (entry.files?.length) releasePreviews(entry.files.map((file) => file.id));
+    if (!chatIdOf(entry)) {
+      const source = parseSourceKey(entry.source);
+      const key = keyFor(source, "issue", entry.issueId);
+      const ticket = [...state.clients].map((client) => client.getQueryData<Pick<IssueCard, "identifier" | "title">>(key)).find(Boolean);
+      keepActive(source, { issueId: entry.issueId, identifier: ticket?.identifier ?? entry.identifier ?? entry.issueId, title: ticket?.title ?? entry.identifier ?? entry.issueId });
+    }
     refresh(entry);
     const done = state.onSent.get(entry.id);
     state.onSent.delete(entry.id);
+    if (entry.priorityAt) removePriority({ source: entry.source, issueId: entry.issueId, at: entry.priorityAt });
     done?.();
   } catch (error) {
     if (error instanceof HostUnavailableError) update((entries) => markWaiting(entries, entry.id));
@@ -300,6 +309,11 @@ export function useOutboxRuntime(client: QueryClient) {
     if (!state.hydrated) {
       state.hydrated = true;
       const merged = merge(state.entries, settings.values.entries, state.removed);
+      for (const entry of merged) {
+        if (entry.priorityAt && entry.status === "sent") {
+          removePriority({ source: entry.source, issueId: entry.issueId, at: entry.priorityAt });
+        }
+      }
       if (merged !== state.entries) {
         update(() => merged);
         // What was saved needs no saving again.

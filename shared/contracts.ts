@@ -767,11 +767,6 @@ const sourcePrefs = z.object({
 
 export type SourcePrefs = z.infer<typeof sourcePrefs>;
 
-// `identifier` (the ticket key) titles the screen the sidebar reopens; older settings lack it.
-const lastTicket = z.object({ source: z.string(), issueId: z.string(), scope: z.string(), identifier: z.string().optional() });
-
-export type LastTicket = z.infer<typeof lastTicket>;
-
 // Version 1 defaulted the assignee filter to Me, My agents and Unassigned · mine, which hid tickets
 // without the user asking. That exact list was the default, not a choice, so it becomes Everyone;
 // any other list was picked by the user and stays.
@@ -788,11 +783,9 @@ export function migrateViewSettings(values: unknown, fromVersion: number): unkno
   if (fromVersion >= 3) return values;
   let old = (values && typeof values === "object" ? values : {}) as Record<string, unknown>;
   if (fromVersion < 2) old = fromVersion1(old);
-  const ticket = old.lastTicket as { issueId?: unknown; scope?: unknown } | null | undefined;
   return {
     categories: old.categories,
     boardView: old.boardView,
-    lastTicket: ticket && typeof ticket.issueId === "string" && typeof ticket.scope === "string" ? { source: LEGACY_SOURCE, issueId: ticket.issueId, scope: ticket.scope } : null,
     sources: { [LEGACY_SOURCE]: { selection: old.selection, assignees: old.assignees, quickCreateAgentId: old.quickCreateAgentId } },
   };
 }
@@ -831,7 +824,6 @@ export const viewSettings = defineSettings({
     projectsOpen: z.boolean().catch(true).default(true),
     // Whether the navigation's Paseo section (issue #63) is expanded. Absent means open.
     paseoOpen: z.boolean().catch(true).default(true),
-    lastTicket: lastTicket.nullable().catch(null).default(null),
     sources: z.record(z.string(), sourcePrefs).default({}),
     // Chat (issue #100): whether the side panel is open on wide layouts, and the chat it showed last
     // (its source and id). Absent means closed.
@@ -843,7 +835,7 @@ export const viewSettings = defineSettings({
 export type ViewSettings = z.infer<typeof viewSettings.schema>;
 
 // What one source's screens read: the device-wide values and that source's own.
-export type ViewPrefs = SourcePrefs & Pick<ViewSettings, "categories" | "boardView"> & { lastTicket: { issueId: string; scope: string; identifier?: string } | null };
+export type ViewPrefs = SourcePrefs & Pick<ViewSettings, "categories" | "boardView">;
 
 // Device settings for the navigation itself, on the plugin's settings page.
 export const navSettings = defineSettings({
@@ -856,8 +848,8 @@ export const navSettings = defineSettings({
     // Host colour chosen on this device, by host id: a theme colour token (client/host-color.ts).
     // A host not listed, or listed with anything else, gets its automatic colour.
     hostColors: z.record(z.string(), z.string()).catch({}).default({}),
-    // Tickets open scrolled to their newest activity (issue #57). Unset (older saves) is on.
-    openAtLatest: z.boolean().catch(true).default(true),
+    // An explicit opt-out for opens from lists other than the Inbox. Older saves default to latest.
+    openTicketsAtTop: z.boolean().catch(false).default(false),
     // The navigation's Paseo section: workspaces, agents and terminals (issue #63). Unset is on.
     showPaseo: z.boolean().catch(true).default(true),
     // Pull requests and tickets named in text open in the plugin (issue #126). Unset is on.
@@ -894,6 +886,20 @@ export const searchSettings = defineSettings({
   }),
 });
 export type SearchSettings = z.infer<typeof searchSettings.schema>;
+
+export const activeTicketSettings = defineSettings({
+  id: "active-tickets",
+  scope: "device",
+  version: 1,
+  schema: z.object({ tickets: z.array(recentTicket).max(5).catch([]).default([]) }),
+});
+
+export const priorityTicketSettings = defineSettings({
+  id: "priority-tickets",
+  scope: "device",
+  version: 1,
+  schema: z.object({ tickets: z.array(recentTicket).catch([]).default([]) }),
+});
 
 // Inbox filters (issue #138, client/inbox-filter.ts), a superset of Multica's own inbox filters with
 // its names. Values are never a bare id, since several hosts are several workspaces: a person or agent
@@ -996,6 +1002,7 @@ const outboxEntrySchema = z.object({
   sentAt: z.string().nullable(),
   pr: z.object({ repo: z.string(), number: z.number(), body: z.string(), done: z.boolean() }).nullable(),
   dismissed: z.boolean(),
+  priorityAt: z.string().optional(),
   // A chat message's typed text and the page it went with (issue #157), for Edit.
   context: z
     .object({

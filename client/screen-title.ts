@@ -3,6 +3,8 @@
 // sub-issues elsewhere), so on a phone it names the list it was opened from ("Inbox", "Issues") and
 // the page's own context row names the ticket shown. Older links (no `list`) keep "KEY · title".
 
+import { boardSectionFromParams } from "./nav-sections.ts";
+
 export const INBOX_TICKET_SCOPE = "inbox-ticket";
 // The param a phone's ticket openers set to the list's name.
 export const LIST_PARAM = "list";
@@ -12,7 +14,7 @@ export function issueScreenTitle(params: Record<string, string | undefined>, opt
   if (opts.inboxList && (!params.issueId || opts.moved)) return "Inbox";
   if (params.issueId && opts.moved) return "Multica";
   if (params.issueId && params.scope === INBOX_TICKET_SCOPE) return "Inbox";
-  if (params.issueId && params[LIST_PARAM]) return params[LIST_PARAM]!;
+  if (params.issueId && params[LIST_PARAM]) return params[LIST_PARAM] === "My issues" ? ISSUES_LIST : params[LIST_PARAM]!;
   if (params.identifier) return params.title ? `${params.identifier} · ${params.title}` : params.identifier;
   return "Ticket";
 }
@@ -23,9 +25,7 @@ export function titleKey(params: Record<string, string | undefined>): string | u
 }
 
 // The board screen's title (issue #154): a phone shows it in Paseo's header bar, so each section names
-// itself. `entry` is the navigation entry that opened the board ("mine" for My issues); no section is
-// the navigation itself (the phone's home), and a screen the host picker moved keeps "Multica".
-export const ENTRY_PARAM = "entry";
+// itself, and a screen the host picker moved keeps "Multica".
 
 const SECTION_TITLES: Record<string, string> = {
   search: "Search",
@@ -36,14 +36,12 @@ const SECTION_TITLES: Record<string, string> = {
   agents: "Agents",
 };
 
-export function sectionTitle(section: string | undefined, view?: string): string {
-  if (section === "board") return view === "mine" ? "My issues" : ISSUES_LIST;
+export function sectionTitle(section: string | undefined): string {
+  if (section === "board") return ISSUES_LIST;
   return (section && SECTION_TITLES[section]) ?? "Multica";
 }
 
 export function boardScreenTitle(params: Record<string, string | undefined>, opts: { moved: boolean }): string {
   if (opts.moved) return "Multica";
-  // Older pushes open the inbox with `view: "inbox"`.
-  const section = params.section ?? (params.view === "inbox" ? "inbox" : undefined);
-  return sectionTitle(section, params[ENTRY_PARAM]);
+  return sectionTitle(boardSectionFromParams(params));
 }

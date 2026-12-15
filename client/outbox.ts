@@ -48,6 +48,8 @@ export interface OutboxEntry {
   // Images staged on the message's host (SWE-1658: pending-images.ts); their ids go with the send.
   // Missing from entries saved by an older version.
   files?: StagedFile[] | null;
+  // The specific Priority entry this reply finishes when acknowledged.
+  priorityAt?: string;
 }
 
 export interface OutboxContext {
@@ -55,7 +57,7 @@ export interface OutboxContext {
   page: ChatPage;
 }
 
-export type NewEntry = Pick<OutboxEntry, "id" | "source" | "issueId" | "identifier" | "parentId" | "content" | "draftKey"> & { pr?: Omit<OutboxPrStep, "done"> | null; context?: OutboxContext | null; files?: StagedFile[] | null };
+export type NewEntry = Pick<OutboxEntry, "id" | "source" | "issueId" | "identifier" | "parentId" | "content" | "draftKey" | "priorityAt"> & { pr?: Omit<OutboxPrStep, "done"> | null; context?: OutboxContext | null; files?: StagedFile[] | null };
 
 // A sent entry is shown until the ticket's comments include it; one nobody looks at goes after this.
 export const SENT_KEEP_MS = 120_000;

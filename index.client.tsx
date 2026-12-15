@@ -14,10 +14,12 @@ import { CommandSettings } from "./client/command-settings";
 import { RapidSettings, toggleJumpToNext, useJumpToNext } from "./client/rapid-view";
 import { registerShortcuts } from "./client/shortcut-runtime";
 import { MulticaScreen } from "./client/screen";
+import { useInboxSidebar } from "./client/sidebar-presence";
 import { MulticaSidebarView } from "./client/sidebar-view";
 import { updateViewSettings } from "./client/view-prefs";
 import { movedByPicker } from "./client/routing";
 import { ownHostId } from "./client/host-links";
+import { useVisibleDrawerTicket } from "./client/drawer-ticket";
 import { boardScreenTitle, issueScreenTitle } from "./client/screen-title";
 import { SettingsChatRow } from "./client/chat-sidebar";
 import { PASEO_THEMES, usePaletteTheme } from "./client/palette";
@@ -37,13 +39,13 @@ function themed<P extends { theme: PluginTheme }>(Component: ComponentType<P>): 
   };
 }
 
-// Opens Multica. The first open of a session returns to the last ticket, opened by its own host's
-// copy of the plugin (routing.ts) so Paseo's header names that host.
-function MulticaItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
+function MulticaItem({ currentScreen, openScreen, host }: PluginSidebarItemProps) {
   // Keeps Jump to next readable for the Command Center's toggle while no Multica screen is open.
   useJumpToNext();
-  // Always the Multica home: reopening the last ticket landed on stale ones (issue #174).
-  const open = () => openScreen({ screenId: "board" });
+  useVisibleDrawerTicket(host.id, currentScreen);
+  const inboxInSidebar = useInboxSidebar();
+  if (inboxInSidebar) return null;
+  const open = () => openScreen({ screenId: "board", params: { section: "inbox", at: String(Date.now()) } });
   return <SidebarRow icon="LayoutDashboard" active={currentScreen !== null} onPress={open} />;
 }
 
@@ -103,7 +105,7 @@ export default function contribute(client: PluginClientContext) {
         toggleJumpToNext();
       } else if (run.kind === "paseo") {
         updateViewSettings((current) => (current.paseoOpen ? current : { ...current, paseoOpen: true }));
-        context.openScreen({ screenId: "board", params: { paseo: "1", at } });
+        context.openScreen({ screenId: "board", params: { section: "navigation", at } });
       } else if (run.kind === "create") {
         context.openScreen({ screenId: "board", params: { create: "1", at } });
       } else if (run.kind === "chat") {

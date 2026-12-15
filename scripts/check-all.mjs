@@ -50,7 +50,7 @@ const SETS = {
   scroll: "plain", pr: "plain", "pr-actions": "plain", "pr-list": "plain", push: "plain", keys: "plain",
   connections: "plain", theme: "plain", motion: "plain", chat: "plain", loading: "plain", back: "plain",
   enter: "plain", measure: "plain", "inbox-filters": "plain", "inbox-usability": "plain",
-  notices: "plain", rotate: "plain", uploads: "plain",
+  "inbox-home": "plain", notices: "plain", rotate: "plain", uploads: "plain",
   "chat-everywhere": "paseo",
   board: "scaled",
   attachments: "two", hosts: "two", down: "two", search: "two", hop: "two", "slow-host": "two",

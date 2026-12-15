@@ -2,7 +2,7 @@ import { PrChips, usePrsFor } from "./pr-list";
 import { countRender } from "./perf";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Animated, PanResponder, Pressable, Text, View } from "react-native";
 import { ActivityBadge } from "./activity-badge";
 import { isHorizontalDrag, rowPressHandlers, sameRow, settleSwipe, SWIPE_REVEAL, swipeOffset, type InboxRow } from "./inbox-list";
@@ -40,6 +40,8 @@ function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen,
   const hover = useWebHover();
   const at = useRef(0);
   const start = useRef(0);
+  const direction = useRef(-1);
+  const [side, setSide] = useState<"left" | "right">("right");
   // On the web a drag still ends in a click on the row; it must not count as a tap.
   const swiped = useRef(false);
   const latest = useRef({ onSwipeOpen });
@@ -61,21 +63,26 @@ function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen,
 
   const pan = useRef(
     PanResponder.create({
-      onMoveShouldSetPanResponderCapture: (_event, gesture) => isHorizontalDrag(gesture.dx, gesture.dy),
+      onMoveShouldSetPanResponderCapture: (_event, gesture) => {
+        if (!isHorizontalDrag(gesture.dx, gesture.dy, gesture.moveX - gesture.dx)) return false;
+        direction.current = Math.sign(at.current || gesture.dx);
+        return true;
+      },
       onPanResponderGrant: () => {
         x.stopAnimation();
         start.current = at.current;
+        setSide(direction.current > 0 ? "left" : "right");
       },
-      onPanResponderMove: (_event, gesture) => x.setValue(swipeOffset(start.current, gesture.dx)),
+      onPanResponderMove: (_event, gesture) => x.setValue(swipeOffset(start.current, direction.current * Math.max(-Math.abs(start.current), direction.current * gesture.dx))),
       onPanResponderRelease: (_event, gesture) => {
         swiped.current = true;
         setTimeout(() => (swiped.current = false), 300);
-        const target = settleSwipe(swipeOffset(start.current, gesture.dx), gesture.vx);
+        const target = settleSwipe(swipeOffset(start.current, gesture.dx), gesture.vx, direction.current);
         rest(target);
         latest.current.onSwipeOpen(target !== 0);
       },
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderTerminate: () => rest(at.current <= -SWIPE_REVEAL / 2 ? -SWIPE_REVEAL : 0),
+      onPanResponderTerminationRequest: () => true,
+      onPanResponderTerminate: () => rest(start.current),
     }),
   ).current;
 
@@ -87,7 +94,11 @@ function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen,
           accessibilityRole="button"
           accessibilityLabel={`Archive ${row.title}`}
           onPress={onArchive}
-          style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: SWIPE_REVEAL, alignItems: "center", justifyContent: "center", backgroundColor: colors.danger }}
+          accessible={swipeOpen}
+          accessibilityElementsHidden={!swipeOpen}
+          importantForAccessibility={swipeOpen ? "auto" : "no-hide-descendants"}
+          aria-hidden={!swipeOpen}
+          style={{ position: "absolute", [side]: 0, top: 0, bottom: 0, width: SWIPE_REVEAL, alignItems: "center", justifyContent: "center", backgroundColor: colors.danger }}
         >
           <Text style={{ ...font.body, color: colors.onDanger, fontWeight: weight.semibold }}>Archive</Text>
         </Pressable>
@@ -100,6 +111,8 @@ function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen,
           accessibilityRole="button"
           accessibilityLabel={`${row.title}, ${row.unread ? "unread" : "read"}`}
           accessibilityState={{ selected }}
+          accessibilityActions={swipeable ? [{ name: "archive", label: "Archive notification" }] : undefined}
+          onAccessibilityAction={({ nativeEvent }) => { if (swipeable && nativeEvent.actionName === "archive") onArchive(); }}
           // react-native-web drops aria-selected on a button; the browser checks find the open row by this.
           testID={selected ? "inbox-row-selected" : undefined}
           {...rowPressHandlers({ swiped: () => swiped.current, swipeOpen, onOpen, onMenu, onSwipeOpen })}

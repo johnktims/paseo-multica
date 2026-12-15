@@ -21,13 +21,12 @@ interface QueueViewProps {
   theme: PluginTheme;
   issues: IssueCard[];
   initialIssueId: string;
-  scope: string;
   compact: boolean;
   onRefresh(): Promise<unknown>;
   onOpenPr(repo: string, number: number, issueId: string): void;
 }
 
-export function QueueView({ theme, issues, initialIssueId, scope, compact, onRefresh, onOpenPr }: QueueViewProps) {
+export function QueueView({ theme, issues, initialIssueId, compact, onRefresh, onOpenPr }: QueueViewProps) {
   const updateViewPrefs = useUpdateViewPrefs();
   const qk = useKey();
   const colors = paletteOf(theme);
@@ -68,8 +67,6 @@ export function QueueView({ theme, issues, initialIssueId, scope, compact, onRef
     if (!frozen) setFrozen(queue);
     const wrapped = wrapIndex(next, queue.length);
     setPosition(wrapped);
-    const ticket = queue[wrapped];
-    if (ticket) updateViewPrefs({ lastTicket: { issueId: ticket.id, scope } });
   }
 
   function restart(nextCategories = categories) {

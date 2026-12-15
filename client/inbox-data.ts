@@ -156,7 +156,7 @@ export function useFilterCatalogs(sources: readonly Source[]): Catalogs {
 }
 
 // The tab's rows through the device's inbox filter.
-export function useFilteredInboxRows(page: InboxPage, sources: readonly Source[]): FilteredInboxRows {
+export function useFilteredInboxRows(page: InboxPage, sources: readonly Source[], excluded?: ReadonlySet<string>): FilteredInboxRows {
   const tab = page === "updates" ? "inbox" : page;
   const split = useSplitInbox() && tab === "inbox";
   const catalogs = useFilterCatalogs(sources);
@@ -164,11 +164,14 @@ export function useFilteredInboxRows(page: InboxPage, sources: readonly Source[]
   const listId = inboxListId(tab, sources);
   const side = split ? page === "updates" ? "updates" : "needs" : "all";
   const all = useMemoBy(() => {
-    if (!split) return list.rows;
-    let kept = pinned.get(listId);
-    if (!kept) pinned.set(listId, (kept = new Map()));
-    return keepSide(list.rows, side === "needs", kept);
-  }, [list.rows, side, listId]);
+    let rows = list.rows;
+    if (split) {
+      let kept = pinned.get(listId);
+      if (!kept) pinned.set(listId, (kept = new Map()));
+      rows = keepSide(rows, side === "needs", kept);
+    }
+    return excluded?.size ? rows.filter((row) => !excluded.has(row.key)) : rows;
+  }, [list.rows, side, listId, excluded]);
   const olderSources = split ? [...new Set(list.rows.filter((row) => row.olderInbox).map(sourceKey))] : [];
   const prefs = useInboxFilters();
   const filters = shownFilters(prefs.filters, { sources: sources.map(sourceKey), catalogs: catalogs.bySource }, all);

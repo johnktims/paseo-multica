@@ -1,8 +1,20 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
-import { useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
-import { CHAT_INBOX_PREFIX, isNoticeId } from "../shared/contracts";
+import { activeTicketInput, keepActive, selectActive } from "./active-tickets";
+import { ActiveTicketsView } from "./active-tickets-view";
+import { SearchView, type SearchOpen } from "./search-view";
+import { applyNavTarget } from "./nav";
+import { selectionKey } from "./picker";
+import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
+import { useMemo, useRef, useState } from "react";
+import { Keyboard, Pressable, Text, View } from "react-native";
+import { CHAT_INBOX_PREFIX, isNoticeId, type RecentTicket } from "../shared/contracts";
+import { openDrawerSelection } from "./drawer-ticket";
+import { PriorityDrawer, RunningDrawer } from "./priority-drawer";
+import { priorityInput, usePriorityTickets } from "./priority-tickets";
+import type { PriorityDrop } from "./priority-drag";
+import { ListEmpty } from "./list-state";
+import { useInboxSidebar } from "./sidebar-presence";
 import { NoticePane, NoticeSheet } from "./inbox-notice";
 import { nextAfter } from "./inbox-list";
 import { useOpenChat } from "./chat-panel";
@@ -13,7 +25,7 @@ import { rowKey } from "./inbox-list";
 import { InboxList } from "./inbox-list-view";
 import { InboxTicket, UndoToastRow } from "./inbox-ticket";
 import { inboxPanes } from "./pane-layout";
-import { sourceOf, sourceParams } from "./source";
+import { parseSourceKey, sourceOf, sourceParams } from "./source";
 import { useOpener } from "./open-on";
 import { INBOX_TICKET_SCOPE } from "./ticket-queue";
 import { font, radii, space, weight } from "./tokens";
@@ -26,14 +38,48 @@ export interface InboxViewProps {
   theme: PluginTheme;
   compact: boolean;
   onNewIssue(): void;
+  onOpenNavigation?(): void;
   openScreen(input: PluginOpenScreenInput): void;
+  beforeOpen?(): void;
+}
+
+let sidebarActive = false;
+
+export function InboxSidebarHint({ theme }: { theme: PluginTheme }) {
+  return <ListEmpty theme={theme} title="Inbox is in the Paseo sidebar" hint="Open the sidebar to see Priority, Inbox and Search." />;
+}
+
+export function InboxScreenView(props: InboxViewProps) {
+  const sidebar = useInboxSidebar();
+  if (sidebar) {
+    return <InboxSidebarHint theme={props.theme} />;
+  }
+  return <InboxView {...props} />;
 }
 
 // Wide layouts: the list on the left and the selected ticket on the right. Compact: the list, and a
 // tap pushes the ticket screen.
-export function InboxView({ theme, compact, openScreen, onNewIssue }: InboxViewProps) {
+export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNavigation, beforeOpen }: InboxViewProps) {
   const colors = paletteOf(theme);
   const split = useSplitInbox();
+  const [active, setActiveState] = useState(() => Boolean(beforeOpen) && sidebarActive);
+  const setActive = (next: boolean) => {
+    if (beforeOpen) sidebarActive = next;
+    setActiveState(next);
+  };
+  const [search, setSearch] = useState(false);
+  const priorityZone = useRef<View>(null);
+  const [dragging, setDragging] = useState(false);
+  const drop: PriorityDrop = {
+    start: () => setDragging(true),
+    cancel: () => setDragging(false),
+    end(x, y, add) {
+      setDragging(false);
+      priorityZone.current?.measureInWindow((left, top, width, height) => {
+        if (width > 0 && height > 0 && x >= left && x <= left + width && y >= top && y <= top + height) add();
+      });
+    },
+  };
   const [page, setTabState] = useState<InboxPage>(currentPage);
   const tab = !split && page === "updates" ? "inbox" : page;
   const [selected, setSelected] = useState<TicketRef | null>(null);
@@ -50,6 +96,40 @@ export function InboxView({ theme, compact, openScreen, onNewIssue }: InboxViewP
   // snooze or read toggle and shows that ticket again. The open ticket takes E, H and U.
   const hosts = useShownHosts();
   const opener = useOpener(openScreen);
+  const open = (hostId: string, input: PluginOpenScreenInput) => {
+    if (beforeOpen) {
+      if (search) {
+        Keyboard.dismiss();
+        setSearch(false);
+      }
+      openDrawerSelection(hostId, input, opener.open);
+      beforeOpen();
+    } else {
+      opener.open(hostId, input);
+    }
+  };
+  const openActive = (ticket: RecentTicket) => {
+    selectActive(ticket);
+    open(parseSourceKey(ticket.source).hostId, activeTicketInput(ticket));
+  };
+  const searchOpen: SearchOpen = {
+    ticket(source, ticket) {
+      keepActive(source, { ...ticket, title: ticket.title ?? ticket.identifier });
+      open(source.hostId, { screenId: "issue", params: { ...sourceParams(source), ...ticket, scope: "all", [LIST_PARAM]: ISSUES_LIST } });
+    },
+    pr(source, row) {
+      open(source.hostId, { screenId: "pr", params: { ...sourceParams(source), repo: row.repo, number: String(row.number), from: "search", ...(row.issueId ? { issueId: row.issueId } : {}) } });
+    },
+    project(source, id) {
+      applyNavTarget({ section: "board", view: "all", hostId: source.hostId, selection: selectionKey({ kind: "project", id }) }, hosts);
+      open(source.hostId, { screenId: "board", params: { section: "board" } });
+    },
+    agent(source, agent) {
+      const run = agent.activeRuns.find((item) => item.issueId) ?? agent.lastRun;
+      if (run?.issueId) open(source.hostId, { screenId: "issue", params: { ...sourceParams(source), issueId: run.issueId, scope: "all" } });
+      else open(source.hostId, { screenId: "board", params: { section: "agents" } });
+    },
+  };
   // J / K walk the rows the filters show (issue #138).
   const listId = inboxListId(tab === "updates" ? "inbox" : tab, hosts.shown);
   const orderedFor = useRef<string | null>(null);
@@ -59,7 +139,13 @@ export function InboxView({ theme, compact, openScreen, onNewIssue }: InboxViewP
     resetKept(listId);
     orderedFor.current = key;
   }
-  const listData = useFilteredInboxRows(tab, hosts.shown);
+  const { values: { tickets: priorityTickets } } = usePriorityTickets();
+  const priorityEnabled = Boolean(beforeOpen);
+  const excluded = useMemo(() => priorityEnabled ? new Set(priorityTickets.map((ticket) => {
+    const source = parseSourceKey(ticket.source);
+    return rowKey(source.hostId, ticket.issueId, source.connection);
+  })) : undefined, [priorityEnabled, priorityTickets]);
+  const listData = useFilteredInboxRows(tab, hosts.shown, excluded);
   const { rows } = listData;
   const { act, undo } = useInboxActions();
   const scope = useShortcutScope("inbox", !compact);
@@ -72,6 +158,10 @@ export function InboxView({ theme, compact, openScreen, onNewIssue }: InboxViewP
   // A local chat's row (its agent asks a permission, issue #106) opens that chat in the panel or the
   // sheet, where the permission is answered.
   const openChat = useOpenChat();
+  const openInboxChat = (source: TicketRef, chatId: string) => {
+    openChat(source, chatId);
+    if (beforeOpen) open(source.hostId, { screenId: "board", params: { section: "chat", at: String(Date.now()) } });
+  };
   // A notification on no ticket (issue #157): read, archived (the next row shown) or marked unread.
   const noticeRow = (key: string | null) => (key ? rows.find((row) => row.key === key) ?? null : null);
   const archiveNotice = (row: (typeof rows)[number]) => {
@@ -108,8 +198,18 @@ export function InboxView({ theme, compact, openScreen, onNewIssue }: InboxViewP
       page={tab}
       list={listData}
       split={split}
-      onTab={setTab}
+      onTab={(next) => { setActive(false); setTab(next); }}
+      onSearch={compact ? () => setSearch(true) : undefined}
+      sidebar={Boolean(beforeOpen)}
+      priorityDrop={beforeOpen ? drop : undefined}
+      prioritySeparated={Boolean(excluded?.size)}
+      activeLabel={beforeOpen ? "Running" : undefined}
+      active={compact && active ? (beforeOpen
+        ? <RunningDrawer theme={theme} drop={drop} onOpen={openActive} />
+        : <ActiveTicketsView theme={theme} onOpen={openActive} />) : null}
+      onActive={compact ? () => setActive(!active) : undefined}
       onNewIssue={onNewIssue}
+      onOpenNavigation={onOpenNavigation}
       selectedKey={compact || !selected ? null : rowKey(selected.hostId, selected.issueId, selected.connection)}
       chatButton={listAlone}
       onOpen={(row) =>
@@ -118,9 +218,9 @@ export function InboxView({ theme, compact, openScreen, onNewIssue }: InboxViewP
             ? setNoticeKey(row.key)
             : setSelected({ ...sourceOf(row), issueId: row.issueId })
           : row.chatId
-          ? (openChat(sourceOf(row), row.chatId), !compact && setSelected({ ...sourceOf(row), issueId: row.issueId }))
+          ? (openInboxChat(row, row.chatId), !compact && setSelected({ ...sourceOf(row), issueId: row.issueId }))
           : compact
-          ? opener.open(row.hostId, { screenId: "issue", params: { issueId: row.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(row), ...(row.identifier ? { identifier: row.identifier } : {}), ...(row.title ? { title: row.title } : {}) } })
+          ? open(row.hostId, { screenId: "issue", params: { issueId: row.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(row), ...(row.identifier ? { identifier: row.identifier } : {}), ...(row.title ? { title: row.title } : {}) } })
           : setSelected({ ...sourceOf(row), issueId: row.issueId })
       }
     />
@@ -129,7 +229,26 @@ export function InboxView({ theme, compact, openScreen, onNewIssue }: InboxViewP
     const notice = noticeRow(noticeKey);
     return (
       <View style={{ flex: 1 }}>
-        {list}
+        <View style={{ flex: 1 }} pointerEvents={search ? "none" : "auto"} accessibilityElementsHidden={search} importantForAccessibility={search ? "no-hide-descendants" : "auto"} aria-hidden={search}>
+          {beforeOpen && (
+            <PriorityDrawer theme={theme} zone={priorityZone} dragging={dragging} onOpen={(ticket) => {
+              // The priority review stays with the installation that owns the drawer.
+              // The input still carries the ticket's own host and connection for its actions.
+              open(opener.here, priorityInput(ticket));
+            }} />
+          )}
+          {list}
+        </View>
+        {search && (
+          <View style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}>
+            <SearchView theme={theme} compact open={searchOpen} onOpenActive={openActive} onClose={() => setSearch(false)}
+              onChooseSources={beforeOpen && onOpenNavigation ? () => {
+                Keyboard.dismiss();
+                setSearch(false);
+                onOpenNavigation();
+              } : undefined} />
+          </View>
+        )}
         <NoticeSheet theme={theme} row={notice} open={Boolean(notice)} onClose={() => setNoticeKey(null)} onArchive={() => notice && archiveNotice(notice)} onUnread={() => (notice && act(notice, "unread"), setNoticeKey(null))} onRead={() => notice && act(notice, "read")} />
       </View>
     );
