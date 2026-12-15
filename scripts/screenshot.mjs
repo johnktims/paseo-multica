@@ -4089,6 +4089,7 @@ async function shootSearch(context, label, compact) {
   // the ids are random on each start, so half the runs began on Build box, where a Build box ticket
   // opens in place and Back leaves the page instead of returning to Search.
   await page.goto(`${url}h/${encodeURIComponent(readFileSync(join(home, "server-id"), "utf8").trim())}/plugin/multica/surface/board`);
+  if (compact) await phoneNavigation(page);
   await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
   await expectPicker(page, "Laptop", "Search's starting screen");
   await settle(page, 800);
