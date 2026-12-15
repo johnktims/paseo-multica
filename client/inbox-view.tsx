@@ -14,7 +14,7 @@ import { PriorityDrawer, RunningDrawer } from "./priority-drawer";
 import { priorityInput, usePriorityTickets } from "./priority-tickets";
 import type { PriorityDrop } from "./priority-drag";
 import { ListEmpty } from "./list-state";
-import { useCompactInboxSidebar } from "./sidebar-presence";
+import { useInboxSidebar } from "./sidebar-presence";
 import { NoticePane, NoticeSheet } from "./inbox-notice";
 import { nextAfter } from "./inbox-list";
 import { useOpenChat } from "./chat-panel";
@@ -46,12 +46,12 @@ export interface InboxViewProps {
 let sidebarActive = false;
 
 export function InboxSidebarHint({ theme }: { theme: PluginTheme }) {
-  return <ListEmpty theme={theme} title="Inbox is in the Paseo sidebar" hint="Open the sidebar for Inbox, Search, Active and More." />;
+  return <ListEmpty theme={theme} title="Inbox is in the Paseo sidebar" hint="Open the sidebar to see Priority, Inbox and Search." />;
 }
 
 export function InboxScreenView(props: InboxViewProps) {
-  const sidebar = useCompactInboxSidebar();
-  if (props.compact && sidebar) {
+  const sidebar = useInboxSidebar();
+  if (sidebar) {
     return <InboxSidebarHint theme={props.theme} />;
   }
   return <InboxView {...props} />;

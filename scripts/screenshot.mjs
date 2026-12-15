@@ -31,6 +31,7 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // link and the setting turned off still open the browser. A fresh daemon per size, phone first.
 // --only loading: the ticket and the inbox while a slow host is still answering (skeletons).
 // --only search: Search across two hosts (needs --second-home, like hosts).
+// --only sidebar-view: Inbox in Paseo's desktop sidebar, workspace ticket, collapse and fallback.
 // --only local: the "Local (Paseo)" connection (issue #88): adds it in the settings, then the board and a
 // ticket read from the host's own Paseo workspaces and agents. Run `scripts/dev-daemon.sh seed-local`
 // on a fresh dev daemon first.
@@ -6142,27 +6143,47 @@ async function shootCommand(context, label, compact) {
   await page.close();
 }
 
-// Wide: the Multica sidebar view picked in Settings → Sidebar replaces the screen's own rail; with
-// the Paseo sidebar collapsed the rail comes back. The last wide shot: the view stays picked.
+// Wide: the selected Paseo sidebar owns Inbox, including when it is collapsed. A ticket and its
+// composer stay in the workspace. Selecting the default view restores the full-screen fallback.
 async function shootSidebarView(page, label) {
+  const workspace = new URL(page.url());
+  workspace.search = "";
+  workspace.searchParams.set("param.section", "inbox");
   await page.getByTestId("sidebar-settings").click();
   await page.getByText("Sidebar", { exact: true }).first().click();
   await page.getByText("Default view", { exact: true }).first().click();
   await page.getByRole("menuitem", { name: "Multica" }).click();
   await page.getByText("Back", { exact: true }).first().click();
-  await settle(page, 800);
-  const entry = await boardInbox(page, false);
-  await entry.click();
-  await page.getByRole("tab", { name: "Show Archived" }).waitFor({ timeout: 30_000 });
-  await settle(page, 800);
-  if ((await page.getByRole("button", { name: "Open Search", exact: true }).count()) !== 1) throw new Error("the rail and the sidebar view both showed");
+  const sidebar = page.getByTestId("plugin-sidebar-view");
+  const inbox = sidebar.getByTestId("multica-sidebar-inbox");
+  const archived = inbox.getByRole("tab", { name: "Show Archived" });
+  const rail = page.getByTestId("multica-workspace-navigation");
+  const inboxInSidebar = page.getByText("Inbox is in the Paseo sidebar", { exact: true });
+  await page.goto(workspace.href);
+  await archived.waitFor();
+  await inboxInSidebar.waitFor();
+  if (await rail.count() || await page.getByRole("tab", { name: "Show Archived" }).count() !== 1) {
+    throw new Error("The workspace showed a duplicate Inbox or navigation rail");
+  }
   await shoot(page, `${label}-sidebar-view`);
-  console.log(`${label}: the Multica sidebar view replaced the rail`);
-  await page.getByTestId("menu-button").filter({ visible: true }).first().click();
+  await inbox.getByRole("button", { name: /, (un)?read$/ }).first().click();
+  await page.getByRole("textbox", { name: /comment/i }).filter({ visible: true }).first().waitFor();
+  if (await rail.count()) throw new Error("Opening a sidebar ticket added a workspace rail");
+  await shoot(page, `${label}-sidebar-ticket`);
+  const menu = page.getByTestId("menu-button").filter({ visible: true }).first();
+  if (await inbox.isVisible()) await menu.click();
   await settle(page, 600);
-  if ((await page.getByRole("button", { name: "Open Search", exact: true }).count()) !== 1) throw new Error("collapsing the sidebar did not bring the rail back");
-  await page.getByTestId("menu-button").filter({ visible: true }).first().click();
-  await settle(page, 600);
+  if (await rail.count()) throw new Error("Collapsing the selected sidebar brought the workspace rail back");
+  if (!(await inbox.isVisible())) await menu.click();
+  await archived.waitFor();
+  await page.goto(`${url}settings`);
+  await page.getByText("Sidebar", { exact: true }).first().click();
+  await page.getByRole("button", { name: "View: Multica", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Default view", exact: true }).click();
+  await page.goto(workspace.href);
+  await rail.waitFor();
+  await page.getByRole("tab", { name: "Show Archived" }).waitFor();
+  console.log(`${label}: Inbox stayed in the Paseo sidebar, ticket opened in the workspace, and Default view restored the fallback`);
 }
 
 // Multica theme (issue #103): the board, a ticket, the inbox and chat in dark mode; the board and a
@@ -7583,9 +7604,16 @@ try {
     }
     const viewport = SIZES[label];
     const compact = label === "phone";
+    if (only === "sidebar-view" && compact) continue;
     const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, ...((only === "scroll" || only === "phone-inbox-poc" || only === "priority-inbox") && compact ? { hasTouch: true } : {}) });
     const page = await context.newPage();
     await openApp(page, compact);
+    if (only === "sidebar-view") {
+      await openMultica(page, compact);
+      await shootSidebarView(page, label);
+      await context.close();
+      continue;
+    }
     if (only === "priority-inbox" && compact) {
       await shootPriorityInbox(context, page).catch(async (error) => {
         await shoot(page, "phone-priority-inbox-failure");

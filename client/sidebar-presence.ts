@@ -1,7 +1,5 @@
-// "The Multica sidebar view is on screen": the sidebar view counts itself in while mounted, and a
-// wide Multica screen then drops its own rail, which would show the same navigation twice. The
-// sidebar view and the screen can come from different installations of the plugin (one per host,
-// each with its own copy of this module), so the count lives on globalThis like the host links.
+// The sidebar and workspace may come from different hosts' installations, so their shared state
+// lives on globalThis like the host links.
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
 interface Presence {
@@ -54,13 +52,9 @@ export function useSidebarViewPresence(): (width: number) => void {
   };
 }
 
-export function useSidebarViewShown(): boolean {
-  return useSyncExternalStore(subscribe, () => presence().count > 0);
-}
-
-// On compact layouts the Inbox belongs to the selected sidebar view. The host can keep
-// that view mounted while its drawer is closed, so this signal is independent of its width.
-export function useRegisterCompactInboxSidebar(): void {
+// The selected Paseo sidebar keeps ownership of Inbox when collapsed. Keep the shared field name
+// used by older installations on other hosts.
+export function useRegisterInboxSidebar(): void {
   useEffect(() => {
     presence().compactInbox = (presence().compactInbox ?? 0) + 1;
     notify();
@@ -71,7 +65,7 @@ export function useRegisterCompactInboxSidebar(): void {
   }, []);
 }
 
-export function useCompactInboxSidebar(): boolean {
+export function useInboxSidebar(): boolean {
   return useSyncExternalStore(subscribe, () => (presence().compactInbox ?? 0) > 0);
 }
 

@@ -7,7 +7,7 @@ import { useShownHosts } from "./hosts";
 import { applyNavTarget, Nav, type NavTarget, type Section } from "./nav";
 import type { BoardViewName } from "../shared/contracts";
 import { ScreenRoot } from "./screen-root";
-import { useCurrentOnScreen, useRegisterCompactInboxSidebar, useSidebarViewPresence } from "./sidebar-presence";
+import { useCurrentOnScreen, useRegisterInboxSidebar, useSidebarViewPresence } from "./sidebar-presence";
 import { sourceParams } from "./source";
 import { useOpener } from "./open-on";
 import { sectionHost } from "./routing";
@@ -18,20 +18,20 @@ import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 // board's host, a list shown from one host on that host and a merged list here (routing.ts).
 export function MulticaSidebarView(props: PluginSidebarViewProps & { openScreen(input: PluginOpenScreenInput): void }) {
   const host = useOwnHostId();
-  // While this view is on screen, a wide Multica screen drops its own rail (a phone has none).
+  // Keep reporting width for workspaces opened from older plugin installations.
   const present = useSidebarViewPresence();
   if (!host) return null;
   return (
     <View style={{ flex: 1 }} onLayout={(event) => present(props.layout.compact ? 0 : event.nativeEvent.layout.width)}>
       <ScreenRoot screenHost={host} paseo={{ kind: "sidebar", hostId: host, navigation: props.navigation, active: props.active }}>
-        {props.layout.compact ? <SidebarInbox {...props} /> : <SidebarNav {...props} />}
+        <SidebarInbox {...props} />
       </ScreenRoot>
     </View>
   );
 }
 
 function SidebarInbox({ theme, layout, dismiss, openScreen }: PluginSidebarViewProps & { openScreen(input: PluginOpenScreenInput): void }) {
-  useRegisterCompactInboxSidebar();
+  useRegisterInboxSidebar();
   const [more, setMore] = useState(false);
   const opener = useOpener(openScreen);
   function openBoard(params: Record<string, string>) {
