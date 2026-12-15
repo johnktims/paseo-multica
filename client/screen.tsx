@@ -24,7 +24,7 @@ import { callOn, keyFor, recordSource, SourceProvider, useKey, useRpc, useSource
 import { useOpenOn } from "./open-on";
 import { MovedNote } from "./moved-note";
 import { hasDraft, ticketDraftPrefix } from "./drafts";
-import { movedByPicker, movedSection, sectionHost } from "./routing";
+import { boardSourceHost, movedByPicker, movedSection, sectionHost } from "./routing";
 import { TicketScreen } from "./ticket-screen";
 import { updateViewSettings, useViewSettings } from "./view-prefs";
 import { WorkingView } from "./working-view";
@@ -72,16 +72,17 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   const hosts = useShownHosts();
   const here = hosts.screenHost;
   const open = useOpenOn(openScreen, here);
-  // Paseo's host picker moved this screen here from the host it was opened on: show this host
-  // (turned on, and as the board), never the other host's ticket.
+  // Paseo's picker changes the route host. Returning to the original host clears the move flag,
+  // so the board still takes its source from the route rather than the last remembered board host.
   const moved = movedByPicker(params, here);
+  const paramSection = moved ? movedSection("board", params) : boardSectionFromParams(params);
+  const boardHost = boardSourceHost(params, here);
   useEffect(() => {
-    if (moved) hosts.focus(here);
-  }, [moved, here]);
+    if (moved || paramSection === "board") hosts.focus(boardHost);
+  }, [moved, paramSection, boardHost]);
   // Its note about the ticket it showed, until you go somewhere from here.
   const [movedNote, setMovedNote] = useState(moved && Boolean(params.ticket));
   const { settings } = useViewSettings();
-  const paramSection = moved ? movedSection("board", params) : boardSectionFromParams(params);
   // Chat on a wide layout is the side panel every Multica screen has (chat-host.tsx, issue #105):
   // asking for the chat section opens it and keeps the section. A phone's Chat is a screen of its own.
   const wideChat = paramSection === "chat" && !layout.compact;
@@ -241,7 +242,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   const keepBoard = !layout.compact;
   const [boardKept, setBoardKept] = useState(keepBoard && boardShown);
   if (keepBoard && boardShown && !boardKept) setBoardKept(true);
-  const board = hosts.board;
+  const board = hosts.sourceFor(boardHost);
   const boardSection = (shown: boolean) => (
     <SourceProvider key={sourceKey(board)} source={board}>
       <BoardSection onInbox={inboxInSidebar ? undefined : () => navigate({ section: "inbox" })} theme={theme} layout={layout} shown={shown} pickerRequest={pickerRequest} onRequestsDone={() => setPickerRequest(0)} onShowTicket={(target: DialogTarget) => {

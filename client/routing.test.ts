@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { movedByPicker, movedSection, planOpen, sectionHost } from "./routing.ts";
+import { boardSourceHost, movedByPicker, movedSection, planOpen, sectionHost } from "./routing.ts";
 
 const ticket = { screenId: "issue", params: { issueId: "i1", scope: "all", host: "b" } };
 
@@ -33,6 +33,21 @@ test("moving the picker back to the host a screen was opened on shows it again",
   const opened = planOpen("b", "a", true, ticket).input.params ?? {};
   assert.equal(movedByPicker(opened, "a"), true);
   assert.equal(movedByPicker(opened, "b"), false);
+});
+
+test("an Issues board follows the route host in both directions, including older links", () => {
+  const opened = planOpen("a", "a", false, { screenId: "board", params: { section: "board" } }).input.params!;
+  assert.equal(boardSourceHost(opened, "a"), "a");
+  assert.equal(boardSourceHost(opened, "b"), "b");
+  assert.equal(boardSourceHost(opened, "a"), "a");
+  assert.equal(boardSourceHost({ section: "board" }, "b"), "b");
+});
+
+test("an older host's board uses the requested source until the header moves the screen", () => {
+  const plan = planOpen("b", "a", false, { screenId: "board", params: { section: "board" } });
+  assert.equal(plan.via, "fallback");
+  assert.equal(boardSourceHost(plan.input.params!, "a"), "b");
+  assert.equal(boardSourceHost(plan.input.params!, "c"), "c");
 });
 
 test("the board belongs on its host; a merged list stays where it is; a single-host list on that host", () => {

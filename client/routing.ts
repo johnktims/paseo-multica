@@ -15,6 +15,7 @@
 import type { Section } from "./nav-sections.ts";
 
 export const ON_HOST = "onHost";
+const BOARD_SOURCE_HOST = "boardSourceHost";
 
 export type ScreenParams = Record<string, string>;
 
@@ -31,9 +32,12 @@ export interface OpenPlan {
 }
 
 export function planOpen(target: string, here: string, canOpenThere: boolean, input: ScreenInput): OpenPlan {
-  const { [ON_HOST]: _ignored, ...params } = input.params ?? {};
+  const { [ON_HOST]: _previousHost, [BOARD_SOURCE_HOST]: _previousBoardSource, ...params } = input.params ?? {};
   if (target === here) return { via: "here", input: { screenId: input.screenId, params: { ...params, [ON_HOST]: here } } };
   if (canOpenThere) return { via: "there", input: { screenId: input.screenId, params: { ...params, [ON_HOST]: target } } };
+  if (input.screenId === "board" && params.section === "board") {
+    return { via: "fallback", input: { screenId: input.screenId, params: { ...params, [ON_HOST]: here, [BOARD_SOURCE_HOST]: target } } };
+  }
   return { via: "fallback", input: { screenId: input.screenId, params } };
 }
 
@@ -42,6 +46,11 @@ export function planOpen(target: string, here: string, canOpenThere: boolean, in
 export function movedByPicker(params: ScreenParams, screenHost: string | null): boolean {
   const on = params[ON_HOST];
   return Boolean(on && screenHost && on !== screenHost);
+}
+
+export function boardSourceHost(params: ScreenParams, screenHost: string): string {
+  if (params[ON_HOST] === screenHost && params[BOARD_SOURCE_HOST]) return params[BOARD_SOURCE_HOST];
+  return screenHost;
 }
 
 // The host a section of the Multica screen belongs on. The board shows one host; another section
