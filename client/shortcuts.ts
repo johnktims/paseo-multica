@@ -28,7 +28,7 @@ export type ShortcutGroup = (typeof SHORTCUT_GROUPS)[number];
 // What an action does when no mounted screen takes it (the Command Center, or a key on another
 // Multica screen): open a Multica section, a new issue, or toggle Jump to next.
 export type ShortcutRun =
-  | { kind: "section"; section: "search" | "inbox" | "working" | "prs" | "agents" | "board"; view?: "all" | "mine"; projects?: boolean }
+  | { kind: "section"; section: "search" | "inbox" | "working" | "prs" | "agents" | "board"; view?: "all"; projects?: boolean }
   | { kind: "create" }
   | { kind: "rapid" }
   | { kind: "paseo" }
@@ -80,7 +80,6 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
 
   go("inbox", "Open Inbox", "I", "Inbox", { kind: "section", section: "inbox" }, true, ["multica", "notifications"]),
   { ...go("chat", "Open Chat", "C", "MessageCircle", { kind: "chat", action: "open" }, false), scope: "global" },
-  go("my-issues", "Open My issues", "M", "CircleUser", { kind: "section", section: "board", view: "mine" }, true, ["multica", "my work"]),
   go("issues", "Open Issues", "T", "LayoutDashboard", { kind: "section", section: "board", view: "all" }, true, ["multica", "board", "tickets"]),
   go("projects", "Open Projects", "P", "Folder", { kind: "section", section: "board", projects: true }, false),
   go("pull-requests", "Open Pull requests", "R", "GitPullRequest", { kind: "section", section: "prs" }, true, ["multica", "review"]),

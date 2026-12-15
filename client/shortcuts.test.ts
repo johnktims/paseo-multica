@@ -58,7 +58,7 @@ test("single keys are ones Paseo keeps from firing while you type", () => {
 
 test("the Command Center lists the main destinations, Search, New issue, chat and Jump to next", () => {
   const listed = SHORTCUTS.filter((item) => item.commandCenter).map((item) => item.id);
-  assert.deepEqual(listed.sort(), ["chat.new", "chat.open", "chat.toggle", "go.agents", "go.inbox", "go.issues", "go.my-issues", "go.pull-requests", "issue.create", "rapid.toggle", "search"]);
+  assert.deepEqual(listed.sort(), ["chat.new", "chat.open", "chat.toggle", "go.agents", "go.inbox", "go.issues", "go.pull-requests", "issue.create", "rapid.toggle", "search"]);
   for (const item of SHORTCUTS.filter((entry) => entry.commandCenter)) assert.ok(item.run, `${item.id} needs a run for the Command Center`);
 });
 

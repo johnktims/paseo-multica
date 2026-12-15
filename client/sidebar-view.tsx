@@ -38,7 +38,7 @@ function SidebarNav({ theme, layout, dismiss, openScreen }: PluginSidebarViewPro
     } else {
       const board = target.section === "board" ? (target.hostId ?? hosts.board.hostId) : hosts.board.hostId;
       const section = applyNavTarget(target, hosts);
-      if (section !== "ticket") opener.open(sectionHost(section, { here: opener.here, board, shown: hosts.shown.map((source) => source.hostId) }), { screenId: "board", params: { section } });
+      if (section !== "ticket") opener.open(sectionHost(section, { here: opener.here, board, shown: hosts.shown.map((source) => source.hostId) }), { screenId: "board", params: { section, ...(section === "inbox" ? { at: String(Date.now()) } : {}) } });
     }
     dismiss();
   }
