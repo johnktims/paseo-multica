@@ -6,6 +6,9 @@
 // nothing. The comment otherwise looks like any other; its "Queued · …" line is the only sign it
 // waits, and the buttons sit at the end of that line. Afterwards the comment says once, quietly,
 // what happened (shared/queued-comment.ts queuedNote).
+//
+// A chat message waiting behind the agent's reply has the same three (QueuedTarget.chatId), through
+// chatQueuedRpc; its Edit opens the text in a dialog and changes it where it waits.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
@@ -13,7 +16,7 @@ import { useState, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import { chatQueuedRpc, queuedCommentRpc, type ChatQueuedOutcome, type Comment, type QueuedOutcome } from "../shared/contracts";
 import { queuedNote, type QueuedActions } from "../shared/queued-comment";
-import { queuedChatNote } from "../shared/queued-chat";
+import { queuedChatNote, splitPage } from "../shared/queued-chat";
 import { readDraft, requestDraftFocus, ticketDraftPrefix, writeDraft } from "./drafts";
 import { TextInput } from "./keyboard";
 import { useIsLocal } from "./local";
@@ -170,7 +173,7 @@ export function QueuedButtons({ theme, target, compact }: { theme: PluginTheme; 
   const editKey = `queued-edit:${sourceKey(source)}:${target.issueId}:${target.comment.id}`;
   const editing = useDraft(`${editKey}#open`).text === "1";
   const openEdit = () => {
-    writeDraft(editKey, target.comment.content);
+    writeDraft(editKey, splitPage(target.comment.content)[1]);
     writeDraft(`${editKey}#open`, "1");
   };
   const gap = compact ? 20 : space[1];
@@ -218,13 +221,15 @@ function EditQueuedMessage({ theme, compact, target, draftKey, busy, onSave }: {
     writeDraft(`${draftKey}#open`, "");
     writeDraft(draftKey, "");
   };
+  // The page the message went with stays; the words after it are what you edit.
+  const [page, words] = splitPage(target.comment.content);
   const text = draft.text;
-  const unchanged = text.trim() === target.comment.content.trim();
+  const unchanged = text.trim() === words.trim();
   const save = () => {
     const next = draft.latest();
     if (!next.trim() || busy) return;
     close();
-    if (next.trim() !== target.comment.content.trim()) void onSave(next);
+    if (next.trim() !== words.trim()) void onSave(page + next);
   };
   return (
     <Modal title="Edit queued message" open onOpenChange={(next) => !next && close()}>

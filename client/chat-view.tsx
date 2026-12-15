@@ -750,6 +750,8 @@ function ChatConversation({ theme, compact, mode, chatId, page, focusRequest, on
       >
         {body}
       </ScrollView>
+      {/* Cancel on your last queued message: ten seconds of Undo, above the message box. */}
+      <UndoToastRow theme={theme} compact={compact} onReopen={() => {}} />
       <View style={{ borderTopWidth: 1, borderTopColor: colors.divider }}>
         {permissions}
         {composer}

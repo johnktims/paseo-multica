@@ -29,3 +29,10 @@ test("the line after the arrow says what happened", () => {
   assert.equal(queuedChatNote("gone", "Builder"), "This message isn't waiting any more");
   for (const quiet of ["edited", "withdrawn", "unsent"] as const) assert.equal(queuedChatNote(quiet, "Builder"), null);
 });
+
+test("Edit keeps the page a message was sent with and changes the words after it", async () => {
+  const { splitPage } = await import("./queued-chat.ts");
+  assert.deepEqual(splitPage("[LUM-1](mention://issue/abc)\n\nCheck the logs"), ["[LUM-1](mention://issue/abc)\n\n", "Check the logs"]);
+  assert.deepEqual(splitPage("Check [LUM-1](mention://issue/abc) first"), ["", "Check [LUM-1](mention://issue/abc) first"]);
+  assert.deepEqual(splitPage("Plain"), ["", "Plain"]);
+});

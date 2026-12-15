@@ -50,3 +50,12 @@ export function queuedChatNote(outcome: ChatQueuedOutcome, agentName: string): s
       return null;
   }
 }
+
+// A message sent with a page in view starts with that page's mention line(s) (issue #156). Edit
+// changes the words after it and keeps the page: [the mention lines, the rest].
+const LEADING_MENTIONS = /^(?:\s*\[(?:\\.|[^\]\\])*\]\(mention:\/\/[^)]*\)[ \t]*\n)+\s*/;
+
+export function splitPage(text: string): [string, string] {
+  const page = LEADING_MENTIONS.exec(text)?.[0] ?? "";
+  return [page, text.slice(page.length)];
+}
