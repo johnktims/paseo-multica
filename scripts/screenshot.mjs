@@ -32,6 +32,7 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // --only loading: the ticket and the inbox while a slow host is still answering (skeletons).
 // --only search: Search across two hosts (needs --second-home, like hosts).
 // --only sidebar-view: Inbox in Paseo's desktop sidebar, workspace ticket, collapse and fallback.
+// --only issues-host: switch the Issues header between two hosts and back (needs --second-home).
 // --only local: the "Local (Paseo)" connection (issue #88): adds it in the settings, then the board and a
 // ticket read from the host's own Paseo workspaces and agents. Run `scripts/dev-daemon.sh seed-local`
 // on a fresh dev daemon first.
@@ -3801,6 +3802,41 @@ async function pickHost(page, name) {
   await settle(page, 500);
   await page.getByText(name, { exact: true }).filter({ visible: true }).last().click();
   await settle(page, 1000);
+}
+
+async function checkIssuesHost(page, label, compact) {
+  if (!secondHome) throw new Error("--only issues-host needs --second-home");
+  await addSecondHost(page, compact);
+  await page.goto(`${url}settings`);
+  await page.getByText("Sidebar", { exact: true }).first().click();
+  await page.getByRole("button", { name: "View: Default view", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Multica", exact: true }).click();
+  const original = readFileSync(join(home, "server-id"), "utf8").trim();
+  const board = new URL(`h/${encodeURIComponent(original)}/plugin/multica/surface/board`, url);
+  board.searchParams.set("param.section", "board");
+  board.searchParams.set("param.onHost", original);
+  const cards = (prefix) => page.getByRole("button", { name: new RegExp(`^${prefix}-\\d+: `) }).filter({ visible: true });
+  async function checkHost(name, prefix, other) {
+    await expectPicker(page, name, "Issues");
+    await cards(prefix).first().waitFor({ timeout: 10000 });
+    if (await cards(other).count()) throw new Error(`Issues on ${name} showed the previous host's tickets`);
+  }
+  await page.goto(board.href);
+  await checkHost("Laptop", "LUM", "OPS");
+  await pickHost(page, "Build box");
+  await checkHost("Build box", "OPS", "LUM");
+  await shoot(page, `${label}-issues-host`);
+  await pickHost(page, "Laptop");
+  await checkHost("Laptop", "LUM", "OPS");
+
+  // Older board links predate the marker used to detect moves of individual ticket screens.
+  board.searchParams.delete("param.onHost");
+  await page.goto(board.href);
+  await pickHost(page, "Build box");
+  await checkHost("Build box", "OPS", "LUM");
+  await page.reload();
+  await checkHost("Build box", "OPS", "LUM");
+  console.log(`${label}: Issues followed the header picker in both directions and after a reload of an older board link`);
 }
 
 // A ticket opens on its own host, so the header picker names it (issue #56). Laptop has LUM-
@@ -7605,9 +7641,17 @@ try {
     const viewport = SIZES[label];
     const compact = label === "phone";
     if (only === "sidebar-view" && compact) continue;
-    const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, ...((only === "scroll" || only === "phone-inbox-poc" || only === "priority-inbox") && compact ? { hasTouch: true } : {}) });
+    const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, ...((only === "scroll" || only === "phone-inbox-poc" || only === "priority-inbox" || only === "issues-host") && compact ? { hasTouch: true } : {}) });
     const page = await context.newPage();
     await openApp(page, compact);
+    if (only === "issues-host") {
+      await checkIssuesHost(page, label, compact).catch(async (error) => {
+        await shoot(page, `${label}-issues-host-failure`);
+        throw error;
+      });
+      await context.close();
+      continue;
+    }
     if (only === "sidebar-view") {
       await openMultica(page, compact);
       await shootSidebarView(page, label);
