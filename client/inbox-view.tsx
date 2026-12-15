@@ -41,10 +41,14 @@ export interface InboxViewProps {
 
 let sidebarActive = false;
 
+export function InboxSidebarHint({ theme }: { theme: PluginTheme }) {
+  return <ListEmpty theme={theme} title="Inbox is in the Paseo sidebar" hint="Open the sidebar for Inbox, Search, Active and More." />;
+}
+
 export function InboxScreenView(props: InboxViewProps) {
   const sidebar = useCompactInboxSidebar();
   if (props.compact && sidebar) {
-    return <ListEmpty theme={props.theme} title="Inbox is in the Paseo sidebar" hint="Open the sidebar to choose a ticket." />;
+    return <InboxSidebarHint theme={props.theme} />;
   }
   return <InboxView {...props} />;
 }

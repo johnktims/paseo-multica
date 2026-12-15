@@ -9,12 +9,12 @@ import { AgentsView } from "./agents-view";
 import { BoardSection, type DialogTarget } from "./board-section";
 import { useShownHosts } from "./hosts";
 import type { TicketRef } from "./inbox-data";
-import { InboxScreenView } from "./inbox-view";
+import { InboxScreenView, InboxSidebarHint } from "./inbox-view";
 import { PrListView } from "./pr-list";
 import { PrBody } from "./pr-screen";
 import { useLiveUpdates } from "./live";
 import { applyNavTarget, Nav, type NavTarget, type Section } from "./nav";
-import { useSharedCurrent, useSidebarViewShown } from "./sidebar-presence";
+import { useCompactInboxSidebar, useSharedCurrent, useSidebarViewShown } from "./sidebar-presence";
 import { useIsLocal } from "./local";
 import { ListEmpty, ListError } from "./list-state";
 import { useSectionOrder } from "./host-sections";
@@ -93,6 +93,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   const chat = useChatHost();
   // The phone's home has the Chat button beside New issue (issue #120), so no floating one.
   const onPhoneHome = layout.compact && section === "navigation";
+  const inboxInSidebar = useCompactInboxSidebar();
   const { setFabHidden } = chat;
   useEffect(() => {
     setFabHidden(onPhoneHome);
@@ -245,7 +246,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   const board = hosts.board;
   const boardSection = (shown: boolean) => (
     <SourceProvider key={sourceKey(board)} source={board}>
-      <BoardSection onInbox={() => navigate({ section: "inbox" })} theme={theme} layout={layout} shown={shown} pickerRequest={pickerRequest} onRequestsDone={() => setPickerRequest(0)} onShowTicket={(target: DialogTarget) => {
+      <BoardSection onInbox={layout.compact && inboxInSidebar ? undefined : () => navigate({ section: "inbox" })} theme={theme} layout={layout} shown={shown} pickerRequest={pickerRequest} onRequestsDone={() => setPickerRequest(0)} onShowTicket={(target: DialogTarget) => {
         if (layout.compact && target.identifier && target.title) keepActive(board, { issueId: target.issueId, identifier: target.identifier, title: target.title });
         showTicket({ ...board, ...target });
       }} />
@@ -266,6 +267,8 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
         <TicketPane theme={theme} ticket={ticket} onBack={() => setTicket(null)} backLabel={section === "search" ? "Back to search" : undefined} openScreen={openScreen} onOpenPr={(repo, number, issueId) => showPr(sourceOf(ticket), { repo, number, issueId }, "ticket")} />
       </SourceProvider>
     );
+  } else if (layout.compact && inboxInSidebar && (onPhoneHome || section === "search")) {
+    content = <InboxSidebarHint theme={theme} />;
   } else if (onPhoneHome) {
     content = nav;
   } else if (section === "search") {

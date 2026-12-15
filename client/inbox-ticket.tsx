@@ -16,6 +16,7 @@ import { useOpener } from "./open-on";
 import { HeaderButton, TicketPage } from "./ticket-page";
 import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { useFabInset } from "./chat-panel";
+import { useCompactInboxSidebar } from "./sidebar-presence";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 import { paletteOf } from "./palette";
 import { font, heights, radii, space, weight } from "./tokens";
@@ -60,7 +61,9 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
   const rows = compact ? inboxRows.filter((candidate) => !isNoticeId(candidate.issueId)) : inboxRows;
   const { act, undo, restore } = useInboxActions();
   const key = rowKey(source.hostId, issueId, source.connection);
-  const row = rows.find((candidate) => candidate.key === key);
+  const sidebar = useCompactInboxSidebar();
+  const triageInDrawer = compact && sidebar;
+  const row = triageInDrawer ? undefined : rows.find((candidate) => candidate.key === key);
   const rapid = useRapid({
     currentId: issueId,
     jump: (target) => {
@@ -111,7 +114,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
     "inbox.undo",
     () => {
       if (rapid.banner?.undo) return rapid.undo();
-      if (!compact) return false;
+      if (!compact || triageInDrawer) return false;
       const back = undo();
       if (!back) return false;
       dismissUndoToast();
@@ -198,7 +201,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
         } : undefined}
         navigation={navigation}
         menu={menu}
-        footer={<UndoToastRow theme={theme} compact={compact} onReopen={onSelect} />}
+        footer={triageInDrawer ? undefined : <UndoToastRow theme={theme} compact={compact} onReopen={onSelect} />}
         rapid={
           <>
             {compact ? null : <RapidBar theme={theme} rapid={rapid} compact={compact} navigation={false} />}

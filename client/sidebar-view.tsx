@@ -1,5 +1,6 @@
 import type { PluginOpenScreenInput, PluginSidebarViewProps } from "@getpaseo/plugin/client";
 import { InboxView } from "./inbox-view";
+import { useState } from "react";
 import { View } from "react-native";
 import { useOwnHostId } from "./host-links";
 import { useShownHosts } from "./hosts";
@@ -29,8 +30,9 @@ export function MulticaSidebarView(props: PluginSidebarViewProps & { openScreen(
   );
 }
 
-function SidebarInbox({ theme, dismiss, openScreen }: PluginSidebarViewProps & { openScreen(input: PluginOpenScreenInput): void }) {
+function SidebarInbox({ theme, layout, dismiss, openScreen }: PluginSidebarViewProps & { openScreen(input: PluginOpenScreenInput): void }) {
   useRegisterCompactInboxSidebar();
+  const [more, setMore] = useState(false);
   const opener = useOpener(openScreen);
   function openBoard(params: Record<string, string>) {
     dismiss();
@@ -38,14 +40,26 @@ function SidebarInbox({ theme, dismiss, openScreen }: PluginSidebarViewProps & {
   }
   return (
     <View testID="multica-sidebar-inbox" style={{ flex: 1 }}>
-      <InboxView theme={theme} compact openScreen={openScreen} beforeOpen={dismiss}
-        onOpenNavigation={() => openBoard({ section: "navigation" })}
-        onNewIssue={() => openBoard({ section: "board", create: "1" })} />
+      <View style={{ flex: 1 }} pointerEvents={more ? "none" : "auto"} aria-hidden={more}
+        accessibilityElementsHidden={more} importantForAccessibility={more ? "no-hide-descendants" : "auto"}>
+        <InboxView theme={theme} compact openScreen={openScreen} beforeOpen={dismiss}
+          onOpenNavigation={() => setMore(true)}
+          onNewIssue={() => openBoard({ section: "board", create: "1" })} />
+      </View>
+      {more && (
+        <View testID="multica-sidebar-more" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}>
+          <SidebarNav theme={theme} layout={layout} openScreen={openScreen} onBackToInbox={() => setMore(false)}
+            dismiss={() => { setMore(false); dismiss(); }} />
+        </View>
+      )}
     </View>
   );
 }
 
-function SidebarNav({ theme, layout, dismiss, openScreen }: PluginSidebarViewProps & { openScreen(input: PluginOpenScreenInput): void }) {
+function SidebarNav({ theme, layout, dismiss, openScreen, onBackToInbox }: Pick<PluginSidebarViewProps, "theme" | "layout" | "dismiss"> & {
+  openScreen(input: PluginOpenScreenInput): void;
+  onBackToInbox?(): void;
+}) {
   const hosts = useShownHosts();
   const opener = useOpener(openScreen);
   const current = useCurrentOnScreen<{ section: Section; view: BoardViewName }>();
@@ -61,7 +75,7 @@ function SidebarNav({ theme, layout, dismiss, openScreen }: PluginSidebarViewPro
   }
   return (
     <View style={{ flex: 1 }}>
-      <Nav theme={theme} compact={layout.compact} current={layout.compact ? null : current} onNavigate={navigate} onNewIssue={() => {
+      <Nav theme={theme} compact={layout.compact} current={layout.compact ? null : current} onNavigate={navigate} onBackToInbox={onBackToInbox} onNewIssue={() => {
           opener.open(opener.here, { screenId: "board", params: { section: "board", create: "1" } });
           dismiss();
         }} onChat={() => {

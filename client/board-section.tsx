@@ -53,7 +53,7 @@ export interface DialogTarget {
 }
 
 interface BoardSectionProps {
-  onInbox(): void;
+  onInbox?(): void;
   theme: PluginTheme;
   layout: PluginScreenProps["layout"];
   // Shows a ticket of this board: its own screen on a phone, a full page on wide layouts.
@@ -511,7 +511,7 @@ export function BoardSection({ theme, layout, onInbox, onShowTicket, pickerReque
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.page }}>
     {layout.compact ? (
       <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space[3], gap: space[2] }}>
-        <BoardInbox theme={theme} onInbox={onInbox} />
+        {onInbox && <BoardInbox theme={theme} onInbox={onInbox} />}
         <View style={{ flex: 1 }} />
         {hostTag}
         {newButton}

@@ -4377,10 +4377,21 @@ async function shootPhoneInboxPoc(context, page) {
   const drawerRow = drawer.getByRole("button", { name: /^Fix crash when rotating the camera screen.*, read$/ }).first();
   await drawerRow.waitFor();
   const drawerOffset = await position(drawerRow, 50);
+  const workspaceUrl = page.url();
+  const openMore = drawer.getByRole("button", { name: "Open Multica navigation", exact: true });
+  const more = drawer.getByTestId("multica-sidebar-more");
+  await openMore.click();
+  await more.getByRole("button", { name: "Issues", exact: true }).waitFor();
+  if (page.url() !== workspaceUrl) throw new Error("More changed the workspace route");
+  await shoot(page, "phone-inbox-poc-sidebar-more");
+  await more.getByRole("button", { name: "Back to Inbox", exact: true }).click();
+  await drawerRow.waitFor();
+  if (Math.abs(await position(drawerRow, null) - drawerOffset) > 1) throw new Error("Closing More moved the Inbox");
   await drawerRow.click();
   await composer.waitFor();
   await drawer.waitFor({ state: "hidden" });
   if (await page.getByRole("tab", { name: "Show Needs me", exact: true }).count()) throw new Error("Inbox queue showed beside the full-width ticket");
+  if (await button("Archive this ticket").isVisible() || await button("Snooze this ticket").isVisible()) throw new Error("Inbox notification actions showed on the workspace ticket");
   await page.goBack();
   await showDrawer();
   await drawerRow.waitFor();
@@ -4391,7 +4402,13 @@ async function shootPhoneInboxPoc(context, page) {
   }
   if (drawerOffset <= 0 || Math.abs(drawerRestored - drawerOffset) > 1) throw new Error(`Drawer lost its scroll offset (${drawerOffset} -> ${drawerRestored})`);
   await shoot(page, "phone-inbox-poc-sidebar");
-  console.log("phone POC: selecting a drawer row opened a full-width ticket, and reopening the drawer restored the list position");
+  await openMore.click();
+  await more.getByRole("button", { name: "Issues", exact: true }).click();
+  await boardReady(page);
+  await drawer.waitFor({ state: "hidden" });
+  if (new URL(page.url()).searchParams.get("param.section") !== "board") throw new Error("Issues did not open its board in the workspace");
+  if (await button(/^Inbox, \d+ unread$/).isVisible()) throw new Error("The workspace board still showed an Inbox shortcut with the Multica sidebar selected");
+  console.log("phone POC: More stayed in the drawer, Back to Inbox kept the scroll offset, and Issues and tickets opened in the workspace");
 }
 
 async function shootInboxHome(page, label, compact) {
