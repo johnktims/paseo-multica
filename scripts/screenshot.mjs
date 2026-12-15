@@ -1842,7 +1842,7 @@ async function shootLocalUploads(context, label, compact) {
   const tile = page.getByLabel(new RegExp(`^local-${label}\\.png, .*, ready$`)).filter({ visible: true }).first();
   const openTicket = async () => {
     await openMultica(page, compact);
-    if (compact) await navTo(page, compact, /^Issues/);
+    await navTo(page, compact, /^Issues/);
     await page.getByText("LW-", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
     if (compact) await page.getByRole("tab", { name: /^In Review, \d+$/i }).first().click();
     await page.getByRole("button", { name: /: Retry timeouts on checkout/ }).first().click();
@@ -1872,7 +1872,7 @@ async function shootLocalUploads(context, label, compact) {
   await page.goto(url);
   await passOnboarding(page, compact);
   await openMultica(page, compact);
-  if (compact) await navTo(page, compact, /^Issues/);
+  await navTo(page, compact, /^Issues/);
   await page.getByText("LW-", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   if (compact) await page.getByRole("tab", { name: /^Todo, \d+$/i }).first().click();
   await page.getByRole("button", { name: /: Upgrade the router/ }).first().click();
