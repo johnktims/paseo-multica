@@ -24,7 +24,7 @@ import { jsonBytes, perfEnabled, perfSpan } from "./perf.ts";
 import { registerAgentTools } from "./agent-tools.ts";
 import { registerPluginUpdate } from "./plugin-update-handlers.ts";
 import { DEFAULT_CONNECTION_ID } from "../shared/contracts.ts";
-import { chatArchiveRpc, chatCreateRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc, chatStopRpc } from "../shared/contracts.ts";
+import { chatArchiveRpc, chatCreateRpc, chatQueuedRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc, chatStopRpc } from "../shared/contracts.ts";
 import { permissionRespondRpc, archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, queuedCommentRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, inboxPresetsRpc, inboxPresetsPutRpc, searchRpc, linkScopeRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, issuesSinceRpc, commentsSinceRpc, chatSinceRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 // What each list of tickets last answered with, for issuesSinceRpc (performance round 3).
 // Versions of the long lists, for the *.since RPCs (performance round 3): each kind its own, so
@@ -131,6 +131,7 @@ export function contribute(host: PluginServerContext) {
   route(chatReadRpc, (backend, input) => backend.chatRead(input));
   route(chatArchiveRpc, (backend, input) => backend.chatArchive(input));
   route(chatStopRpc, (backend, input) => backend.chatStop(input));
+  route(chatQueuedRpc, (backend, input) => backend.chatQueued(input));
   const stopTools = registerAgentTools(server, all);
   const sender = pushSender(server);
   const stopLive = startLive(server, all, [pushHook(server, runMultica, sender)]);

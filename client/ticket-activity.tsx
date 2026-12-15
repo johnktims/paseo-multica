@@ -329,7 +329,8 @@ function sameComment(a: Comment, b: Comment): boolean {
 function CommentViewBody({ theme, comment, now, highlighted, small, hint, justSent, emoji, link, queued, compact = false }: CommentViewProps) {
   countRender("Comment");
   const colors = paletteOf(theme);
-  // After the up arrow (issue #188): one quiet line saying what happened, in place of the hint.
+  // After the up arrow (issue #188): one quiet line saying what happened, in place of the hint (above
+  // it while the comment still waits, so its actions stay).
   const { note } = useQueuedState(comment.id);
   // "Copy link to comment" (issue #127): Multica's address for the comment, its ticket's with
   // #comment-<id>. The confirmation takes the place of the time's line end, like "Sent".
@@ -354,9 +355,9 @@ function CommentViewBody({ theme, comment, now, highlighted, small, hint, justSe
         ) : null}
         </View>
         <LinkedMarkdown theme={theme} files={comment.files}>{comment.content}</LinkedMarkdown>
-        {note ? (
-          <QueuedNote theme={theme} text={note} />
-        ) : hint ? (
+        {note ? <QueuedNote theme={theme} text={note} /> : null}
+        {/* A note in place of the hint, except on a comment still waiting: its actions stay. */}
+        {hint && (!note || queued) ? (
           // What Multica did with the comment: the run it queued for an agent, as `issue runs` shows it.
           // A comment of yours still waiting has Edit, the up arrow and Cancel at its end (issue #188).
           // On a phone the buttons go under the line, from its start: the line stays whole and the

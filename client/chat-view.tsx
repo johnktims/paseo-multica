@@ -15,7 +15,9 @@ import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Arrive, Fade, isHovered, Shimmer, Spinner, Spokes, useArrivals, useWebHover } from "./motion-views";
 import { period } from "./motion";
-import { chatArchiveRpc, chatCreateRpc, chatInboxId, chatStopRpc, usableAgentsRpc, type ChatMessage, type ChatSummary } from "../shared/contracts";
+import { chatArchiveRpc, chatCreateRpc, chatInboxId, chatStopRpc, usableAgentsRpc, type ChatMessage, type ChatSummary, type Comment } from "../shared/contracts";
+import { queuedChatActions, type QueuedChatActions } from "../shared/queued-chat";
+import { QueuedChatEditor, type QueuedTarget } from "./queued-comment";
 import { TicketPermissions } from "./ticket-permissions";
 import { atChatEnd } from "./auto-scroll";
 import { Avatar } from "./avatar";
@@ -586,6 +588,11 @@ function ChatConversation({ theme, compact, mode, chatId, page, focusRequest, on
   const chat = data?.chat;
   const agentName = chat?.agentName ?? "the agent";
   const positions = queuePositions(data?.messages ?? []);
+  const isLocal = useIsLocal();
+  // Edit, the up arrow and Cancel on your messages still waiting (a host that can do them).
+  const waiting = queuedChatActions(data?.messages ?? [], data?.queue, isLocal);
+  const runningTurn = data?.turn?.state === "running" ? data.turn.id : null;
+  const queuedOf = (id: string) => (data?.chat.archived ? null : (waiting.get(id) ?? null));
   // Copy link and, on a phone, Share… (issue #127): Multica's own address for the chat.
   const chatUrl = chatWebUrl(linkScope, chatId);
   const confirm = useFlash();
@@ -663,7 +670,7 @@ function ChatConversation({ theme, compact, mode, chatId, page, focusRequest, on
         ) : null}
         {data.messages.slice(shown.first, shown.last + 1).map((message) => (
           <Arrive key={message.id} style={MESSAGE_SKIP} animate={arrivedMessages.has(message.id) && !sent.has(message.id)}>
-            <MessageView theme={theme} message={message} chat={data.chat} hint={messageHint(message, agentName, positions.get(message.id) ?? 1)} justSent={sent.has(message.id)} now={now} />
+            <MessageView theme={theme} compact={compact} message={message} chat={data.chat} hint={messageHint(message, agentName, positions.get(message.id) ?? 1)} justSent={sent.has(message.id)} now={now} queued={queuedOf(message.id)} lane={lane} chatId={chatId} turnId={runningTurn} />
           </Arrive>
         ))}
         {data.turn ? (
@@ -746,6 +753,15 @@ function ChatConversation({ theme, compact, mode, chatId, page, focusRequest, on
       >
         {body}
       </ScrollView>
+      {/* A queued message's Edit: outlives the message's row (it closes, keeping its text, when the
+          message stops waiting). */}
+      <QueuedChatEditor theme={theme} compact={compact} lane={lane} loaded={Boolean(data)} target={(id) => {
+        const message = data?.messages.find((m) => m.id === id);
+        const queued = queuedOf(id);
+        return data && message && queued ? queuedTarget(message, data.chat, queued, lane, chatId, runningTurn) : null;
+      }} />
+      {/* Cancel on your last queued message: ten seconds of Undo, above the message box. */}
+      <UndoToastRow theme={theme} compact={compact} onReopen={() => {}} />
       <View style={{ borderTopWidth: 1, borderTopColor: colors.divider }}>
         {permissions}
         {composer}
@@ -833,7 +849,15 @@ function DraftChatView({ theme, compact, mode, draft, page, onBack, onNew, windo
   );
 }
 
-type MessageViewProps = { theme: PluginTheme; message: ChatMessage; chat: ChatSummary; hint: string | null; justSent: boolean; now: number };
+function messageComment(message: ChatMessage, chat: ChatSummary) {
+  return { id: message.id, authorName: message.fromAgent ? chat.agentName : "You", authorIsAgent: message.fromAgent, content: message.content, files: message.files, createdAt: message.at };
+}
+
+function queuedTarget(message: ChatMessage, chat: ChatSummary, queued: QueuedChatActions, lane: string, chatId: string, turnId: string | null): QueuedTarget {
+  return { issueId: lane, identifier: chat.agentName, comment: messageComment(message, chat) as Comment, chatId, turnId, last: queued.last, actions: { runId: message.id, agentName: chat.agentName, steer: queued.steer, edit: queued.edit, cancel: queued.cancel } };
+}
+
+type MessageViewProps = { theme: PluginTheme; compact: boolean; message: ChatMessage; chat: ChatSummary; hint: string | null; justSent: boolean; now: number; queued: QueuedChatActions | null; lane: string; chatId: string; turnId: string | null };
 
 // A message draws again only when it, its hint or the minute its time reads changes, not when the
 // chat's summary does (each reply changes it) or a second ticks while a reply is coming.
@@ -842,18 +866,22 @@ const MessageView = memo(MessageViewBody, (a, b) =>
   a.message === b.message &&
   a.hint === b.hint &&
   a.justSent === b.justSent &&
+  a.compact === b.compact &&
+  a.turnId === b.turnId &&
+  JSON.stringify(a.queued) === JSON.stringify(b.queued) &&
   a.chat.agentName === b.chat.agentName &&
   a.chat.agentEmoji === b.chat.agentEmoji &&
   timeAgo(a.message.at, { now: a.now, ago: true }) === timeAgo(b.message.at, { now: b.now, ago: true }),
 );
 
-function MessageViewBody({ theme, message, chat, hint, justSent, now }: MessageViewProps) {
+function MessageViewBody({ theme, compact, message, chat, hint, justSent, now, queued, lane, chatId, turnId }: MessageViewProps) {
   countRender("ChatMessage");
   const colors = paletteOf(theme);
-  const comment = { id: message.id, authorName: message.fromAgent ? chat.agentName : "You", authorIsAgent: message.fromAgent, content: message.content, files: message.files, createdAt: message.at };
+  const comment = messageComment(message, chat);
+  const target = queued ? queuedTarget(message, chat, queued, lane, chatId, turnId) : null;
   return (
     <View accessibilityLabel={message.queued ? "Your message, queued" : undefined} style={{ opacity: message.queued ? 0.75 : 1 }}>
-      <CommentView theme={theme} comment={comment} now={now} highlighted={false} small={false} hint={hint} justSent={justSent} emoji={message.fromAgent ? chat.agentEmoji : null} />
+      <CommentView theme={theme} comment={comment} now={now} highlighted={false} small={false} hint={hint} justSent={justSent} emoji={message.fromAgent ? chat.agentEmoji : null} queued={target} compact={compact} />
       {message.failure ? (
         <View accessibilityLabel={`The reply failed: ${message.failure}`} style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], marginLeft: avatarSize.md + space[2], marginTop: space[1] }}>
           <Icon name="CircleAlert" size={iconSize.sm} color={colors.danger} />

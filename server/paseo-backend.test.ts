@@ -974,6 +974,81 @@ test("chat: two messages sent during a turn each get a turn of their own, in ord
   assert.deepEqual(paseo.sends.map((item) => [item.text, item.delivered]), [["First", "turn"], ["Second", "queued"], ["Third", "queued"]]);
 });
 
+test("queued chat messages: Edit in place keeps the order, Cancel withdraws, each once, from either place they wait", async () => {
+  const paseo = stubPaseo();
+  const { chat, agentId } = await startChat(paseo);
+  await call("multica.chat.send", { chatId: chat.id, content: "First", clientId: "chat-0030-aaaa" }, paseo);
+  const second = await call("multica.chat.send", { chatId: chat.id, content: "Second", clientId: "chat-0031-aaaa" }, paseo);
+  const third = await call("multica.chat.send", { chatId: chat.id, content: "Third", clientId: "chat-0032-aaaa" }, paseo);
+  const fourth = await call("multica.chat.send", { chatId: chat.id, content: "Fourth", clientId: "chat-0033-aaaa" }, paseo);
+  let open = await call("multica.chat", { chatId: chat.id }, paseo);
+  // Not steerable: Edit and Cancel only.
+  assert.deepEqual(open.queue, { steer: false });
+  // Edit the one in the plugin's list: changed where it is.
+  const edited = await call("multica.chat.queued", { chatId: chat.id, messageId: third.id, action: "replace", content: "Third, reworded" }, paseo);
+  assert.deepEqual([edited.outcome, edited.messageId], ["edited", third.id]);
+  // Edit the one in Paseo's queue: taken back and put first in line under a new key.
+  const moved = await call("multica.chat.queued", { chatId: chat.id, messageId: second.id, action: "replace", content: "Second, reworded" }, paseo);
+  assert.equal(moved.outcome, "edited");
+  assert.notEqual(moved.messageId, second.id);
+  await idle();
+  open = await call("multica.chat", { chatId: chat.id }, paseo);
+  assert.deepEqual(open.messages.filter((message: { queued: boolean }) => message.queued).map((message: { content: string }) => message.content), ["Second, reworded", "Third, reworded", "Fourth"]);
+  assert.deepEqual(paseo.queueOf(agentId).items.map((item) => item.text), ["Second, reworded"], "still one at a time in Paseo's queue");
+  // Cancel: the last one, from the plugin's list.
+  const cancelled = await call("multica.chat.queued", { chatId: chat.id, messageId: fourth.id, action: "withdraw" }, paseo);
+  assert.deepEqual([cancelled.outcome, cancelled.content, cancelled.messageId], ["withdrawn", "Fourth", null]);
+  // A second Cancel (a double tap that got past the button): nothing to do.
+  assert.equal((await call("multica.chat.queued", { chatId: chat.id, messageId: fourth.id, action: "withdraw" }, paseo)).outcome, "gone");
+  // The up arrow on an agent that can't be steered changes nothing.
+  assert.equal((await call("multica.chat.queued", { chatId: chat.id, messageId: third.id, action: "steer" }, paseo)).outcome, "unsupported");
+  for (const reply of ["One", "Two", "Three"]) {
+    paseo.finishTurn(agentId, reply);
+    await call("multica.chat", { chatId: chat.id }, paseo);
+    await idle();
+  }
+  open = await call("multica.chat", { chatId: chat.id }, paseo);
+  assert.deepEqual(open.messages.map((message: { fromAgent: boolean; content: string }) => `${message.fromAgent ? "agent" : "you"}: ${message.content}`), ["you: First", "agent: One", "you: Second, reworded", "agent: Two", "you: Third, reworded", "agent: Three"]);
+  assert.deepEqual(paseo.sends.filter((item) => item.delivered !== "duplicate").map((item) => item.text), ["First", "Second", "Second, reworded", "Third, reworded"], "never Fourth, never an old text");
+  // Started meanwhile: nothing changes, and it says so.
+  assert.equal((await call("multica.chat.queued", { chatId: chat.id, messageId: third.id, action: "replace", content: "Too late" }, paseo)).outcome, "started");
+});
+
+test("queued chat messages: the up arrow steers the next in line into the reply the page showed, and nothing else", async () => {
+  const paseo = stubPaseo();
+  const { chat, agentId } = await startChat(paseo);
+  paseo.agent(agentId).capabilities = { supportsActiveTurnSteering: true };
+  await call("multica.chat.send", { chatId: chat.id, content: "First", clientId: "chat-0040-aaaa" }, paseo);
+  const second = await call("multica.chat.send", { chatId: chat.id, content: "Second", clientId: "chat-0041-aaaa" }, paseo);
+  const third = await call("multica.chat.send", { chatId: chat.id, content: "Third", clientId: "chat-0042-aaaa" }, paseo);
+  let open = await call("multica.chat", { chatId: chat.id }, paseo);
+  assert.deepEqual(open.queue, { steer: true });
+  const turnId = open.turn.id as string;
+  const sent = paseo.sends.length;
+  // Behind another (the plugin's list): sent with "steer" it would join whatever runs when it lands.
+  assert.equal((await call("multica.chat.queued", { chatId: chat.id, messageId: third.id, action: "steer", turnId }, paseo)).outcome, "unsupported");
+  // A reply other than the one shown, or none named: nothing changes.
+  assert.equal((await call("multica.chat.queued", { chatId: chat.id, messageId: second.id, action: "steer", turnId: "another-turn" }, paseo)).outcome, "ended");
+  assert.equal((await call("multica.chat.queued", { chatId: chat.id, messageId: second.id, action: "steer" }, paseo)).outcome, "ended");
+  assert.deepEqual([paseo.sends.length, paseo.promotes], [sent, []], "nothing sent or promoted");
+  // The next in line (Paseo's queue), into the reply shown: promoted with "steer".
+  assert.equal((await call("multica.chat.queued", { chatId: chat.id, messageId: second.id, action: "steer", turnId }, paseo)).outcome, "steered");
+  assert.deepEqual(paseo.promotes, [{ agentId, messageId: "paseo-chat-0041-aaaa", mode: "steer" }]);
+  paseo.finishTurn(agentId, "Both.");
+  await call("multica.chat", { chatId: chat.id }, paseo);
+  await idle();
+  open = await call("multica.chat", { chatId: chat.id }, paseo);
+  assert.deepEqual(open.messages.filter((message: { queued: boolean }) => !message.queued).map((message: { content: string }) => message.content).slice(0, 3), ["First", "Second", "Both."]);
+  // The reply shown has ended (another runs): the arrow changes nothing.
+  const later = await call("multica.chat.send", { chatId: chat.id, content: "Later", clientId: "chat-0043-aaaa" }, paseo);
+  await call("multica.chat.send", { chatId: chat.id, content: "After", clientId: "chat-0044-aaaa" }, paseo);
+  assert.ok(paseo.queueOf(agentId).items.some((item) => item.text === "Later" || item.text === "Third"), "one next in line in Paseo's queue");
+  const head = (await call("multica.chat", { chatId: chat.id }, paseo)).messages.find((message: { queued: boolean }) => message.queued);
+  assert.ok(head && later.id);
+  assert.equal((await call("multica.chat.queued", { chatId: chat.id, messageId: head.id, action: "steer", turnId }, paseo)).outcome, "ended");
+  assert.equal(paseo.promotes.length, 1, "no promote into a reply other than the one shown");
+});
+
 test("chat: a failed turn says why, Stop ends a turn and the next message goes on, archive and restore", async () => {
   const paseo = stubPaseo({ sdkStop: true });
   const { chat, agentId } = await startChat(paseo);

@@ -2,7 +2,7 @@
 // for the connection the request runs in (see connection.ts). Nothing here changes what they do.
 import { NotSupportedError, type Backend } from "./backend.ts";
 import { addComment, assignIssue, cancelRun, moveQueuedComment, createIssue, getAgents, getComments, getInboxCount, getInboxList, getIssue, getIssues, getPins, getRunTranscript, getTicketActivity, getTree, getUsableAgents, listLabels, listStatuses, quickCreate, runInboxAction, runInboxBulk, runInboxBulkRows, getInboxFilterOptions, searchIssues, setPin, setStatus, updateIssue, whoami } from "./handlers.ts";
-import { archiveChat, createChat, getChat, listChats, markChatRead, sendChat } from "./chat.ts";
+import { archiveChat, createChat, getChat, listChats, markChatRead, queuedChat, sendChat } from "./chat.ts";
 import { getLinkScope } from "./links.ts";
 import { getPrList } from "./pr-list.ts";
 import { getTicketPrs } from "./prs.ts";
@@ -54,6 +54,7 @@ export const multicaBackend: Backend = {
   chatSend: (input) => sendChat(input),
   chatRead: (input) => markChatRead(input),
   chatArchive: (input) => archiveChat(input),
+  chatQueued: (input) => queuedChat(input),
   chatStop: async () => {
     throw new NotSupportedError("Multica's chats can't be stopped from here");
   },

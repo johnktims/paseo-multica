@@ -1455,6 +1455,11 @@ const chatOutput = z.object({
   // inbox id (chatInboxId). Missing on Multica, which has neither for chats.
   stop: z.object({ available: z.boolean(), reason: z.string().nullable() }).optional(),
   permissions: z.array(permissionRequest).optional(),
+  // Queued chat messages: the host takes chatQueuedRpc (Edit, the up arrow and Cancel on a queued message
+  // of yours). `steer`: the turn in flight is running and can take added messages now (Multica's
+  // `can_supplement` on the chat's pending task; on a local connection, an agent that can be steered
+  // mid-turn). Missing on a host from before it: no buttons.
+  queue: z.object({ steer: z.boolean() }).optional(),
 });
 
 export const chatRpc = defineRpc({
@@ -1504,6 +1509,35 @@ export const chatArchiveRpc = defineRpc({
   name: "multica.chat.archive",
   input: z.object({ chatId: recordId, archived: z.boolean() }),
   output: z.object({ ok: z.boolean() }),
+});
+
+// A message of yours waiting behind the agent's reply, on the host in one call:
+// - "steer": into the reply in flight now (the up arrow).
+// - "withdraw": taken back so the agent never gets it (Cancel).
+// - "replace": its text changed to `content` where it waits (Edit). A Multica message has to be sent
+//   again, so the host only does it for the last one waiting (`later` when a newer one has arrived).
+// Every action first checks the message is still waiting; nothing changes when it isn't. `outcome`:
+// steered; queued (the reply ended first, so it went in as a turn of its own); edited; withdrawn;
+// unsent (taken out of the queue but not sent again: `content` goes back in the message box);
+// ended, unsupported, started, gone (nothing changed, as for queuedCommentRpc); later (nothing
+// changed: a newer message waits behind it, so sending it again would move it).
+// `messageId`: the message afterwards (Multica gives the one sent again a new id).
+// Multica can't replace a queued message atomically: "moved" is an edit that worked, with a message
+// sent elsewhere meanwhile now before it.
+export const chatQueuedOutcomes = ["steered", "queued", "edited", "withdrawn", "unsent", "ended", "started", "unsupported", "gone", "later", "moved"] as const;
+export type ChatQueuedOutcome = (typeof chatQueuedOutcomes)[number];
+
+export const chatQueuedRpc = defineRpc({
+  name: "multica.chat.queued",
+  // `turnId`: the turn in flight the page showed, for the up arrow; the host steers only into that one.
+  input: z.object({ chatId: recordId, messageId: recordId, action: z.enum(["steer", "withdraw", "replace"]), content: z.string().optional(), turnId: z.string().optional() }),
+  output: z.object({
+    outcome: z.enum(chatQueuedOutcomes),
+    agentName: z.string(),
+    messageId: z.string().nullable(),
+    // Withdrawn, unsent or an edit that couldn't be made: the text, for Undo and the message box.
+    content: z.string().nullable(),
+  }),
 });
 
 // Stops the agent's turn in flight (local connections, issue #106); messages queued behind it go on.

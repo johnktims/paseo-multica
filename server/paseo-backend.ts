@@ -1252,6 +1252,7 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
     chatRead: (input) => chat.chatRead(input),
     chatArchive: (input) => chat.chatArchive(input),
     chatStop: (input) => chat.chatStop(input),
+    chatQueued: (input) => chat.chatQueued(input),
 
     async respondPermission({ issueId, agentId, requestId, allow }) {
       // A chat's agent asking (from the chat, or its inbox row): answered there, its row read.

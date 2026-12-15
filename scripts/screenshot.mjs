@@ -1784,9 +1784,181 @@ async function shootSteer(page, label, compact) {
   }
   await waitForSteer(queuedOnce("LUM-1", late), "the late comment kept its follow-up run");
   if (steerFacts("LUM-1", late).handed.length) throw new Error("a comment was handed to a run that had ended");
+  // Still waiting, so its Edit and Cancel stay beside the note.
+  const lateRow = page.locator("div").filter({ has: page.getByText(late, { exact: true }) }).filter({ has: page.getByText("The run ended first; Builder handles this in the follow-up run", { exact: true }) }).last();
+  for (const name of ["Edit queued comment", "Cancel queued comment"]) {
+    if (!(await lateRow.getByRole("button", { name, exact: true }).filter({ visible: true }).count())) throw new Error(`no ${name} beside the note on a comment still waiting`);
+  }
+  await toLatest(page);
   await settle(page, 500);
   await shoot(page, `${label}-steer-ended`);
   console.log(`${label}: with the run ended before the tap, nothing changed and the comment says the follow-up run handles it`);
+  await shootSteerChat(page, label, compact);
+}
+
+// The same three on chat messages waiting behind Docs Bot's reply (the fake's seeded chat with a
+// reply in flight for ten minutes, which can take added messages): Edit in place, the up arrow into
+// the reply, Cancel with Undo and with the confirmation, no arrow where the reply can't take added
+// messages, and a reply that ended before the tap. Checked in the fake's state.
+function chatFacts(ending) {
+  const state = fakeState();
+  const messages = (state.chatMessages ?? []).filter((message) => message.role === "user" && message.content.endsWith(ending));
+  const ids = new Set(messages.map((message) => message.id));
+  const tasks = (state.chatTasks ?? []).filter((task) => ids.has(task.message_id));
+  const session = messages[0]?.chat_session_id;
+  const running = (state.chatTasks ?? []).find((task) => task.chat_session_id === session && task.status === "running") ?? null;
+  return { messages, tasks, running };
+}
+
+async function shootSteerChat(page, label, compact) {
+  const box = page.getByRole("textbox", { name: "Message", exact: true }).filter({ visible: true }).first();
+  const send = page.getByRole("button", { name: "Send message", exact: true }).filter({ visible: true }).first();
+  const visible = (name) => page.getByRole("button", { name, exact: true }).filter({ visible: true });
+  const row = (text) => page.locator("div").filter({ has: page.getByText(text, { exact: true }) }).filter({ has: visible("Cancel queued message") }).last();
+  const queuedOnce = (text) => () => {
+    const facts = chatFacts(text);
+    if (facts.messages.length !== 1) return `${facts.messages.length} messages`;
+    return facts.tasks.length === 1 && facts.tasks[0].status === "queued" ? true : `tasks ${facts.tasks.map((task) => task.status)}`;
+  };
+  const say = async (text) => {
+    await box.fill(text);
+    await send.click();
+    await waitForSteer(queuedOnce(text), `"${text}" queued`);
+    await row(text).waitFor({ timeout: 20_000 });
+  };
+  // Away from the ticket, so no page goes with the messages.
+  if (compact) await page.goBack();
+  else await page.getByRole("button", { name: "Back to board" }).click();
+  await settle(page, 500);
+  await openChatSection(page, compact);
+  await page.getByRole("button", { name: /^Chat Changelog wording for the next release with Docs Bot/ }).first().click();
+  await page.getByText(/Docs Bot is replying/).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+
+  const first = `Mention the export fix too (${label})`;
+  const second = `Keep it under 80 characters (${label})`;
+  const third = `Use the past tense (${label})`;
+  for (const text of [first, second, third]) await say(text);
+  // No up arrow on Multica: its send can't name the reply a message joins, so a tap could land in
+  // a later one. Edit and Cancel only.
+  if (await visible("Send to the current reply now").count()) {
+    await shoot(page, `${label}-steer-chat-failed`);
+    throw new Error("an up arrow on a Multica chat message");
+  }
+  if (compact) {
+    const boxes = [];
+    for (const name of ["Edit queued message", "Cancel queued message"]) boxes.push(await row(third).getByRole("button", { name, exact: true }).boundingBox());
+    for (const [index, tap] of boxes.entries()) {
+      if (tap.width < 44 || tap.height < 44) throw new Error(`a queued message's button is ${tap.width}x${tap.height}, under 44 pt`);
+      const next = boxes[index + 1];
+      if (next && next.x < tap.x + tap.width - 0.5) throw new Error("the queued message's tap boxes overlap");
+    }
+    console.log(`${label}: a queued chat message's Edit and Cancel are ${boxes.map((tap) => `${Math.round(tap.width)}x${Math.round(tap.height)}`).join(", ")} tap boxes, and there is no arrow`);
+  }
+  await settle(page, 500);
+  await shoot(page, `${label}-steer-chat-queued`);
+
+  // Edit the last one: its text where it waits, still last, once.
+  await row(third).getByRole("button", { name: "Edit queued message", exact: true }).click();
+  const editor = page.getByRole("textbox", { name: "Queued message", exact: true });
+  await editor.waitFor({ timeout: 5_000 });
+  if ((await editor.inputValue()) !== third) throw new Error(`the edit box holds ${JSON.stringify(await editor.inputValue())}`);
+  const reworded = `Use the past tense throughout (${label})`;
+  await editor.fill(reworded);
+  await settle(page, 300);
+  await shoot(page, `${label}-steer-chat-edit`);
+  // A slow save (the send held 4 s): the dialog stays with its text, locked, until the host answers,
+  // so nothing typed meanwhile is lost.
+  chatControl({ delayMs: 4000, times: 1 });
+  await page.getByRole("button", { name: "Save queued message", exact: true }).click();
+  await page.getByRole("button", { name: "Save queued message", exact: true }).filter({ hasText: "Saving…" }).waitFor({ timeout: 3_000 });
+  if (await editor.isEditable()) throw new Error("the edit box takes typing while it saves");
+  if (!(await page.getByRole("button", { name: "Keep the queued message as it is", exact: true }).isDisabled())) throw new Error("Cancel works while it saves");
+  await editor.type(" and more", { timeout: 1_000 }).catch(() => {});
+  if ((await editor.inputValue()) !== reworded) throw new Error(`the edit box changed while it saved: ${JSON.stringify(await editor.inputValue())}`);
+  await editor.waitFor({ state: "hidden", timeout: 15_000 });
+  console.log(`${label}: a slow save kept the dialog open and locked until Multica answered`);
+  await waitForSteer(() => (chatFacts(third).messages.length === 0 && queuedOnce(reworded)() === true ? true : `old ${chatFacts(third).messages.length}, new ${queuedOnce(reworded)()}`), "Edit");
+  await row(reworded).waitFor({ timeout: 15_000 });
+  const order = () => fakeState().chatTasks.filter((task) => task.status === "queued" && [first, second, reworded].some((text) => task.content === text)).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((task) => task.content);
+  if (JSON.stringify(order()) !== JSON.stringify([first, second, reworded])) throw new Error(`queue order after Edit ${JSON.stringify(order())}`);
+  console.log(`${label}: Edit changed the last queued message in place, once, still last`);
+  // Sent again it would land at the end, so on Multica only the last one waiting has Edit.
+  for (const text of [first, second]) {
+    if (await row(text).getByRole("button", { name: "Edit queued message", exact: true }).count()) throw new Error(`Edit on "${text}", which has a message after it`);
+  }
+
+  // A message arriving behind it while its editor is open (another device): the edit can't keep its
+  // place now, so the editor closes, nothing is sent, and the text waits in the message box.
+  await row(reworded).getByRole("button", { name: "Edit queued message", exact: true }).click();
+  await editor.waitFor({ timeout: 5_000 });
+  const overtaken = `Use the past tense, and sign it (${label})`;
+  await editor.fill(overtaken);
+  const arrived = `Sent from another device (${label})`;
+  await fakeChatWrite((state, chat, id) => {
+    const session = state.chatSessions.find((item) => item.id === chatFacts(reworded).messages[0].chat_session_id);
+    chat.sendMessage(state, session, { content: arrived }, id, 600_000);
+  });
+  await editor.waitFor({ state: "hidden", timeout: 20_000 });
+  await page.getByText("A newer message arrived, so it can't be changed in place. Your edit is in the message box.", { exact: true }).first().waitFor({ timeout: 5_000 });
+  if ((await box.inputValue()) !== overtaken) throw new Error(`the message box holds ${JSON.stringify(await box.inputValue())} after the editor closed`);
+  if (chatFacts(overtaken).messages.length || queuedOnce(reworded)() !== true) throw new Error("the edit was sent although a newer message arrived");
+  console.log(`${label}: a message arriving while the editor was open closed it, sent nothing, and put the edit in the message box`);
+  await box.fill("");
+  await fakeChatWrite((state, chat) => chat.cancelChatTask(state, chatFacts(arrived).tasks[0].id, { expectedStatus: "queued", queueAction: "remove" }));
+  await page.getByText(arrived, { exact: true }).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 15_000 });
+
+  // Cancel on one with a message after it asks first; then only that one goes.
+  await row(second).getByRole("button", { name: "Cancel queued message", exact: true }).click();
+  await page.getByText("Withdraw this message?", { exact: true }).waitFor({ timeout: 5_000 });
+  await shoot(page, `${label}-steer-chat-confirm`);
+  await page.getByRole("button", { name: "Confirm withdraw message" }).click();
+  await waitForSteer(() => (chatFacts(second).messages.length === 0 && queuedOnce(reworded)() === true ? true : "not withdrawn alone"), "Cancel after confirming");
+  // The page shows it gone before the next tap (the last message's Cancel offers Undo).
+  await page.getByText(second, { exact: true }).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 15_000 });
+
+  // Cancel on the last: gone, with Undo; Undo sends it again, once.
+  await row(reworded).getByRole("button", { name: "Cancel queued message", exact: true }).click();
+  await page.getByText("Message withdrawn.", { exact: true }).first().waitFor({ timeout: 15_000 });
+  await waitForSteer(() => (chatFacts(reworded).messages.length === 0 ? true : "still there"), "Cancel withdrew it");
+  await settle(page, 500);
+  await shoot(page, `${label}-steer-chat-cancelled`);
+  await visible("Undo").first().click();
+  await waitForSteer(queuedOnce(reworded), "Undo sent it again once");
+  console.log(`${label}: Cancel asked first on an earlier message and withdrew only it; on the last it withdrew with Undo, which sent it again once`);
+
+  // A message behind the reply, for the next step.
+  const tail = `And thank the reviewers (${label})`;
+  await say(tail);
+
+  // Its turn starts while an edit is open, before Save: the editor closes, nothing more is sent, and
+  // the edit goes to the message box after what was typed there.
+  const typed = `A thought for later (${label})`;
+  await box.fill(typed);
+  await row(tail).getByRole("button", { name: "Edit queued message", exact: true }).click();
+  await editor.waitFor({ timeout: 5_000 });
+  const unsaved = `And thank the reviewers by name (${label})`;
+  await editor.fill(unsaved);
+  await fakeChatWrite((state) => {
+    const now = Date.now();
+    const session = chatFacts(tail).messages[0].chat_session_id;
+    // The reply in flight ends, the ones before it run their course, and its turn starts.
+    for (const task of state.chatTasks.filter((item) => item.chat_session_id === session && item.status === "running")) task.ends_at = new Date(now - 3000).toISOString();
+    for (const task of state.chatTasks.filter((item) => item.chat_session_id === session && item.status === "queued")) {
+      const own = task.message_id === chatFacts(tail).messages[0].id;
+      task.starts_at = new Date(now - (own ? 1000 : 2000)).toISOString();
+      task.ends_at = new Date(own ? now + 600_000 : now - 1000).toISOString();
+    }
+  });
+  await editor.waitFor({ state: "hidden", timeout: 20_000 });
+  await page.getByText("It went to Docs Bot before you saved. Your edit is in the message box.", { exact: true }).first().waitFor({ timeout: 5_000 });
+  if ((await box.inputValue()) !== `${typed}\n\n${unsaved}`) throw new Error(`the message box holds ${JSON.stringify(await box.inputValue())} after the editor closed`);
+  const went = chatFacts(tail);
+  if (went.messages.length !== 1 || went.tasks.length !== 1 || went.tasks[0].status !== "running") throw new Error(`the message that went: ${went.messages.length} messages, tasks ${went.tasks.map((task) => task.status)}`);
+  if (chatFacts(unsaved).messages.length) throw new Error("the unsaved edit was sent");
+  await settle(page, 500);
+  await shoot(page, `${label}-steer-chat-dispatched`);
+  console.log(`${label}: the message went to Docs Bot while its edit was open: the editor closed, nothing more was sent, and the edit followed what was typed in the message box`);
+  await box.fill("");
 }
 
 // Chat (issue #100) against the fake's chat switches (chat-control.json beside its state): the list,
@@ -1794,6 +1966,21 @@ async function shootSteer(page, label, compact) {
 // a slow send, a failed send held with Retry (failing before and after posting: one message each),
 // a reload mid-send, the side panel beside a ticket, expanded, "Make this a ticket" and the empty
 // state. Needs a fresh daemon per size.
+// Changes the fake's state while it holds its stream (`write(state, chat, id)`: its chat module and
+// its id maker).
+async function fakeChatWrite(write) {
+  const chat = await import("./fake-multica/chat.mjs");
+  const { nextId } = await import("./fake-multica/store.mjs");
+  streamControl({ stall: true });
+  try {
+    const state = fakeState();
+    write(state, chat, (kind) => nextId(state, kind));
+    writeFileSync(join(home, "fake-multica", "state.json"), JSON.stringify(state));
+  } finally {
+    streamControl(null);
+  }
+}
+
 function chatControl(value) {
   const path = join(home, "fake-multica", "chat-control.json");
   if (value) writeFileSync(path, JSON.stringify(value));
