@@ -14,7 +14,7 @@ import { PrListView } from "./pr-list";
 import { PrBody } from "./pr-screen";
 import { useLiveUpdates } from "./live";
 import { applyNavTarget, Nav, type NavTarget, type Section } from "./nav";
-import { useCompactInboxSidebar, useSharedCurrent, useSidebarViewShown } from "./sidebar-presence";
+import { useInboxSidebar, useSharedCurrent } from "./sidebar-presence";
 import { useIsLocal } from "./local";
 import { ListEmpty, ListError } from "./list-state";
 import { useSectionOrder } from "./host-sections";
@@ -80,8 +80,6 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   }, [moved, here]);
   // Its note about the ticket it showed, until you go somewhere from here.
   const [movedNote, setMovedNote] = useState(moved && Boolean(params.ticket));
-  // The Multica sidebar view, when it is the selected Paseo sidebar view, replaces the rail.
-  const sidebarShown = useSidebarViewShown();
   const { settings } = useViewSettings();
   const paramSection = moved ? movedSection("board", params) : boardSectionFromParams(params);
   // Chat on a wide layout is the side panel every Multica screen has (chat-host.tsx, issue #105):
@@ -93,7 +91,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   const chat = useChatHost();
   // The phone's home has the Chat button beside New issue (issue #120), so no floating one.
   const onPhoneHome = layout.compact && section === "navigation";
-  const inboxInSidebar = useCompactInboxSidebar();
+  const inboxInSidebar = useInboxSidebar();
   const { setFabHidden } = chat;
   useEffect(() => {
     setFabHidden(onPhoneHome);
@@ -246,7 +244,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   const board = hosts.board;
   const boardSection = (shown: boolean) => (
     <SourceProvider key={sourceKey(board)} source={board}>
-      <BoardSection onInbox={layout.compact && inboxInSidebar ? undefined : () => navigate({ section: "inbox" })} theme={theme} layout={layout} shown={shown} pickerRequest={pickerRequest} onRequestsDone={() => setPickerRequest(0)} onShowTicket={(target: DialogTarget) => {
+      <BoardSection onInbox={inboxInSidebar ? undefined : () => navigate({ section: "inbox" })} theme={theme} layout={layout} shown={shown} pickerRequest={pickerRequest} onRequestsDone={() => setPickerRequest(0)} onShowTicket={(target: DialogTarget) => {
         if (layout.compact && target.identifier && target.title) keepActive(board, { issueId: target.issueId, identifier: target.identifier, title: target.title });
         showTicket({ ...board, ...target });
       }} />
@@ -313,7 +311,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   }
   return (
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.page }}>
-      {sidebarShown ? null : <View style={{ width: RAIL_WIDTH, borderRightWidth: 1, borderRightColor: colors.divider }}>{nav}</View>}
+      {inboxInSidebar ? null : <View testID="multica-workspace-navigation" style={{ width: RAIL_WIDTH, borderRightWidth: 1, borderRightColor: colors.divider }}>{nav}</View>}
       <View style={{ flex: 1, minWidth: 0 }}>
         {note}
         {boardKept ? <View style={{ flex: 1, display: boardShown ? "flex" : "none" }}>{boardSection(boardShown)}</View> : null}

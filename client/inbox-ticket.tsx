@@ -16,7 +16,7 @@ import { useOpener } from "./open-on";
 import { HeaderButton, TicketPage } from "./ticket-page";
 import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { useFabInset } from "./chat-panel";
-import { useCompactInboxSidebar } from "./sidebar-presence";
+import { useInboxSidebar } from "./sidebar-presence";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 import { paletteOf } from "./palette";
 import { font, heights, radii, space, weight } from "./tokens";
@@ -61,8 +61,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
   const rows = compact ? inboxRows.filter((candidate) => !isNoticeId(candidate.issueId)) : inboxRows;
   const { act, undo, restore } = useInboxActions();
   const key = rowKey(source.hostId, issueId, source.connection);
-  const sidebar = useCompactInboxSidebar();
-  const triageInDrawer = compact && sidebar;
+  const triageInDrawer = useInboxSidebar();
   const row = triageInDrawer ? undefined : rows.find((candidate) => candidate.key === key);
   const rapid = useRapid({
     currentId: issueId,
