@@ -1522,16 +1522,15 @@ export const chatArchiveRpc = defineRpc({
 // ended, unsupported, started, gone (nothing changed, as for queuedCommentRpc); later (nothing
 // changed: a newer message waits behind it, so sending it again would move it).
 // `messageId`: the message afterwards (Multica gives the one sent again a new id).
-// Multica can't name the turn a steered message joins, nor replace a queued one atomically, so two
-// outcomes report the race it leaves: "next", the reply ended in the instant before the send and the
-// message joined the reply after it; "moved", edited, but a message sent elsewhere meanwhile now
-// comes before it.
-export const chatQueuedOutcomes = ["steered", "queued", "edited", "withdrawn", "unsent", "ended", "started", "unsupported", "gone", "later", "next", "moved"] as const;
+// Multica can't replace a queued message atomically: "moved" is an edit that worked, with a message
+// sent elsewhere meanwhile now before it.
+export const chatQueuedOutcomes = ["steered", "queued", "edited", "withdrawn", "unsent", "ended", "started", "unsupported", "gone", "later", "moved"] as const;
 export type ChatQueuedOutcome = (typeof chatQueuedOutcomes)[number];
 
 export const chatQueuedRpc = defineRpc({
   name: "multica.chat.queued",
-  input: z.object({ chatId: recordId, messageId: recordId, action: z.enum(["steer", "withdraw", "replace"]), content: z.string().optional() }),
+  // `turnId`: the turn in flight the page showed, for the up arrow; the host steers only into that one.
+  input: z.object({ chatId: recordId, messageId: recordId, action: z.enum(["steer", "withdraw", "replace"]), content: z.string().optional(), turnId: z.string().optional() }),
   output: z.object({
     outcome: z.enum(chatQueuedOutcomes),
     agentName: z.string(),

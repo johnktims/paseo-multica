@@ -1842,7 +1842,7 @@ test("connections: the default connection is named after its workspace", async (
 // Edit, the up arrow and Cancel on a queued chat message, through the real handler against the fake
 // API server: the cancel route's queued-only gate, `steer: true` on a send, and the turns behind a
 // withdrawn one moving up.
-test("chat: a queued message is edited, sent into the running reply or withdrawn, each once", async () => {
+test("chat: a queued message is edited or withdrawn, each once; the up arrow is never offered on Multica", async () => {
   const chat = await import("./chat.ts");
   chatControl({ replyMs: 60_000 });
   try {
@@ -1851,8 +1851,9 @@ test("chat: a queued message is edited, sent into the running reply or withdrawn
     const send = (content: string, n: number) => chat.sendChat({ chatId: started.id, content, clientId: `chat-queued-000${n}` });
     await send("Start the audit", 1);
     const [a, b, c] = [await send("Check the cache", 2), await send("Check the retries", 3), await send("Check the logs", 4)];
-    let view = await chat.getChat({ chatId: started.id });
-    assert.deepEqual(view.queue, { steer: true });
+    // The reply in flight takes added messages, but Multica can't say which reply a steered message
+    // joins: no arrow.
+    assert.deepEqual((await chat.getChat({ chatId: started.id })).queue, { steer: false });
     const queued = () => chat.getChat({ chatId: started.id }).then((open) => open.messages.filter((message) => message.queued).map((message) => message.content));
     assert.deepEqual(await queued(), ["Check the cache", "Check the retries", "Check the logs"]);
 
@@ -1862,32 +1863,24 @@ test("chat: a queued message is edited, sent into the running reply or withdrawn
     assert.notEqual(edited.messageId, c.id);
     assert.deepEqual(await queued(), ["Check the cache", "Check the retries", "Check the error logs"]);
 
-    // The up arrow on the middle one: into the running reply, shown at once, no turn of its own.
-    const steered = await chat.queuedChat({ chatId: started.id, messageId: b.id, action: "steer" });
-    assert.equal(steered.outcome, "steered");
-    view = await chat.getChat({ chatId: started.id });
-    assert.deepEqual(view.messages.filter((message) => !message.queued).map((message) => message.content), ["Start the audit", "Check the retries"]);
-    assert.deepEqual(await queued(), ["Check the cache", "Check the error logs"]);
+    // A stale arrow (an older page) changes nothing.
+    const steered = await chat.queuedChat({ chatId: started.id, messageId: b.id, action: "steer", turnId: "any" });
+    assert.equal(steered.outcome, "unsupported");
+    assert.deepEqual(await queued(), ["Check the cache", "Check the retries", "Check the error logs"]);
 
     // Cancel the first: gone, and the one behind it moves up; again (a double tap): nothing more.
     const withdrawn = await chat.queuedChat({ chatId: started.id, messageId: a.id, action: "withdraw" });
     assert.deepEqual([withdrawn.outcome, withdrawn.content], ["withdrawn", "Check the cache"]);
     assert.equal((await chat.queuedChat({ chatId: started.id, messageId: a.id, action: "withdraw" })).outcome, "gone");
-    assert.deepEqual(await queued(), ["Check the error logs"]);
+    assert.deepEqual(await queued(), ["Check the retries", "Check the error logs"]);
     const calls = readFileSync(process.env.FAKE_MULTICA_LOG!, "utf8");
     assert.match(calls, /api POST \/api\/tasks\/[\w-]+\/cancel\?expected_status=queued&chat_session_id=[\w-]+&queue_action=remove/);
-
-    // A runtime that can't take added messages: no arrow, and a stale one changes nothing.
-    chatControl({ replyMs: 60_000, noSteer: true });
-    assert.deepEqual((await chat.getChat({ chatId: started.id })).queue, { steer: false });
-    assert.equal((await chat.queuedChat({ chatId: started.id, messageId: edited.messageId!, action: "steer" })).outcome, "unsupported");
-    assert.deepEqual(await queued(), ["Check the error logs"]);
 
     // Each text reached Multica once, and the withdrawn one is gone from the chat.
     const state = JSON.parse(readFileSync(process.env.FAKE_MULTICA_STATE!, "utf8")) as { chatMessages: { chat_session_id: string; content: string }[] };
     const texts = state.chatMessages.filter((message) => message.chat_session_id === started.id).map((message) => message.content);
     assert.deepEqual(texts.sort(), ["Check the error logs", "Check the retries", "Start the audit"]);
-    await chat.queuedChat({ chatId: started.id, messageId: edited.messageId!, action: "withdraw" });
+    for (const id of [b.id, edited.messageId!]) await chat.queuedChat({ chatId: started.id, messageId: id, action: "withdraw" });
     await chat.archiveChat({ chatId: started.id, archived: true });
   } finally {
     chatControl(null);

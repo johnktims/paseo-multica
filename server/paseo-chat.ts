@@ -385,7 +385,7 @@ export function localChats(context: ChatContext) {
     // in flight, as Paseo's own Send now does when the agent can be steered); the plugin's list is
     // changed in place. Either way the message keeps its place, and the check that it still waits
     // and the change happen in the queue's turn, so the queue can't hand it over meanwhile.
-    async chatQueued({ chatId, messageId, action, content }: RpcInput<typeof chatQueuedRpc>): Promise<RpcOutput<typeof chatQueuedRpc>> {
+    async chatQueued({ chatId, messageId, action, content, turnId }: RpcInput<typeof chatQueuedRpc>): Promise<RpcOutput<typeof chatQueuedRpc>> {
       supported();
       if (action === "replace") {
         if (!content?.trim()) throw new Error("A message needs some text.");
@@ -410,22 +410,19 @@ export function localChats(context: ChatContext) {
         }
 
         if (action === "steer") {
+          // Only into the reply the page showed, and only for the message in Paseo's queue: it is next
+          // in line, so promoting it can put it into that reply or start it as a reply of its own,
+          // never into a later one. (One in the plugin's list, sent with "steer", would join whatever
+          // runs when it lands: no arrow there.)
+          if (!inPaseo) return answer("unsupported");
           const fresh = await agentNow(paseo, handle, agent.id);
           if (!fresh || fresh.status !== "running") return answer("ended");
           if (!canSteer(fresh) || typeof handle.send !== "function") return answer("unsupported");
-          if (inPaseo) {
-            const promoted = (await queue!.promote(inPaseo.id, "steer")) as { promoted?: boolean } | null | undefined;
-            return answer(promoted && promoted.promoted === false ? "started" : "steered");
-          }
-          await updatePending(agent.id, (pending) => pending.filter((item) => item.id !== listed!.id));
-          try {
-            await handle.send(listed!.text, { messageId: listed!.id, activeTurnBehavior: "steer" });
-          } catch (error) {
-            // Back where it was: it still waits.
-            await updatePending(agent.id, (pending) => (pending.some((item) => item.id === listed!.id) ? pending : [...pending.slice(0, index), listed!, ...pending.slice(index)]));
-            throw new Error(`Paseo didn't take it, so it stays queued: ${(error as Error).message}`);
-          }
-          return answer("steered");
+          const now = await state();
+          const shown = (await view(now, find(now, chatId))).conversation.turn;
+          if (!turnId || shown?.state !== "running" || shown.id !== turnId) return answer("ended");
+          const promoted = (await queue!.promote(inPaseo.id, "steer")) as { promoted?: boolean } | null | undefined;
+          return answer(promoted && promoted.promoted === false ? "started" : "steered");
         }
 
         if (action === "withdraw") {

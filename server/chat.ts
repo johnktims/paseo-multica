@@ -202,7 +202,9 @@ export async function getChat({ chatId }: RpcInput<typeof chatRpc>, api: Api = m
   const row = list?.find((item) => item.id === chatId);
   const merged = row ? { ...session, unread_count: row.unread_count, has_unread: row.has_unread, last_message: row.last_message } : session;
   const chat = toChatSummary(merged, agents, new Set(conversation.turn ? [chatId] : []));
-  return { chat, ...conversation, queue: { steer: conversation.turn?.state === "running" && pending?.can_supplement === true } };
+  // No up arrow on Multica: its send can't name the reply a message joins (it joins whichever runs
+  // when it lands), so a tap could put it into a later reply than the one you saw.
+  return { chat, ...conversation, queue: { steer: false } };
 }
 
 export async function createChat({ agentId }: RpcInput<typeof chatCreateRpc>, api: Api = multicaApi): Promise<RpcOutput<typeof chatCreateRpc>> {
@@ -261,11 +263,10 @@ export async function archiveChat({ chatId, archived }: RpcInput<typeof chatArch
 // What a real Multica (0.14.1) offers, read from its own web app's calls: `POST /api/tasks/<task>/
 // cancel?expected_status=queued&chat_session_id=<chat>&queue_action=remove` takes a queued message's
 // turn back (409 once it has started, so it is also the check that it still waits) and answers with
-// the task and `cancelled_chat_message` (its text). A message sent with `steer: true` while the turn
-// in flight `can_supplement` joins that turn (`steered: true` in the answer); otherwise it queues like
-// any other. There is no way to change a queued message or move it into the running turn, so Edit
-// and the up arrow take it back and send its text again; Multica's own "Send now" stops the reply in
-// flight instead, which isn't what the up arrow does.
+// the task and `cancelled_chat_message` (its text). There is no way to change a queued message, so
+// Edit takes it back and sends the new text again. A message sent with `steer: true` joins whatever
+// turn runs when it lands, with no way to name the one you saw, so the up arrow isn't offered here
+// (and Multica's own "Send now" stops the reply in flight, which isn't what the arrow does).
 
 export interface RawCancelAnswer {
   status?: string | null;
@@ -321,12 +322,10 @@ export async function moveQueuedChat({ chatId, messageId, action, content }: Rpc
     const shown = ((await api("GET", `${path}/messages`).catch(() => null)) as RawChatMessage[] | null) ?? before;
     return shown.some((message) => message.id === messageId) ? answer("started") : answer("gone", { messageId: null });
   };
+  // Never steered here (see getChat): refused before anything is taken back.
+  if (action === "steer") return answer("unsupported");
   const task = pending?.queued_tasks?.find((item) => item.message_id === messageId);
   if (!task) return notWaiting();
-  if (action === "steer") {
-    if (!pending?.task_id || !RUNNING.has(pending.status ?? "")) return answer("ended");
-    if (!pending.can_supplement) return answer("unsupported");
-  }
   // Sent again it lands at the end: only the last message waiting keeps its place that way.
   if (action === "replace" && pending?.queued_tasks?.at(-1)?.message_id !== messageId) return answer("later");
 
@@ -344,36 +343,19 @@ export async function moveQueuedChat({ chatId, messageId, action, content }: Rpc
     if (!now) throw new Error(`Couldn't tell whether Multica took it back (${sendFailure(error)}). Check the chat before sending it again.`);
     if (now[0]?.queued_tasks?.some((item) => item.message_id === messageId)) throw new Error(`Multica didn't take it back, so it stays queued: ${sendFailure(error)}`);
     if ((now[1] ?? []).some((item) => item.id === messageId)) return answer("started");
-    const words = task.content ?? "";
-    return action === "withdraw" ? answer("withdrawn", { messageId: null, content: words }) : answer("unsent", { messageId: null, content: action === "replace" ? content! : words });
+    return action === "withdraw" ? answer("withdrawn", { messageId: null, content: task.content ?? "" }) : answer("unsent", { messageId: null, content: content! });
   }
   changed();
-  const original = cancelled.cancelled_chat_message?.content ?? task.content ?? "";
-  if (action === "withdraw") return answer("withdrawn", { messageId: null, content: original });
+  if (action === "withdraw") return answer("withdrawn", { messageId: null, content: cancelled.cancelled_chat_message?.content ?? task.content ?? "" });
 
-  // Sent again: the new text (Edit) or the same, into the reply in flight (the up arrow).
-  const text = action === "replace" ? content! : original;
+  // Sent again with the new text, under one submission id for every try: a try whose answer was lost
+  // may still land, and the same id makes Multica return that one instead of a second message.
+  const text = content!;
   const known = new Set([...(pending?.queued_tasks ?? []).flatMap((item) => (item.message_id ? [item.message_id] : [])), ...before.map((message) => message.id)]);
-  // Multica's send can't name the turn a steered message joins: it joins whichever runs when it
-  // lands. So the turn is looked at again just before each send, and if the reply tapped for has
-  // ended, the message goes as a turn of its own instead (under its own submission id; a copy that
-  // already landed from an earlier try is looked for first, so it can't go twice).
-  const intended = pending!.task_id ?? null;
-  let steer = action === "steer";
+  const body = { content: text, submission_id: submissionId(resendKey(action, messageId, text)), steer: false };
   let sent: SendAnswer | null = null;
   let lastError: unknown = null;
   for (let attempt = 0; attempt < QUEUED_POST_ATTEMPTS && !sent?.message_id; attempt++) {
-    if (steer) {
-      const now = (await api("GET", `${path}/pending-task`).catch(() => undefined)) as RawPendingTask | null | undefined;
-      if (now !== undefined && (now?.task_id !== intended || !RUNNING.has(now?.status ?? "") || !now?.can_supplement)) {
-        steer = false;
-        if (attempt > 0) {
-          const landed = await landedCopy(api, path, text, known);
-          if (landed) return steeredAnswer(landed.id, landed.taskId);
-        }
-      }
-    }
-    const body = { content: text, submission_id: submissionId(resendKey(steer ? action : `${action}-alone`, messageId, text)), steer };
     try {
       sent = (await api("POST", `${path}/messages`, body)) as SendAnswer | null;
     } catch (error) {
@@ -381,20 +363,13 @@ export async function moveQueuedChat({ chatId, messageId, action, content }: Rpc
     }
   }
   changed();
-  function steeredAnswer(id: string, joined: string | null) {
-    if (!joined) return answer("ended", { messageId: id });
-    return answer(joined === intended ? "steered" : "next", { messageId: id });
-  }
-  if (!sent?.message_id) {
-    // Every answer lost: one may still have landed. A message with this text that wasn't there before
-    // is it (the submission id kept it to one).
-    const landed = await landedCopy(api, path, text, known);
-    if (landed) return action === "replace" ? editedAnswer(landed.id) : steeredAnswer(landed.id, landed.taskId);
-    console.error(`[multica] a queued chat message was taken back but not sent again: ${sendFailure(lastError)}`);
-    return answer("unsent", { messageId: null, content: text });
-  }
-  if (action === "replace") return editedAnswer(sent.message_id);
-  return sent.steered ? steeredAnswer(sent.message_id, sent.message_task_id ?? sent.task_id ?? intended) : answer(action === "steer" && !steer ? "ended" : "queued", { messageId: sent.message_id });
+  if (sent?.message_id) return editedAnswer(sent.message_id);
+  // Every answer lost. A copy that is there settles it; none there proves nothing (a try may still
+  // land), so the text goes back to you with that said, and nothing more is sent.
+  const landed = await landedCopy(api, path, text, known);
+  if (landed) return editedAnswer(landed);
+  console.error(`[multica] a queued chat message was taken back; sending it again wasn't confirmed: ${sendFailure(lastError)}`);
+  return answer("unsent", { messageId: null, content: text });
 
   // Multica can't replace a queued message in one step: one sent elsewhere between taking it back
   // and sending it again lands before it. Said, not hidden.
@@ -416,17 +391,12 @@ interface SendAnswer {
   message_task_id?: string;
 }
 
-// `taskId`: the reply it joined (another message of yours started that turn), null when it is a
-// turn of its own, waiting or started.
-async function landedCopy(api: Api, path: string, text: string, known: ReadonlySet<string>): Promise<{ id: string; taskId: string | null } | null> {
+async function landedCopy(api: Api, path: string, text: string, known: ReadonlySet<string>): Promise<string | null> {
   try {
     const [messages, pending] = await Promise.all([api("GET", `${path}/messages`) as Promise<RawChatMessage[] | null>, api("GET", `${path}/pending-task`) as Promise<RawPendingTask | null>]);
     const queued = (pending?.queued_tasks ?? []).find((item) => item.message_id && !known.has(item.message_id) && (item.content ?? "") === text);
-    if (queued) return { id: queued.message_id!, taskId: null };
-    const shown = (messages ?? []).find((message) => message.role === "user" && !known.has(message.id) && (message.content ?? "") === text);
-    if (!shown) return null;
-    const joined = Boolean(shown.task_id) && (messages ?? []).some((message) => message.id !== shown.id && message.role === "user" && message.task_id === shown.task_id);
-    return { id: shown.id, taskId: joined ? shown.task_id! : null };
+    if (queued) return queued.message_id!;
+    return (messages ?? []).find((message) => message.role === "user" && !known.has(message.id) && (message.content ?? "") === text)?.id ?? null;
   } catch {
     return null;
   }

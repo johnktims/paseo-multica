@@ -85,6 +85,8 @@ export interface QueuedTarget {
   // `identifier` the agent's name): the same three, through chatQueuedRpc. Its Edit changes the
   // text where the message waits instead of taking it back.
   chatId?: string;
+  // The chat's reply in flight as the page shows it: the up arrow steers into that one only.
+  turnId?: string | null;
 }
 
 type Outcome = QueuedOutcome | ChatQueuedOutcome;
@@ -108,7 +110,7 @@ export function useQueuedAction(): (target: QueuedTarget, action: QueuedAction, 
     try {
       if (target.chatId) {
         const chatId = target.chatId;
-        const result = await callChat({ chatId, messageId: comment.id, action: action === "steer" ? "steer" : action === "cancel" ? "withdraw" : "replace", ...(action === "edit" ? { content: text ?? comment.content } : {}) });
+        const result = await callChat({ chatId, messageId: comment.id, action: action === "steer" ? "steer" : action === "cancel" ? "withdraw" : "replace", ...(action === "edit" ? { content: text ?? comment.content } : {}), ...(action === "steer" && target.turnId ? { turnId: target.turnId } : {}) });
         void queryClient.invalidateQueries({ queryKey: qk("chat", chatId) });
         void queryClient.invalidateQueries({ queryKey: qk("chats") });
         if (result.outcome === "withdrawn") {
@@ -119,7 +121,7 @@ export function useQueuedAction(): (target: QueuedTarget, action: QueuedAction, 
         }
         if (result.outcome === "unsent") {
           toBox(draftKey, result.content ?? text ?? comment.content);
-          toast.error(`It was taken out of the queue but couldn't be sent again. Its text is back in the message box.`);
+          toast.error(`It was taken out of the queue, and Multica didn't confirm it was sent again. Its text is in the message box: check the chat before sending it.`);
           return result.outcome;
         }
         // An edit that found the message already gone in: the new text isn't lost.

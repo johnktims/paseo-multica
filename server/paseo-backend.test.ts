@@ -1014,7 +1014,7 @@ test("queued chat messages: Edit in place keeps the order, Cancel withdraws, eac
   assert.equal((await call("multica.chat.queued", { chatId: chat.id, messageId: third.id, action: "replace", content: "Too late" }, paseo)).outcome, "started");
 });
 
-test("queued chat messages: the up arrow steers into the running reply when the agent can be steered", async () => {
+test("queued chat messages: the up arrow steers the next in line into the reply the page showed, and nothing else", async () => {
   const paseo = stubPaseo();
   const { chat, agentId } = await startChat(paseo);
   paseo.agent(agentId).capabilities = { supportsActiveTurnSteering: true };
@@ -1023,24 +1023,30 @@ test("queued chat messages: the up arrow steers into the running reply when the 
   const third = await call("multica.chat.send", { chatId: chat.id, content: "Third", clientId: "chat-0042-aaaa" }, paseo);
   let open = await call("multica.chat", { chatId: chat.id }, paseo);
   assert.deepEqual(open.queue, { steer: true });
-  // From the plugin's list: sent with "steer"; from Paseo's queue: promoted with "steer".
-  assert.equal((await call("multica.chat.queued", { chatId: chat.id, messageId: third.id, action: "steer" }, paseo)).outcome, "steered");
-  assert.deepEqual(paseo.sends.at(-1), { agentId, text: "Third", messageId: "paseo-chat-0042-aaaa", activeTurnBehavior: "steer", delivered: "steered" });
-  assert.equal((await call("multica.chat.queued", { chatId: chat.id, messageId: second.id, action: "steer" }, paseo)).outcome, "steered");
+  const turnId = open.turn.id as string;
+  const sent = paseo.sends.length;
+  // Behind another (the plugin's list): sent with "steer" it would join whatever runs when it lands.
+  assert.equal((await call("multica.chat.queued", { chatId: chat.id, messageId: third.id, action: "steer", turnId }, paseo)).outcome, "unsupported");
+  // A reply other than the one shown, or none named: nothing changes.
+  assert.equal((await call("multica.chat.queued", { chatId: chat.id, messageId: second.id, action: "steer", turnId: "another-turn" }, paseo)).outcome, "ended");
+  assert.equal((await call("multica.chat.queued", { chatId: chat.id, messageId: second.id, action: "steer" }, paseo)).outcome, "ended");
+  assert.deepEqual([paseo.sends.length, paseo.promotes], [sent, []], "nothing sent or promoted");
+  // The next in line (Paseo's queue), into the reply shown: promoted with "steer".
+  assert.equal((await call("multica.chat.queued", { chatId: chat.id, messageId: second.id, action: "steer", turnId }, paseo)).outcome, "steered");
   assert.deepEqual(paseo.promotes, [{ agentId, messageId: "paseo-chat-0041-aaaa", mode: "steer" }]);
-  open = await call("multica.chat", { chatId: chat.id }, paseo);
-  assert.deepEqual(open.messages.filter((message: { queued: boolean }) => message.queued), []);
-  paseo.finishTurn(agentId, "All three.");
+  paseo.finishTurn(agentId, "Both.");
+  await call("multica.chat", { chatId: chat.id }, paseo);
   await idle();
   open = await call("multica.chat", { chatId: chat.id }, paseo);
-  assert.deepEqual(open.messages.map((message: { content: string }) => message.content), ["First", "Third", "Second", "All three."]);
-  // No reply running any more: the arrow changes nothing.
-  const late = await call("multica.chat.send", { chatId: chat.id, content: "Later", clientId: "chat-0043-aaaa" }, paseo);
-  const after = await call("multica.chat.send", { chatId: chat.id, content: "After", clientId: "chat-0044-aaaa" }, paseo);
-  paseo.agent(agentId).status = "idle";
-  paseo.agent(agentId).activeTurn = null;
-  assert.equal((await call("multica.chat.queued", { chatId: chat.id, messageId: after.id, action: "steer" }, paseo)).outcome, "ended");
-  assert.ok(late.id);
+  assert.deepEqual(open.messages.filter((message: { queued: boolean }) => !message.queued).map((message: { content: string }) => message.content).slice(0, 3), ["First", "Second", "Both."]);
+  // The reply shown has ended (another runs): the arrow changes nothing.
+  const later = await call("multica.chat.send", { chatId: chat.id, content: "Later", clientId: "chat-0043-aaaa" }, paseo);
+  await call("multica.chat.send", { chatId: chat.id, content: "After", clientId: "chat-0044-aaaa" }, paseo);
+  assert.ok(paseo.queueOf(agentId).items.some((item) => item.text === "Later" || item.text === "Third"), "one next in line in Paseo's queue");
+  const head = (await call("multica.chat", { chatId: chat.id }, paseo)).messages.find((message: { queued: boolean }) => message.queued);
+  assert.ok(head && later.id);
+  assert.equal((await call("multica.chat.queued", { chatId: chat.id, messageId: head.id, action: "steer", turnId }, paseo)).outcome, "ended");
+  assert.equal(paseo.promotes.length, 1, "no promote into a reply other than the one shown");
 });
 
 test("chat: a failed turn says why, Stop ends a turn and the next message goes on, archive and restore", async () => {

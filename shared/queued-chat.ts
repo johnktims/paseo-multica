@@ -4,7 +4,8 @@
 import type { ChatMessage, ChatQueuedOutcome } from "./contracts.ts";
 
 export interface QueuedChatActions {
-  // Into the reply in flight now: only while it runs and can take added messages.
+  // Into the reply in flight now, the one the page shows: only where the host can promise that reply
+  // and no later one (the next message in line, on a Local connection whose agent can be steered).
   steer: boolean;
   // Its text changed where it waits.
   edit: boolean;
@@ -16,9 +17,10 @@ export interface QueuedChatActions {
 }
 
 // The actions of each queued message, by its id. `queue` is the chat's answer's (missing on a host
-// that can't do them). Multica sends a changed or steered message again, and can't send files again
-// that way, so a message with files can only be cancelled there; and sent again it lands at the end,
-// so on Multica (`local` false) only the last message waiting can be edited without moving.
+// that can't do them; `queue.steer`: the next message in line can go into the reply in flight).
+// Multica sends a changed message again, and can't send files again that way, so a message with
+// files can only be cancelled there; and sent again it lands at the end, so on Multica (`local`
+// false) only the last message waiting can be edited without moving.
 export function queuedChatActions(messages: readonly ChatMessage[], queue: { steer: boolean } | undefined, local = false): Map<string, QueuedChatActions> {
   const actions = new Map<string, QueuedChatActions>();
   if (!queue) return actions;
@@ -26,7 +28,7 @@ export function queuedChatActions(messages: readonly ChatMessage[], queue: { ste
   waiting.forEach((message, index) => {
     const files = (message.files?.length ?? 0) > 0;
     const last = index === waiting.length - 1;
-    actions.set(message.id, { steer: queue.steer && !files, edit: !files && (local || last), cancel: true, last });
+    actions.set(message.id, { steer: queue.steer && index === 0 && !files, edit: !files && (local || last), cancel: true, last });
   });
   return actions;
 }
@@ -48,8 +50,6 @@ export function queuedChatNote(outcome: ChatQueuedOutcome, agentName: string): s
       return "This message isn't waiting any more";
     case "later":
       return "A newer message arrived, so this can't be changed in place";
-    case "next":
-      return `The reply ended first; this was added to ${agentName}'s next reply`;
     case "moved":
       return "Edited. A message sent meanwhile now comes before it";
     case "edited":

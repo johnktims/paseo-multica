@@ -73,33 +73,11 @@ test("Cancel takes the message's turn back only while it waits, and gives its te
   assert.ok(!w.calls.some((call) => call.endsWith("/messages") && call.startsWith("POST")), "nothing sent");
 });
 
-test("the up arrow sends the text into the running reply with steer: true, once", async () => {
+test("no up arrow on Multica: a steer is refused before anything is taken back or sent", async () => {
   const w = world();
-  const bodies: Record<string, unknown>[] = [];
-  const base = api(w);
-  const result = await moveQueuedChat({ chatId: "c1", messageId: "m-2", action: "steer" }, (async (method: string, path: string, body?: unknown) => {
-    if (method === "POST" && path.endsWith("/messages")) bodies.push(body as Record<string, unknown>);
-    return base(method, path, body);
-  }) as never, agents);
-  assert.equal(result.outcome, "steered");
-  assert.equal(result.messageId, "m-new-1");
-  assert.deepEqual(bodies, [{ content: "Second", submission_id: submissionId(resendKey("steer", "m-2", "Second")), steer: true }]);
-  assert.equal(w.messages.filter((message) => message.content === "Second").length, 1);
-});
-
-test("the up arrow changes nothing when the reply ended or can't take added messages", async () => {
-  const ended = world({ pending: { ...world().pending, status: "completed" } });
-  assert.equal((await moveQueuedChat({ chatId: "c1", messageId: "m-1", action: "steer" }, api(ended) as never, agents)).outcome, "ended");
-  const closed = world({ pending: { ...world().pending, can_supplement: false } });
-  assert.equal((await moveQueuedChat({ chatId: "c1", messageId: "m-1", action: "steer" }, api(closed) as never, agents)).outcome, "unsupported");
-  for (const w of [ended, closed]) assert.ok(!w.calls.some((call) => call.startsWith("POST")), "nothing taken back or sent");
-});
-
-test("a reply that ends between the check and the send: the message goes in as a turn of its own", async () => {
-  const w = world();
-  w.post = (body, attempt) => ({ message_id: `m-late-${attempt}`, task_id: "t-late", steered: false, queued: false, content: body.content });
-  const result = await moveQueuedChat({ chatId: "c1", messageId: "m-1", action: "steer" }, api(w) as never, agents);
-  assert.equal(result.outcome, "queued");
+  const result = await moveQueuedChat({ chatId: "c1", messageId: "m-1", action: "steer", turnId: "t-run" }, api(w) as never, agents);
+  assert.equal(result.outcome, "unsupported");
+  assert.ok(!w.calls.some((call) => call.startsWith("POST")), "nothing taken back or sent");
 });
 
 test("Edit on Multica only for the last one waiting: a newer message behind it (one that arrived while the dialog was open) changes nothing", async () => {
@@ -131,7 +109,7 @@ test("a message that started (409 from the gate) or is gone changes nothing", as
   assert.deepEqual([gone.outcome, gone.messageId], ["gone", null]);
   const went = world();
   went.messages.push({ id: "m-9", role: "user", content: "Earlier", task_id: "t-run", created_at: "2026-01-01T00:00:01Z" });
-  assert.equal((await moveQueuedChat({ chatId: "c1", messageId: "m-9", action: "steer" }, api(went) as never, agents)).outcome, "started");
+  assert.equal((await moveQueuedChat({ chatId: "c1", messageId: "m-9", action: "withdraw" }, api(went) as never, agents)).outcome, "started");
 });
 
 test("every answer to the send again lost: found when it landed, else the text comes back", async () => {
@@ -143,12 +121,15 @@ test("every answer to the send again lost: found when it landed, else the text c
   const found = await moveQueuedChat({ chatId: "c1", messageId: "m-2", action: "replace", content: "Changed" }, api(landed) as never, agents);
   assert.deepEqual([found.outcome, found.messageId], ["edited", "m-x"]);
   const lost = world();
-  lost.post = () => {
+  const ids = new Set<unknown>();
+  lost.post = (body) => {
+    ids.add(body.submission_id);
     throw new Error("socket hang up");
   };
-  const unsent = await moveQueuedChat({ chatId: "c1", messageId: "m-1", action: "steer" }, api(lost) as never, agents);
-  assert.deepEqual([unsent.outcome, unsent.content], ["unsent", "First"]);
-  assert.equal(lost.calls.filter((call) => call === "POST /api/chat/sessions/c1/messages").length, 3, "three tries under one submission id");
+  const unsent = await moveQueuedChat({ chatId: "c1", messageId: "m-2", action: "replace", content: "Changed" }, api(lost) as never, agents);
+  assert.deepEqual([unsent.outcome, unsent.content], ["unsent", "Changed"]);
+  assert.equal(lost.calls.filter((call) => call === "POST /api/chat/sessions/c1/messages").length, 3, "three tries");
+  assert.equal(ids.size, 1, "one submission id for every try: never a second one after a try that may have landed");
 });
 
 test("a double tap is one call; another action on the message waits and finds it gone", async () => {
@@ -157,7 +138,7 @@ test("a double tap is one call; another action on the message waits and finds it
   const [a, b, c] = await Promise.all([
     queuedChat({ chatId: "c1", messageId: "m-1", action: "withdraw" }, stub as never, agents),
     queuedChat({ chatId: "c1", messageId: "m-1", action: "withdraw" }, stub as never, agents),
-    queuedChat({ chatId: "c1", messageId: "m-1", action: "steer" }, stub as never, agents),
+    queuedChat({ chatId: "c1", messageId: "m-1", action: "replace", content: "Changed" }, stub as never, agents),
   ]);
   assert.equal(a, b);
   assert.equal(a.outcome, "withdrawn");
@@ -176,33 +157,6 @@ function cancelThen(w: World, after: () => void) {
   };
 }
 
-test("the arrow never joins the reply after the one tapped for: the reply ending before the send keeps the message a turn of its own", async () => {
-  const w = world();
-  // Behind the running reply: m-1 (B) and m-2 (D). D's arrow; B starts before D is sent.
-  cancelThen(w, () => {
-    w.pending = { ...w.pending, task_id: "t-1", status: "running", queued_tasks: [] };
-    w.messages.push({ id: "m-1", role: "user", content: "First", task_id: "t-1", created_at: "2026-01-01T00:03:00Z" });
-  });
-  const bodies: Record<string, unknown>[] = [];
-  w.post = (body) => {
-    bodies.push(body);
-    w.pending.queued_tasks!.push({ task_id: "t-new", status: "queued", created_at: "2026-01-01T00:05:00Z", message_id: "m-new", content: body.content as string });
-    return { message_id: "m-new", task_id: "t-new", steered: false, queued: true };
-  };
-  const result = await moveQueuedChat({ chatId: "c1", messageId: "m-2", action: "steer" }, api(w) as never, agents);
-  assert.deepEqual([result.outcome, result.messageId], ["ended", "m-new"]);
-  assert.equal(bodies.length, 1);
-  assert.equal(bodies[0].steer, false, "not steered into B");
-  assert.notEqual(bodies[0].submission_id, submissionId(resendKey("steer", "m-2", "Second")), "its own submission id");
-});
-
-test("the arrow says so when the reply ended in the instant after the last look and the message joined the next one", async () => {
-  const w = world();
-  w.post = (body) => ({ message_id: "m-new", task_id: "t-1", message_task_id: "t-1", steered: body.steer === true });
-  const result = await moveQueuedChat({ chatId: "c1", messageId: "m-2", action: "steer" }, api(w) as never, agents);
-  assert.equal(result.outcome, "next");
-});
-
 test("Edit says so when a message sent elsewhere landed between taking it back and sending it again", async () => {
   const w = world();
   cancelThen(w, () => w.pending.queued_tasks!.push({ task_id: "t-x", status: "queued", created_at: "2026-01-01T00:04:00Z", message_id: "m-x", content: "From the phone" }));
@@ -216,7 +170,7 @@ test("Edit says so when a message sent elsewhere landed between taking it back a
 
 test("a lost answer to the take-back is looked into, never guessed at, and nothing is sent blindly", async () => {
   // Taken back, the answer lost: Cancel is done; Edit gives its text back instead of sending it.
-  for (const [action, outcome, content] of [["withdraw", "withdrawn", "Second"], ["replace", "unsent", "Changed"], ["steer", "unsent", "Second"]] as const) {
+  for (const [action, outcome, content] of [["withdraw", "withdrawn", "Second"], ["replace", "unsent", "Changed"]] as const) {
     const w = world();
     cancelThen(w, () => {
       throw new Error("socket hang up");

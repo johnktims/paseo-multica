@@ -1838,21 +1838,21 @@ async function shootSteerChat(page, label, compact) {
   const second = `Keep it under 80 characters (${label})`;
   const third = `Use the past tense (${label})`;
   for (const text of [first, second, third]) await say(text);
-  for (const text of [first, second, third]) {
-    if (!(await row(text).getByRole("button", { name: "Send to the current reply now", exact: true }).count())) {
-      await shoot(page, `${label}-steer-chat-failed`);
-      throw new Error(`"${text}" has no arrow while the reply can take added messages`);
-    }
+  // No up arrow on Multica: its send can't name the reply a message joins, so a tap could land in
+  // a later one. Edit and Cancel only.
+  if (await visible("Send to the current reply now").count()) {
+    await shoot(page, `${label}-steer-chat-failed`);
+    throw new Error("an up arrow on a Multica chat message");
   }
   if (compact) {
     const boxes = [];
-    for (const name of ["Edit queued message", "Send to the current reply now", "Cancel queued message"]) boxes.push(await row(third).getByRole("button", { name, exact: true }).boundingBox());
+    for (const name of ["Edit queued message", "Cancel queued message"]) boxes.push(await row(third).getByRole("button", { name, exact: true }).boundingBox());
     for (const [index, tap] of boxes.entries()) {
       if (tap.width < 44 || tap.height < 44) throw new Error(`a queued message's button is ${tap.width}x${tap.height}, under 44 pt`);
       const next = boxes[index + 1];
       if (next && next.x < tap.x + tap.width - 0.5) throw new Error("the queued message's tap boxes overlap");
     }
-    console.log(`${label}: a queued chat message's Edit, arrow and Cancel are ${boxes.map((tap) => `${Math.round(tap.width)}x${Math.round(tap.height)}`).join(", ")} tap boxes`);
+    console.log(`${label}: a queued chat message's Edit and Cancel are ${boxes.map((tap) => `${Math.round(tap.width)}x${Math.round(tap.height)}`).join(", ")} tap boxes, and there is no arrow`);
   }
   await settle(page, 500);
   await shoot(page, `${label}-steer-chat-queued`);
@@ -1907,19 +1907,6 @@ async function shootSteerChat(page, label, compact) {
   await fakeChatWrite((state, chat) => chat.cancelChatTask(state, chatFacts(arrived).tasks[0].id, { expectedStatus: "queued", queueAction: "remove" }));
   await page.getByText(arrived, { exact: true }).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 15_000 });
 
-  // The up arrow on the first: into Docs Bot's running reply, once, with no turn of its own.
-  await row(first).getByRole("button", { name: "Send to the current reply now", exact: true }).click();
-  await page.getByText("Added to the current reply", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
-  await waitForSteer(() => {
-    const facts = chatFacts(first);
-    if (facts.messages.length !== 1) return `${facts.messages.length} messages`;
-    if (facts.messages[0].task_id !== facts.running?.id) return "not in the running reply";
-    return facts.tasks.some((task) => task.status === "queued") ? "still has a queued turn" : true;
-  }, "the arrow");
-  await settle(page, 500);
-  await shoot(page, `${label}-steer-chat-added`);
-  console.log(`${label}: the arrow put the message into Docs Bot's running reply once, no turn of its own`);
-
   // Cancel on one with a message after it asks first; then only that one goes.
   await row(second).getByRole("button", { name: "Cancel queued message", exact: true }).click();
   await page.getByText("Withdraw this message?", { exact: true }).waitFor({ timeout: 5_000 });
@@ -1939,52 +1926,9 @@ async function shootSteerChat(page, label, compact) {
   await waitForSteer(queuedOnce(reworded), "Undo sent it again once");
   console.log(`${label}: Cancel asked first on an earlier message and withdrew only it; on the last it withdrew with Undo, which sent it again once`);
 
-  // A reply that can't take added messages: Edit and Cancel, no arrow.
-  chatControl({ noSteer: true });
-  try {
-    const plain = `No arrow on this one (${label})`;
-    await say(plain);
-    await settle(page, 1000);
-    if (await row(plain).getByRole("button", { name: "Send to the current reply now", exact: true }).count()) throw new Error("an arrow where the reply can't take added messages");
-    await shoot(page, `${label}-steer-chat-unsupported`);
-    await row(plain).getByRole("button", { name: "Cancel queued message", exact: true }).click();
-    await waitForSteer(() => (chatFacts(plain).messages.length === 0 ? true : "still there"), "Cancel without an arrow");
-  } finally {
-    chatControl(null);
-  }
-  console.log(`${label}: where the reply can't take added messages a queued message has Edit and Cancel and no arrow`);
-
-  // The reply ended before the tap (the page didn't know yet): nothing changes, and it says so.
-  // (The message tapped waits behind another, so it is still queued once the reply has ended.)
+  // A message behind the reply, for the next step.
   const tail = `And thank the reviewers (${label})`;
   await say(tail);
-  const lateArrow = row(tail).getByRole("button", { name: "Send to the current reply now", exact: true });
-  await lateArrow.waitFor({ timeout: 20_000 });
-  streamControl({ stall: true });
-  try {
-    const state = fakeState();
-    const running = state.chatTasks.find((task) => task.id === chatFacts(first).running?.id);
-    // The reply ends now; the queued message's turn starts a minute later.
-    const now = Date.now();
-    running.ends_at = new Date(now - 1000).toISOString();
-    for (const task of state.chatTasks.filter((item) => item.chat_session_id === running.chat_session_id && item.status === "queued")) {
-      task.starts_at = new Date(now + 60_000).toISOString();
-      task.ends_at = new Date(now + 120_000).toISOString();
-    }
-    writeFileSync(join(home, "fake-multica", "state.json"), JSON.stringify(state));
-    await lateArrow.click();
-    await page.getByText("The reply ended first; Docs Bot answers this in a reply of its own", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
-  } finally {
-    streamControl(null);
-  }
-  await waitForSteer(queuedOnce(tail), "the late message kept its own turn");
-  // Still waiting, so its Edit and Cancel stay beside the note.
-  for (const name of ["Edit queued message", "Cancel queued message"]) {
-    if (!(await row(tail).getByRole("button", { name, exact: true }).count())) throw new Error(`no ${name} beside the note on a message still waiting`);
-  }
-  await settle(page, 500);
-  await shoot(page, `${label}-steer-chat-ended`);
-  console.log(`${label}: with the reply ended before the tap, nothing changed, the message says it gets a reply of its own, and its Edit and Cancel stay`);
 
   // Its turn starts while an edit is open, before Save: the editor closes, nothing more is sent, and
   // the edit goes to the message box after what was typed there.
@@ -1997,6 +1941,8 @@ async function shootSteerChat(page, label, compact) {
   await fakeChatWrite((state) => {
     const now = Date.now();
     const session = chatFacts(tail).messages[0].chat_session_id;
+    // The reply in flight ends, the ones before it run their course, and its turn starts.
+    for (const task of state.chatTasks.filter((item) => item.chat_session_id === session && item.status === "running")) task.ends_at = new Date(now - 3000).toISOString();
     for (const task of state.chatTasks.filter((item) => item.chat_session_id === session && item.status === "queued")) {
       const own = task.message_id === chatFacts(tail).messages[0].id;
       task.starts_at = new Date(now - (own ? 1000 : 2000)).toISOString();
