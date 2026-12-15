@@ -4468,7 +4468,7 @@ async function shootPriorityInbox(context, page) {
   await showDrawer();
   await zone.getByRole("heading", { name: "Priority · 0", exact: true }).waitFor();
   const handle = drawer.getByRole("button", { name: /^Add Retry failed card payments.* to Priority$/ }).first();
-  await handle.waitFor();
+  await handle.click({ trial: true });
   const from = await handle.boundingBox();
   const to = await zone.boundingBox();
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
@@ -4478,9 +4478,12 @@ async function shootPriorityInbox(context, page) {
   await zone.getByRole("button", { name: /^Priority LUM-1:/ }).waitFor({ timeout: 5000 });
   await zone.getByRole("button", { name: "Remove LUM-1 from Priority", exact: true }).click();
   await zone.getByRole("heading", { name: "Priority · 0", exact: true }).waitFor();
+  await handle.click({ trial: true });
   const cdp = await context.newCDPSession(page);
-  const origin = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
-  const target = { x: to.x + to.width / 2, y: to.y + to.height / 2 };
+  const touchFrom = await handle.boundingBox();
+  const touchTo = await zone.boundingBox();
+  const origin = { x: touchFrom.x + touchFrom.width / 2, y: touchFrom.y + touchFrom.height / 2 };
+  const target = { x: touchTo.x + touchTo.width / 2, y: touchTo.y + touchTo.height / 2 };
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [origin] });
   for (let step = 1; step <= 14; step++) {
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{
