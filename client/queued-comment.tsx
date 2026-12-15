@@ -8,18 +8,18 @@
 // what happened (shared/queued-comment.ts queuedNote).
 //
 // A chat message waiting behind the agent's reply has the same three (QueuedTarget.chatId), through
-// chatQueuedRpc; its Edit opens the text in a dialog and changes it where it waits.
+// chatQueuedRpc; its Edit opens the text in a dialog (QueuedChatEditor, one per chat) and changes it
+// where it waits.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import { chatQueuedRpc, queuedCommentRpc, type ChatQueuedOutcome, type Comment, type QueuedOutcome } from "../shared/contracts";
 import { queuedNote, type QueuedActions } from "../shared/queued-comment";
 import { queuedChatNote, splitPage } from "../shared/queued-chat";
 import { readDraft, requestDraftFocus, ticketDraftPrefix, writeDraft } from "./drafts";
 import { TextInput } from "./keyboard";
-import { useIsLocal } from "./local";
 import { Modal } from "./modal";
 import { queueComment } from "./outbox-store";
 import { ConfirmButtons } from "./pr-ui";
@@ -63,6 +63,13 @@ export function useQueuedState(commentId: string): { note: string | null; busy: 
 
 // ---- The action -------------------------------------------------------------------------------
 
+// Back in the message box, after anything typed there, with the box focused.
+function toBox(key: string, words: string) {
+  const typed = readDraft<string>(key) ?? "";
+  writeDraft(key, typed.trim() ? `${typed.replace(/\s+$/, "")}\n\n${words}` : words);
+  requestDraftFocus(key);
+}
+
 export type QueuedAction = "steer" | "edit" | "cancel";
 
 export interface QueuedTarget {
@@ -98,12 +105,6 @@ export function useQueuedAction(): (target: QueuedTarget, action: QueuedAction, 
     shared.busy.add(comment.id);
     changed();
     const draftKey = ticketDraftPrefix(sourceKey(source), issueId);
-    // Back in the message box, after anything typed there, with the box focused.
-    const toBox = (key: string, words: string) => {
-      const typed = readDraft<string>(key) ?? "";
-      writeDraft(key, typed.trim() ? `${typed.replace(/\s+$/, "")}\n\n${words}` : words);
-      requestDraftFocus(key);
-    };
     try {
       if (target.chatId) {
         const chatId = target.chatId;
@@ -168,13 +169,11 @@ export function QueuedButtons({ theme, target, compact }: { theme: PluginTheme; 
   const { actions } = target;
   const chat = Boolean(target.chatId);
   const noun = chat ? "message" : "comment";
-  // A chat message's Edit opens its text where it waits; open and the text are kept in the draft
-  // store, so a layout flip (rotation) finds the dialog as it was.
-  const editKey = `queued-edit:${sourceKey(source)}:${target.issueId}:${target.comment.id}`;
-  const editing = useDraft(`${editKey}#open`).text === "1";
+  // A chat message's Edit opens its text in the chat's editor (QueuedChatEditor).
   const openEdit = () => {
-    writeDraft(editKey, splitPage(target.comment.content)[1]);
-    writeDraft(`${editKey}#open`, "1");
+    const key = chatEditKey(sourceKey(source), target.issueId);
+    writeDraft(key, splitPage(target.comment.content)[1]);
+    writeDraft(`${key}#open`, target.comment.id);
   };
   const gap = compact ? 20 : space[1];
   // On a phone the row starts under the line's clock (the tap box's pull reaches past it).
@@ -205,38 +204,79 @@ export function QueuedButtons({ theme, target, compact }: { theme: PluginTheme; 
           />
         </Modal.Content>
       </Modal>
-      {chat && editing ? <EditQueuedMessage theme={theme} compact={compact} target={target} draftKey={editKey} busy={busy} onSave={(text) => act(target, "edit", text)} /> : null}
     </View>
   );
 }
 
-// A chat message's Edit: its text, changed where it waits. On Multica a message that isn't the last
-// one waiting moves to the end when saved (Multica can't change a queued message in place), which
-// the dialog says before you save.
-function EditQueuedMessage({ theme, compact, target, draftKey, busy, onSave }: { theme: PluginTheme; compact: boolean; target: QueuedTarget; draftKey: string; busy: boolean; onSave(text: string): Promise<unknown> }) {
+// A chat message's Edit: its text in a dialog, changed where it waits. One per chat, outside the
+// message's buttons, so the dialog and its text outlive the message's row; which message it edits
+// and the text are kept in the draft store, so a layout flip (rotation) finds it as it was.
+export function chatEditKey(source: string, lane: string): string {
+  return `queued-edit:${source}:${lane}`;
+}
+
+// `target` finds a message still waiting (null once it went to the agent, went away, or, on
+// Multica, has a newer one behind it: an edit can't keep its place then). When that happens with
+// the dialog open, the dialog closes and its text, if changed, goes to the message box after
+// anything typed there: an unfinished edit is never lost, and nothing is sent.
+export function QueuedChatEditor({ theme, compact, lane, loaded, target }: { theme: PluginTheme; compact: boolean; lane: string; loaded: boolean; target(messageId: string): QueuedTarget | null }) {
+  const source = useSource();
+  const key = chatEditKey(sourceKey(source), lane);
+  const messageId = useDraft(`${key}#open`).text;
+  const current = messageId ? target(messageId) : null;
+  const { busy } = useQueuedState(messageId);
+  const toast = useToast();
+  // A save in flight answers for itself (useQueuedAction puts the text in the box if it has to).
+  const [saving, setSaving] = useState(false);
+  const last = useRef<QueuedTarget | null>(null);
+  const original = useRef<{ id: string; words: string } | null>(null);
+  if (current?.actions.edit) last.current = current;
+  if (current && original.current?.id !== messageId) original.current = { id: messageId, words: splitPage(current.comment.content)[1] };
+  const gone = Boolean(messageId) && loaded && (!current || !current.actions.edit) && !busy && !saving;
+  useEffect(() => {
+    if (!gone) return;
+    const text = readDraft<string>(key) ?? "";
+    const words = original.current?.id === messageId ? original.current.words : null;
+    close(key);
+    if (text.trim() && text.trim() !== words?.trim()) {
+      toBox(ticketDraftPrefix(sourceKey(source), lane), text);
+      toast.show(current ? "A newer message arrived, so it can't be changed in place. Your edit is in the message box." : `It went to ${last.current?.actions.agentName ?? "the agent"} before you saved. Your edit is in the message box.`);
+    }
+  }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = current?.actions.edit ? current : saving && last.current?.comment.id === messageId ? last.current : null;
+  if (!messageId || !shown) return null;
+  return <EditQueuedMessage theme={theme} compact={compact} target={shown} draftKey={key} busy={busy || saving} onSaving={setSaving} />;
+}
+
+function close(key: string) {
+  writeDraft(`${key}#open`, "");
+  writeDraft(key, "");
+}
+
+function EditQueuedMessage({ theme, compact, target, draftKey, busy, onSaving }: { theme: PluginTheme; compact: boolean; target: QueuedTarget; draftKey: string; busy: boolean; onSaving(saving: boolean): void }) {
   const colors = paletteOf(theme);
   const draft = useDraft(draftKey);
-  const local = useIsLocal();
-  const close = () => {
-    writeDraft(`${draftKey}#open`, "");
-    writeDraft(draftKey, "");
-  };
+  const act = useQueuedAction();
   // The page the message went with stays; the words after it are what you edit.
   const [page, words] = splitPage(target.comment.content);
   const text = draft.text;
   const unchanged = text.trim() === words.trim();
-  const save = () => {
+  // Open with its text until the host answers: an edit that failed stays to try again; one that
+  // found the message gone in has its text put in the message box (useQueuedAction).
+  const save = async () => {
     const next = draft.latest();
     if (!next.trim() || busy) return;
-    close();
-    if (next.trim() !== words.trim()) void onSave(page + next);
+    if (next.trim() === words.trim()) return close(draftKey);
+    onSaving(true);
+    const outcome = await act(target, "edit", page + next);
+    if (outcome) close(draftKey);
+    onSaving(false);
   };
   return (
-    <Modal title="Edit queued message" open onOpenChange={(next) => !next && close()}>
+    <Modal title="Edit queued message" open onOpenChange={(next) => !next && !busy && close(draftKey)}>
       <Modal.Content>
-        <TextInput accessibilityLabel="Queued message" value={text} onChangeText={draft.setText} onSend={save} canSend={Boolean(text.trim()) && !unchanged} multiline autoFocus style={{ minHeight: 80, maxHeight: 240, color: colors.text, ...font.body }} />
-        {!local && !target.last ? <Text style={{ ...font.caption, color: colors.textMuted }}>{`Saving sends it again at the end of the queue: Multica can't change a waiting message in place.`}</Text> : null}
-        <ConfirmButtons theme={theme} compact={compact} cancel={{ label: "Cancel", accessibilityLabel: "Keep the queued message as it is", onPress: close }} confirm={{ label: "Save", accessibilityLabel: "Save queued message", disabled: busy || !text.trim() || unchanged, onPress: save }} />
+        <TextInput accessibilityLabel="Queued message" value={text} onChangeText={draft.setText} onSend={() => void save()} canSend={Boolean(text.trim()) && !unchanged && !busy} multiline autoFocus style={{ minHeight: 80, maxHeight: 240, color: colors.text, ...font.body }} />
+        <ConfirmButtons theme={theme} compact={compact} cancel={{ label: "Cancel", accessibilityLabel: "Keep the queued message as it is", onPress: () => close(draftKey) }} confirm={{ label: "Save", accessibilityLabel: "Save queued message", disabled: busy || !text.trim() || unchanged, onPress: () => void save() }} />
       </Modal.Content>
     </Modal>
   );

@@ -102,6 +102,14 @@ test("a reply that ends between the check and the send: the message goes in as a
   assert.equal(result.outcome, "queued");
 });
 
+test("Edit on Multica only for the last one waiting: a newer message behind it (one that arrived while the dialog was open) changes nothing", async () => {
+  const w = world();
+  const result = await moveQueuedChat({ chatId: "c1", messageId: "m-1", action: "replace", content: "First, but better" }, api(w) as never, agents);
+  assert.deepEqual([result.outcome, result.messageId], ["later", "m-1"]);
+  assert.ok(!w.calls.some((call) => call.startsWith("POST")), "nothing taken back or sent");
+  assert.deepEqual(w.pending.queued_tasks!.map((task) => task.content), ["First", "Second"]);
+});
+
 test("Edit sends the new text again (where it waited, when it was last) and reports the new id", async () => {
   const w = world();
   const result = await moveQueuedChat({ chatId: "c1", messageId: "m-2", action: "replace", content: "Second, but better" }, api(w) as never, agents);
@@ -113,10 +121,10 @@ test("Edit sends the new text again (where it waited, when it was last) and repo
 test("a message that started (409 from the gate) or is gone changes nothing", async () => {
   const started = world();
   started.cancel = () => {
-    started.messages.push({ id: "m-1", role: "user", content: "First", task_id: "t-1", created_at: "2026-01-01T00:03:00Z" });
-    throw new ApiError("POST /api/tasks/t-1/cancel: HTTP 409", 409, "task is running, not queued");
+    started.messages.push({ id: "m-2", role: "user", content: "Second", task_id: "t-2", created_at: "2026-01-01T00:03:00Z" });
+    throw new ApiError("POST /api/tasks/t-2/cancel: HTTP 409", 409, "task is running, not queued");
   };
-  const result = await moveQueuedChat({ chatId: "c1", messageId: "m-1", action: "replace", content: "Changed" }, api(started) as never, agents);
+  const result = await moveQueuedChat({ chatId: "c1", messageId: "m-2", action: "replace", content: "Changed" }, api(started) as never, agents);
   assert.equal(result.outcome, "started");
   assert.ok(!started.calls.some((call) => call === "POST /api/chat/sessions/c1/messages"), "the edit isn't sent as well");
   const gone = await moveQueuedChat({ chatId: "c1", messageId: "m-9", action: "withdraw" }, api(world()) as never, agents);
@@ -132,7 +140,7 @@ test("every answer to the send again lost: found when it landed, else the text c
     if (attempt === 1) landed.pending.queued_tasks!.push({ task_id: "t-x", status: "queued", created_at: "2026-01-01T00:05:00Z", message_id: "m-x", content: body.content as string });
     throw new Error("socket hang up");
   };
-  const found = await moveQueuedChat({ chatId: "c1", messageId: "m-1", action: "replace", content: "Changed" }, api(landed) as never, agents);
+  const found = await moveQueuedChat({ chatId: "c1", messageId: "m-2", action: "replace", content: "Changed" }, api(landed) as never, agents);
   assert.deepEqual([found.outcome, found.messageId], ["edited", "m-x"]);
   const lost = world();
   lost.post = () => {

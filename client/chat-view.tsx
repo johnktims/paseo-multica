@@ -17,7 +17,7 @@ import { Arrive, Fade, isHovered, Shimmer, Spinner, Spokes, useArrivals, useWebH
 import { period } from "./motion";
 import { chatArchiveRpc, chatCreateRpc, chatInboxId, chatStopRpc, usableAgentsRpc, type ChatMessage, type ChatSummary, type Comment } from "../shared/contracts";
 import { queuedChatActions, type QueuedChatActions } from "../shared/queued-chat";
-import type { QueuedTarget } from "./queued-comment";
+import { QueuedChatEditor, type QueuedTarget } from "./queued-comment";
 import { TicketPermissions } from "./ticket-permissions";
 import { atChatEnd } from "./auto-scroll";
 import { Avatar } from "./avatar";
@@ -588,8 +588,10 @@ function ChatConversation({ theme, compact, mode, chatId, page, focusRequest, on
   const chat = data?.chat;
   const agentName = chat?.agentName ?? "the agent";
   const positions = queuePositions(data?.messages ?? []);
+  const isLocal = useIsLocal();
   // Edit, the up arrow and Cancel on your messages still waiting (a host that can do them).
-  const waiting = queuedChatActions(data?.messages ?? [], data?.queue);
+  const waiting = queuedChatActions(data?.messages ?? [], data?.queue, isLocal);
+  const queuedOf = (id: string) => (data?.chat.archived ? null : (waiting.get(id) ?? null));
   // Copy link and, on a phone, Share… (issue #127): Multica's own address for the chat.
   const chatUrl = chatWebUrl(linkScope, chatId);
   const confirm = useFlash();
@@ -667,7 +669,7 @@ function ChatConversation({ theme, compact, mode, chatId, page, focusRequest, on
         ) : null}
         {data.messages.slice(shown.first, shown.last + 1).map((message) => (
           <Arrive key={message.id} style={MESSAGE_SKIP} animate={arrivedMessages.has(message.id) && !sent.has(message.id)}>
-            <MessageView theme={theme} compact={compact} message={message} chat={data.chat} hint={messageHint(message, agentName, positions.get(message.id) ?? 1)} justSent={sent.has(message.id)} now={now} queued={data.chat.archived ? null : (waiting.get(message.id) ?? null)} lane={lane} chatId={chatId} />
+            <MessageView theme={theme} compact={compact} message={message} chat={data.chat} hint={messageHint(message, agentName, positions.get(message.id) ?? 1)} justSent={sent.has(message.id)} now={now} queued={queuedOf(message.id)} lane={lane} chatId={chatId} />
           </Arrive>
         ))}
         {data.turn ? (
@@ -750,6 +752,13 @@ function ChatConversation({ theme, compact, mode, chatId, page, focusRequest, on
       >
         {body}
       </ScrollView>
+      {/* A queued message's Edit: outlives the message's row (it closes, keeping its text, when the
+          message stops waiting). */}
+      <QueuedChatEditor theme={theme} compact={compact} lane={lane} loaded={Boolean(data)} target={(id) => {
+        const message = data?.messages.find((m) => m.id === id);
+        const queued = queuedOf(id);
+        return data && message && queued ? queuedTarget(message, data.chat, queued, lane, chatId) : null;
+      }} />
       {/* Cancel on your last queued message: ten seconds of Undo, above the message box. */}
       <UndoToastRow theme={theme} compact={compact} onReopen={() => {}} />
       <View style={{ borderTopWidth: 1, borderTopColor: colors.divider }}>
@@ -839,6 +848,14 @@ function DraftChatView({ theme, compact, mode, draft, page, onBack, onNew, windo
   );
 }
 
+function messageComment(message: ChatMessage, chat: ChatSummary) {
+  return { id: message.id, authorName: message.fromAgent ? chat.agentName : "You", authorIsAgent: message.fromAgent, content: message.content, files: message.files, createdAt: message.at };
+}
+
+function queuedTarget(message: ChatMessage, chat: ChatSummary, queued: QueuedChatActions, lane: string, chatId: string): QueuedTarget {
+  return { issueId: lane, identifier: chat.agentName, comment: messageComment(message, chat) as Comment, chatId, last: queued.last, actions: { runId: message.id, agentName: chat.agentName, steer: queued.steer, edit: queued.edit, cancel: queued.cancel } };
+}
+
 type MessageViewProps = { theme: PluginTheme; compact: boolean; message: ChatMessage; chat: ChatSummary; hint: string | null; justSent: boolean; now: number; queued: QueuedChatActions | null; lane: string; chatId: string };
 
 // A message draws again only when it, its hint or the minute its time reads changes, not when the
@@ -858,10 +875,8 @@ const MessageView = memo(MessageViewBody, (a, b) =>
 function MessageViewBody({ theme, compact, message, chat, hint, justSent, now, queued, lane, chatId }: MessageViewProps) {
   countRender("ChatMessage");
   const colors = paletteOf(theme);
-  const comment = { id: message.id, authorName: message.fromAgent ? chat.agentName : "You", authorIsAgent: message.fromAgent, content: message.content, files: message.files, createdAt: message.at };
-  const target: QueuedTarget | null = queued
-    ? { issueId: lane, identifier: chat.agentName, comment: comment as Comment, chatId, last: queued.last, actions: { runId: message.id, agentName: chat.agentName, steer: queued.steer, edit: queued.edit, cancel: queued.cancel } }
-    : null;
+  const comment = messageComment(message, chat);
+  const target = queued ? queuedTarget(message, chat, queued, lane, chatId) : null;
   return (
     <View accessibilityLabel={message.queued ? "Your message, queued" : undefined} style={{ opacity: message.queued ? 0.75 : 1 }}>
       <CommentView theme={theme} comment={comment} now={now} highlighted={false} small={false} hint={hint} justSent={justSent} emoji={message.fromAgent ? chat.agentEmoji : null} queued={target} compact={compact} />

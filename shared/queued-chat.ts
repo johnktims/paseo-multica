@@ -17,14 +17,16 @@ export interface QueuedChatActions {
 
 // The actions of each queued message, by its id. `queue` is the chat's answer's (missing on a host
 // that can't do them). Multica sends a changed or steered message again, and can't send files again
-// that way, so a message with files can only be cancelled there.
-export function queuedChatActions(messages: readonly ChatMessage[], queue: { steer: boolean } | undefined): Map<string, QueuedChatActions> {
+// that way, so a message with files can only be cancelled there; and sent again it lands at the end,
+// so on Multica (`local` false) only the last message waiting can be edited without moving.
+export function queuedChatActions(messages: readonly ChatMessage[], queue: { steer: boolean } | undefined, local = false): Map<string, QueuedChatActions> {
   const actions = new Map<string, QueuedChatActions>();
   if (!queue) return actions;
   const waiting = messages.filter((message) => message.queued && !message.fromAgent);
   waiting.forEach((message, index) => {
     const files = (message.files?.length ?? 0) > 0;
-    actions.set(message.id, { steer: queue.steer && !files, edit: !files, cancel: true, last: index === waiting.length - 1 });
+    const last = index === waiting.length - 1;
+    actions.set(message.id, { steer: queue.steer && !files, edit: !files && (local || last), cancel: true, last });
   });
   return actions;
 }
@@ -44,6 +46,8 @@ export function queuedChatNote(outcome: ChatQueuedOutcome, agentName: string): s
       return `${agentName} has already started on this`;
     case "gone":
       return "This message isn't waiting any more";
+    case "later":
+      return "A newer message arrived, so this can't be changed in place";
     case "edited":
     case "withdrawn":
     case "unsent":

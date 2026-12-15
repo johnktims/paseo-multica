@@ -327,6 +327,8 @@ export async function moveQueuedChat({ chatId, messageId, action, content }: Rpc
     if (!pending?.task_id || !RUNNING.has(pending.status ?? "")) return answer("ended");
     if (!pending.can_supplement) return answer("unsupported");
   }
+  // Sent again it lands at the end: only the last message waiting keeps its place that way.
+  if (action === "replace" && pending?.queued_tasks?.at(-1)?.message_id !== messageId) return answer("later");
 
   // The gate: its turn is taken back, or it has started and nothing changes.
   let cancelled: RawCancelAnswer;

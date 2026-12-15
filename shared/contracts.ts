@@ -1515,13 +1515,14 @@ export const chatArchiveRpc = defineRpc({
 // - "steer": into the reply in flight now (the up arrow).
 // - "withdraw": taken back so the agent never gets it (Cancel).
 // - "replace": its text changed to `content` where it waits (Edit). A Multica message has to be sent
-//   again, so it keeps its place only when it is the last one waiting.
+//   again, so the host only does it for the last one waiting (`later` when a newer one has arrived).
 // Every action first checks the message is still waiting; nothing changes when it isn't. `outcome`:
 // steered; queued (the reply ended first, so it went in as a turn of its own); edited; withdrawn;
 // unsent (taken out of the queue but not sent again: `content` goes back in the message box);
-// ended, unsupported, started, gone (nothing changed, as for queuedCommentRpc).
+// ended, unsupported, started, gone (nothing changed, as for queuedCommentRpc); later (nothing
+// changed: a newer message waits behind it, so sending it again would move it).
 // `messageId`: the message afterwards (Multica gives the one sent again a new id).
-export const chatQueuedOutcomes = ["steered", "queued", "edited", "withdrawn", "unsent", "ended", "started", "unsupported", "gone"] as const;
+export const chatQueuedOutcomes = ["steered", "queued", "edited", "withdrawn", "unsent", "ended", "started", "unsupported", "gone", "later"] as const;
 export type ChatQueuedOutcome = (typeof chatQueuedOutcomes)[number];
 
 export const chatQueuedRpc = defineRpc({
@@ -1531,7 +1532,7 @@ export const chatQueuedRpc = defineRpc({
     outcome: z.enum(chatQueuedOutcomes),
     agentName: z.string(),
     messageId: z.string().nullable(),
-    // Withdrawn or unsent: the text, for Undo and the message box.
+    // Withdrawn, unsent or an edit that couldn't be made: the text, for Undo and the message box.
     content: z.string().nullable(),
   }),
 });
