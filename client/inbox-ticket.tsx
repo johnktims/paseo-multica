@@ -1,5 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
+import { activeTicketInput } from "./active-tickets";
+import { parseSourceKey } from "./source-key";
 import { useRef, useState } from "react";
 import { SnoozeMenu } from "./snooze-menu";
 import { isNoticeId } from "../shared/contracts";
@@ -13,6 +15,7 @@ import { SourceProvider, sourceOf, sourceParams } from "./source";
 import { useOpener } from "./open-on";
 import { HeaderButton, TicketPage } from "./ticket-page";
 import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
+import { useFabInset } from "./chat-panel";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 import { paletteOf } from "./palette";
 import { font, heights, radii, space, weight } from "./tokens";
@@ -116,8 +119,6 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
     },
     { scope },
   );
-  useShortcut("inbox.next", () => (navigation.next ? navigation.next.go() : false), { scope, enabled: compact });
-  useShortcut("inbox.previous", () => (navigation.previous ? navigation.previous.go() : false), { scope, enabled: compact });
 
   // The Snooze button, to give focus back when the menu closes from the keyboard.
   const snoozeButton = useRef<View>(null);
@@ -190,6 +191,11 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
         forceLatest
         onOpenPr={(repo, number) => opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId, from: "inbox", ...sourceParams(source) } })}
         onOpenIssue={(id, identifier) => opener.open(source.hostId, { screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source), ...(identifier ? { identifier } : {}), ...(compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } })}
+        onOpenActive={compact ? (entry) => {
+          const target = parseSourceKey(entry.source);
+          if (target.hostId === source.hostId) onSelect({ ...target, issueId: entry.issueId, identifier: entry.identifier, title: entry.title });
+          else opener.open(target.hostId, activeTicketInput(entry));
+        } : undefined}
         navigation={navigation}
         menu={menu}
         footer={<UndoToastRow theme={theme} compact={compact} onReopen={onSelect} />}
@@ -214,7 +220,8 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
 // "Archived LUM-6." with Undo, above the composer, for ten seconds after leaving a ticket.
 // It slides up into place and back down as it goes, as Multica's toasts do (400 ms).
 // Undo shows the ticket it brought back in place of this one (`onReopen`).
-export function UndoToastRow({ theme, compact, onReopen }: { theme: PluginTheme; compact: boolean; onReopen(ticket: TicketRef): void }) {
+export function UndoToastRow({ theme, compact, onReopen }: { theme: PluginTheme; compact: boolean; onReopen?(ticket: TicketRef): void }) {
+  const fabInset = useFabInset();
   const current = useUndoToast();
   const last = useRef(current);
   if (current) last.current = current;
@@ -227,7 +234,7 @@ export function UndoToastRow({ theme, compact, onReopen }: { theme: PluginTheme;
     <View
       accessibilityLabel={toast.text}
       accessibilityLiveRegion="polite"
-      style={{ flexDirection: "row", alignItems: "center", gap: space[2], marginHorizontal: compact ? space[2] : space[6], marginBottom: space[1.5], paddingLeft: space[3], paddingRight: space[1], paddingVertical: space[1], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.control }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space[2], marginHorizontal: compact ? space[2] : space[6], marginRight: compact && !onReopen ? Math.max(space[2], fabInset) : undefined, marginBottom: space[1.5], paddingLeft: space[3], paddingRight: space[1], paddingVertical: space[1], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.control }}
     >
       <Text numberOfLines={1} style={{ flex: 1, color: colors.text, ...font.label }}>
         {toast.text}
@@ -239,7 +246,7 @@ export function UndoToastRow({ theme, compact, onReopen }: { theme: PluginTheme;
         onPress={() => {
           toast.undo();
           dismissUndoToast();
-          if (toast.reopen) onReopen(toast.reopen);
+          if (toast.reopen) onReopen?.(toast.reopen);
         }}
         style={({ pressed }) => ({ paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radii.md, backgroundColor: pressed ? colors.surface : "transparent", ...hover })}
       >

@@ -8,7 +8,8 @@
 import { useSettings } from "@getpaseo/plugin/client";
 import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
-import { addCommentRpc, chatSendRpc, outboxSettings, prOpRunRpc, prPageRpc } from "../shared/contracts";
+import { keepActive } from "./active-tickets";
+import { addCommentRpc, type IssueCard, chatSendRpc, outboxSettings, prOpRunRpc, prPageRpc } from "../shared/contracts";
 import { draftPageKey, readDraft, requestDraftFocus, writeDraft } from "./drafts";
 import { subscribeLinks, transportFor } from "./host-links";
 import { callOn, HostUnavailableError, keyFor } from "./source";
@@ -178,6 +179,12 @@ async function send(entry: OutboxEntry) {
       ? await withTimeout(callOn(parseSourceKey(entry.source), chatSendRpc, chatSendInput(current())))
       : await withTimeout(callOn(parseSourceKey(entry.source), addCommentRpc, sendInput(current())));
     update((entries) => markSent(entries, entry.id, posted.id));
+    if (!chatIdOf(entry)) {
+      const source = parseSourceKey(entry.source);
+      const key = keyFor(source, "issue", entry.issueId);
+      const ticket = [...state.clients].map((client) => client.getQueryData<Pick<IssueCard, "identifier" | "title">>(key)).find(Boolean);
+      keepActive(source, { issueId: entry.issueId, identifier: ticket?.identifier ?? entry.identifier ?? entry.issueId, title: ticket?.title ?? entry.identifier ?? entry.issueId });
+    }
     refresh(entry);
     const done = state.onSent.get(entry.id);
     state.onSent.delete(entry.id);

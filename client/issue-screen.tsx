@@ -84,7 +84,7 @@ function StandaloneInbox({ theme, compact, openScreen }: Omit<InboxViewProps, "o
   );
   return (
     <>
-      <InboxView theme={theme} compact={compact} openScreen={openScreen} onNewIssue={newIssue} />
+      <InboxView theme={theme} compact={compact} openScreen={openScreen} onNewIssue={newIssue} onOpenNavigation={compact ? () => opener.open(opener.here, { screenId: "board", params: { section: "navigation" } }) : undefined} />
       {dialogs}
     </>
   );

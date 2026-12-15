@@ -35,6 +35,7 @@ import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 import { boardSectionFromParams } from "./nav-sections";
 import { ChatHome } from "./chat-view";
 import { useChatHost, useFabInset, useOpenChat } from "./chat-panel";
+import { keepActive } from "./active-tickets";
 import { ScreenBar } from "./screen-bar";
 import { font, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
@@ -209,7 +210,10 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   // Search's results open where they live: a ticket or a PR on its own host, a project as its host's
   // board, an agent at the ticket it works on (else the Agents list).
   const searchOpen: SearchOpen = {
-    ticket: (source, ticket) => showTicket({ ...source, ...ticket, scope: "all" }),
+    ticket: (source, ticket) => {
+      if (layout.compact) keepActive(source, { ...ticket, title: ticket.title ?? ticket.identifier });
+      showTicket({ ...source, ...ticket, scope: "all" });
+    },
     pr: (source, row) => showPr(source, row, "search"),
     project: (source, projectId) => navigate({ section: "board", view: "all", hostId: source.hostId, selection: selectionKey({ kind: "project", id: projectId }) }),
     agent: (source, agent) => {
@@ -241,7 +245,10 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   const board = hosts.board;
   const boardSection = (shown: boolean) => (
     <SourceProvider key={sourceKey(board)} source={board}>
-      <BoardSection onInbox={() => navigate({ section: "inbox" })} theme={theme} layout={layout} shown={shown} pickerRequest={pickerRequest} onRequestsDone={() => setPickerRequest(0)} onShowTicket={(target: DialogTarget) => showTicket({ ...board, ...target })} />
+      <BoardSection onInbox={() => navigate({ section: "inbox" })} theme={theme} layout={layout} shown={shown} pickerRequest={pickerRequest} onRequestsDone={() => setPickerRequest(0)} onShowTicket={(target: DialogTarget) => {
+        if (layout.compact && target.identifier && target.title) keepActive(board, { issueId: target.issueId, identifier: target.identifier, title: target.title });
+        showTicket({ ...board, ...target });
+      }} />
     </SourceProvider>
   );
 

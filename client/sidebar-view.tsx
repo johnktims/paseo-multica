@@ -1,4 +1,5 @@
 import type { PluginOpenScreenInput, PluginSidebarViewProps } from "@getpaseo/plugin/client";
+import { InboxView } from "./inbox-view";
 import { View } from "react-native";
 import { useOwnHostId } from "./host-links";
 import { useShownHosts } from "./hosts";
@@ -22,9 +23,22 @@ export function MulticaSidebarView(props: PluginSidebarViewProps & { openScreen(
   return (
     <View style={{ flex: 1 }} onLayout={(event) => present(props.layout.compact ? 0 : event.nativeEvent.layout.width)}>
       <ScreenRoot screenHost={host} paseo={{ kind: "sidebar", hostId: host, navigation: props.navigation, active: props.active }}>
-        <SidebarNav {...props} />
+        {props.layout.compact ? <SidebarInbox {...props} /> : <SidebarNav {...props} />}
       </ScreenRoot>
     </View>
+  );
+}
+
+function SidebarInbox({ theme, dismiss, openScreen }: PluginSidebarViewProps & { openScreen(input: PluginOpenScreenInput): void }) {
+  const opener = useOpener(openScreen);
+  function openBoard(params: Record<string, string>) {
+    dismiss();
+    opener.open(opener.here, { screenId: "board", params });
+  }
+  return (
+    <InboxView theme={theme} compact openScreen={openScreen} beforeOpen={dismiss}
+      onOpenNavigation={() => openBoard({ section: "navigation" })}
+      onNewIssue={() => openBoard({ section: "board", create: "1" })} />
   );
 }
 

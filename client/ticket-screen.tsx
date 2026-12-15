@@ -1,5 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
+import { activeTicketInput } from "./active-tickets";
+import { parseSourceKey } from "./source-key";
 import { useState } from "react";
 import type { IssueCard } from "../shared/contracts";
 import { useAssigneeFilter, useMe } from "./assignee-chips";
@@ -67,6 +69,14 @@ export function TicketScreen({ theme, compact, issueId, hostKey, highlightCommen
       {...(highlightCommentId && current === issueId ? { highlightCommentId } : {})}
       onBack={onBack}
       {...(backLabel ? { backLabel } : {})}
+      onOpenActive={compact ? (ticket) => {
+        const target = parseSourceKey(ticket.source);
+        if (ticket.source === sourceKey(source)) open(ticket.issueId);
+        else opener.open(target.hostId, activeTicketInput(ticket));
+      } : undefined}
+      onOpenInbox={compact && forceLatest ? () => opener.open(source.hostId, {
+        screenId: "issue", params: { ...sourceParams(source), connection: source.connection ?? "default", scope: "inbox-list" },
+      }) : undefined}
       navigation={ticketNavigation(rapid, index >= 0 && queue.length > 1 ? { previous: () => move(-1), next: () => move(1) } : null)}
       menu={compact ? [{ label: "Jump to next", checked: rapid.on, onPress: () => rapid.setOn(!rapid.on) }] : undefined}
       onOpenPr={(repo, number) => (onOpenPr ? onOpenPr(repo, number, current) : opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId: current, from: "ticket", ...sourceParams(source) } }))}

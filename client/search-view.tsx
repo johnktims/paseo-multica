@@ -19,6 +19,7 @@ import { rememberTicketHint } from "./ticket-hint";
 import { HostDownBanner, ListError } from "./list-state";
 import { timeAgo } from "./format";
 import { DEBOUNCE_MS, FIRST_PAGE, isFresh, matchAgents, matchLabel, matchProjects, matchPrs, MAX_PAGE, mergeHits, MORE_PAGE, narrowAnswer, moveHighlight, searchTerm, splitHits, type HostAnswer, type MergedHit } from "./search-model";
+import { ActiveTicketsView } from "./active-tickets-view";
 import { clearSearchRecents, rememberQuery, searchMemory, useSearchSettings } from "./search-prefs";
 import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { callOn, keyFor, parseSourceKey, sourceKey, type Source } from "./source";
@@ -52,6 +53,7 @@ interface SearchViewProps {
   focusRequest?: number;
   // Esc on an empty input (wide layouts): leave Search.
   onClose?(): void;
+  onOpenActive?(ticket: RecentTicket): void;
 }
 
 function withTimeout<T>(promise: Promise<T>, what: string): Promise<T> {
@@ -90,11 +92,12 @@ interface Row {
   open(): void;
 }
 
-export function SearchView({ theme, compact, open, focusRequest, onClose }: SearchViewProps) {
+export function SearchView({ theme, compact, open, focusRequest, onClose, onOpenActive }: SearchViewProps) {
   countRender("SearchView");
   const colors = paletteOf(theme);
   const hosts = useShownHosts();
-  const memory = searchMemory();
+  const [localMemory] = useState(() => ({ text: "", scrollY: 0, limits: {} as Record<string, number> }));
+  const memory = onOpenActive ? localMemory : searchMemory();
   const { settings } = useSearchSettings();
   const [text, setTextState] = useState(memory.text);
   const typed = searchTerm(text);
@@ -187,7 +190,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
   const ticketRow = (row: MergedHit): Row => ({ key: `t:${row.source}:${row.hit.id}`, open: () => openTicket({ source: row.source, issueId: row.hit.id, identifier: row.hit.identifier, title: row.hit.title }) });
   const rows: Row[] =
     term === null
-      ? settings.tickets.map((ticket) => ({ key: `r:${ticket.source}:${ticket.issueId}`, open: () => open.ticket(parseSourceKey(ticket.source), { issueId: ticket.issueId, identifier: ticket.identifier, title: ticket.title }) }))
+      ? (onOpenActive ? [] : settings.tickets).map((ticket) => ({ key: `r:${ticket.source}:${ticket.issueId}`, open: () => open.ticket(parseSourceKey(ticket.source), { issueId: ticket.issueId, identifier: ticket.identifier, title: ticket.title }) }))
       : [
           ...exact.map(ticketRow),
           ...local.projects.map((project) => ({ key: `p:${project.source}:${project.id}`, open: () => (rememberQuery(text), open.project(parseSourceKey(project.source), project.id)) })),
@@ -379,7 +382,12 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
   let body: ReactNode;
   if (term === null) {
     const tooShort = text.trim().length > 0;
-    body = (
+    body = onOpenActive ? (
+      <>
+        {heading("Active tickets")}
+        <ActiveTicketsView theme={theme} onOpen={onOpenActive} />
+      </>
+    ) : (
       <>
         {tooShort && <Text style={{ color: colors.textMuted, ...font.label, paddingHorizontal: pad, paddingVertical: space[3] }}>Type at least two characters, or a ticket key like LUM-12.</Text>}
         {settings.queries.length > 0 &&
@@ -542,7 +550,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose }: Sear
         </ScreenBar>
       )}
       <View style={{ paddingHorizontal: pad, paddingTop: compact ? space[2.5] : 0, paddingBottom: space[2], gap: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider, ...(compact ? {} : { maxWidth: WIDE_WIDTH, width: "100%", alignSelf: "center" as const }) }}>
-        {compact ? <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>{searchBox}</View> : null}
+        {compact ? <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>{searchBox}{onClose && <TapTarget size={44} label="Close search" onPress={onClose}><Icon name="X" size={iconSize.md} color={colors.textMuted} /></TapTarget>}</View> : null}
         {/* Closed tickets are always searched (issue #154), so the row only carries the keys. */}
         {!compact && (
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space[1.5] }}>

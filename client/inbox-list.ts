@@ -214,24 +214,23 @@ export function bulkNeedsConfirm(action: BulkAction): boolean {
   return action === "archive_all";
 }
 
-// Swipe left to reveal Archive.
+// Swiping either way reveals the action. An already open row can close by dragging it back.
 export const SWIPE_REVEAL = 80;
 const SWIPE_OPEN_AT = 40;
 
 export function swipeOffset(startOffset: number, dx: number): number {
-  return Math.max(-SWIPE_REVEAL, Math.min(0, startOffset + dx));
+  const sign = Math.sign(startOffset || dx);
+  return sign * Math.max(0, Math.min(SWIPE_REVEAL, sign * (startOffset + dx))) || 0;
 }
 
-// Where a released swipe comes to rest: fully open (-80) or closed (0). A flick decides on its own.
-export function settleSwipe(offset: number, velocityX: number): number {
-  if (velocityX <= -0.5) return -SWIPE_REVEAL;
-  if (velocityX >= 0.5) return 0;
-  return offset <= -SWIPE_OPEN_AT ? -SWIPE_REVEAL : 0;
+export function settleSwipe(offset: number, velocityX: number, direction = Math.sign(offset || velocityX)): number {
+  if (direction * velocityX <= -0.5) return 0;
+  if (direction * velocityX >= 0.5 || Math.abs(offset) >= SWIPE_OPEN_AT) return direction * SWIPE_REVEAL;
+  return 0;
 }
 
-// A drag counts as a swipe only when it is mostly sideways, so vertical scrolling still works.
-export function isHorizontalDrag(dx: number, dy: number): boolean {
-  return Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.5;
+export function isHorizontalDrag(dx: number, dy: number, startX = Infinity): boolean {
+  return startX >= 32 && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.5;
 }
 
 // What a row's Pressable does. A tap opens the ticket, unless a swipe just ended (the drag is not a
