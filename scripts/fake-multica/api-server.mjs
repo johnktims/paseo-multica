@@ -1,4 +1,5 @@
 import { download } from "./attachments.mjs";
+import { bindUploads, parseMultipart, readUpload, saveUpload, uploadControl } from "./uploads.mjs";
 // The few Multica HTTP routes the plugin calls directly, served from the fake state file.
 // Usage: node api-server.mjs --config <path> [--port <n>]
 // Listens on 127.0.0.1, then writes a throwaway multica config ({ server_url, token,
@@ -199,7 +200,15 @@ function chatRoute(method, url, body, control) {
       if (control.fail === "before") return [503, { error: "could not reach the agent queue (fake multica: chat-control fail before)" }];
       if (typeof body.content !== "string" || !body.content) return [400, { error: "content is required" }];
       if (session.status !== "active") return [400, { error: "chat session is archived" }];
+      const attachmentIds = Array.isArray(body.attachment_ids) ? body.attachment_ids : [];
+      if (attachmentIds.some((id) => !(state.uploads ?? []).some((item) => item.id === id))) return [400, { error: "attachment not found" }];
       const sent = sendMessage(state, session, { content: body.content, submissionId: body.submission_id ?? null }, (kind) => nextId(state, kind), replyMs);
+      // SWE-1658: the uploads named go with the message (a replay already has them).
+      const message = !sent.replayed && attachmentIds.length ? state.chatMessages.find((item) => item.id === sent.body.message_id) : null;
+      if (message) {
+        message.attachments = bindUploads(state, attachmentIds, { chat_session_id: session.id, chat_message_id: message.id });
+        sent.body.attachment_ids = attachmentIds;
+      }
       if (sent.replayed) console.error(`fake multica: chat message ${sent.body.message_id} was already posted under this submission id`);
       // Posted, then the connection drops: the caller can't tell it went through.
       if (control.fail === "after") return [0, sent.body];
@@ -216,7 +225,7 @@ const server = createServer(async (request, response) => {
     const file = /^\/api\/attachments\/([\w-]+)\/download$/.exec(request.url);
     if (file && request.method === "GET") {
       const workspace = selectWorkspace({ workspaceId: request.headers["x-workspace-id"] });
-      const bytes = download(workspace.slug, file[1]);
+      const bytes = download(workspace.slug, file[1]) ?? ((load().uploads ?? []).some((item) => item.id === file[1]) ? readUpload(file[1]) : null);
       if (!bytes) return send(response, 404, { error: "missing file" });
       const path = join(dirname(values.config), "attachment-control.json");
       const control = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
@@ -224,6 +233,18 @@ const server = createServer(async (request, response) => {
       if (control.delayMs) await sleep(control.delayMs);
       response.writeHead(200, { "Content-Length": bytes.length });
       return response.end(bytes);
+    }
+    // SWE-1658: one file, multipart, answered with its attachment record.
+    if (request.method === "POST" && request.url === "/api/upload-file") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const control = uploadControl();
+      if (control.delayMs) await sleep(control.delayMs);
+      selectWorkspace({ workspaceId: request.headers["x-workspace-id"] || null });
+      if (control.fail) return send(response, 503, { error: "storage is unavailable (fake multica: upload-control fail)" });
+      const part = parseMultipart(Buffer.concat(chunks), request.headers["content-type"]);
+      if (!part || part.bytes.length === 0) return send(response, 400, { error: "file is required" });
+      return send(response, 200, mutate((state) => saveUpload(state, part.bytes, part.filename, nextId)));
     }
     const [status, body] = await route(request);
     // Status 0: the request was carried out, but the answer never arrives (a dropped connection).

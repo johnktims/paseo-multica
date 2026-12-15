@@ -9,6 +9,10 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { TapTarget } from "./tap-target";
+import type { StagedFile } from "../shared/contracts";
+import { AttachButton, PendingImagesRow, useImageLimit } from "./image-attach";
+import { readyFiles, sendState } from "./pending-images";
+import { clearImages, pendingImages, restoreImages, usePendingImages } from "./pending-images-store";
 
 // On the web the browser draws its own focus outline inside the rounded field, whose border already
 // turns the accent colour on focus (as in search-view.tsx).
@@ -53,7 +57,7 @@ interface ComposerProps {
   context?: ComposerContext | null;
   // Chat: takes the message in place of the outbox (a new chat is made first, then the message is queued).
   // `restore` puts the text back in the box if that fails.
-  submit?(content: string, restore: () => void, context: OutboxContext | null): void;
+  submit?(content: string, restore: () => void, context: OutboxContext | null, files: StagedFile[]): void;
 }
 
 // A comment box: @ suggests the agents you can invoke, Send posts it. The main composer docks at the
@@ -79,7 +83,7 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
   const reply = parentId !== null;
   // A reply box opens from its Reply button (or with a draft kept from before).
   const [open, setOpen] = useState(false);
-  const shown = !reply || open || draft.length > 0;
+  const shown = !reply || open || draft.length > 0 || pendingImages(draftKey).length > 0;
   useEffect(() => {
     if (focusRequest) inputRef.current?.focus();
   }, [focusRequest]);
@@ -89,20 +93,29 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
   // The outbox's Edit put a comment back here: focused, caret at the end (issue #157).
   useDraftFocus(draftKey, inputRef, () => box.value.length, reply ? () => setOpen(true) : undefined);
 
+  // Images waiting to go with it (SWE-1658), staged on this source's host as they are picked.
+  const images = usePendingImages(draftKey);
   const priority = useContext(PriorityReply);
   const send = () => {
     const content = latest();
-    if (!content.trim()) return;
+    const current = pendingImages(draftKey);
+    const ready = sendState(content, current);
+    if (!ready.canSend) return;
+    const files = readyFiles(current);
     setDraft("");
+    clearImages(draftKey);
     const went = context?.active ? { text: content, page: context.page } : null;
-    const wrapped = went ? context!.wrap(content) : content;
-    if (went) context!.used();
+    const wrapped = went && content.trim() ? context!.wrap(content) : content;
+    if (went && content.trim()) context!.used();
     if (submit) {
-      submit(wrapped, () => setDraft(content), went);
+      submit(wrapped, () => {
+        setDraft(content);
+        restoreImages(draftKey, files);
+      }, went, files);
       return;
     }
     const review = priority?.source === source && priority.issueId === issueId ? priority : null;
-    const id = queueComment({ source, issueId, identifier, parentId, content: wrapped, draftKey, context: went, ...(review ? { priorityAt: review.at } : {}) }, review?.onSent ?? onSent);
+    const id = queueComment({ source, issueId, identifier, parentId, content: wrapped, draftKey, context: went, files, ...(review ? { priorityAt: review.at } : {}) }, review?.onSent ?? onSent);
     onQueued?.(id);
     // Ready for the next one.
     inputRef.current?.focus();
@@ -110,8 +123,9 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
 
   const query = mentionQuery(draft);
   const suggestions = query !== null ? mentionSuggestions(agents, query) : [];
-  const canSend = draft.trim().length > 0;
+  const { canSend, waiting, failed } = sendState(draft, images);
   const expanded = shown;
+  const imageLimit = useImageLimit(issueId, parentId ?? null);
 
   if (!shown) {
     return (
@@ -142,6 +156,7 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
       }}
     >
       {context?.chip}
+      <PendingImagesRow theme={theme} draftKey={draftKey} />
       {suggestions.length > 0 && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>
           {suggestions.map((agent) => (
@@ -197,6 +212,7 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
         />
         {expanded && (
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+            <AttachButton theme={theme} draftKey={draftKey} blocked={imageLimit} />
             {/* 28 drawn, 44 × 44 to tap (tap-target.tsx). */}
             {agents.length > 0 && <TapTarget
               size={heights.button}
@@ -208,7 +224,7 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
             >
               <Icon name="AtSign" size={iconSize.md} color={colors.textMuted} />
             </TapTarget>}
-            <TapTarget size={heights.button} label={sendLabel ?? (reply ? "Send reply" : "Send comment")} state={{ disabled: !canSend }} disabled={!canSend} onPress={send} face={() => ({ borderRadius: radii.full, backgroundColor: canSend ? colors.primary : colors.primaryDisabled })}>
+            <TapTarget size={heights.button} label={waiting ? "Send (waiting for images to upload)" : failed ? "Send (an image wasn't attached)" : sendLabel ?? (reply ? "Send reply" : "Send comment")} state={{ disabled: !canSend }} disabled={!canSend} onPress={send} face={() => ({ borderRadius: radii.full, backgroundColor: canSend ? colors.primary : colors.primaryDisabled })}>
               <Icon name="ArrowUp" size={iconSize.md} color={canSend ? colors.primaryText : colors.textMuted} />
             </TapTarget>
           </View>

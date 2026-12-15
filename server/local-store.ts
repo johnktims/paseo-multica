@@ -65,6 +65,13 @@ export interface PendingMessage {
   id: string;
   text: string;
   at: string;
+  // Images staged for it (SWE-1658: server/uploads.ts), sent with it.
+  files?: string[];
+  // connectionKey() it was sent on: its images are read there when its turn comes.
+  connection?: string;
+  // Why Paseo refused it (its agent can't take images): it stays, out of the queue, until you
+  // edit or discard it.
+  failed?: string;
 }
 
 export interface ChatRecord {

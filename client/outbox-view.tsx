@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Spinner } from "./motion-views";
 import { Avatar } from "./avatar";
+import { OutboxImages } from "./image-attach";
 import { heldBy, isChatEntry, laneOf, statusLine, type OutboxEntry } from "./outbox";
 import { discardEntry, dismissEntry, editEntry, retryEntry, useOutboxEntries, useShownLanes } from "./outbox-store";
 import { transportFor } from "./host-links";
@@ -90,7 +91,8 @@ export function PendingComment({ theme, entry, all, small }: { theme: PluginThem
           <Text style={{ color: colors.text, fontWeight: weight.semibold }}>You</Text>
         </Text>
         <View style={{ opacity: entry.status === "sent" ? 1 : 0.7 }}>
-          <LinkedMarkdown theme={theme}>{entry.content}</LinkedMarkdown>
+          {entry.content.trim() ? <LinkedMarkdown theme={theme}>{entry.content}</LinkedMarkdown> : null}
+          <OutboxImages theme={theme} files={entry.files} />
         </View>
         <OutboxStatus theme={theme} entry={entry} all={all} />
       </View>

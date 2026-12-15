@@ -10,8 +10,9 @@ import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
 import { removePriority } from "./priority-tickets";
 import { keepActive } from "./active-tickets";
-import { addCommentRpc, type IssueCard, chatSendRpc, outboxSettings, prOpRunRpc, prPageRpc } from "../shared/contracts";
+import { addCommentRpc, type IssueCard, chatSendRpc, outboxSettings, prOpRunRpc, prPageRpc, type StagedFile } from "../shared/contracts";
 import { draftPageKey, readDraft, requestDraftFocus, writeDraft } from "./drafts";
+import { releasePreviews, restoreImages } from "./pending-images-store";
 import { subscribeLinks, transportFor } from "./host-links";
 import { callOn, HostUnavailableError, keyFor } from "./source";
 import { parseSourceKey } from "./source-key";
@@ -180,6 +181,7 @@ async function send(entry: OutboxEntry) {
       ? await withTimeout(callOn(parseSourceKey(entry.source), chatSendRpc, chatSendInput(current())))
       : await withTimeout(callOn(parseSourceKey(entry.source), addCommentRpc, sendInput(current())));
     update((entries) => markSent(entries, entry.id, posted.id));
+    if (entry.files?.length) releasePreviews(entry.files.map((file) => file.id));
     if (!chatIdOf(entry)) {
       const source = parseSourceKey(entry.source);
       const key = keyFor(source, "issue", entry.issueId);
@@ -250,8 +252,11 @@ export function retryEntry(id: string) {
   pump();
 }
 
-export function discardEntry(id: string) {
+// Edit keeps the thumbnails: its images go back to the box.
+export function discardEntry(id: string, keepPreviews = false) {
   shared().onSent.delete(id);
+  const files = shared().entries.find((item) => item.id === id)?.files;
+  if (files?.length && !keepPreviews) releasePreviews(files.map((file) => file.id));
   update((entries) => remove(entries, id));
   pump();
 }
@@ -264,8 +269,17 @@ export function editEntry(id: string) {
   const { text, page } = editedDraft(entry, readDraft<string>(entry.draftKey) ?? "");
   if (page) writeDraft(draftPageKey(entry.draftKey), page);
   writeDraft(entry.draftKey, text);
-  discardEntry(id);
+  if (entry.files?.length) restoreImages(entry.draftKey, entry.files);
+  discardEntry(id, true);
   requestDraftFocus(entry.draftKey);
+}
+
+// A message handed back by its host (a local chat's refused message): into the box, with its images.
+export function restoreDraft(draftKey: string, text: string, files: readonly StagedFile[]) {
+  const typed = readDraft<string>(draftKey) ?? "";
+  writeDraft(draftKey, typed.trim() && text ? `${typed.replace(/\s+$/, "")}\n\n${text}` : typed.trim() ? typed : text);
+  if (files.length) restoreImages(draftKey, files);
+  requestDraftFocus(draftKey);
 }
 
 export function dismissEntry(id: string) {

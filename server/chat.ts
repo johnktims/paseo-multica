@@ -19,7 +19,10 @@ import { messageFiles, type RawAttachment } from "./attachments.ts";
 import { createHash } from "node:crypto";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { ChatMessage, ChatSummary, chatArchiveRpc, chatCreateRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc } from "../shared/contracts.ts";
-import { ApiError, ApiTimeoutError, API_TIMEOUT_MS, multicaApi } from "./api.ts";
+import { ApiError, ApiTimeoutError, API_TIMEOUT_MS, multicaApi, uploadFile } from "./api.ts";
+import { imageOnlyBody } from "./comment-add.ts";
+import { connectionKey } from "./connection.ts";
+import { findDelivery, forgetStaged, readStaged, recordDelivery, rememberUpload } from "./uploads.ts";
 import { runMultica } from "./cli.ts";
 import { emojiAvatar } from "../shared/inbox-text.ts";
 import { publish } from "./watch/hub.ts";
@@ -157,6 +160,18 @@ export function sendFailure(error: unknown): string {
 // --- The routes ---------------------------------------------------------------------------------
 
 type Api = typeof multicaApi;
+type Upload = (stagedId: string) => Promise<{ id: string; name: string; url: string }>;
+
+async function uploadStaged(stagedId: string): Promise<{ id: string; name: string; url: string }> {
+  const connection = connectionKey();
+  const { meta, bytes } = await readStaged(stagedId);
+  const known = meta.uploaded?.[connection];
+  const url = (id: string) => `/api/attachments/${id}/download`;
+  if (known) return { id: known, name: meta.name, url: url(known) };
+  const record = await uploadFile(bytes, meta.name, meta.contentType);
+  await rememberUpload(stagedId, connection, record.id);
+  return { id: record.id, name: meta.name, url: record.markdown_url || url(record.id) };
+}
 
 const sessionPath = (chatId: string) => `/api/chat/sessions/${encodeURIComponent(chatId)}`;
 
@@ -225,16 +240,28 @@ async function knownMessageIds(chatId: string, api: Api): Promise<Set<string> | 
 // an unknown outcome (a timeout, a dropped connection, an app reload mid-send) returns the message
 // the first attempt posted instead of posting another. On such a retry the chat is read first, only
 // to say whether the message was already there (`replayed`).
-export async function sendChat({ chatId, content, clientId, retry }: RpcInput<typeof chatSendRpc>, api: Api = multicaApi): Promise<RpcOutput<typeof chatSendRpc>> {
-  if (!content.trim()) throw new Error("A message needs some text.");
+export async function sendChat({ chatId, content, clientId, retry, files }: RpcInput<typeof chatSendRpc>, api: Api = multicaApi, upload: Upload = uploadStaged): Promise<RpcOutput<typeof chatSendRpc>> {
+  if (!content.trim() && !files?.length) throw new Error("A message needs some text.");
+  // An entry with images that already went through (its answer lost): the same message, before
+  // anything reads the staged copies the first attempt removed.
+  const done = await findDelivery(`chat:${chatId}`, clientId);
+  if (done) return { id: done, queued: false, replayed: true };
   const before = retry ? await knownMessageIds(chatId, api) : null;
+  // Images (SWE-1658) go to the upload route first; each staged file remembers its Multica id, so a
+  // retry attaches the same upload rather than a second copy.
+  const uploaded = files?.length ? await Promise.all(files.map((id) => upload(id))) : [];
+  const text = content.trim() ? content : imageOnlyBody(uploaded.map((file) => ({ name: file.name, url: file.url })));
   let sent: { message_id: string; queued?: boolean };
   try {
-    sent = (await api("POST", `${sessionPath(chatId)}/messages`, { content, submission_id: submissionId(clientId) })) as { message_id: string; queued?: boolean };
+    sent = (await api("POST", `${sessionPath(chatId)}/messages`, { content: text, submission_id: submissionId(clientId), ...(uploaded.length ? { attachment_ids: uploaded.map((file) => file.id) } : {}) })) as { message_id: string; queued?: boolean };
   } catch (error) {
     throw new Error(sendFailure(error));
   }
   if (!sent?.message_id) throw new Error("Multica's answer had no message id.");
+  if (files?.length) {
+    await recordDelivery(`chat:${chatId}`, clientId, sent.message_id);
+    await forgetStaged(files).catch(() => {});
+  }
   chatsChanged();
   publish(["chats", `chat:${chatId}`]);
   return { id: sent.message_id, queued: Boolean(sent.queued), ...(before ? { replayed: before.has(sent.message_id) } : {}) };

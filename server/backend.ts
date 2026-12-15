@@ -21,6 +21,8 @@ import type {
   chatRpc,
   chatSendRpc,
   chatStopRpc,
+  chatUnsentRpc,
+  imageSupportRpc,
   chatsRpc,
   commentsRpc,
   createIssueRpc,
@@ -109,6 +111,8 @@ export interface Backend {
   chatRead: Method<typeof chatReadRpc>;
   chatArchive: Method<typeof chatArchiveRpc>;
   chatStop: Method<typeof chatStopRpc>;
+  chatUnsent: Method<typeof chatUnsentRpc>;
+  imageSupport: Method<typeof imageSupportRpc>;
 }
 
 export class NotSupportedError extends Error {}

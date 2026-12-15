@@ -206,3 +206,56 @@ export async function downloadAttachment(attachmentId: string): Promise<Uint8Arr
   }
   throw new Error("Too many attachment redirects");
 }
+
+// One file to Multica's upload route (SWE-1658): multipart, field "file", answered with the
+// attachment record. Chat messages then name it in `attachment_ids`.
+export async function uploadFile(bytes: Uint8Array, name: string, contentType: string): Promise<{ id: string; url?: string; markdown_url?: string; download_url?: string }> {
+  const config = await readConfig();
+  const boundary = `----paseo-multica-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  const safe = name.replace(/["\r\n\\]/g, "_");
+  const head = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${safe}"\r\nContent-Type: ${contentType}\r\n\r\n`);
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+  const payload = Buffer.concat([head, Buffer.from(bytes), tail]);
+  const url = `${config.server_url}/api/upload-file`;
+  const secure = !url.startsWith("http:");
+  const started = perfEnabled ? performance.now() : 0;
+  return new Promise((resolve, reject) => {
+    const call = (secure ? httpsRequest : httpRequest)(
+      url,
+      {
+        method: "POST",
+        ...(secure ? { ca: trustedCertificates } : {}),
+        timeout: REQUEST_TIMEOUT_MS * 4,
+        headers: {
+          Authorization: `Bearer ${config.token}`,
+          "X-Workspace-ID": config.workspace_id,
+          "Content-Type": `multipart/form-data; boundary=${boundary}`,
+          "Content-Length": String(payload.length),
+        },
+      },
+      (response) => {
+        let text = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => (text += chunk));
+        response.on("end", () => {
+          const status = response.statusCode ?? 0;
+          if (perfEnabled) noteHttp("POST", "/api/upload-file", performance.now() - started, Buffer.byteLength(text));
+          if (status < 200 || status >= 300) {
+            const reason = errorReason(text);
+            return reject(new ApiError(`Multica didn't take ${name}: HTTP ${status}${reason ? `: ${reason}` : ""}`, status, reason));
+          }
+          try {
+            const record = JSON.parse(text) as { id?: unknown };
+            if (typeof record?.id !== "string" || !recordId.safeParse(record.id).success) throw new Error("no id");
+            resolve(record as { id: string });
+          } catch {
+            reject(new Error(`Multica's answer to the upload of ${name} had no attachment id`));
+          }
+        });
+      },
+    );
+    call.on("timeout", () => call.destroy(new ApiTimeoutError(`The upload of ${name} timed out`)));
+    call.on("error", (error) => reject(error instanceof ApiTimeoutError ? error : new Error(`The upload of ${name} failed: ${error.message}`)));
+    call.end(payload);
+  });
+}

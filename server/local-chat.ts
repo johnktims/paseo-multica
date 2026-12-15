@@ -76,9 +76,14 @@ export const STOPPED_REPLY = "Stopped before it replied.";
 export function toConversation(agent: LocalAgent, turns: readonly Turn[], queued: readonly QueueItem[], pending: readonly PendingMessage[]): Conversation {
   const messages: ChatMessage[] = [];
   let turn: Conversation["turn"] = null;
+  // Refused messages (SWE-1658): Paseo may list them in the timeline too; they say why either way.
+  const refused = new Map(pending.filter((item) => item.failed).map((item) => [messageCommentId(agent.id, item.id), item.failed!]));
   turns.forEach((current, index) => {
     const prompts = current.entries.filter((entry) => entry.item.type === "user_message");
-    for (const prompt of prompts) messages.push({ id: userCommentId(agent.id, prompt), fromAgent: false, content: prompt.item.text ?? "", at: prompt.timestamp, failure: null, elapsedMs: null, queued: false });
+    for (const prompt of prompts) {
+      const id = userCommentId(agent.id, prompt);
+      messages.push({ id, fromAgent: false, content: prompt.item.text ?? "", at: prompt.timestamp, failure: refused.get(id) ?? null, elapsedMs: null, queued: false });
+    }
     const status = turnStatus(current, agent, index === turns.length - 1);
     const started = Date.parse(prompts[0]?.timestamp ?? current.entries[0]!.timestamp);
     const last = current.entries.at(-1)!;
@@ -100,9 +105,13 @@ export function toConversation(agent: LocalAgent, turns: readonly Turn[], queued
     messages.push({ id: commentId(agent.id, answer.seqStart), fromAgent: true, content: answer.item.text ?? "", at: answer.timestamp, failure: null, elapsedMs: Number.isFinite(at) && Number.isFinite(started) ? Math.max(0, at - started) : null, queued: false });
   });
   const shown = new Set(messages.map((message) => message.id));
+  for (const item of pending) {
+    const id = messageCommentId(agent.id, item.id);
+    if (item.failed && !shown.has(id)) messages.push({ id, fromAgent: false, content: item.text, at: item.at, failure: item.failed, elapsedMs: null, queued: false });
+  }
   const waiting: ChatMessage[] = [
     ...queued.map((item) => ({ id: queuedCommentId(agent.id, item), content: item.text, at: item.enqueuedAt })),
-    ...pending.map((item) => ({ id: messageCommentId(agent.id, item.id), content: item.text, at: item.at })),
+    ...pending.filter((item) => !item.failed).map((item) => ({ id: messageCommentId(agent.id, item.id), content: item.text, at: item.at })),
   ]
     .filter((item) => !shown.has(item.id))
     .map((item) => ({ ...item, fromAgent: false, failure: null, elapsedMs: null, queued: true }));

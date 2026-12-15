@@ -160,7 +160,8 @@ export function startLive(server: PluginServerContext, all: Connections, hooks: 
     if (signal.aborted) return;
     if (isLocalConnection(connection)) {
       const api = localPaseo(paseo);
-      if (api) watchLocal(api, deliver, signal);
+      // Its looks (and the chat messages they send on) run as this connection, timers included.
+      if (api) withConnection(connection, () => watchLocal(api, deliver, signal));
       else deliver({ topics: [], error: NO_LOCAL_API });
       // What the plugin itself changes (drafts, notes, archiving, agent tools) is announced at once.
       const stopLocal = listen(connectionKey(connection), deliver);

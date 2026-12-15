@@ -80,7 +80,8 @@ function FileBody({ theme, children, files }: BodyProps) {
   const source = useOptionalSource();
   const local = useIsLocal();
   const scope = useLinkScope(local ? null : source);
-  if (!source || local) return <MarkdownText theme={theme}>{children}</MarkdownText>;
+  // A local connection has no Multica links, but its messages' images (SWE-1658) still show.
+  if (!source || (local && !files?.length)) return <MarkdownText theme={theme}>{children}</MarkdownText>;
   const { parts, row } = splitBody(children, files);
   return <View style={{ gap: space[2] }}>
     {parts.map((part, index) => typeof part === "string"

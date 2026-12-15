@@ -34,7 +34,7 @@ export function multicaInstalled(env: NodeJS.ProcessEnv = process.env): boolean 
 const VALUE_FLAGS = new Set([
   "output", "limit", "offset", "fields", "project", "to-id", "assignee-id", "issue", "until", "parent", "title", "status", "priority",
   "due-date", "start-date", "blocked-by", "remove-blocked-by", "updated-since", "updated-until", "idempotency-key",
-  "steer", "thread", "since",
+  "steer", "thread", "since", "attachment",
 ]);
 const SWITCHES = new Set([
   "active", "activity-only", "all", "completed", "content-stdin", "description-stdin", "include-closed", "no-start", "read",
@@ -102,7 +102,7 @@ export interface StdinResult {
 
 // Every call runs in its own process, at once: there is no queue in which a write could wait behind
 // slow reads (a ticket's transcripts while an agent works). server/harness.test.ts checks that.
-export function runMulticaWithStdin(args: string[], input: string, options: { timeoutMs?: number } = {}): Promise<StdinResult> {
+export function runMulticaWithStdin(args: string[], input: string, options: { timeoutMs?: number; cwd?: string } = {}): Promise<StdinResult> {
   const timeoutMs = options.timeoutMs ?? 30_000;
   return new Promise((resolve, reject) => {
     let full: string[];
@@ -112,7 +112,7 @@ export function runMulticaWithStdin(args: string[], input: string, options: { ti
       return reject(error);
     }
     const started = perfEnabled ? performance.now() : 0;
-    const child = spawnProcess(multicaBinary, full, { stdio: "pipe" });
+    const child = spawnProcess(multicaBinary, full, { stdio: "pipe", ...(options.cwd ? { cwd: options.cwd } : {}) });
     let stdout = "";
     let stderr = "";
     let timedOut = false;

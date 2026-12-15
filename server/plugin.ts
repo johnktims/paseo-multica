@@ -1,5 +1,6 @@
 import { downloadAttachment } from "./api.ts";
-import { attachmentRpc } from "../shared/contracts.ts";
+import { attachmentRpc, attachmentStageRpc } from "../shared/contracts.ts";
+import { readStaged, stageFile } from "./uploads.ts";
 import { listPresets, putInboxPresets } from "./inbox-presets.ts";
 import type { PluginRpcContract } from "@getpaseo/plugin";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -7,7 +8,7 @@ import type { ZodType } from "zod";
 import type { output as ZodOutput } from "zod";
 import type { Backend } from "./backend.ts";
 import { backendFor } from "./backends.ts";
-import { connectionKey, withConnection } from "./connection.ts";
+import { connectionKey, currentConnection, withConnection } from "./connection.ts";
 import { defaultWorkspaceName } from "./default-name.ts";
 import { answerObject, DeltaCache } from "../shared/issues-delta.ts";
 import { connections } from "./connections.ts";
@@ -24,7 +25,7 @@ import { jsonBytes, perfEnabled, perfSpan } from "./perf.ts";
 import { registerAgentTools } from "./agent-tools.ts";
 import { registerPluginUpdate } from "./plugin-update-handlers.ts";
 import { DEFAULT_CONNECTION_ID } from "../shared/contracts.ts";
-import { chatArchiveRpc, chatCreateRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc, chatStopRpc } from "../shared/contracts.ts";
+import { chatArchiveRpc, chatCreateRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc, chatStopRpc, chatUnsentRpc, imageSupportRpc } from "../shared/contracts.ts";
 import { permissionRespondRpc, archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, queuedCommentRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, inboxPresetsRpc, inboxPresetsPutRpc, searchRpc, linkScopeRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, issuesSinceRpc, commentsSinceRpc, chatSinceRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 // What each list of tickets last answered with, for issuesSinceRpc (performance round 3).
 // Versions of the long lists, for the *.since RPCs (performance round 3): each kind its own, so
@@ -75,7 +76,10 @@ export function contribute(host: PluginServerContext) {
       return { available: false, reason: `This host's Paseo didn't list its workspaces: ${(error as Error).message}` };
     }
   });
-  handle(attachmentRpc, ({ attachmentId }) => downloadAttachment(attachmentId));
+  // A local connection's files are the images sent from here (SWE-1658), kept on this host.
+  handle(attachmentRpc, async ({ attachmentId }) => (currentConnection().type === "paseo" ? (await readStaged(attachmentId)).bytes as Uint8Array<ArrayBuffer> : downloadAttachment(attachmentId)));
+  // An image picked in a composer, kept on this host until its message is sent (SWE-1658).
+  handle(attachmentStageRpc, (input) => stageFile(input));
   handle(workspacesRpc, listWorkspaces);
   route(treeRpc, (backend, input) => backend.tree(input));
   route(issuesRpc, (backend, input) => backend.issues(input));
@@ -131,6 +135,8 @@ export function contribute(host: PluginServerContext) {
   route(chatReadRpc, (backend, input) => backend.chatRead(input));
   route(chatArchiveRpc, (backend, input) => backend.chatArchive(input));
   route(chatStopRpc, (backend, input) => backend.chatStop(input));
+  route(chatUnsentRpc, (backend, input) => backend.chatUnsent(input));
+  route(imageSupportRpc, (backend, input) => backend.imageSupport(input));
   const stopTools = registerAgentTools(server, all);
   const sender = pushSender(server);
   const stopLive = startLive(server, all, [pushHook(server, runMultica, sender)]);

@@ -20,6 +20,8 @@ import {
   remove,
   retry,
   sendInput,
+  chatSendInput,
+  chatLane,
   SENT_KEEP_MS,
   statusLine,
   type NewEntry,
@@ -212,4 +214,16 @@ test("Edit gives back the typed text and the page a chat message went with, afte
   assert.deepEqual(editedDraft(comment!, ""), { text: "text c2", page: null });
   const saved = outboxSettings.schema.parse({ entries: [sent] });
   assert.deepEqual(saved.entries[0]!.context, { text: "Is this done?", page });
+});
+
+test("images (SWE-1658): kept on the entry and named by id in the send, for comments and chat", () => {
+  const file = { id: "up-1-0000000000000000", name: "shot.png", contentType: "image/png", size: 68 };
+  const [comment] = enqueue([], { id: "img-entry-1", source: "s", issueId: "i1", identifier: null, parentId: null, content: "", draftKey: "d", files: [file] }, new Date(0));
+  assert.deepEqual(comment!.files, [file]);
+  assert.deepEqual(sendInput(comment!).files, [file.id]);
+  const [plain] = enqueue([], { id: "img-entry-2", source: "s", issueId: "i1", identifier: null, parentId: null, content: "hi", draftKey: "d" }, new Date(0));
+  assert.equal("files" in sendInput(plain!), false);
+  const [chat] = enqueue([], { id: "img-entry-3", source: "s", issueId: chatLane("c1"), identifier: null, parentId: null, content: "", draftKey: "d", files: [file] }, new Date(0));
+  assert.deepEqual(chatSendInput(chat!).files, [file.id]);
+  assert.equal(statusLine({ ...comment!, status: "sending" }, null, true), "Sending with 1 image…");
 });

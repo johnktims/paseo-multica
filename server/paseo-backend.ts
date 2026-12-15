@@ -16,6 +16,7 @@ import { CHAT_INBOX_PREFIX, type InboxListEntry, type IssueCard, type PrListRow,
 import { agentEvent, applyAction, bulkMarks, isRead, newestEvent, permissionEventId, permissionText, placeOf, prEvent, pruneMarks, type InboxMark, type InboxPlace, type LocalEvent } from "./local-inbox.ts";
 import { NotSupportedError, type Backend } from "./backend.ts";
 import { COMMENT_LIMIT, idempotencyKey } from "./comment-add.ts";
+import { agentImages, checkImagesTaken, forgetRefusals, NOTE_IMAGES, promptText, recordSent, refusalFor, sendWithImages, sentFiles, withSentFiles } from "./uploads.ts";
 import { newDraftId, readStore, updateStore, type ArchivedTicket, type Draft, type StoreData } from "./local-store.ts";
 import { stopAgent, stopSupport } from "./local-stop.ts";
 import { isChatAgent } from "./local-chat.ts";
@@ -861,7 +862,8 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       const workspace = find(state, issueId);
       const agents = agentsOf(state, workspace);
       const threads = await Promise.all(agents.map(async (agent) => toThread(agent, await turnsOf(agent), nameOf(state, agent), await queuedOf(agent))));
-      const all: Thread[] = [...threads.filter((thread) => thread !== null), ...noteThreads(notesOf(rawMeta(workspace)))];
+      const sent = await sentFiles();
+      const all: Thread[] = [...threads.filter((thread) => thread !== null), ...noteThreads(notesOf(rawMeta(workspace)))].map((thread) => ({ root: withSentFiles(thread.root, sent), replies: thread.replies.map((reply) => withSentFiles(reply, sent)) }));
       return {
         threads: all.sort((a, b) => a.root.createdAt.localeCompare(b.root.createdAt)),
         workingAgents: [...new Set(agents.filter((agent) => agent.status === "running" || agent.activeTurn).map((agent) => nameOf(state, agent)))],
@@ -944,8 +946,8 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       return { unread: items.filter(itemIn("inbox", marks)).filter((item) => !isRead(item.eventId, marks[item.key])).length };
     },
 
-    async addComment({ issueId, content, parentId, clientId, retry }) {
-      if (!content.trim()) throw new Error("A comment needs some text.");
+    async addComment({ issueId, content, parentId, clientId, retry, files }) {
+      if (!content.trim() && !files?.length) throw new Error("A comment needs some text.");
       if (content.length > COMMENT_LIMIT) throw new Error(`A comment holds at most ${COMMENT_LIMIT.toLocaleString("en-US")} characters; this one has ${content.length.toLocaleString("en-US")}.`);
       const state = await load();
       const workspace = find(state, issueId);
@@ -953,6 +955,8 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       const isNote = parentId?.startsWith("note-") ?? false;
       const agent = isNote || state.extras.has(workspace.id) ? null : recipient(state, workspace, parentId);
       if (!agent) {
+        // A note lives in the ticket's metadata, which holds text only (SWE-1658).
+        if (files?.length) throw new Error(NOTE_IMAGES);
         const parent = parentId && isNote ? parentId : null;
         return addNote(state, workspace, { id: `note-${encodeId(key)}`, text: content, at: new Date().toISOString(), parentId: parent });
       }
@@ -964,12 +968,22 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
       // outbox that an earlier attempt had already got through.
       const replayed = retry ? await alreadySent(agent, key) : false;
       if (!replayed) {
-        if (queueOf(handle)) await handle.send(content, { activeTurnBehavior: "queue", messageId: key });
-        else {
-          // No queue on this Paseo: sending now would interrupt the running turn, so wait for it.
-          if (agent.status === "running" || agent.activeTurn) throw new WaitingError(`Waiting: ${nameOf(state, agent)} is still working; this goes once it finishes`);
-          await handle.send(content, { messageId: key });
-        }
+        // Images (SWE-1658) go with the message as Paseo prompt images; the files stay on this host
+        // so the comment can show them.
+        const { files: attached, images } = await agentImages(files);
+        const who = nameOf(state, agent);
+        checkImagesTaken(agent.id, who, images.length);
+        const text = promptText(content, images.length);
+        const extra = images.length ? { images } : {};
+        await sendWithImages(agent.id, who, images.length, async () => {
+          if (queueOf(handle)) await handle.send!(text, { activeTurnBehavior: "queue", messageId: key, ...extra });
+          else {
+            // No queue on this Paseo: sending now would interrupt the running turn, so wait for it.
+            if (agent.status === "running" || agent.activeTurn) throw new WaitingError(`Waiting: ${who} is still working; this goes once it finishes`);
+            await handle.send!(text, { messageId: key, ...extra });
+          }
+        });
+        if (attached.length) await recordSent(id, attached);
       }
       timelines.delete(agent.id);
       publish([...ticketTopics(encodeId(workspace.id)), TOPICS.runs]);
@@ -1252,6 +1266,15 @@ export function paseoBackend(paseo: LocalPaseo): LocalBackend {
     chatRead: (input) => chat.chatRead(input),
     chatArchive: (input) => chat.chatArchive(input),
     chatStop: (input) => chat.chatStop(input),
+    chatUnsent: (input) => chat.chatUnsent(input),
+    async imageSupport({ issueId, parentId, chatId }) {
+      if (chatId) return chat.imageSupport(chatId);
+      if (!issueId) return { reason: null };
+      const state = await load();
+      const workspace = find(state, issueId);
+      const agent = parentId?.startsWith("note-") || state.extras.has(workspace.id) ? null : recipient(state, workspace, parentId ?? null);
+      return { reason: agent ? refusalFor(agent.id, nameOf(state, agent)) : NOTE_IMAGES };
+    },
 
     async respondPermission({ issueId, agentId, requestId, allow }) {
       // A chat's agent asking (from the chat, or its inbox row): answered there, its row read.
@@ -1358,6 +1381,7 @@ function applyToDraft(state: { workspaces: LocalWorkspace[] }, draft: Draft, cha
 
 // Forgets cached timelines and unsaved keys (tests).
 export function resetPaseoBackend(): void {
+  forgetRefusals();
   timelines.clear();
   knownPrs.clear();
   prListCache = null;
