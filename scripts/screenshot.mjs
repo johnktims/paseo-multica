@@ -1866,7 +1866,17 @@ async function shootSteerChat(page, label, compact) {
   await editor.fill(reworded);
   await settle(page, 300);
   await shoot(page, `${label}-steer-chat-edit`);
+  // A slow save (the send held 4 s): the dialog stays with its text, locked, until the host answers,
+  // so nothing typed meanwhile is lost.
+  chatControl({ delayMs: 4000, times: 1 });
   await page.getByRole("button", { name: "Save queued message", exact: true }).click();
+  await page.getByRole("button", { name: "Save queued message", exact: true }).filter({ hasText: "Saving…" }).waitFor({ timeout: 3_000 });
+  if (await editor.isEditable()) throw new Error("the edit box takes typing while it saves");
+  if (!(await page.getByRole("button", { name: "Keep the queued message as it is", exact: true }).isDisabled())) throw new Error("Cancel works while it saves");
+  await editor.type(" and more", { timeout: 1_000 }).catch(() => {});
+  if ((await editor.inputValue()) !== reworded) throw new Error(`the edit box changed while it saved: ${JSON.stringify(await editor.inputValue())}`);
+  await editor.waitFor({ state: "hidden", timeout: 15_000 });
+  console.log(`${label}: a slow save kept the dialog open and locked until Multica answered`);
   await waitForSteer(() => (chatFacts(third).messages.length === 0 && queuedOnce(reworded)() === true ? true : `old ${chatFacts(third).messages.length}, new ${queuedOnce(reworded)()}`), "Edit");
   await row(reworded).waitFor({ timeout: 15_000 });
   const order = () => fakeState().chatTasks.filter((task) => task.status === "queued" && [first, second, reworded].some((text) => task.content === text)).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((task) => task.content);

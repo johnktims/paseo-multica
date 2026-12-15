@@ -118,12 +118,12 @@ export function usePrOp(repo: string, number: number) {
 export function ConfirmButtons({ theme, compact, cancel, confirm }: {
   theme: PluginTheme;
   compact?: boolean;
-  cancel: { label: string; accessibilityLabel?: string; onPress(): void };
+  cancel: { label: string; accessibilityLabel?: string; onPress(): void; disabled?: boolean };
   confirm: { label: string; accessibilityLabel?: string; onPress(): void; destructive?: boolean; disabled?: boolean; icon?: ReactNode };
 }) {
   return (
     <View style={{ flexDirection: "row", justifyContent: "flex-end", flexWrap: "wrap", gap: space[2] }}>
-      <Button theme={theme} tall={compact} label={cancel.label} accessibilityLabel={cancel.accessibilityLabel} onPress={cancel.onPress} />
+      <Button theme={theme} tall={compact} label={cancel.label} accessibilityLabel={cancel.accessibilityLabel} disabled={cancel.disabled} onPress={cancel.onPress} />
       <Button
         theme={theme}
         tall={compact}

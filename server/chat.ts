@@ -337,7 +337,15 @@ export async function moveQueuedChat({ chatId, messageId, action, content }: Rpc
     cancelled = ((await api("POST", `/api/tasks/${encodeURIComponent(task.task_id)}/cancel?${query}`)) as RawCancelAnswer | null) ?? {};
   } catch (error) {
     if (error instanceof ApiError && (error.status === 409 || error.status === 404)) return notWaiting();
-    throw new Error(`Multica didn't take it back, so it stays queued: ${sendFailure(error)}`);
+    // No answer: look before saying anything. Still queued, nothing changed; gone in, it started;
+    // taken back, its text is kept (sent again only by you, from the message box).
+    const now = await Promise.all([api("GET", `${path}/pending-task`) as Promise<RawPendingTask | null>, api("GET", `${path}/messages`) as Promise<RawChatMessage[] | null>]).catch(() => null);
+    changed();
+    if (!now) throw new Error(`Couldn't tell whether Multica took it back (${sendFailure(error)}). Check the chat before sending it again.`);
+    if (now[0]?.queued_tasks?.some((item) => item.message_id === messageId)) throw new Error(`Multica didn't take it back, so it stays queued: ${sendFailure(error)}`);
+    if ((now[1] ?? []).some((item) => item.id === messageId)) return answer("started");
+    const words = task.content ?? "";
+    return action === "withdraw" ? answer("withdrawn", { messageId: null, content: words }) : answer("unsent", { messageId: null, content: action === "replace" ? content! : words });
   }
   changed();
   const original = cancelled.cancelled_chat_message?.content ?? task.content ?? "";
@@ -345,39 +353,80 @@ export async function moveQueuedChat({ chatId, messageId, action, content }: Rpc
 
   // Sent again: the new text (Edit) or the same, into the reply in flight (the up arrow).
   const text = action === "replace" ? content! : original;
-  const body = { content: text, submission_id: submissionId(resendKey(action, messageId, text)), steer: action === "steer" };
-  let sent: { message_id?: string; steered?: boolean } | null = null;
+  const known = new Set([...(pending?.queued_tasks ?? []).flatMap((item) => (item.message_id ? [item.message_id] : [])), ...before.map((message) => message.id)]);
+  // Multica's send can't name the turn a steered message joins: it joins whichever runs when it
+  // lands. So the turn is looked at again just before each send, and if the reply tapped for has
+  // ended, the message goes as a turn of its own instead (under its own submission id; a copy that
+  // already landed from an earlier try is looked for first, so it can't go twice).
+  const intended = pending!.task_id ?? null;
+  let steer = action === "steer";
+  let sent: SendAnswer | null = null;
   let lastError: unknown = null;
   for (let attempt = 0; attempt < QUEUED_POST_ATTEMPTS && !sent?.message_id; attempt++) {
+    if (steer) {
+      const now = (await api("GET", `${path}/pending-task`).catch(() => undefined)) as RawPendingTask | null | undefined;
+      if (now !== undefined && (now?.task_id !== intended || !RUNNING.has(now?.status ?? "") || !now?.can_supplement)) {
+        steer = false;
+        if (attempt > 0) {
+          const landed = await landedCopy(api, path, text, known);
+          if (landed) return steeredAnswer(landed.id, landed.taskId);
+        }
+      }
+    }
+    const body = { content: text, submission_id: submissionId(resendKey(steer ? action : `${action}-alone`, messageId, text)), steer };
     try {
-      sent = (await api("POST", `${path}/messages`, body)) as { message_id?: string; steered?: boolean } | null;
+      sent = (await api("POST", `${path}/messages`, body)) as SendAnswer | null;
     } catch (error) {
       lastError = error;
     }
   }
   changed();
+  function steeredAnswer(id: string, joined: string | null) {
+    if (!joined) return answer("ended", { messageId: id });
+    return answer(joined === intended ? "steered" : "next", { messageId: id });
+  }
   if (!sent?.message_id) {
     // Every answer lost: one may still have landed. A message with this text that wasn't there before
     // is it (the submission id kept it to one).
-    const known = new Set([...(pending?.queued_tasks ?? []).flatMap((item) => (item.message_id ? [item.message_id] : [])), ...before.map((message) => message.id)]);
     const landed = await landedCopy(api, path, text, known);
-    if (landed) return answer(action === "replace" ? "edited" : landed.steered ? "steered" : "queued", { messageId: landed.id });
+    if (landed) return action === "replace" ? editedAnswer(landed.id) : steeredAnswer(landed.id, landed.taskId);
     console.error(`[multica] a queued chat message was taken back but not sent again: ${sendFailure(lastError)}`);
     return answer("unsent", { messageId: null, content: text });
   }
-  if (action === "replace") return answer("edited", { messageId: sent.message_id });
-  return answer(sent.steered ? "steered" : "queued", { messageId: sent.message_id });
+  if (action === "replace") return editedAnswer(sent.message_id);
+  return sent.steered ? steeredAnswer(sent.message_id, sent.message_task_id ?? sent.task_id ?? intended) : answer(action === "steer" && !steer ? "ended" : "queued", { messageId: sent.message_id });
+
+  // Multica can't replace a queued message in one step: one sent elsewhere between taking it back
+  // and sending it again lands before it. Said, not hidden.
+  async function editedAnswer(id: string) {
+    const now = (await api("GET", `${path}/pending-task`).catch(() => null)) as RawPendingTask | null;
+    const order = (now?.queued_tasks ?? []).map((item) => item.message_id);
+    const at = order.indexOf(id);
+    const overtaken = at > 0 && order.slice(0, at).some((other) => other && !known.has(other));
+    return answer(overtaken ? "moved" : "edited", { messageId: id });
+  }
 }
 
 // A message of yours with exactly this text that isn't one of `known`: in the reply in flight (shown,
 // with that turn's task) or queued.
-async function landedCopy(api: Api, path: string, text: string, known: ReadonlySet<string>): Promise<{ id: string; steered: boolean } | null> {
+interface SendAnswer {
+  message_id?: string;
+  steered?: boolean;
+  task_id?: string;
+  message_task_id?: string;
+}
+
+// `taskId`: the reply it joined (another message of yours started that turn), null when it is a
+// turn of its own, waiting or started.
+async function landedCopy(api: Api, path: string, text: string, known: ReadonlySet<string>): Promise<{ id: string; taskId: string | null } | null> {
   try {
     const [messages, pending] = await Promise.all([api("GET", `${path}/messages`) as Promise<RawChatMessage[] | null>, api("GET", `${path}/pending-task`) as Promise<RawPendingTask | null>]);
-    const shown = (messages ?? []).find((message) => message.role === "user" && !known.has(message.id) && (message.content ?? "") === text);
-    if (shown) return { id: shown.id, steered: Boolean(pending?.task_id && shown.task_id === pending.task_id) };
     const queued = (pending?.queued_tasks ?? []).find((item) => item.message_id && !known.has(item.message_id) && (item.content ?? "") === text);
-    return queued ? { id: queued.message_id!, steered: false } : null;
+    if (queued) return { id: queued.message_id!, taskId: null };
+    const shown = (messages ?? []).find((message) => message.role === "user" && !known.has(message.id) && (message.content ?? "") === text);
+    if (!shown) return null;
+    const joined = Boolean(shown.task_id) && (messages ?? []).some((message) => message.id !== shown.id && message.role === "user" && message.task_id === shown.task_id);
+    return { id: shown.id, taskId: joined ? shown.task_id! : null };
   } catch {
     return null;
   }

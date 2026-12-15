@@ -164,3 +164,79 @@ test("a double tap is one call; another action on the message waits and finds it
   assert.equal(c.outcome, "gone");
   assert.equal(w.calls.filter((call) => call.startsWith("POST /api/tasks/")).length, 1);
 });
+
+// Takes the turn back as Multica does, then runs `after` (what happens in the moment before the send).
+function cancelThen(w: World, after: () => void) {
+  w.cancel = (path) => {
+    const id = /\/api\/tasks\/([^/]+)\/cancel/.exec(path)![1];
+    const task = w.pending.queued_tasks!.find((item) => item.task_id === id)!;
+    w.pending = { ...w.pending, queued_tasks: w.pending.queued_tasks!.filter((item) => item !== task) };
+    after();
+    return { id, status: "cancelled", cancelled_chat_message: { message_id: task.message_id, content: task.content } };
+  };
+}
+
+test("the arrow never joins the reply after the one tapped for: the reply ending before the send keeps the message a turn of its own", async () => {
+  const w = world();
+  // Behind the running reply: m-1 (B) and m-2 (D). D's arrow; B starts before D is sent.
+  cancelThen(w, () => {
+    w.pending = { ...w.pending, task_id: "t-1", status: "running", queued_tasks: [] };
+    w.messages.push({ id: "m-1", role: "user", content: "First", task_id: "t-1", created_at: "2026-01-01T00:03:00Z" });
+  });
+  const bodies: Record<string, unknown>[] = [];
+  w.post = (body) => {
+    bodies.push(body);
+    w.pending.queued_tasks!.push({ task_id: "t-new", status: "queued", created_at: "2026-01-01T00:05:00Z", message_id: "m-new", content: body.content as string });
+    return { message_id: "m-new", task_id: "t-new", steered: false, queued: true };
+  };
+  const result = await moveQueuedChat({ chatId: "c1", messageId: "m-2", action: "steer" }, api(w) as never, agents);
+  assert.deepEqual([result.outcome, result.messageId], ["ended", "m-new"]);
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].steer, false, "not steered into B");
+  assert.notEqual(bodies[0].submission_id, submissionId(resendKey("steer", "m-2", "Second")), "its own submission id");
+});
+
+test("the arrow says so when the reply ended in the instant after the last look and the message joined the next one", async () => {
+  const w = world();
+  w.post = (body) => ({ message_id: "m-new", task_id: "t-1", message_task_id: "t-1", steered: body.steer === true });
+  const result = await moveQueuedChat({ chatId: "c1", messageId: "m-2", action: "steer" }, api(w) as never, agents);
+  assert.equal(result.outcome, "next");
+});
+
+test("Edit says so when a message sent elsewhere landed between taking it back and sending it again", async () => {
+  const w = world();
+  cancelThen(w, () => w.pending.queued_tasks!.push({ task_id: "t-x", status: "queued", created_at: "2026-01-01T00:04:00Z", message_id: "m-x", content: "From the phone" }));
+  const result = await moveQueuedChat({ chatId: "c1", messageId: "m-2", action: "replace", content: "Second, but better" }, api(w) as never, agents);
+  assert.equal(result.outcome, "moved");
+  assert.deepEqual(w.pending.queued_tasks!.map((task) => task.content), ["First", "From the phone", "Second, but better"]);
+  // Nothing in the way: plain "edited".
+  const clear = world();
+  assert.equal((await moveQueuedChat({ chatId: "c1", messageId: "m-2", action: "replace", content: "Second, but better" }, api(clear) as never, agents)).outcome, "edited");
+});
+
+test("a lost answer to the take-back is looked into, never guessed at, and nothing is sent blindly", async () => {
+  // Taken back, the answer lost: Cancel is done; Edit gives its text back instead of sending it.
+  for (const [action, outcome, content] of [["withdraw", "withdrawn", "Second"], ["replace", "unsent", "Changed"], ["steer", "unsent", "Second"]] as const) {
+    const w = world();
+    cancelThen(w, () => {
+      throw new Error("socket hang up");
+    });
+    const result = await moveQueuedChat({ chatId: "c1", messageId: "m-2", action, ...(action === "replace" ? { content: "Changed" } : {}) }, api(w) as never, agents);
+    assert.deepEqual([result.outcome, result.content], [outcome, content], action);
+    assert.ok(!w.calls.some((call) => call === "POST /api/chat/sessions/c1/messages"), `${action}: nothing sent`);
+  }
+  // Still queued: it says so.
+  const kept = world();
+  kept.cancel = () => {
+    throw new Error("socket hang up");
+  };
+  await assert.rejects(moveQueuedChat({ chatId: "c1", messageId: "m-2", action: "withdraw" }, api(kept) as never, agents), /stays queued/);
+  // Gone in meanwhile: started.
+  const went = world();
+  went.cancel = () => {
+    went.pending = { ...went.pending, queued_tasks: went.pending.queued_tasks!.filter((item) => item.message_id !== "m-2") };
+    went.messages.push({ id: "m-2", role: "user", content: "Second", task_id: "t-2", created_at: "2026-01-01T00:03:00Z" });
+    throw new Error("socket hang up");
+  };
+  assert.equal((await moveQueuedChat({ chatId: "c1", messageId: "m-2", action: "withdraw" }, api(went) as never, agents)).outcome, "started");
+});

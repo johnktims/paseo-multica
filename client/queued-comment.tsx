@@ -123,7 +123,7 @@ export function useQueuedAction(): (target: QueuedTarget, action: QueuedAction, 
           return result.outcome;
         }
         // An edit that found the message already gone in: the new text isn't lost.
-        if (action === "edit" && result.outcome !== "edited" && text && text !== comment.content) toBox(draftKey, text);
+        if (action === "edit" && result.outcome !== "edited" && result.outcome !== "moved" && text && text !== comment.content) toBox(draftKey, text);
         const note = queuedChatNote(result.outcome, result.agentName);
         if (note) shared.notes.set(result.messageId ?? comment.id, note);
         return result.outcome;
@@ -147,6 +147,11 @@ export function useQueuedAction(): (target: QueuedTarget, action: QueuedAction, 
       if (note) shared.notes.set(result.commentId ?? comment.id, note);
       return result.outcome;
     } catch (error) {
+      // An answer that didn't come: show the chat as it is now.
+      if (target.chatId) {
+        void queryClient.invalidateQueries({ queryKey: qk("chat", target.chatId) });
+        void queryClient.invalidateQueries({ queryKey: qk("chats") });
+      }
       toast.error((error as Error).message);
       return null;
     } finally {
@@ -261,8 +266,9 @@ function EditQueuedMessage({ theme, compact, target, draftKey, busy, onSaving }:
   const [page, words] = splitPage(target.comment.content);
   const text = draft.text;
   const unchanged = text.trim() === words.trim();
-  // Open with its text until the host answers: an edit that failed stays to try again; one that
-  // found the message gone in has its text put in the message box (useQueuedAction).
+  // Open with its text until the host answers, and locked meanwhile (what's typed then would be lost
+  // with the dialog): an edit that failed stays to try again; one that found the message gone in has
+  // its text put in the message box (useQueuedAction).
   const save = async () => {
     const next = draft.latest();
     if (!next.trim() || busy) return;
@@ -275,8 +281,8 @@ function EditQueuedMessage({ theme, compact, target, draftKey, busy, onSaving }:
   return (
     <Modal title="Edit queued message" open onOpenChange={(next) => !next && !busy && close(draftKey)}>
       <Modal.Content>
-        <TextInput accessibilityLabel="Queued message" value={text} onChangeText={draft.setText} onSend={() => void save()} canSend={Boolean(text.trim()) && !unchanged && !busy} multiline autoFocus style={{ minHeight: 80, maxHeight: 240, color: colors.text, ...font.body }} />
-        <ConfirmButtons theme={theme} compact={compact} cancel={{ label: "Cancel", accessibilityLabel: "Keep the queued message as it is", onPress: () => close(draftKey) }} confirm={{ label: "Save", accessibilityLabel: "Save queued message", disabled: busy || !text.trim() || unchanged, onPress: () => void save() }} />
+        <TextInput accessibilityLabel="Queued message" value={text} editable={!busy} onChangeText={(next) => !busy && draft.setText(next)} onSend={() => void save()} canSend={Boolean(text.trim()) && !unchanged && !busy} multiline autoFocus style={{ minHeight: 80, maxHeight: 240, color: colors.text, ...font.body }} />
+        <ConfirmButtons theme={theme} compact={compact} cancel={{ label: "Cancel", accessibilityLabel: "Keep the queued message as it is", disabled: busy, onPress: () => !busy && close(draftKey) }} confirm={{ label: busy ? "Saving…" : "Save", accessibilityLabel: "Save queued message", disabled: busy || !text.trim() || unchanged, onPress: () => void save() }} />
       </Modal.Content>
     </Modal>
   );

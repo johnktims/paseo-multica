@@ -48,6 +48,10 @@ export function queuedChatNote(outcome: ChatQueuedOutcome, agentName: string): s
       return "This message isn't waiting any more";
     case "later":
       return "A newer message arrived, so this can't be changed in place";
+    case "next":
+      return `The reply ended first; this was added to ${agentName}'s next reply`;
+    case "moved":
+      return "Edited. A message sent meanwhile now comes before it";
     case "edited":
     case "withdrawn":
     case "unsent":
