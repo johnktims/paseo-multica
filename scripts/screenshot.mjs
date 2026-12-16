@@ -2093,28 +2093,41 @@ async function shootUploads(context, page, label, compact) {
     };
     const pastedTiles = () => page.getByLabel(/^pasted-image\.(png|jpg), /).filter({ visible: true });
     const commentPaste = () => pasteFrames().last();
-    // An empty reply: the read takes 900 ms, and the box (which closes once left empty) stays open
-    // until the image lands; image only, posted under that thread.
-    await page.getByRole("button", { name: "Reply to Sam Okafor", exact: true }).filter({ visible: true }).first().click();
-    const emptyReply = page.getByRole("textbox", { name: "Reply to Sam Okafor", exact: true }).filter({ visible: true }).first();
-    await emptyReply.waitFor({ timeout: 10_000 });
-    await emptyReply.focus();
-    const replyPaste = pasteFrames().first().contentFrame();
-    await replyPaste.locator("body[data-ready]").waitFor({ state: "attached", timeout: 10_000 });
-    await replyPaste.locator("body").evaluate((_, data) => {
-      const read = () => new Promise((done) => setTimeout(() => done([{ types: ["image/png"], getType: async () => new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: "image/png" }) }]), 900));
-      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { read } });
-    }, bytes);
-    const beforeReply = ticketComments("LUM-12").length;
-    await replyPaste.locator("#p").click();
-    await page.waitForTimeout(2000);
-    if (!(await emptyReply.isVisible())) throw new Error("the empty reply closed while the paste was in flight");
-    await page.getByLabel(/^pasted-image\.png, .*, ready$/).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
-    if ((await pastedTiles().count()) !== 1) throw new Error(`a delayed paste made ${await pastedTiles().count()} tiles`);
-    await page.getByRole("button", { name: "Send reply", exact: true }).filter({ visible: true }).first().click();
-    const imageReply = await waitFor(() => ticketComments("LUM-12").find((comment, index) => index >= beforeReply && comment.parent_id), "the image-only reply");
-    if (imageReply.parent_id !== replied.parent_id || imageReply.attachments?.length !== 1 || imageReply.attachments[0].filename !== "pasted-image.png") throw new Error(`image-only reply ${JSON.stringify(imageReply)}`);
-    console.log(`${label}: an empty reply stayed open through a 900 ms clipboard read and posted the pasted image alone under its thread`);
+    // An empty reply (which closes once left empty) stays open until the image lands, posted alone
+    // under that thread: once with the clipboard read taking 900 ms, once with the read immediate and
+    // the file read taking 900 ms (the frame's tap is over before the image is posted).
+    for (const slow of ["clipboard", "file"]) {
+      // A reply box just sent from stays open with the focus; otherwise open it.
+      const emptyReply = page.getByRole("textbox", { name: "Reply to Sam Okafor", exact: true }).filter({ visible: true }).first();
+      if (!(await emptyReply.isVisible())) await page.getByRole("button", { name: "Reply to Sam Okafor", exact: true }).filter({ visible: true }).first().click();
+      await emptyReply.waitFor({ timeout: 10_000 });
+      if (await emptyReply.inputValue()) throw new Error("the reply box isn't empty");
+      await emptyReply.focus();
+      const replyPaste = pasteFrames().first().contentFrame();
+      await replyPaste.locator("body[data-ready]").waitFor({ state: "attached", timeout: 10_000 });
+      await replyPaste.locator("body").evaluate((_, [data, slow]) => {
+        const items = () => [{ types: ["image/png"], getType: async () => new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: "image/png" }) }];
+        const read = slow === "clipboard" ? () => new Promise((done) => setTimeout(() => done(items()), 900)) : async () => items();
+        Object.defineProperty(navigator, "clipboard", { configurable: true, value: { read } });
+        if (slow === "file") {
+          const original = FileReader.prototype.readAsDataURL;
+          FileReader.prototype.readAsDataURL = function (blob) {
+            setTimeout(() => original.call(this, blob), 900);
+          };
+        }
+      }, [bytes, slow]);
+      const beforeReply = ticketComments("LUM-12").length;
+      await replyPaste.locator("#p").click();
+      await page.waitForTimeout(2000);
+      if (!(await emptyReply.isVisible())) throw new Error(`the empty reply closed while the paste was in flight (slow ${slow} read)`);
+      await page.getByLabel(/^pasted-image\.png, .*, ready$/).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+      if ((await pastedTiles().count()) !== 1) throw new Error(`a delayed paste made ${await pastedTiles().count()} tiles`);
+      await page.getByRole("button", { name: "Send reply", exact: true }).filter({ visible: true }).first().click();
+      const imageReply = await waitFor(() => ticketComments("LUM-12").find((comment, index) => index >= beforeReply && comment.parent_id), `the image-only reply (slow ${slow} read)`);
+      if (imageReply.parent_id !== replied.parent_id || imageReply.attachments?.length !== 1 || imageReply.attachments[0].filename !== "pasted-image.png") throw new Error(`image-only reply ${JSON.stringify(imageReply)}`);
+      await page.waitForTimeout(500);
+      console.log(`${label}: an empty reply stayed open through a 900 ms ${slow} read and posted the pasted image alone under its thread`);
+    }
 
     // A copied photo: one tile, though the clipboard holds PNG and JPEG of it; then removed.
     await box.fill(`Pasted from Photos (${label})`);

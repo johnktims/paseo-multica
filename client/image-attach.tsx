@@ -71,23 +71,39 @@ async function reshape(file){
   }catch(e){}
   return file;
 }
+// The composer is held while a tap is in flight (tapHeld) or any file is still being reshaped, read or
+// posted (inFlight); it is let go only when both are done, after the last piece or refusal is posted.
+let tapHeld=false,inFlight=0,holding=false;
+function settle(){
+  const busy=tapHeld||inFlight>0;
+  if(busy&&!holding){holding=true;post({type:"hold"})}
+  else if(!busy&&holding){holding=false;post({type:"release"})}
+}
+function hold(){tapHeld=true;settle()}
+function release(){tapHeld=false;settle()}
 // Only clipboard images are reshaped; a picked or dropped file goes as it is or is refused.
 function send(files,fromClipboard){
   for(const picked of files){
     if(!picked)continue;
+    inFlight++;settle();
+    let finished=false;
+    const done=()=>{if(finished)return;finished=true;inFlight--;settle()};
     (fromClipboard?reshape(picked):Promise.resolve(picked)).then((file)=>{
-      if(file.size>LIMIT||!TYPES.includes(file.type)){post({type:"refused",name:file.name||"",fileType:file.type||"",size:file.size});return}
+      if(file.size>LIMIT||!TYPES.includes(file.type)){post({type:"refused",name:file.name||"",fileType:file.type||"",size:file.size});done();return}
       const r=new FileReader();
       r.onload=()=>{
-        const s=String(r.result),data=s.slice(s.indexOf(",")+1),meta={name:file.name||"",fileType:file.type,size:file.size};
-        // Paseo drops a page message over 4 MB, so a bigger image goes in pieces the plugin joins.
-        if(data.length<=PART){post({type:"file",...meta,data});return}
-        const id=Math.random().toString(36).slice(2),count=Math.ceil(data.length/PART);
-        for(let i=0;i<count;i++)post({type:"part",id,index:i,count,...meta,data:data.slice(i*PART,(i+1)*PART)});
+        try{
+          const s=String(r.result),data=s.slice(s.indexOf(",")+1),meta={name:file.name||"",fileType:file.type,size:file.size};
+          // Paseo drops a page message over 4 MB, so a bigger image goes in pieces the plugin joins.
+          if(data.length<=PART){post({type:"file",...meta,data});return}
+          const id=Math.random().toString(36).slice(2),count=Math.ceil(data.length/PART);
+          for(let i=0;i<count;i++)post({type:"part",id,index:i,count,...meta,data:data.slice(i*PART,(i+1)*PART)});
+        }finally{done()}
       };
-      r.onerror=()=>post({type:"error",name:file.name||"",message:"Couldn't read the file"});
+      r.onerror=()=>{post({type:"error",name:file.name||"",message:"Couldn't read the file"});done()};
+      r.onabort=r.onerror;
       r.readAsDataURL(file);
-    });
+    }).catch(()=>{post({type:"error",name:picked.name||"",message:"Couldn't read the file"});done()});
   }
 }
 function pasted(e){
@@ -117,10 +133,10 @@ button:focus-visible span{outline:2px solid ${colors.focus};outline-offset:-2px}
 <script>
 ${sharedScript()}
 const b=document.getElementById("b"),f=document.getElementById("f");
-b.addEventListener("pointerdown",()=>post({type:"hold"}));
-b.addEventListener("click",()=>{post({type:"hold"});f.value="";f.click()});
-f.addEventListener("change",()=>{send(Array.from(f.files||[]),false);post({type:"release"})});
-f.addEventListener("cancel",()=>post({type:"release"}));
+b.addEventListener("pointerdown",hold);
+b.addEventListener("click",()=>{hold();f.value="";f.click()});
+f.addEventListener("change",()=>{send(Array.from(f.files||[]),false);release()});
+f.addEventListener("cancel",release);
 document.addEventListener("paste",pasted);
 b.addEventListener("dragover",(e)=>{e.preventDefault();b.classList.add("drag")});
 b.addEventListener("dragleave",()=>b.classList.remove("drag"));
@@ -159,7 +175,7 @@ function target(){
 }
 async function read(){
   if(busy)return;
-  post({type:"hold"});
+  hold();
   if(!navigator.clipboard||typeof navigator.clipboard.read!=="function"){target();post({type:"paste-denied",reason:"unavailable"});return}
   busy=true;
   try{
@@ -173,17 +189,17 @@ async function read(){
       files.push(named(new File([blob],"",{type:blob.type||type})));
     }
     if(files.length)send(files,true);else post({type:"paste-empty"});
-    post({type:"release"});
+    release();
   }catch(e){
     // Still held: the target waits for the system's Paste, and lets go when it is left.
     target();post({type:"paste-denied",reason:(e&&e.name)||"error"});
   }finally{busy=false}
 }
-p.addEventListener("pointerdown",()=>post({type:"hold"}));
+p.addEventListener("pointerdown",hold);
 p.addEventListener("click",()=>{if(!p.classList.contains("target"))read()});
 p.addEventListener("keydown",(e)=>{if((e.key==="Enter"||e.key===" ")&&!p.classList.contains("target")){e.preventDefault();read()}});
 // Back to a button once the system's Paste has landed or the target is left, so the next tap reads again.
-function reset(){post({type:"release"});p.removeAttribute("contenteditable");p.removeAttribute("inputmode");p.classList.remove("target");p.textContent="";p.appendChild(icon)}
+function reset(){release();p.removeAttribute("contenteditable");p.removeAttribute("inputmode");p.classList.remove("target");p.textContent="";p.appendChild(icon)}
 const icon=p.firstElementChild;
 p.addEventListener("blur",()=>{if(p.classList.contains("target"))reset()});
 document.addEventListener("paste",(e)=>{if(!pasted(e)){e.preventDefault();post({type:"paste-empty"})}else if(p.classList.contains("target"))p.blur()});
