@@ -321,11 +321,12 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
         // The sidebar is narrow (Paseo's default is 320 px): one row, the labels shrink before Refresh moves.
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], flexWrap: sidebar ? "nowrap" : "wrap", paddingHorizontal: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
           {onOpenNavigation && (
-            <Pressable accessibilityRole="button" accessibilityLabel="More" accessibilityHint="Open Multica navigation"
+            // The sidebar is the Inbox alone: its button leads to the main Multica view instead of a menu.
+            <Pressable accessibilityRole="button" accessibilityLabel={sidebar ? "Issues" : "More"} accessibilityHint={sidebar ? "Open Issues, Projects and Pull requests" : "Open Multica navigation"}
               onPress={onOpenNavigation}
               style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], flexShrink: 0, minHeight: heights.tap, paddingHorizontal: sidebar ? space[2] : space[2.5], borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, backgroundColor: pressed ? colors.selected : colors.surface })}>
-              <Icon name="Menu" size={iconSize.sm} color={colors.text} />
-              <Text style={{ ...font.label, color: colors.text, fontWeight: weight.semibold }}>More</Text>
+              {!sidebar && <Icon name="Menu" size={iconSize.sm} color={colors.text} />}
+              <Text style={{ ...font.label, color: colors.text, fontWeight: weight.semibold }}>{sidebar ? "Issues" : "More"}</Text>
             </Pressable>
           )}
           {compactAction(sidebar ? "Search tickets" : "Search", onSearch, undefined, sidebar ? "Search Multica tickets" : "Search")}

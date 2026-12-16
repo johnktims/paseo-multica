@@ -4689,28 +4689,25 @@ async function shootPhoneInboxPoc(context, page) {
   const drawerRow = drawer.getByRole("button", { name: /^Fix crash when rotating the camera screen.*, read$/ }).first();
   await drawerRow.waitFor();
   const workspaceUrl = page.url();
-  const openMore = drawer.getByRole("button", { name: "More", exact: true });
-  const more = drawer.getByTestId("multica-sidebar-more");
+  // The drawer is the Inbox alone: no More menu, and its Issues button leads to the main view.
+  const openIssues = drawer.getByRole("button", { name: "Issues", exact: true });
+  if (await drawer.getByRole("button", { name: "More", exact: true }).count() || await page.getByTestId("multica-sidebar-more").count()) throw new Error("The drawer still has a More menu");
   const viewport = page.viewportSize();
   await page.setViewportSize({ width: 320, height: viewport.height });
-  await openMore.click({ trial: true });
-  const moreBox = await openMore.boundingBox();
+  await openIssues.click({ trial: true });
+  const issuesBox = await openIssues.boundingBox();
   const searchBox = await drawer.getByRole("button", { name: "Search Multica tickets", exact: true }).boundingBox();
-  if (!moreBox || !searchBox || moreBox.x < 0 || moreBox.x + moreBox.width > 320 || moreBox.x >= searchBox.x || Math.abs(moreBox.y - searchBox.y) > 4) {
-    throw new Error(`More was not fully visible at the start of the toolbar on a narrow phone: ${JSON.stringify({ moreBox, searchBox })}`);
+  const refreshBox = await drawer.getByRole("button", { name: "Refresh Inbox", exact: true }).boundingBox();
+  if (!issuesBox || !searchBox || !refreshBox || issuesBox.x < 0 || refreshBox.x + refreshBox.width > 320 || issuesBox.x >= searchBox.x || Math.abs(issuesBox.y - searchBox.y) > 4 || Math.abs(refreshBox.y - searchBox.y) > 4) {
+    throw new Error(`The drawer toolbar did not fit one row on a narrow phone: ${JSON.stringify({ issuesBox, searchBox, refreshBox })}`);
+  }
+  for (const name of ["Show Needs me", "Show Updates", "Show Snoozed", "Show Archived"]) {
+    const box = await drawer.getByRole("tab", { name, exact: true }).boundingBox();
+    if (!box || box.x < 0 || box.x + box.width > 320) throw new Error(`${name} was cut off on a narrow phone: ${JSON.stringify(box)}`);
   }
   await shoot(page, "phone-inbox-poc-sidebar-narrow");
   await page.setViewportSize(viewport);
-  await openMore.click({ trial: true });
   const drawerOffset = await position(drawerRow, 50);
-  await openMore.click();
-  await more.getByRole("button", { name: "Issues", exact: true }).waitFor();
-  if (await more.getByRole("button", { name: "Agents", exact: true }).count()) throw new Error("Agents still takes a row in the phone drawer");
-  if (page.url() !== workspaceUrl) throw new Error("More changed the workspace route");
-  await shoot(page, "phone-inbox-poc-sidebar-more");
-  await more.getByRole("button", { name: "Back to Inbox", exact: true }).click();
-  await drawerRow.waitFor();
-  if (Math.abs(await position(drawerRow, null) - drawerOffset) > 1) throw new Error("Closing More moved the Inbox");
   await drawerRow.click();
   await composer.waitFor();
   await drawer.waitFor({ state: "hidden" });
@@ -4753,13 +4750,17 @@ async function shootPhoneInboxPoc(context, page) {
   if (page.url() !== workspaceUrl || await composer.isVisible()) throw new Error("One Back did not return to the starting workspace");
   await showDrawer();
   console.log("phone POC: four exact-key ticket selections shared one Back step");
-  await openMore.click();
-  await more.getByRole("button", { name: "Issues", exact: true }).click();
-  await boardReady(page);
+  await openIssues.click();
   await drawer.waitFor({ state: "hidden" });
+  // Multica's home in the workspace: Issues, Projects and Pull requests, but no second Inbox or Search.
+  await page.getByRole("button", { name: /^Pull requests, / }).filter({ visible: true }).first().waitFor();
+  await page.getByRole("button", { name: /^(Show|Hide) projects$/ }).filter({ visible: true }).first().waitFor();
+  if (await button(/^Inbox, \d+ unread$/).isVisible() || await button("Open Search").isVisible()) throw new Error("Multica's home repeated the sidebar's Inbox or Search");
+  await page.getByRole("button", { name: "Issues", exact: true }).filter({ visible: true }).first().click();
+  await boardReady(page);
   if (new URL(page.url()).searchParams.get("param.section") !== "board") throw new Error("Issues did not open its board in the workspace");
-  if (await button(/^Inbox, \d+ unread$/).isVisible()) throw new Error("The workspace board still showed an Inbox shortcut with the Multica sidebar selected");
-  console.log("phone POC: More stayed in the drawer, Back to Inbox kept the scroll offset, and Issues and tickets opened in the workspace");
+  await shoot(page, "phone-inbox-poc-sidebar-home");
+  console.log("phone POC: the drawer is the Inbox alone, its toolbar and tabs fit 320 px, the scroll offset survived a ticket, and Issues led to Multica's home and board");
 }
 
 async function shootPriorityInbox(context, page) {
@@ -6453,8 +6454,10 @@ async function shootCommand(context, label, compact) {
   await page.close();
 }
 
-// Wide: the selected Paseo sidebar owns Inbox, including when it is collapsed. A ticket and its
-// composer stay in the workspace. Selecting the default view restores the full-screen fallback.
+// Wide: the selected Paseo sidebar owns Inbox, including when it is collapsed, and has no More menu.
+// The workspace keeps Multica's navigation for Issues, Projects and Pull requests, without a second
+// Inbox or Search. A ticket and its composer stay in the workspace. Selecting the default view
+// restores the full-screen fallback.
 async function shootSidebarView(page, label) {
   const workspace = new URL(page.url());
   workspace.search = "";
@@ -6472,18 +6475,30 @@ async function shootSidebarView(page, label) {
   await page.goto(workspace.href);
   await archived.waitFor();
   await inboxInSidebar.waitFor();
-  if (await rail.count() || await page.getByRole("tab", { name: "Show Archived" }).count() !== 1) {
-    throw new Error("The workspace showed a duplicate Inbox or navigation rail");
+  await rail.waitFor();
+  if (await page.getByRole("tab", { name: "Show Archived" }).count() !== 1) throw new Error("The workspace showed a duplicate Inbox");
+  if (await rail.getByRole("button", { name: /^Inbox, \d+ unread$/ }).count() || await rail.getByRole("button", { name: "Open Search", exact: true }).count()) {
+    throw new Error("The workspace navigation repeated the sidebar's Inbox or Search");
+  }
+  for (const name of [/^Issues/, /^Pull requests, /]) await rail.getByRole("button", { name }).first().waitFor();
+  await rail.getByRole("button", { name: /projects$/ }).first().waitFor();
+  if (await inbox.getByRole("button", { name: "More", exact: true }).count() || await page.getByTestId("multica-sidebar-more").count()) throw new Error("The sidebar still has a More menu");
+  // Paseo's default sidebar width: the toolbar stays one row and every tab stays in view.
+  const edge = await sidebar.boundingBox();
+  if (await inbox.getByRole("button", { name: "Issues", exact: true }).count()) throw new Error("The wide sidebar repeated the navigation's Issues");
+  const toolbar = await Promise.all(["Search Multica tickets", "Running", "Refresh Inbox"].map((name) => inbox.getByRole("button", { name, exact: true }).boundingBox()));
+  if (toolbar.some((box) => !box || Math.abs(box.y - toolbar[0].y) > 4 || box.x + box.width > edge.x + edge.width)) throw new Error(`The sidebar toolbar wrapped: ${JSON.stringify(toolbar)}`);
+  for (const tab of await inbox.getByRole("tab").all()) {
+    const box = await tab.boundingBox();
+    if (!box || box.x + box.width > edge.x + edge.width) throw new Error(`An Inbox tab was cut off: ${JSON.stringify(box)}`);
   }
   await shoot(page, `${label}-sidebar-view`);
   await inbox.getByRole("button", { name: /, (un)?read$/ }).first().click();
   await page.getByRole("textbox", { name: /comment/i }).filter({ visible: true }).first().waitFor();
-  if (await rail.count()) throw new Error("Opening a sidebar ticket added a workspace rail");
   await shoot(page, `${label}-sidebar-ticket`);
   const menu = page.getByTestId("menu-button").filter({ visible: true }).first();
   if (await inbox.isVisible()) await menu.click();
   await settle(page, 600);
-  if (await rail.count()) throw new Error("Collapsing the selected sidebar brought the workspace rail back");
   if (!(await inbox.isVisible())) await menu.click();
   await archived.waitFor();
   await page.goto(`${url}settings`);
@@ -6493,7 +6508,7 @@ async function shootSidebarView(page, label) {
   await page.goto(workspace.href);
   await rail.waitFor();
   await page.getByRole("tab", { name: "Show Archived" }).waitFor();
-  console.log(`${label}: Inbox stayed in the Paseo sidebar, ticket opened in the workspace, and Default view restored the fallback`);
+  console.log(`${label}: Inbox stayed in the Paseo sidebar with no More menu and fit its width, the workspace kept Issues, Projects and Pull requests, a ticket opened in the workspace, and Default view restored the fallback`);
 }
 
 // Multica theme (issue #103): the board, a ticket, the inbox and chat in dark mode; the board and a

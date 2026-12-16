@@ -395,6 +395,8 @@ interface NavProps {
   chatOpen?: boolean;
   onNavigate(target: NavTarget): void;
   onBackToInbox?(): void;
+  // The selected Multica sidebar is the Inbox (and its Search), so the navigation leaves them out.
+  inboxInSidebar?: boolean;
   onNewIssue(): void;
   // The Chat button beside New issue: pops the chat open (panel, sheet) over whatever is showing.
   onChat?(): void;
@@ -450,6 +452,7 @@ export function Nav({
   chatOpen = false,
   onNavigate,
   onBackToInbox,
+  inboxInSidebar = false,
   onNewIssue,
   onChat,
 }: NavProps) {
@@ -779,7 +782,7 @@ export function Nav({
             />
           ) : null}
         </View>
-        {!onBackToInbox && row(
+        {!onBackToInbox && !inboxInSidebar && row(
           "inbox",
           "Inbox",
           "Inbox",
@@ -789,7 +792,7 @@ export function Nav({
           0,
           `Inbox, ${unread} unread`,
         )}
-        {!onBackToInbox && row(
+        {!onBackToInbox && !inboxInSidebar && row(
           "search",
           "Search",
           "Search",

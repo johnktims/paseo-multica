@@ -230,6 +230,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
       current={layout.compact ? null : { section, view: settings.boardView }}
       chatOpen={!layout.compact && chat.open}
       onNavigate={navigate}
+      inboxInSidebar={inboxInSidebar}
       onNewIssue={newIssue}
       onChat={() => chat.openChat()}
     />
@@ -266,7 +267,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
         <TicketPane theme={theme} ticket={ticket} onBack={() => setTicket(null)} backLabel={section === "search" ? "Back to search" : undefined} openScreen={openScreen} onOpenPr={(repo, number, issueId) => showPr(sourceOf(ticket), { repo, number, issueId }, "ticket")} />
       </SourceProvider>
     );
-  } else if (layout.compact && inboxInSidebar && (onPhoneHome || section === "search")) {
+  } else if (layout.compact && inboxInSidebar && section === "search") {
     content = <InboxSidebarHint theme={theme} />;
   } else if (onPhoneHome) {
     content = nav;
@@ -312,7 +313,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   }
   return (
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.page }}>
-      {inboxInSidebar ? null : <View testID="multica-workspace-navigation" style={{ width: RAIL_WIDTH, borderRightWidth: 1, borderRightColor: colors.divider }}>{nav}</View>}
+      <View testID="multica-workspace-navigation" style={{ width: RAIL_WIDTH, borderRightWidth: 1, borderRightColor: colors.divider }}>{nav}</View>
       <View style={{ flex: 1, minWidth: 0 }}>
         {note}
         {boardKept ? <View style={{ flex: 1, display: boardShown ? "flex" : "none" }}>{boardSection(boardShown)}</View> : null}

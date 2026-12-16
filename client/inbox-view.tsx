@@ -242,10 +242,10 @@ export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNaviga
         {search && (
           <View style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}>
             <SearchView theme={theme} compact open={searchOpen} onOpenActive={openActive} onClose={() => setSearch(false)}
-              onChooseSources={beforeOpen && onOpenNavigation ? () => {
+              // The sidebar's host and connection chips sit above the Inbox, so closing Search shows them.
+              onChooseSources={beforeOpen ? () => {
                 Keyboard.dismiss();
                 setSearch(false);
-                onOpenNavigation();
               } : undefined} />
           </View>
         )}
