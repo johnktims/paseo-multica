@@ -10,8 +10,8 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { TapTarget } from "./tap-target";
 import type { StagedFile } from "../shared/contracts";
-import { AttachButton, PendingImagesRow, useImageLimit } from "./image-attach";
-import { readyFiles, sendState } from "./pending-images";
+import { AttachButton, PasteImageButton, PendingImagesRow, useImageLimit } from "./image-attach";
+import { isDraftHeld, readyFiles, sendState } from "./pending-images";
 import { clearImages, pendingImages, restoreImages, usePendingImages } from "./pending-images-store";
 
 // On the web the browser draws its own focus outline inside the rounded field, whose border already
@@ -191,8 +191,9 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
             focusedNow.current = false;
             setFocused(false);
             // An empty reply box closes back to its button once you leave it; the wait lets a tap on
-            // Mention (which takes the focus first) land.
-            if (reply) setTimeout(() => !focusedNow.current && !latest().length && setOpen(false), 200);
+            // Mention (which takes the focus first) land. It stays open while it has images or an
+            // attach or paste frame is still busy with a tap (SWE-1679).
+            if (reply) setTimeout(() => !focusedNow.current && !latest().length && !pendingImages(draftKey).length && !isDraftHeld(draftKey) && setOpen(false), 200);
           }}
           onSend={send}
           onPick={suggestions.length > 0 ? () => setDraft(applyMention(draft, suggestions[0]!)) : undefined}
@@ -213,6 +214,7 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
         {expanded && (
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
             <AttachButton theme={theme} draftKey={draftKey} blocked={imageLimit} />
+            <PasteImageButton theme={theme} draftKey={draftKey} blocked={imageLimit} />
             {/* 28 drawn, 44 × 44 to tap (tap-target.tsx). */}
             {agents.length > 0 && <TapTarget
               size={heights.button}

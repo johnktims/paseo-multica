@@ -15,9 +15,10 @@ import { Image, Platform, Pressable, Text, View } from "react-native";
 import { imageSupportRpc, STAGED_IMAGE_TYPES, type StagedFile } from "../shared/contracts";
 import { Spinner } from "./motion-views";
 import { paletteOf } from "./palette";
-import { IMAGE_LIMIT, imagesLabel, sizeLabel, type PendingImage, type PickedImage } from "./pending-images";
+import { createPartCollector, FRAME_PART, holdDraft, releaseDraft, IMAGE_LIMIT, imagesLabel, sizeLabel, type PendingImage, type PickedImage } from "./pending-images";
 import { addImages, previewOf, removeImage, retryImage, usePendingImages } from "./pending-images-store";
 import { useOptionalShownHosts } from "./hosts";
+import { useCompactKeys } from "./shortcut-runtime";
 import { callOn, keyFor, useSource } from "./source";
 import { TAP_SIZE, TapTarget } from "./tap-target";
 import { font, heights, iconSize, radii, space } from "./tokens";
@@ -28,6 +29,7 @@ interface FrameProps {
   height?: number;
   scrollEnabled?: boolean;
   onMessage?(message: unknown): void;
+  onError?(event: { type: string; message: string; direction?: string }): void;
   testID?: string;
 }
 
@@ -42,6 +44,77 @@ const SIZE = heights.button;
 // The frame is the whole 44 × 44 tap target, drawn at SIZE and pulled back by a negative margin, as
 // TapTarget does (tap-target.tsx).
 const PULL = -(TAP_SIZE - SIZE) / 2;
+
+// The script both frames share: check, reshape and post files to the plugin. A pasted image the host
+// can't take as it is (a photo too big, a HEIC or TIFF from the clipboard) is drawn into a canvas and
+// sent as a JPEG, scaled down until it fits; anything that can't be decoded goes as it is and is
+// refused with a reason. Picked and dropped files are never changed. One paste posts each image
+// once: the files list, not every representation. "hold" and "release" keep the composer open while
+// a tap is in flight (holdDraft).
+function sharedScript(): string {
+  return `const LIMIT=${IMAGE_LIMIT},PART=${FRAME_PART},TYPES=${JSON.stringify(STAGED_IMAGE_TYPES)};
+const post=(m)=>window.parent.postMessage(m,"*");
+const named=(file)=>file&&!file.name?new File([file],"pasted-image."+((file.type.split("/")[1]||"png").replace("jpeg","jpg")),{type:file.type}):file;
+async function reshape(file){
+  if(TYPES.includes(file.type)&&file.size<=LIMIT)return file;
+  if(!String(file.type).startsWith("image/")||typeof createImageBitmap!=="function")return file;
+  try{
+    const bitmap=await createImageBitmap(file);
+    let scale=Math.min(1,4096/Math.max(bitmap.width,bitmap.height));
+    for(let i=0;i<4;i++){
+      const c=document.createElement("canvas");c.width=Math.max(1,Math.round(bitmap.width*scale));c.height=Math.max(1,Math.round(bitmap.height*scale));
+      c.getContext("2d").drawImage(bitmap,0,0,c.width,c.height);
+      const blob=await new Promise((done)=>c.toBlob(done,"image/jpeg",0.85));
+      if(blob&&blob.size<=LIMIT)return new File([blob],(file.name||"pasted-image").replace(/\\.[^.]*$/,"")+".jpg",{type:"image/jpeg"});
+      scale*=0.7;
+    }
+  }catch(e){}
+  return file;
+}
+// The composer is held while a tap is in flight (tapHeld) or any file is still being reshaped, read or
+// posted (inFlight); it is let go only when both are done, after the last piece or refusal is posted.
+let tapHeld=false,inFlight=0,holding=false;
+function settle(){
+  const busy=tapHeld||inFlight>0;
+  if(busy&&!holding){holding=true;post({type:"hold"})}
+  else if(!busy&&holding){holding=false;post({type:"release"})}
+}
+function hold(){tapHeld=true;settle()}
+function release(){tapHeld=false;settle()}
+// Only clipboard images are reshaped; a picked or dropped file goes as it is or is refused.
+function send(files,fromClipboard){
+  for(const picked of files){
+    if(!picked)continue;
+    inFlight++;settle();
+    let finished=false;
+    const done=()=>{if(finished)return;finished=true;inFlight--;settle()};
+    (fromClipboard?reshape(picked):Promise.resolve(picked)).then((file)=>{
+      if(file.size>LIMIT||!TYPES.includes(file.type)){post({type:"refused",name:file.name||"",fileType:file.type||"",size:file.size});done();return}
+      const r=new FileReader();
+      r.onload=()=>{
+        try{
+          const s=String(r.result),data=s.slice(s.indexOf(",")+1),meta={name:file.name||"",fileType:file.type,size:file.size};
+          // Paseo drops a page message over 4 MB, so a bigger image goes in pieces the plugin joins.
+          if(data.length<=PART){post({type:"file",...meta,data});return}
+          const id=Math.random().toString(36).slice(2),count=Math.ceil(data.length/PART);
+          for(let i=0;i<count;i++)post({type:"part",id,index:i,count,...meta,data:data.slice(i*PART,(i+1)*PART)});
+        }finally{done()}
+      };
+      r.onerror=()=>{post({type:"error",name:file.name||"",message:"Couldn't read the file"});done()};
+      r.onabort=r.onerror;
+      r.readAsDataURL(file);
+    }).catch(()=>{post({type:"error",name:picked.name||"",message:"Couldn't read the file"});done()});
+  }
+}
+function pasted(e){
+  const data=e.clipboardData;if(!data)return false;
+  let files=Array.from(data.files||[]);
+  if(!files.length)files=Array.from(data.items||[]).filter((i)=>i.kind==="file").map((i)=>i.getAsFile());
+  files=files.filter(Boolean).map(named);
+  if(!files.length)return false;
+  e.preventDefault();send(files,true);return true;
+}`;
+}
 
 // The page in the frame. Colours come from the palette (passed in), never literals here.
 function frameHtml(colors: { icon: string; hover: string; focus: string }): string {
@@ -58,37 +131,113 @@ button:focus-visible span{outline:2px solid ${colors.focus};outline-offset:-2px}
 </button>
 <input id="f" type="file" accept="${accept}" multiple hidden>
 <script>
-const b=document.getElementById("b"),f=document.getElementById("f"),LIMIT=${IMAGE_LIMIT};
-const post=(m)=>window.parent.postMessage(m,"*");
-function send(files){
-  for(const file of files){
-    if(!file)continue;
-    if(file.size>LIMIT||!${JSON.stringify(STAGED_IMAGE_TYPES)}.includes(file.type)){post({type:"refused",name:file.name||"",fileType:file.type||"",size:file.size});continue}
-    const r=new FileReader();
-    r.onload=()=>{const s=String(r.result);post({type:"file",name:file.name||"",fileType:file.type,size:file.size,data:s.slice(s.indexOf(",")+1)})};
-    r.onerror=()=>post({type:"error",name:file.name||"",message:"Couldn't read the file"});
-    r.readAsDataURL(file);
-  }
-}
-b.addEventListener("click",()=>{f.value="";f.click()});
-f.addEventListener("change",()=>send(Array.from(f.files||[])));
-document.addEventListener("paste",(e)=>{const items=Array.from((e.clipboardData&&e.clipboardData.items)||[]).filter((i)=>i.kind==="file").map((i)=>{const file=i.getAsFile();return file&&!file.name?new File([file],"pasted-image."+(file.type.split("/")[1]||"png"),{type:file.type}):file});if(items.length){e.preventDefault();send(items)}});
+${sharedScript()}
+const b=document.getElementById("b"),f=document.getElementById("f");
+b.addEventListener("pointerdown",hold);
+b.addEventListener("click",()=>{hold();f.value="";f.click()});
+f.addEventListener("change",()=>{send(Array.from(f.files||[]),false);release()});
+f.addEventListener("cancel",release);
+document.addEventListener("paste",pasted);
 b.addEventListener("dragover",(e)=>{e.preventDefault();b.classList.add("drag")});
 b.addEventListener("dragleave",()=>b.classList.remove("drag"));
-b.addEventListener("drop",(e)=>{e.preventDefault();b.classList.remove("drag");send(Array.from((e.dataTransfer&&e.dataTransfer.files)||[]))});
+b.addEventListener("drop",(e)=>{e.preventDefault();b.classList.remove("drag");send(Array.from((e.dataTransfer&&e.dataTransfer.files)||[]),false)});
 document.body.dataset.ready="1";post({type:"ready"});
 </script>`;
 }
 
-function parseMessage(message: unknown): { kind: "file"; image: PickedImage } | { kind: "refused"; image: Omit<PickedImage, "data"> } | { kind: "error"; text: string } | null {
+// The Paste image button (SWE-1679). A phone's text box can't take an image from the clipboard (React
+// Native's TextInput drops it and Paseo has no clipboard-image API), so this frame reads it on a tap:
+// navigator.clipboard.read(), which on iOS shows the system's Paste confirmation over the button. Each
+// clipboard item gives one image (PNG preferred over its other representations). Where the page may
+// not read the clipboard (refused, or an older web view), the button turns into a paste target: touch
+// and hold it, then tap Paste in the system menu, and the paste event brings the files. It never reads
+// the clipboard unless tapped.
+function pasteFrameHtml(colors: { icon: string; hover: string; focus: string }): string {
+  return `<style>
+html,body{margin:0;padding:0;background:transparent;overflow:hidden}
+#p{box-sizing:border-box;width:${TAP_SIZE}px;height:${TAP_SIZE}px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:${colors.icon};caret-color:transparent;outline:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;font-size:0}
+#p[contenteditable]{-webkit-user-select:text;user-select:text}
+span{width:${SIZE}px;height:${SIZE}px;display:flex;align-items:center;justify-content:center;border-radius:6px;pointer-events:none}
+#p:hover span,#p.target span{background:${colors.hover}}
+#p:focus-visible span,#p.target span{outline:2px solid ${colors.focus};outline-offset:-2px}
+</style>
+<div id="p" role="button" tabindex="0" aria-label="Paste image" title="Paste an image from the clipboard">
+<span contenteditable="false"><svg width="${iconSize.md}" height="${iconSize.md}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="11" width="8" height="7" rx="1"/></svg></span>
+</div>
+<script>
+${sharedScript()}
+const p=document.getElementById("p");
+const PREFER=["image/png","image/jpeg","image/webp","image/gif"];
+let busy=false;
+function target(){
+  // The fallback: an editable spot that takes the system's Paste. No keyboard comes up for it.
+  p.setAttribute("contenteditable","true");p.setAttribute("inputmode","none");p.classList.add("target");p.focus();
+}
+async function read(){
+  if(busy)return;
+  hold();
+  if(!navigator.clipboard||typeof navigator.clipboard.read!=="function"){target();post({type:"paste-denied",reason:"unavailable"});return}
+  busy=true;
+  try{
+    const items=await navigator.clipboard.read();
+    const files=[];
+    for(const item of items){
+      const types=Array.from(item.types||[]);
+      const type=PREFER.find((t)=>types.includes(t))||types.find((t)=>t.startsWith("image/"));
+      if(!type)continue;
+      const blob=await item.getType(type);
+      files.push(named(new File([blob],"",{type:blob.type||type})));
+    }
+    if(files.length)send(files,true);else post({type:"paste-empty"});
+    release();
+  }catch(e){
+    // Still held: the target waits for the system's Paste, and lets go when it is left.
+    target();post({type:"paste-denied",reason:(e&&e.name)||"error"});
+  }finally{busy=false}
+}
+p.addEventListener("pointerdown",hold);
+p.addEventListener("click",()=>{if(!p.classList.contains("target"))read()});
+p.addEventListener("keydown",(e)=>{if((e.key==="Enter"||e.key===" ")&&!p.classList.contains("target")){e.preventDefault();read()}});
+// Back to a button once the system's Paste has landed or the target is left, so the next tap reads again.
+function reset(){release();p.removeAttribute("contenteditable");p.removeAttribute("inputmode");p.classList.remove("target");p.textContent="";p.appendChild(icon)}
+const icon=p.firstElementChild;
+p.addEventListener("blur",()=>{if(p.classList.contains("target"))reset()});
+document.addEventListener("paste",(e)=>{if(!pasted(e)){e.preventDefault();post({type:"paste-empty"})}else if(p.classList.contains("target"))p.blur()});
+// Nothing typed or dropped lands in the target.
+p.addEventListener("beforeinput",(e)=>{if(e.inputType!=="insertFromPaste")e.preventDefault()});
+p.addEventListener("drop",(e)=>e.preventDefault());
+document.body.dataset.ready="1";post({type:"ready"});
+</script>`;
+}
+
+type FrameMessage =
+  | { kind: "file"; image: PickedImage }
+  | { kind: "refused"; image: Omit<PickedImage, "data"> }
+  | { kind: "error"; text: string }
+  // The Paste image button found no image on the clipboard, or couldn't read it.
+  | { kind: "paste-empty" }
+  | { kind: "paste-denied" }
+  // A tap on a frame is in flight; keep the composer open until it lets go.
+  | { kind: "hold" }
+  | { kind: "release" };
+
+export function parseMessage(message: unknown, parts?: ReturnType<typeof createPartCollector>): FrameMessage | null {
   if (!message || typeof message !== "object") return null;
   const value = message as Record<string, unknown>;
+  if (value.type === "part") {
+    const image = parts?.add(value);
+    return image ? { kind: "file", image } : null;
+  }
   const name = typeof value.name === "string" ? value.name.slice(0, 200) : "";
   const type = typeof value.fileType === "string" ? value.fileType : "";
   const size = typeof value.size === "number" ? value.size : 0;
   if (value.type === "file" && typeof value.data === "string") return { kind: "file", image: { name, type, size, data: value.data } };
   if (value.type === "refused") return { kind: "refused", image: { name, type, size } };
   if (value.type === "error") return { kind: "error", text: `${name || "The file"}: ${typeof value.message === "string" ? value.message : "couldn't be read"}` };
+  if (value.type === "paste-empty") return { kind: "paste-empty" };
+  if (value.type === "paste-denied") return { kind: "paste-denied" };
+  if (value.type === "hold") return { kind: "hold" };
+  if (value.type === "release") return { kind: "release" };
   return null;
 }
 
@@ -110,12 +259,39 @@ export function useImageLimit(issueId: string, parentId: string | null): string 
   return support.data?.reason ?? null;
 }
 
-export function AttachButton({ theme, draftKey, blocked = null }: { theme: PluginTheme; draftKey: string; blocked?: string | null }) {
-  const colors = paletteOf(theme);
+// What a frame's messages do: stage the images on the draft (only the draft's images change; its text
+// is never touched), or say why nothing was added.
+function useFrameMessages(draftKey: string): { onMessage(message: unknown): void; onError(event: { type: string; message: string; direction?: string }): void } {
   const source = useSource();
   const hosts = useOptionalShownHosts();
   const toast = useToast();
   const hostName = hosts?.label(source.hostId) ?? "This host";
+  const parts = useMemo(() => createPartCollector(), []);
+  // A message Paseo dropped (too big, say) would otherwise vanish without a word.
+  const onError = (event: { type: string; direction?: string }) => {
+    if (event.type === "message" && event.direction === "inbound") toast.error("That image was too big to pass on; try a smaller one.");
+  };
+  const onMessage = (message: unknown) => {
+    const parsed = parseMessage(message, parts);
+    if (!parsed) return;
+    if (parsed.kind === "error") return toast.error(parsed.text);
+    if (parsed.kind === "hold") return holdDraft(draftKey);
+    if (parsed.kind === "release") return releaseDraft(draftKey);
+    if (parsed.kind === "paste-empty") return toast.show(PASTE_EMPTY);
+    if (parsed.kind === "paste-denied") return toast.show(PASTE_DENIED);
+    const refused = addImages(draftKey, source, hostName, parsed.kind === "file" ? [parsed.image] : [{ ...parsed.image, data: "" }]);
+    for (const reason of refused) toast.error(reason);
+  };
+  return { onMessage, onError };
+}
+
+export const PASTE_EMPTY = "No image on the clipboard. Copy a photo or screenshot, then tap Paste image.";
+export const PASTE_DENIED = "Paseo can't read the clipboard here. Touch and hold Paste image, then tap Paste.";
+
+export function AttachButton({ theme, draftKey, blocked = null }: { theme: PluginTheme; draftKey: string; blocked?: string | null }) {
+  const colors = paletteOf(theme);
+  const toast = useToast();
+  const { onMessage, onError } = useFrameMessages(draftKey);
   const html = useMemo(() => frameHtml({ icon: colors.textMuted, hover: colors.pressed, focus: colors.focusRing }), [colors.textMuted, colors.pressed, colors.focusRing]);
   // Can't attach here: the paperclip stays, dimmed, and says why when tapped.
   if (!HtmlFrame || blocked) {
@@ -126,16 +302,24 @@ export function AttachButton({ theme, draftKey, blocked = null }: { theme: Plugi
       </TapTarget>
     );
   }
-  const onMessage = (message: unknown) => {
-    const parsed = parseMessage(message);
-    if (!parsed) return;
-    if (parsed.kind === "error") return toast.error(parsed.text);
-    const refused = addImages(draftKey, source, hostName, parsed.kind === "file" ? [parsed.image] : [{ ...parsed.image, data: "" }]);
-    for (const reason of refused) toast.error(reason);
-  };
   return (
     <View accessibilityLabel="Attach images" style={{ width: TAP_SIZE, height: TAP_SIZE, margin: PULL }}>
-      <HtmlFrame html={html} autoHeight={false} height={TAP_SIZE} scrollEnabled={false} onMessage={onMessage} testID="attach-images" />
+      <HtmlFrame html={html} autoHeight={false} height={TAP_SIZE} scrollEnabled={false} onMessage={onMessage} onError={onError} testID="attach-images" />
+    </View>
+  );
+}
+
+// Paste image (SWE-1679), beside the paperclip where there is no hardware keyboard to paste with:
+// on a phone layout, and always in the native apps. Hidden wherever the paperclip is dimmed.
+export function PasteImageButton({ theme, draftKey, blocked = null }: { theme: PluginTheme; draftKey: string; blocked?: string | null }) {
+  const colors = paletteOf(theme);
+  const compact = useCompactKeys();
+  const html = useMemo(() => pasteFrameHtml({ icon: colors.textMuted, hover: colors.pressed, focus: colors.focusRing }), [colors.textMuted, colors.pressed, colors.focusRing]);
+  const { onMessage, onError } = useFrameMessages(draftKey);
+  if (!HtmlFrame || blocked || !(compact || Platform.OS !== "web")) return null;
+  return (
+    <View accessibilityLabel="Paste image" style={{ width: TAP_SIZE, height: TAP_SIZE, margin: PULL }}>
+      <HtmlFrame html={html} autoHeight={false} height={TAP_SIZE} scrollEnabled={false} onMessage={onMessage} onError={onError} testID="paste-image" />
     </View>
   );
 }
