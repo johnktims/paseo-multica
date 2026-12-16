@@ -262,8 +262,8 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   // Hosts on an older plugin that a note says need an update: the Update button under the notes
   // (issue #189), or how to update by hand.
   const compactAction = (label: string, onPress: () => void, selected?: boolean, accessibilityLabel = label) => (
-    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ selected }} aria-selected={selected} onPress={onPress} style={{ minHeight: heights.tap, paddingHorizontal: space[2], justifyContent: "center", borderRadius: radii.md, backgroundColor: selected ? colors.selected : colors.page }}>
-      <Text style={{ ...font.label, color: colors.text }}>{label}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ selected }} aria-selected={selected} onPress={onPress} style={{ minHeight: heights.tap, flexShrink: sidebar ? 1 : 0, minWidth: 0, paddingHorizontal: space[2], justifyContent: "center", borderRadius: radii.md, backgroundColor: selected ? colors.selected : colors.page }}>
+      <Text numberOfLines={1} style={{ ...font.label, color: colors.text }}>{label}</Text>
     </Pressable>
   );
   const oldHosts = notes.some((note) => note.includes("needs a plugin update")) ? [...new Set([...[...list.catalogs.legacy, ...list.olderSources].map((key) => parseSourceKey(key).hostId), ...list.all.filter((row) => row.legacy).map((row) => row.hostId)])] : [];
@@ -280,42 +280,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
       {chatButton && <View style={{ marginRight: space[3] }}><HeaderChatButton theme={theme} /></View>}
     </View>
   );
-  return (
-    <View style={{ flex: 1, backgroundColor: colors.page }}>
-      {onSearch && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], flexWrap: "wrap", paddingHorizontal: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
-          {onOpenNavigation && (
-            <Pressable accessibilityRole="button" accessibilityLabel="More" accessibilityHint="Open Multica navigation"
-              onPress={onOpenNavigation}
-              style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], flexShrink: 0, minHeight: heights.tap, paddingHorizontal: space[2.5], borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, backgroundColor: pressed ? colors.selected : colors.surface })}>
-              <Icon name="Menu" size={iconSize.sm} color={colors.text} />
-              <Text style={{ ...font.label, color: colors.text, fontWeight: weight.semibold }}>More</Text>
-            </Pressable>
-          )}
-          {compactAction(sidebar ? "Search tickets" : "Search", onSearch, undefined, sidebar ? "Search Multica tickets" : "Search")}
-          {onActive && compactAction(activeLabel, onActive, Boolean(active))}
-          <View style={{ flex: 1 }} />
-          {!(sidebar && active) && <Pressable accessibilityRole="button" accessibilityLabel="Refresh Inbox" accessibilityState={{ busy: pull.refreshing }} onPress={pull.onRefresh} style={{ width: heights.tap, height: heights.tap, alignItems: "center", justifyContent: "center" }}>
-            <Icon name="RefreshCw" size={iconSize.md} color={colors.textMuted} />
-          </Pressable>}
-          {!sidebar && listActions}
-        </View>
-      )}
-
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          paddingLeft: compact ? space[2] : space[3],
-          paddingRight: space[1],
-          paddingVertical: compact ? 0 : space[2],
-          borderBottomWidth: 1,
-          borderBottomColor: colors.divider,
-        }}
-      >
-        <ScrollView ref={strip} horizontal showsHorizontalScrollIndicator={false} style={{ flexShrink: 1, flexGrow: 0 }} onContentSizeChange={reveal} contentContainerStyle={{ gap: space[0.5] }}>
-          {tabs.map((value) => {
+  const tabItems = tabs.map((value) => {
             const selected = !active && page === value;
             const label = value === "updates" ? "Updates" : value === "inbox" && split ? "Needs me" : TAB_LABELS[value];
             const count = value === "inbox" ? unread : value === "updates" ? counts.updates : 0;
@@ -349,8 +314,53 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
                 </View>
               </Pressable>
             );
-          })}
-        </ScrollView>
+          });
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.page }}>
+      {onSearch && (
+        // The sidebar is narrow (Paseo's default is 320 px): one row, the labels shrink before Refresh moves.
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], flexWrap: sidebar ? "nowrap" : "wrap", paddingHorizontal: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
+          {onOpenNavigation && (
+            // The sidebar is the Inbox alone: its button leads to the main Multica view instead of a menu.
+            <Pressable accessibilityRole="button" accessibilityLabel={sidebar ? "Issues" : "More"} accessibilityHint={sidebar ? "Open Issues, Projects and Pull requests" : "Open Multica navigation"}
+              onPress={onOpenNavigation}
+              style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], flexShrink: 0, minHeight: heights.tap, paddingHorizontal: sidebar ? space[2] : space[2.5], borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, backgroundColor: pressed ? colors.selected : colors.surface })}>
+              {!sidebar && <Icon name="Menu" size={iconSize.sm} color={colors.text} />}
+              <Text style={{ ...font.label, color: colors.text, fontWeight: weight.semibold }}>{sidebar ? "Issues" : "More"}</Text>
+            </Pressable>
+          )}
+          {compactAction(sidebar ? "Search tickets" : "Search", onSearch, undefined, sidebar ? "Search Multica tickets" : "Search")}
+          {onActive && compactAction(activeLabel, onActive, Boolean(active))}
+          <View style={{ flex: 1, minWidth: 0 }} />
+          {!(sidebar && active) && <Pressable accessibilityRole="button" accessibilityLabel="Refresh Inbox" accessibilityState={{ busy: pull.refreshing }} onPress={pull.onRefresh} style={{ width: heights.tap, height: heights.tap, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
+            <Icon name="RefreshCw" size={iconSize.md} color={colors.textMuted} />
+          </Pressable>}
+          {!sidebar && listActions}
+        </View>
+      )}
+
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: sidebar ? "flex-start" : "center",
+          justifyContent: "space-between",
+          paddingLeft: compact ? space[2] : space[3],
+          paddingRight: space[1],
+          paddingVertical: compact ? 0 : space[2],
+          borderBottomWidth: 1,
+          borderBottomColor: colors.divider,
+        }}
+      >
+        {sidebar ? (
+          // A sidebar has no room for a sideways strip a mouse can't scroll: every tab stays in view.
+          <View style={{ flexDirection: "row", flexWrap: "wrap", flexShrink: 1, columnGap: space[0.5] }}>
+            {tabItems}
+          </View>
+        ) : (
+          <ScrollView ref={strip} horizontal showsHorizontalScrollIndicator={false} style={{ flexShrink: 1, flexGrow: 0 }} onContentSizeChange={reveal} contentContainerStyle={{ gap: space[0.5] }}>
+            {tabItems}
+          </ScrollView>
+        )}
         {(!onSearch || (sidebar && !active)) && listActions}
       </View>
       {page === "updates" && (

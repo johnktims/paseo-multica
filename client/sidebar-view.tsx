@@ -1,21 +1,15 @@
 import type { PluginOpenScreenInput, PluginSidebarViewProps } from "@getpaseo/plugin/client";
 import { InboxView } from "./inbox-view";
-import { useState } from "react";
 import { View } from "react-native";
 import { useOwnHostId } from "./host-links";
-import { useShownHosts } from "./hosts";
-import { applyNavTarget, Nav, type NavTarget, type Section } from "./nav";
-import type { BoardViewName } from "../shared/contracts";
+import { ConnectionSwitcher, HostButtons } from "./nav";
 import { ScreenRoot } from "./screen-root";
-import { useCurrentOnScreen, useRegisterInboxSidebar, useSidebarViewPresence } from "./sidebar-presence";
-import { sourceParams } from "./source";
+import { useRegisterInboxSidebar, useSidebarViewPresence } from "./sidebar-presence";
 import { useOpener } from "./open-on";
-import { sectionHost } from "./routing";
-import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 
-// The navigation as a Paseo sidebar view (Settings → Sidebar → Sidebar view). Paseo renders it once
-// for all hosts, from one host's installation. A ticket opens on its own host, the board on the
-// board's host, a list shown from one host on that host and a merged list here (routing.ts).
+// The Inbox as a Paseo sidebar view (Settings → Sidebar → Sidebar view). Paseo renders it once for
+// all hosts, from one host's installation. The sidebar is the Inbox alone: Issues, Projects and Pull
+// requests live in the main Multica view (a phone's Issues button opens it).
 export function MulticaSidebarView(props: PluginSidebarViewProps & { openScreen(input: PluginOpenScreenInput): void }) {
   const host = useOwnHostId();
   // Keep reporting width for workspaces opened from older plugin installations.
@@ -32,7 +26,6 @@ export function MulticaSidebarView(props: PluginSidebarViewProps & { openScreen(
 
 function SidebarInbox({ theme, layout, dismiss, openScreen }: PluginSidebarViewProps & { openScreen(input: PluginOpenScreenInput): void }) {
   useRegisterInboxSidebar();
-  const [more, setMore] = useState(false);
   const opener = useOpener(openScreen);
   function openBoard(params: Record<string, string>) {
     dismiss();
@@ -40,48 +33,14 @@ function SidebarInbox({ theme, layout, dismiss, openScreen }: PluginSidebarViewP
   }
   return (
     <View testID="multica-sidebar-inbox" style={{ flex: 1 }}>
-      <View style={{ flex: 1 }} pointerEvents={more ? "none" : "auto"} aria-hidden={more}
-        accessibilityElementsHidden={more} importantForAccessibility={more ? "no-hide-descendants" : "auto"}>
-        <InboxView theme={theme} compact openScreen={openScreen} beforeOpen={dismiss}
-          onOpenNavigation={() => setMore(true)}
-          onNewIssue={() => openBoard({ section: "board", create: "1" })} />
-      </View>
-      {more && (
-        <View testID="multica-sidebar-more" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}>
-          <SidebarNav theme={theme} layout={layout} openScreen={openScreen} onBackToInbox={() => setMore(false)}
-            dismiss={() => { setMore(false); dismiss(); }} />
-        </View>
-      )}
-    </View>
-  );
-}
-
-function SidebarNav({ theme, layout, dismiss, openScreen, onBackToInbox }: Pick<PluginSidebarViewProps, "theme" | "layout" | "dismiss"> & {
-  openScreen(input: PluginOpenScreenInput): void;
-  onBackToInbox?(): void;
-}) {
-  const hosts = useShownHosts();
-  const opener = useOpener(openScreen);
-  const current = useCurrentOnScreen<{ section: Section; view: BoardViewName }>();
-  function navigate(target: NavTarget) {
-    if (target.section === "ticket") {
-      opener.open(target.ticket.hostId, { screenId: "issue", params: { issueId: target.ticket.issueId, scope: "all", ...sourceParams(target.ticket), ...(target.ticket.identifier ? { identifier: target.ticket.identifier } : {}), ...(layout.compact && target.ticket.title ? { title: target.ticket.title } : {}), ...(layout.compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } });
-    } else {
-      const board = target.section === "board" ? (target.hostId ?? hosts.board.hostId) : hosts.board.hostId;
-      const section = applyNavTarget(target, hosts);
-      if (section !== "ticket") opener.open(sectionHost(section, { here: opener.here, board, shown: hosts.shown.map((source) => source.hostId) }), { screenId: "board", params: { section, ...(section === "inbox" ? { at: String(Date.now()) } : {}) } });
-    }
-    dismiss();
-  }
-  return (
-    <View style={{ flex: 1 }}>
-      <Nav theme={theme} compact={layout.compact} current={layout.compact ? null : current} onNavigate={navigate} onBackToInbox={onBackToInbox} onNewIssue={() => {
-          opener.open(opener.here, { screenId: "board", params: { section: "board", create: "1" } });
-          dismiss();
-        }} onChat={() => {
-          opener.open(opener.here, { screenId: "board", params: { chat: "open", at: String(Date.now()) } });
-          dismiss();
-        }} />
+      {/* Source switching stays in the Inbox; each row shows only when there is a choice to make. */}
+      <HostButtons theme={theme} compact />
+      <ConnectionSwitcher theme={theme} compact />
+      <InboxView theme={theme} compact openScreen={openScreen} beforeOpen={dismiss}
+        // A phone's Issues button opens Multica's home (Issues, Projects, Pull requests). Wide layouts
+        // keep that navigation beside the workspace, so the sidebar leaves the button out.
+        onOpenNavigation={layout.compact ? () => openBoard({ section: "navigation", at: String(Date.now()) }) : undefined}
+        onNewIssue={() => openBoard({ section: "board", create: "1" })} />
     </View>
   );
 }

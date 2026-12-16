@@ -9,6 +9,7 @@ import { ListEmpty } from "./list-state";
 import { PriorityReply, priorityInput, removePriority, usePriorityTickets } from "./priority-tickets";
 import { recordSource, sourceKey, sourceParams } from "./source";
 import { ScreenRoot } from "./screen-root";
+import { WithWorkspaceRail } from "./workspace-rail";
 import { TicketPage } from "./ticket-page";
 import { openOn } from "./open-on";
 
@@ -51,6 +52,7 @@ export function PriorityReview({ theme, layout, host, navigation, params, openSc
     <ScreenRoot screenHost={host.id} source={record} keys={{ theme, compact: layout.compact }}
       paseo={{ kind: "screen", hostId: host.id, navigation }}
       chat={{ theme, compact: layout.compact, params: reviewParams, openScreen }}>
+      <WithWorkspaceRail theme={theme} compact={layout.compact} openScreen={openScreen}>
       {ready && !current && <ListEmpty theme={theme} title={tickets.length ? "Priority ticket cleared" : "Priority is empty"} hint="Open the sidebar to pick what to focus on next." />}
       {current && (
         <PriorityReply.Provider value={{ source: current.source, issueId: current.issueId, at: current.at, onSent: () => finish(current, true) }}>
@@ -71,6 +73,7 @@ export function PriorityReview({ theme, layout, host, navigation, params, openSc
           />
         </PriorityReply.Provider>
       )}
+      </WithWorkspaceRail>
     </ScreenRoot>
   );
 }
