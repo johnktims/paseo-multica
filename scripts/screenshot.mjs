@@ -4867,7 +4867,10 @@ async function shootPhoneInboxPoc(context, page) {
     await tab.waitFor();
   }
   if (!(await drawer.isVisible())) {
-    await page.getByTestId("settings-back-to-workspace").click();
+    const settingsBack = page.getByRole("button", { name: "Back", exact: true }).filter({ visible: true }).first();
+    await settingsBack.click();
+    await page.getByText("Sidebar", { exact: true }).filter({ visible: true }).first().waitFor();
+    await settingsBack.click();
     await showDrawer();
   }
   const drawerRow = drawer.getByRole("button", { name: /^Fix crash when rotating the camera screen.*, read$/ }).first();
@@ -4942,19 +4945,21 @@ async function shootPhoneInboxPoc(context, page) {
     ], { encoding: "utf8" }));
     const id = /^[A-Za-z0-9._~-]+$/.test(workspaceId) ? workspaceId : `b64_${Buffer.from(workspaceId).toString("base64url")}`;
     await page.goto(new URL(`/h/${encodeURIComponent(serverId)}/workspace/${encodeURIComponent(id)}`, url).href);
-    await page.waitForURL(/\/workspace\//);
+    await page.getByText(name, { exact: true }).filter({ visible: true }).first().waitFor();
     await showDrawer();
     const updates = drawer.getByRole("tab", { name: "Show Updates", exact: true });
     await updates.click();
     const unread = drawer.getByRole("switch", { name: "Unread only", exact: true });
-    if (await unread.getAttribute("aria-checked") !== "true") await unread.click();
+    const markMatching = drawer.getByText("Mark matching as read", { exact: true });
+    if (!(await markMatching.isVisible())) await unread.click();
+    await markMatching.waitFor();
     await find.click();
     await search.fill("LUM-4");
     const underlying = page.url();
     await drawer.getByRole("button", { name: /^LUM-4: / }).click();
     await reader.getByRole("textbox", { name: "Comment", exact: true }).waitFor();
     await reader.getByRole("button", { name: "Next active ticket", exact: true }).click();
-    await reader.getByRole("button", { name: "Next active ticket", exact: true }).waitFor();
+    await reader.getByRole("button", { name: /^LUM-3: .*Scroll to the top/ }).waitFor();
     if (name === "Release notes") {
       await shoot(page, "phone-inbox-poc-sidebar-ticket");
       await back.click();
@@ -4968,8 +4973,9 @@ async function shootPhoneInboxPoc(context, page) {
     }
     await reader.waitFor({ state: "hidden" });
     await updates.waitFor();
-    if (page.url() !== underlying || await updates.getAttribute("aria-selected") !== "true" || await unread.getAttribute("aria-checked") !== "true") {
-      throw new Error(`Back from a switched ticket lost the drawer, tab or filter over ${name}`);
+    await markMatching.waitFor();
+    if (!new URL(underlying).pathname.includes("/workspace/") || page.url() !== underlying || await updates.getAttribute("aria-selected") !== "true") {
+      throw new Error(`Back from a switched ticket did not restore Updates over ${name}: ${underlying} -> ${page.url()}, selected=${await updates.getAttribute("aria-selected")}`);
     }
   }
   await cdp.detach();
