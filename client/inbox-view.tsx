@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
+import type { PluginOpenScreenInput, PluginScreenParams } from "@getpaseo/plugin/client";
 import { activeTicketInput, keepActive, selectActive } from "./active-tickets";
 import { ActiveTicketsView } from "./active-tickets-view";
 import { SearchView, type SearchOpen } from "./search-view";
@@ -9,7 +9,6 @@ import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 import { useMemo, useRef, useState } from "react";
 import { Keyboard, Pressable, Text, View } from "react-native";
 import { CHAT_INBOX_PREFIX, isNoticeId, type RecentTicket } from "../shared/contracts";
-import { openDrawerSelection } from "./drawer-ticket";
 import { PriorityDrawer, RunningDrawer } from "./priority-drawer";
 import { priorityInput, usePriorityTickets } from "./priority-tickets";
 import type { PriorityDrop } from "./priority-drag";
@@ -41,6 +40,7 @@ export interface InboxViewProps {
   onOpenNavigation?(): void;
   openScreen(input: PluginOpenScreenInput): void;
   beforeOpen?(): void;
+  presentTicket?(params: PluginScreenParams): void;
 }
 
 let sidebarActive = false;
@@ -57,9 +57,9 @@ export function InboxScreenView(props: InboxViewProps) {
   return <InboxView {...props} />;
 }
 
-// Wide layouts: the list on the left and the selected ticket on the right. Compact: the list, and a
-// tap pushes the ticket screen.
-export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNavigation, beforeOpen }: InboxViewProps) {
+// Wide layouts show a list and a ticket side by side. On a phone the sidebar presents a ticket
+// over the drawer, while the standalone Inbox opens the ticket as another screen.
+export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNavigation, beforeOpen, presentTicket }: InboxViewProps) {
   const colors = paletteOf(theme);
   const split = useSplitInbox();
   const [active, setActiveState] = useState(() => Boolean(beforeOpen) && sidebarActive);
@@ -97,16 +97,16 @@ export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNaviga
   const hosts = useShownHosts();
   const opener = useOpener(openScreen);
   const open = (hostId: string, input: PluginOpenScreenInput) => {
-    if (beforeOpen) {
-      if (search) {
-        Keyboard.dismiss();
-        setSearch(false);
-      }
-      openDrawerSelection(hostId, input, opener.open);
-      beforeOpen();
-    } else {
-      opener.open(hostId, input);
+    if (beforeOpen && search) {
+      Keyboard.dismiss();
+      setSearch(false);
     }
+    if (presentTicket && input.screenId === "issue" && input.params?.issueId) {
+      presentTicket({ ...input.params, host: input.params.host ?? hostId });
+      return;
+    }
+    opener.open(hostId, input);
+    beforeOpen?.();
   };
   const openActive = (ticket: RecentTicket) => {
     selectActive(ticket);

@@ -6,12 +6,15 @@
 // copy) is handed over with it, and that copy's next screen takes what it lacks or has older.
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { createContext, useCallback, useContext } from "react";
 import { openerFor, ownHostId } from "./host-links";
 import { useShownHosts } from "./hosts";
 import { planOpen, type ScreenInput } from "./routing";
 
 export type OpenScreen = (input: PluginOpenScreenInput) => void;
+
+// An open sidebar ticket can handle navigation without adding Paseo history entries.
+export const SidebarTicketNavigation = createContext<((target: string, input: ScreenInput) => void) | null>(null);
 
 interface Entry {
   queryKey: readonly unknown[];
@@ -74,7 +77,11 @@ export function openOn(target: string, input: ScreenInput, local: { host: string
 // openOn for a component: this installation's host (the screen's), its openScreen and its cache.
 export function useOpenOn(openScreen: OpenScreen, host: string): (target: string, input: ScreenInput) => void {
   const cache = useQueryClient();
-  return useCallback((target: string, input: ScreenInput) => openOn(target, input, { host, openScreen }, cache), [openScreen, host, cache]);
+  const sidebarNavigation = useContext(SidebarTicketNavigation);
+  return useCallback((target: string, input: ScreenInput) => {
+    if (sidebarNavigation) sidebarNavigation(target, input);
+    else openOn(target, input, { host, openScreen }, cache);
+  }, [sidebarNavigation, openScreen, host, cache]);
 }
 
 // For a component under a ScreenRoot: `open` on a host, and `openBoard`, the board on its host.

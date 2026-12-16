@@ -1,7 +1,6 @@
 import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/client";
 import { PRIORITY_SCOPE } from "./priority-tickets";
 import { PriorityReview } from "./priority-review";
-import { useDrawerSelection } from "./drawer-ticket";
 import { useState } from "react";
 import type { TicketRef } from "./inbox-data";
 import { InboxTicket } from "./inbox-ticket";
@@ -28,9 +27,8 @@ export function isInboxScope(scope: string | undefined): boolean {
 // `host` and `connection` name where the ticket lives; without them (older links, pushes from the
 // host itself) it is the screen's host and the connection the push names, else the default one.
 export function IssueScreen(props: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void }) {
-  const { theme, layout, params: initial, host, openScreen } = props;
-  const moved = movedByPicker(initial, host.id);
-  const params = useDrawerSelection(initial, layout.compact && !moved);
+  const { theme, layout, params, host, openScreen } = props;
+  const moved = movedByPicker(params, host.id);
   const paseo = { kind: "screen" as const, hostId: host.id, navigation: props.navigation };
   const chat = { theme, compact: layout.compact, params, openScreen };
   const source = recordSource(params, host.id);

@@ -11,7 +11,7 @@ import { recordSource, sourceKey, sourceParams } from "./source";
 import { ScreenRoot } from "./screen-root";
 import { WithWorkspaceRail } from "./workspace-rail";
 import { TicketPage } from "./ticket-page";
-import { openOn } from "./open-on";
+import { useOpenOn } from "./open-on";
 
 export function PriorityReview({ theme, layout, host, navigation, params, openScreen }: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void }) {
   const hosts = useHosts();
@@ -35,7 +35,7 @@ export function PriorityReview({ theme, layout, host, navigation, params, openSc
   const record = issue ? recordSource(issue.params, host.id) : initialSource;
   const reviewParams = issue?.params ?? params;
   const recordHost = hosts.find(({ serverId }) => serverId === record.hostId)?.label ?? record.hostId;
-  const openTicketScreen = (target: string, input: Parameters<typeof openScreen>[0]) => openOn(target, input, { host: host.id, openScreen });
+  const openTicketScreen = useOpenOn(openScreen, host.id);
 
   function finish(ticket: RecentTicket, acknowledged = false) {
     if (!acknowledged) removePriority(ticket);
