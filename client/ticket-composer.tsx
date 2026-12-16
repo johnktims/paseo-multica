@@ -40,6 +40,7 @@ interface ComposerProps {
   identifier: string | null;
   // Set for the reply box at the end of a thread.
   parentId: string | null;
+  compact?: boolean;
   agents: { id: string; name: string }[];
   placeholder: string;
   accessibilityLabel: string;
@@ -61,7 +62,7 @@ interface ComposerProps {
 }
 
 // A comment box: @ suggests the agents you can invoke, Send posts it. The main composer docks at the
-// bottom of the ticket page; each thread card ends with a small Reply button that opens a reply box in
+// bottom of the ticket page; each thread card ends with a Reply action that opens a reply box in
 // place, focused, and closes again when it is left empty.
 //
 // Send hands the text to the device's outbox (client/outbox.ts) and clears the box at once: the
@@ -69,7 +70,7 @@ interface ComposerProps {
 // typed is lost if the send fails or the screen goes away.
 // A chat (issue #100) uses the same box: its `issueId` is the chat's outbox lane (outbox.ts
 // chatLane) and it passes no agents, which leaves out @ mentions.
-export function Composer({ theme, issueId, identifier, parentId, agents, placeholder, accessibilityLabel, onFocus, onQueued, onSent, focusRequest, sendLabel, context, submit }: ComposerProps) {
+export function Composer({ theme, issueId, identifier, parentId, compact = false, agents, placeholder, accessibilityLabel, onFocus, onQueued, onSent, focusRequest, sendLabel, context, submit }: ComposerProps) {
   const colors = paletteOf(theme);
   const source = sourceKey(useSource());
   // The text survives leaving the ticket (drafts.ts).
@@ -133,9 +134,19 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
         onPress={() => setOpen(true)}
-        // 28 tall: 8 of slop above and below makes 44.
-        hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
-        style={({ pressed }) => ({ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: space[1.5], height: heights.button, paddingHorizontal: space[2], marginLeft: -space[2], borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : "transparent" })}
+        hitSlop={compact ? undefined : { top: 8, bottom: 8, left: 4, right: 4 }}
+        style={({ pressed }) => ({
+          alignSelf: compact ? "stretch" : "flex-start",
+          flexDirection: "row",
+          alignItems: "center",
+          gap: space[1.5],
+          height: compact ? heights.tap : heights.button,
+          paddingHorizontal: space[2],
+          marginLeft: -space[2],
+          marginRight: compact ? -space[2] : 0,
+          borderRadius: radii.md,
+          backgroundColor: pressed ? colors.pressed : "transparent",
+        })}
       >
         <Icon name="Reply" size={iconSize.sm} color={colors.textMuted} />
         <Text style={{ color: colors.textMuted, ...font.label, fontWeight: weight.medium }}>Reply</Text>

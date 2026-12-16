@@ -472,6 +472,7 @@ function CommentCardBody({ theme, issueId, identifier, thread, live, compact, ru
         issueId={issueId}
         identifier={identifier}
         parentId={thread.root.id}
+        compact={compact}
         agents={agents}
         placeholder="Leave a reply…"
         accessibilityLabel={`Reply to ${thread.root.authorName}`}
