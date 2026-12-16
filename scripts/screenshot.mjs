@@ -6463,7 +6463,7 @@ async function shootSidebarView(page, label) {
   await page.getByText("Sidebar", { exact: true }).first().click();
   await page.getByText("Default view", { exact: true }).first().click();
   await page.getByRole("menuitem", { name: "Multica" }).click();
-  await page.getByText("Back", { exact: true }).first().click();
+  await page.getByTestId("settings-back-to-workspace").click();
   const sidebar = page.getByTestId("plugin-sidebar-view");
   const inbox = sidebar.getByTestId("multica-sidebar-inbox");
   const archived = inbox.getByRole("tab", { name: "Show Archived" });
