@@ -16,6 +16,7 @@ import { movedByPicker } from "./routing";
 import { useShownHosts } from "./hosts";
 import { INBOX_LIST_SCOPE, INBOX_TICKET_SCOPE, TicketQueue } from "./ticket-queue";
 import { titleKey } from "./screen-title";
+import { WithWorkspaceRail } from "./workspace-rail";
 
 // "inbox" is what older builds stored as the last ticket for the unread queue.
 const LIST_SCOPES = new Set([INBOX_LIST_SCOPE, "inbox"]);
@@ -57,7 +58,7 @@ export function IssueScreen(props: PluginScreenProps & { openScreen(input: Plugi
     );
   return (
     <ScreenRoot screenHost={host.id} source={source} keys={{ theme, compact: layout.compact }} paseo={paseo} chat={chat}>
-      {body}
+      <WithWorkspaceRail theme={theme} compact={layout.compact} openScreen={openScreen}>{body}</WithWorkspaceRail>
     </ScreenRoot>
   );
 }

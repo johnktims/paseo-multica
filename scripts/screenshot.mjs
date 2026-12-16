@@ -4780,14 +4780,31 @@ async function shootPriorityInbox(context, page) {
   await showDrawer();
   await zone.getByRole("heading", { name: "Priority · 0", exact: true }).waitFor();
   const handle = drawer.getByRole("button", { name: /^Add Retry failed card payments.* to Priority$/ }).first();
+  // The drawer slides in and its tab row settles after the fonts load, moving the rows: drag only
+  // once the grip and the drop zone have held still, and tell a moved grip from a lost drop.
+  async function stableBox(locator) {
+    let last = null;
+    for (let tries = 0; tries < 40; tries++) {
+      const box = await locator.boundingBox();
+      if (box && last && ["x", "y", "width", "height"].every((key) => Math.abs(box[key] - last[key]) < 0.5)) return box;
+      last = box;
+      await page.waitForTimeout(150);
+    }
+    throw new Error(`${locator} never held still: ${JSON.stringify(last)}`);
+  }
   await handle.click({ trial: true });
-  const from = await handle.boundingBox();
-  const to = await zone.boundingBox();
+  const from = await stableBox(handle);
+  const to = await stableBox(zone);
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
   await page.mouse.down();
   await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 14 });
   await page.mouse.up();
-  await zone.getByRole("button", { name: /^Priority LUM-1:/ }).waitFor({ timeout: 5000 });
+  const dropped = await zone.getByRole("button", { name: /^Priority LUM-1:/ }).waitFor({ timeout: 5000 }).then(() => true, () => false);
+  if (!dropped) {
+    const after = { handle: await handle.boundingBox(), zone: await zone.boundingBox() };
+    const moved = !after.handle || Math.abs(after.handle.y - from.y) > 0.5 || !after.zone || Math.abs(after.zone.y - to.y) > 0.5;
+    throw new Error(`${moved ? "The layout moved under the mouse drag" : "The mouse drag reached Priority but was not added"}: ${JSON.stringify({ from, to, after })}`);
+  }
   await zone.getByRole("button", { name: "Remove LUM-1 from Priority", exact: true }).click();
   await zone.getByRole("heading", { name: "Priority · 0", exact: true }).waitFor();
   await handle.click({ trial: true });
@@ -6495,7 +6512,18 @@ async function shootSidebarView(page, label) {
   await shoot(page, `${label}-sidebar-view`);
   await inbox.getByRole("button", { name: /, (un)?read$/ }).first().click();
   await page.getByRole("textbox", { name: /comment/i }).filter({ visible: true }).first().waitFor();
+  // The ticket keeps Multica's navigation beside it, still without a second Inbox or Search.
+  const ticketRail = rail.filter({ visible: true }).first();
+  await ticketRail.waitFor();
+  for (const name of [/^Issues/, /^Pull requests, /, /projects$/]) await ticketRail.getByRole("button", { name }).first().waitFor();
+  if (await ticketRail.getByRole("button", { name: /^Inbox, \d+ unread$/ }).count() || await ticketRail.getByRole("button", { name: "Open Search", exact: true }).count()) {
+    throw new Error("The sidebar ticket's navigation repeated the sidebar's Inbox or Search");
+  }
   await shoot(page, `${label}-sidebar-ticket`);
+  await ticketRail.getByRole("button", { name: /^Pull requests, / }).first().click();
+  await page.waitForFunction(() => new URL(location.href).searchParams.get("param.section") === "prs", null, { timeout: 15_000 });
+  await page.goBack();
+  await page.getByRole("textbox", { name: /comment/i }).filter({ visible: true }).first().waitFor();
   const menu = page.getByTestId("menu-button").filter({ visible: true }).first();
   if (await inbox.isVisible()) await menu.click();
   await settle(page, 600);
