@@ -17,6 +17,25 @@ export interface PickedImage {
   data: string;
 }
 
+// Composers kept open while an attach or paste frame is busy (SWE-1679): a reply box with no text
+// closes shortly after it loses focus, and a tap on a frame takes the focus before the clipboard read,
+// the system's Paste menu or the picker has delivered anything. A hold lapses after a minute.
+const HOLDS = Symbol.for("paseo-plugin-multica.composer-holds.v1");
+function holds(): Map<string, number> {
+  const scope = globalThis as unknown as Record<symbol, Map<string, number> | undefined>;
+  return (scope[HOLDS] ??= new Map());
+}
+export function holdDraft(draftKey: string, now = Date.now()) {
+  holds().set(draftKey, now);
+}
+export function releaseDraft(draftKey: string) {
+  holds().delete(draftKey);
+}
+export function isDraftHeld(draftKey: string, now = Date.now()): boolean {
+  const at = holds().get(draftKey);
+  return at !== undefined && now - at < 60_000;
+}
+
 // The largest piece of an image's base64 one frame message carries. Paseo's HtmlFrame drops a page
 // message over 4 MB (on iOS and Android as on the web), so the frames send a bigger image in pieces
 // of this size, with room left for the rest of the message.

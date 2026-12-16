@@ -11,7 +11,7 @@ import { Platform, Pressable, Text, View, type TextInput as NativeTextInput } fr
 import { TapTarget } from "./tap-target";
 import type { StagedFile } from "../shared/contracts";
 import { AttachButton, PasteImageButton, PendingImagesRow, useImageLimit } from "./image-attach";
-import { readyFiles, sendState } from "./pending-images";
+import { isDraftHeld, readyFiles, sendState } from "./pending-images";
 import { clearImages, pendingImages, restoreImages, usePendingImages } from "./pending-images-store";
 
 // On the web the browser draws its own focus outline inside the rounded field, whose border already
@@ -191,8 +191,9 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
             focusedNow.current = false;
             setFocused(false);
             // An empty reply box closes back to its button once you leave it; the wait lets a tap on
-            // Mention (which takes the focus first) land.
-            if (reply) setTimeout(() => !focusedNow.current && !latest().length && setOpen(false), 200);
+            // Mention (which takes the focus first) land. It stays open while it has images or an
+            // attach or paste frame is still busy with a tap (SWE-1679).
+            if (reply) setTimeout(() => !focusedNow.current && !latest().length && !pendingImages(draftKey).length && !isDraftHeld(draftKey) && setOpen(false), 200);
           }}
           onSend={send}
           onPick={suggestions.length > 0 ? () => setDraft(applyMention(draft, suggestions[0]!)) : undefined}

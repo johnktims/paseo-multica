@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createPartCollector, FRAME_PART, imagesLabel, readyFiles, refusal, sendState, sizeLabel, stageError, type PendingImage } from "./pending-images.ts";
+import { createPartCollector, FRAME_PART, holdDraft, imagesLabel, isDraftHeld, releaseDraft, readyFiles, refusal, sendState, sizeLabel, stageError, type PendingImage } from "./pending-images.ts";
 
 const image = (state: PendingImage["state"], id = "up-1"): PendingImage => ({ key: id, name: "a.png", size: 10, contentType: "image/png", preview: null, state, error: state === "failed" ? "no" : null, staged: state === "ready" ? { id, name: "a.png", contentType: "image/png", size: 10 } : null });
 
@@ -60,4 +60,14 @@ test("a partial image is forgotten after a minute", () => {
   parts.add({ id: "new", index: 0, count: 2, data: "b" });
   assert.equal(parts.size, 1);
   assert.equal(parts.add({ id: "old", index: 1, count: 2, data: "c" }), null);
+});
+
+test("a busy frame holds its composer open for at most a minute", () => {
+  assert.equal(isDraftHeld("reply-x"), false);
+  holdDraft("reply-x", 1_000);
+  assert.equal(isDraftHeld("reply-x", 30_000), true);
+  assert.equal(isDraftHeld("reply-x", 61_001), false);
+  holdDraft("reply-x");
+  releaseDraft("reply-x");
+  assert.equal(isDraftHeld("reply-x"), false);
 });

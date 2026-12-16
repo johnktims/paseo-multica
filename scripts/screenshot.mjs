@@ -9,8 +9,9 @@
 // run (and between sizes, with --size) to reseed the fixtures.
 import { boardInbox, phoneNavigation } from "./board-inbox.mjs";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import zlib from "node:zlib";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -1907,6 +1908,27 @@ async function shootLocalUploads(context, label, compact) {
   await page.close();
 }
 
+// A valid RGB PNG of random pixels: it doesn't compress, so 2000 x 2000 is about 12 MB.
+function noisePng(width, height) {
+  const chunk = (type, data) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(type, 4, "ascii");
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(zlib.crc32(Buffer.concat([Buffer.from(type, "ascii"), data])) >>> 0, 0);
+    return Buffer.concat([head, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const rows = Buffer.alloc((width * 3 + 1) * height);
+  for (let i = 0; i < rows.length; i++) rows[i] = i % (width * 3 + 1) === 0 ? 0 : (Math.random() * 256) | 0;
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return Buffer.concat([signature, chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(rows, { level: 1 })), chunk("IEND", Buffer.alloc(0))]);
+}
+
 function uploadControl(value) {
   const path = join(home, "fake-multica", "upload-control.json");
   if (value) writeFileSync(path, JSON.stringify(value));
@@ -1977,6 +1999,15 @@ async function shootUploads(context, page, label, compact) {
   await pick(0, notes);
   await page.getByText(/notes\.txt isn't a PNG, JPEG, GIF or WebP image/).first().waitFor({ timeout: 10_000 });
   console.log(`${label}: a text file was refused with a reason`);
+
+  // A real PNG over 10 MB from the picker is refused, never quietly turned into a smaller JPEG.
+  const bigPng = join(dir, "big-picked.png");
+  writeFileSync(bigPng, noisePng(2000, 2000));
+  await pick(0, bigPng);
+  await page.getByText(/big-picked\.png is 1\d\.\d MB; images up to 10 MB/).first().waitFor({ timeout: 10_000 });
+  await page.waitForTimeout(1500);
+  if (await page.getByLabel(/^big-picked\.(png|jpg), /).filter({ visible: true }).count()) throw new Error("a picked PNG over the limit was staged");
+  console.log(`${label}: a picked ${(statSync(bigPng).size / 1048576).toFixed(1)} MB PNG was refused with its size, as before`);
 
   // A reply with text and a pasted screenshot.
   await page.getByRole("button", { name: "Reply to Sam Okafor", exact: true }).filter({ visible: true }).first().click();
@@ -2062,6 +2093,29 @@ async function shootUploads(context, page, label, compact) {
     };
     const pastedTiles = () => page.getByLabel(/^pasted-image\.(png|jpg), /).filter({ visible: true });
     const commentPaste = () => pasteFrames().last();
+    // An empty reply: the read takes 900 ms, and the box (which closes once left empty) stays open
+    // until the image lands; image only, posted under that thread.
+    await page.getByRole("button", { name: "Reply to Sam Okafor", exact: true }).filter({ visible: true }).first().click();
+    const emptyReply = page.getByRole("textbox", { name: "Reply to Sam Okafor", exact: true }).filter({ visible: true }).first();
+    await emptyReply.waitFor({ timeout: 10_000 });
+    await emptyReply.focus();
+    const replyPaste = pasteFrames().first().contentFrame();
+    await replyPaste.locator("body[data-ready]").waitFor({ state: "attached", timeout: 10_000 });
+    await replyPaste.locator("body").evaluate((_, data) => {
+      const read = () => new Promise((done) => setTimeout(() => done([{ types: ["image/png"], getType: async () => new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: "image/png" }) }]), 900));
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { read } });
+    }, bytes);
+    const beforeReply = ticketComments("LUM-12").length;
+    await replyPaste.locator("#p").click();
+    await page.waitForTimeout(2000);
+    if (!(await emptyReply.isVisible())) throw new Error("the empty reply closed while the paste was in flight");
+    await page.getByLabel(/^pasted-image\.png, .*, ready$/).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    if ((await pastedTiles().count()) !== 1) throw new Error(`a delayed paste made ${await pastedTiles().count()} tiles`);
+    await page.getByRole("button", { name: "Send reply", exact: true }).filter({ visible: true }).first().click();
+    const imageReply = await waitFor(() => ticketComments("LUM-12").find((comment, index) => index >= beforeReply && comment.parent_id), "the image-only reply");
+    if (imageReply.parent_id !== replied.parent_id || imageReply.attachments?.length !== 1 || imageReply.attachments[0].filename !== "pasted-image.png") throw new Error(`image-only reply ${JSON.stringify(imageReply)}`);
+    console.log(`${label}: an empty reply stayed open through a 900 ms clipboard read and posted the pasted image alone under its thread`);
+
     // A copied photo: one tile, though the clipboard holds PNG and JPEG of it; then removed.
     await box.fill(`Pasted from Photos (${label})`);
     await clip(commentPaste(), "photo", bytes);

@@ -15,7 +15,7 @@ import { Image, Platform, Pressable, Text, View } from "react-native";
 import { imageSupportRpc, STAGED_IMAGE_TYPES, type StagedFile } from "../shared/contracts";
 import { Spinner } from "./motion-views";
 import { paletteOf } from "./palette";
-import { createPartCollector, FRAME_PART, IMAGE_LIMIT, imagesLabel, sizeLabel, type PendingImage, type PickedImage } from "./pending-images";
+import { createPartCollector, FRAME_PART, holdDraft, releaseDraft, IMAGE_LIMIT, imagesLabel, sizeLabel, type PendingImage, type PickedImage } from "./pending-images";
 import { addImages, previewOf, removeImage, retryImage, usePendingImages } from "./pending-images-store";
 import { useOptionalShownHosts } from "./hosts";
 import { useCompactKeys } from "./shortcut-runtime";
@@ -48,7 +48,9 @@ const PULL = -(TAP_SIZE - SIZE) / 2;
 // The script both frames share: check, reshape and post files to the plugin. A pasted image the host
 // can't take as it is (a photo too big, a HEIC or TIFF from the clipboard) is drawn into a canvas and
 // sent as a JPEG, scaled down until it fits; anything that can't be decoded goes as it is and is
-// refused with a reason. One paste posts each image once: the files list, not every representation.
+// refused with a reason. Picked and dropped files are never changed. One paste posts each image
+// once: the files list, not every representation. "hold" and "release" keep the composer open while
+// a tap is in flight (holdDraft).
 function sharedScript(): string {
   return `const LIMIT=${IMAGE_LIMIT},PART=${FRAME_PART},TYPES=${JSON.stringify(STAGED_IMAGE_TYPES)};
 const post=(m)=>window.parent.postMessage(m,"*");
@@ -69,10 +71,11 @@ async function reshape(file){
   }catch(e){}
   return file;
 }
-function send(files){
+// Only clipboard images are reshaped; a picked or dropped file goes as it is or is refused.
+function send(files,fromClipboard){
   for(const picked of files){
     if(!picked)continue;
-    reshape(picked).then((file)=>{
+    (fromClipboard?reshape(picked):Promise.resolve(picked)).then((file)=>{
       if(file.size>LIMIT||!TYPES.includes(file.type)){post({type:"refused",name:file.name||"",fileType:file.type||"",size:file.size});return}
       const r=new FileReader();
       r.onload=()=>{
@@ -93,7 +96,7 @@ function pasted(e){
   if(!files.length)files=Array.from(data.items||[]).filter((i)=>i.kind==="file").map((i)=>i.getAsFile());
   files=files.filter(Boolean).map(named);
   if(!files.length)return false;
-  e.preventDefault();send(files);return true;
+  e.preventDefault();send(files,true);return true;
 }`;
 }
 
@@ -114,12 +117,14 @@ button:focus-visible span{outline:2px solid ${colors.focus};outline-offset:-2px}
 <script>
 ${sharedScript()}
 const b=document.getElementById("b"),f=document.getElementById("f");
-b.addEventListener("click",()=>{f.value="";f.click()});
-f.addEventListener("change",()=>send(Array.from(f.files||[])));
+b.addEventListener("pointerdown",()=>post({type:"hold"}));
+b.addEventListener("click",()=>{post({type:"hold"});f.value="";f.click()});
+f.addEventListener("change",()=>{send(Array.from(f.files||[]),false);post({type:"release"})});
+f.addEventListener("cancel",()=>post({type:"release"}));
 document.addEventListener("paste",pasted);
 b.addEventListener("dragover",(e)=>{e.preventDefault();b.classList.add("drag")});
 b.addEventListener("dragleave",()=>b.classList.remove("drag"));
-b.addEventListener("drop",(e)=>{e.preventDefault();b.classList.remove("drag");send(Array.from((e.dataTransfer&&e.dataTransfer.files)||[]))});
+b.addEventListener("drop",(e)=>{e.preventDefault();b.classList.remove("drag");send(Array.from((e.dataTransfer&&e.dataTransfer.files)||[]),false)});
 document.body.dataset.ready="1";post({type:"ready"});
 </script>`;
 }
@@ -154,6 +159,7 @@ function target(){
 }
 async function read(){
   if(busy)return;
+  post({type:"hold"});
   if(!navigator.clipboard||typeof navigator.clipboard.read!=="function"){target();post({type:"paste-denied",reason:"unavailable"});return}
   busy=true;
   try{
@@ -166,15 +172,18 @@ async function read(){
       const blob=await item.getType(type);
       files.push(named(new File([blob],"",{type:blob.type||type})));
     }
-    if(files.length)send(files);else post({type:"paste-empty"});
+    if(files.length)send(files,true);else post({type:"paste-empty"});
+    post({type:"release"});
   }catch(e){
+    // Still held: the target waits for the system's Paste, and lets go when it is left.
     target();post({type:"paste-denied",reason:(e&&e.name)||"error"});
   }finally{busy=false}
 }
+p.addEventListener("pointerdown",()=>post({type:"hold"}));
 p.addEventListener("click",()=>{if(!p.classList.contains("target"))read()});
 p.addEventListener("keydown",(e)=>{if((e.key==="Enter"||e.key===" ")&&!p.classList.contains("target")){e.preventDefault();read()}});
 // Back to a button once the system's Paste has landed or the target is left, so the next tap reads again.
-function reset(){p.removeAttribute("contenteditable");p.removeAttribute("inputmode");p.classList.remove("target");p.textContent="";p.appendChild(icon)}
+function reset(){post({type:"release"});p.removeAttribute("contenteditable");p.removeAttribute("inputmode");p.classList.remove("target");p.textContent="";p.appendChild(icon)}
 const icon=p.firstElementChild;
 p.addEventListener("blur",()=>{if(p.classList.contains("target"))reset()});
 document.addEventListener("paste",(e)=>{if(!pasted(e)){e.preventDefault();post({type:"paste-empty"})}else if(p.classList.contains("target"))p.blur()});
@@ -191,7 +200,10 @@ type FrameMessage =
   | { kind: "error"; text: string }
   // The Paste image button found no image on the clipboard, or couldn't read it.
   | { kind: "paste-empty" }
-  | { kind: "paste-denied" };
+  | { kind: "paste-denied" }
+  // A tap on a frame is in flight; keep the composer open until it lets go.
+  | { kind: "hold" }
+  | { kind: "release" };
 
 export function parseMessage(message: unknown, parts?: ReturnType<typeof createPartCollector>): FrameMessage | null {
   if (!message || typeof message !== "object") return null;
@@ -208,6 +220,8 @@ export function parseMessage(message: unknown, parts?: ReturnType<typeof createP
   if (value.type === "error") return { kind: "error", text: `${name || "The file"}: ${typeof value.message === "string" ? value.message : "couldn't be read"}` };
   if (value.type === "paste-empty") return { kind: "paste-empty" };
   if (value.type === "paste-denied") return { kind: "paste-denied" };
+  if (value.type === "hold") return { kind: "hold" };
+  if (value.type === "release") return { kind: "release" };
   return null;
 }
 
@@ -245,6 +259,8 @@ function useFrameMessages(draftKey: string): { onMessage(message: unknown): void
     const parsed = parseMessage(message, parts);
     if (!parsed) return;
     if (parsed.kind === "error") return toast.error(parsed.text);
+    if (parsed.kind === "hold") return holdDraft(draftKey);
+    if (parsed.kind === "release") return releaseDraft(draftKey);
     if (parsed.kind === "paste-empty") return toast.show(PASTE_EMPTY);
     if (parsed.kind === "paste-denied") return toast.show(PASTE_DENIED);
     const refused = addImages(draftKey, source, hostName, parsed.kind === "file" ? [parsed.image] : [{ ...parsed.image, data: "" }]);
