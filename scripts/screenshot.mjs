@@ -19,6 +19,7 @@ import { chromium } from "playwright";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: "string" }, only: { type: "string" }, size: { type: "string" }, "second-home": { type: "string" }, "third-home": { type: "string" } } });
+// --only reply-row: the ticket's Reply action, with a touch check at phone size.
 // --only ticket|pr|pr-actions|pr-list|rapid|push: just the ticket page, pull request or rapid review shots (faster while
 // working on them). --only hosts: the several-hosts shots (needs --second-home). --only connections: adding a
 // connection and switching to it (run against a fresh dev daemon: the connection is saved on the host).
@@ -369,6 +370,7 @@ async function shootLatest(page, label, compact) {
 
 // The ticket page: LUM-1 has a running agent, LUM-3 older activities and a review thread.
 async function checkReplyRow(page, label, compact) {
+  await openTicket(page, TICKET, "Understood, timeouts only");
   const first = page.getByRole("button", { name: "Reply to Alex Rivera", exact: true });
   const firstBox = page.getByRole("textbox", { name: "Reply to Alex Rivera", exact: true });
   await first.evaluate((el) => el.scrollIntoView({ block: "center" }));
@@ -418,7 +420,6 @@ async function checkReplyRow(page, label, compact) {
 async function shootTicket(page, label, compact) {
   await openTicket(page, TICKET, "Understood, timeouts only");
   await shoot(page, `${label}-ticket`);
-  if (only === "ticket") await checkReplyRow(page, label, compact);
   const runRow = page.getByLabel("Builder is working", { exact: true }).last();
   await runRow.scrollIntoViewIfNeeded();
   await settle(page, 1200);
@@ -8194,7 +8195,7 @@ try {
     const viewport = SIZES[label];
     const compact = label === "phone";
     if (only === "sidebar-view" && compact) continue;
-    const hasTouch = compact && ["ticket", "scroll", "phone-inbox-poc", "priority-inbox", "issues-host"].includes(only);
+    const hasTouch = compact && ["reply-row", "scroll", "phone-inbox-poc", "priority-inbox", "issues-host"].includes(only);
     const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, hasTouch });
     const page = await context.newPage();
     await openApp(page, compact);
@@ -8286,6 +8287,11 @@ try {
     if (only === "ticket") {
       await shootTicket(page, label, compact);
       await shootMention(page, label, compact);
+      await context.close();
+      continue;
+    }
+    if (only === "reply-row") {
+      await checkReplyRow(page, label, compact);
       await context.close();
       continue;
     }
