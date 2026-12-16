@@ -2024,6 +2024,100 @@ async function shootUploads(context, page, label, compact) {
   const plain = await waitFor(() => ticketComments("LUM-12").find((comment) => comment.content === `Plain text still works (${label})`), "the text-only comment");
   if (plain.attachments?.length) throw new Error("a text-only comment carried files");
 
+  // Paste image (SWE-1679): on a phone the comment box has a button that reads the clipboard on a tap.
+  // The browser stands in for the iPhone's web view: navigator.clipboard is stubbed in the frame.
+  const pasteFrames = () => page.locator('iframe[data-testid="paste-image"]').filter({ visible: true });
+  if (!compact) {
+    if (await pasteFrames().count()) throw new Error("a Paste image button on the wide layout");
+  } else {
+    const pasteBox = await pasteFrames().last().boundingBox();
+    if (!pasteBox || pasteBox.width < 44 || pasteBox.height < 44) throw new Error(`paste target ${JSON.stringify(pasteBox)}`);
+    const clip = async (frameLocator, mode, data) => {
+      const frame = frameLocator.contentFrame();
+      await frame.locator("body[data-ready]").waitFor({ state: "attached", timeout: 10_000 });
+      await frame.locator("body").evaluate((_, [mode, data]) => {
+        const blob = (type) => new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type });
+        window.__reads = (window.__reads || 0);
+        const read = async () => {
+          window.__reads++;
+          if (mode === "denied") throw new DOMException("Read permission denied.", "NotAllowedError");
+          if (mode === "text") return [{ types: ["text/plain"], getType: async () => new Blob(["hello"], { type: "text/plain" }) }];
+          if (mode === "big") {
+            const c = document.createElement("canvas");
+            c.width = 2400; c.height = 2400;
+            const g = c.getContext("2d"), img = g.createImageData(2400, 2400);
+            for (let i = 0; i < img.data.length; i++) img.data[i] = (Math.random() * 256) | 0;
+            g.putImageData(img, 0, 0);
+            const png = await new Promise((done) => c.toBlob(done, "image/png"));
+            window.__bigSize = png.size;
+            return [{ types: ["image/png"], getType: async () => png }];
+          }
+          // A photo copied on an iPhone offers several representations of the one image.
+          return [{ types: ["text/plain", "image/jpeg", "image/png"], getType: async (type) => (type === "text/plain" ? new Blob(["IMG_0001"]) : blob(type)) }];
+        };
+        Object.defineProperty(navigator, "clipboard", { configurable: true, value: { read } });
+      }, [mode, data]);
+      await frame.locator("#p").click();
+      return frame;
+    };
+    const pastedTiles = () => page.getByLabel(/^pasted-image\.(png|jpg), /).filter({ visible: true });
+    const commentPaste = () => pasteFrames().last();
+    // A copied photo: one tile, though the clipboard holds PNG and JPEG of it; then removed.
+    await box.fill(`Pasted from Photos (${label})`);
+    await clip(commentPaste(), "photo", bytes);
+    await pastedTiles().first().waitFor({ timeout: 15_000 });
+    await page.waitForTimeout(800);
+    if ((await pastedTiles().count()) !== 1) throw new Error(`a pasted photo made ${await pastedTiles().count()} tiles`);
+    await settle(page, 300);
+    await shoot(page, `${label}-uploads-pasted`);
+    await page.getByRole("button", { name: "Remove pasted-image.png", exact: true }).filter({ visible: true }).first().click();
+    await page.waitForTimeout(400);
+    if (await pastedTiles().count()) throw new Error("Remove left the pasted image");
+    if ((await box.inputValue()) !== `Pasted from Photos (${label})`) throw new Error("removing the image changed the draft");
+    // A copied screenshot, sent with the text: one comment, one attachment.
+    let before2 = ticketComments("LUM-12").length;
+    await clip(commentPaste(), "photo", bytes);
+    await page.getByLabel(/^pasted-image\.png, .*, ready$/).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    await page.getByRole("button", { name: "Send comment", exact: true }).filter({ visible: true }).first().click();
+    const withText = await waitFor(() => ticketComments("LUM-12").find((comment, index) => index >= before2 && comment.content.startsWith(`Pasted from Photos (${label})`)), "the comment with a pasted image");
+    if (withText.attachments?.length !== 1 || withText.attachments[0].filename !== "pasted-image.png") throw new Error(`pasted comment ${JSON.stringify(withText)}`);
+    console.log(`${label}: Paste image added a copied photo once (of its PNG and JPEG), Remove took it off, and a pasted screenshot posted with the text, one attachment`);
+    // Nothing to paste: a notice, nothing staged.
+    await clip(commentPaste(), "text", bytes);
+    await page.getByText("No image on the clipboard", { exact: false }).first().waitFor({ timeout: 10_000 });
+    if (await pastedTiles().count()) throw new Error("a text clipboard staged an image");
+    // Refused: the notice, the draft kept, and the button becomes a paste target the system's Paste reaches.
+    const kept = `Keep this draft (${label})`;
+    await box.fill(kept);
+    const denied = await clip(commentPaste(), "denied", bytes);
+    await page.getByText("can't read the clipboard here", { exact: false }).first().waitFor({ timeout: 10_000 });
+    if ((await box.inputValue()) !== kept) throw new Error("a refused clipboard lost the draft");
+    if ((await denied.locator("#p").getAttribute("contenteditable")) !== "true") throw new Error("the refused button didn't become a paste target");
+    await settle(page, 300);
+    await shoot(page, `${label}-uploads-paste-denied`);
+    await denied.locator("body").evaluate((_, data) => {
+      const blob = new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: "image/png" });
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([blob], "", { type: "image/png" }));
+      document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+    }, bytes);
+    await page.getByLabel(/^pasted-image\.png, .*, ready$/).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    if ((await pastedTiles().count()) !== 1) throw new Error("the system Paste added the image more than once");
+    if ((await box.inputValue()) !== kept) throw new Error("the system Paste changed the draft");
+    console.log(`${label}: an empty clipboard and a refused read each said why, kept the draft, and the system Paste on the target attached once`);
+    await page.getByRole("button", { name: "Remove pasted-image.png", exact: true }).filter({ visible: true }).first().click();
+    // A photo too big to attach as it is goes as a JPEG under the limit.
+    await box.fill("");
+    before2 = ticketComments("LUM-12").length;
+    const bigFrame = await clip(pasteFrames().last(), "big", bytes);
+    await page.getByLabel(/^pasted-image\.jpg, .*, ready$/).filter({ visible: true }).first().waitFor({ timeout: 60_000 });
+    const bigSize = await bigFrame.locator("body").evaluate(() => window.__bigSize);
+    await page.getByRole("button", { name: "Send comment", exact: true }).filter({ visible: true }).first().click();
+    const big = await waitFor(() => ticketComments("LUM-12").find((comment, index) => index >= before2 && comment.attachments?.length), "the image-only comment from a big paste");
+    if (big.attachments.length !== 1 || big.attachments[0].filename !== "pasted-image.jpg") throw new Error(`big paste ${JSON.stringify(big)}`);
+    console.log(`${label}: a ${(bigSize / 1048576).toFixed(1)} MB pasted PNG went as one JPEG under 10 MB, image only`);
+  }
+
   // A reload keeps them.
   await openLum12();
   for (const name of [`chart-${label}.png`, "pasted-image.png"]) await page.getByLabel(`Image: ${name}`, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 20_000 });
@@ -2057,6 +2151,25 @@ async function shootUploads(context, page, label, compact) {
   if (sent.attachments?.length !== 1) throw new Error("the new chat's first message has no image");
   await page.getByLabel(`Image: chart-${label}.png`, { exact: true }).filter({ visible: true }).last().waitFor({ timeout: 20_000 });
   await page.getByText(/^On "/).filter({ visible: true }).first().waitFor({ timeout: 20_000 });
+  if (compact) {
+    // A pasted screenshot goes with a chat message too, on that chat.
+    const chatPaste = page.locator('iframe[data-testid="paste-image"]').filter({ visible: true }).last();
+    const frame = chatPaste.contentFrame();
+    await frame.locator("body[data-ready]").waitFor({ state: "attached", timeout: 10_000 });
+    await frame.locator("body").evaluate((_, data) => {
+      const read = async () => [{ types: ["image/png"], getType: async () => new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: "image/png" }) }];
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { read } });
+    }, readFileSync(chart).toString("base64"));
+    await frame.locator("#p").click();
+    await page.getByLabel(/^pasted-image\.png, .*, ready$/).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    const text = `Pasted into the chat (${label})`;
+    await message.fill(text);
+    await page.getByRole("button", { name: "Send message", exact: true }).filter({ visible: true }).first().click();
+    const pastedChat = await waitFor(() => fakeState().chatMessages.find((item) => item.content.endsWith(text)), "the chat message with a pasted image");
+    if (pastedChat.chat_session_id !== sent.chat_session_id || pastedChat.attachments?.length !== 1) throw new Error(`pasted chat message ${JSON.stringify(pastedChat)}`);
+    await page.waitForTimeout(2500);
+    console.log(`${label}: a pasted screenshot went with a chat message on its own chat, one image`);
+  }
   await chatPick(chart);
   await tile.waitFor({ timeout: 15_000 });
   await page.getByRole("button", { name: "Send message", exact: true }).filter({ visible: true }).first().click();

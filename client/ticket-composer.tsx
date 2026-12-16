@@ -10,7 +10,7 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { TapTarget } from "./tap-target";
 import type { StagedFile } from "../shared/contracts";
-import { AttachButton, PendingImagesRow, useImageLimit } from "./image-attach";
+import { AttachButton, PasteImageButton, PendingImagesRow, useImageLimit } from "./image-attach";
 import { readyFiles, sendState } from "./pending-images";
 import { clearImages, pendingImages, restoreImages, usePendingImages } from "./pending-images-store";
 
@@ -213,6 +213,7 @@ export function Composer({ theme, issueId, identifier, parentId, agents, placeho
         {expanded && (
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
             <AttachButton theme={theme} draftKey={draftKey} blocked={imageLimit} />
+            <PasteImageButton theme={theme} draftKey={draftKey} blocked={imageLimit} />
             {/* 28 drawn, 44 × 44 to tap (tap-target.tsx). */}
             {agents.length > 0 && <TapTarget
               size={heights.button}

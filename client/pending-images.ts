@@ -17,6 +17,42 @@ export interface PickedImage {
   data: string;
 }
 
+// The largest piece of an image's base64 one frame message carries. Paseo's HtmlFrame drops a page
+// message over 4 MB (on iOS and Android as on the web), so the frames send a bigger image in pieces
+// of this size, with room left for the rest of the message.
+export const FRAME_PART = 2 * 1024 * 1024;
+
+// Joins the pieces of images a frame sent (SWE-1679): `add` takes each "part" message and returns the
+// image once every piece has come, else null. Malformed pieces are ignored; a partial image is
+// forgotten after a minute.
+export function createPartCollector(now: () => number = Date.now) {
+  const pending = new Map<string, { parts: (string | undefined)[]; got: number; at: number }>();
+  return {
+    add(value: Record<string, unknown>): PickedImage | null {
+      const { id, index, count, data } = value;
+      if (typeof id !== "string" || typeof index !== "number" || typeof count !== "number" || typeof data !== "string") return null;
+      if (!Number.isInteger(index) || !Number.isInteger(count) || count < 1 || count > 16 || index < 0 || index >= count) return null;
+      for (const [key, entry] of pending) if (now() - entry.at > 60_000) pending.delete(key);
+      const entry = pending.get(id) ?? { parts: new Array<string | undefined>(count), got: 0, at: now() };
+      if (entry.parts.length !== count) return null;
+      if (entry.parts[index] === undefined) entry.got += 1;
+      entry.parts[index] = data;
+      pending.set(id, entry);
+      if (entry.got < count) return null;
+      pending.delete(id);
+      return {
+        name: typeof value.name === "string" ? value.name.slice(0, 200) : "",
+        type: typeof value.fileType === "string" ? value.fileType : "",
+        size: typeof value.size === "number" ? value.size : 0,
+        data: entry.parts.join(""),
+      };
+    },
+    get size() {
+      return pending.size;
+    },
+  };
+}
+
 export interface PendingImage {
   key: string;
   name: string;
