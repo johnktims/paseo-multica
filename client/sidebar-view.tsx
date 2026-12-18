@@ -10,6 +10,7 @@ import { SidebarTicketNavigation, useOpener } from "./open-on";
 import { readerAfterOpen, readerAfterShown, type ReaderEntry } from "./reader-stack";
 import { SidebarTicket } from "./sidebar-ticket";
 import { useShownHosts } from "./hosts";
+import { sidebarSearchSession } from "./search-session";
 
 // The Inbox as a Paseo sidebar view (Settings → Sidebar → Sidebar view). Paseo renders it once for
 // all hosts, from one host's installation. The sidebar is the Inbox alone: Issues, Projects and Pull
@@ -69,7 +70,7 @@ function SidebarInbox({ theme, layout, dismiss, openScreen, navigation, active }
       {/* Source switching stays in the Inbox; each row shows only when there is a choice to make. */}
       <HostButtons theme={theme} compact />
       <ConnectionSwitcher theme={theme} compact />
-      <InboxView theme={theme} compact openScreen={openScreen} beforeOpen={dismiss}
+      <InboxView theme={theme} compact keyboard={!layout.compact} openScreen={openScreen} beforeOpen={dismiss}
         presentTicket={layout.compact ? (params) => setStack([{ screenId: "issue", params }]) : undefined}
         // A phone's Issues button opens Multica's home (Issues, Projects, Pull requests). Wide layouts
         // keep that navigation beside the workspace, so the sidebar leaves the button out.
@@ -82,6 +83,8 @@ function SidebarInbox({ theme, layout, dismiss, openScreen, navigation, active }
             layout={{ ...layout, compact: true }}
             host={{ id: opener.here, label: hosts.hostName(opener.here) }}
             stack={stack}
+            // Search stays open under a result it opened, so Back returns to it (SWE-2523).
+            origin={sidebarSearchSession().open ? "Search" : "Inbox"}
             paseo={{ kind: "sidebar", hostId: opener.here, navigation: readerNavigation, active }}
             onBack={() => setStack((current) => current.slice(0, -1))}
             onClose={() => setStack([])}

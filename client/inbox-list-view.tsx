@@ -7,7 +7,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { ConfirmButtons } from "./pr-ui";
-import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Platform, Pressable, RefreshControl, ScrollView, Text, View, type ViewStyle } from "react-native";
 import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
@@ -43,6 +43,8 @@ interface InboxListProps {
   onNewIssue(): void;
   onOpenNavigation?(): void;
   onSearch?(): void;
+  // The Search button, for focus to come back to when Search closes.
+  searchRef?: RefObject<View | null>;
   onActive?(): void;
   active?: ReactNode;
   sidebar?: boolean;
@@ -63,7 +65,7 @@ const ROW_SHORTCUTS: Partial<Record<string, string>> = { archive: "inbox.archive
 
 type Menu = { kind: "row"; row: HostRow; stage: "main" | "snooze" } | { kind: "header"; stage: "main" | "confirm" } | null;
 
-export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue, onOpenNavigation, onSearch, onActive, active, sidebar, priorityDrop, prioritySeparated = false, activeLabel = "Active", selectedKey, onOpen, chatButton = false }: InboxListProps) {
+export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue, onOpenNavigation, onSearch, searchRef, onActive, active, sidebar, priorityDrop, prioritySeparated = false, activeLabel = "Active", selectedKey, onOpen, chatButton = false }: InboxListProps) {
   const colors = paletteOf(theme);
   const [menu, setMenu] = useState<Menu>(null);
   const [swiped, setSwiped] = useState<string | null>(null);
@@ -261,8 +263,8 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   for (const key of list.olderSources) notes.push(`${filterContext.hostLabel(key)} needs a plugin update to sort its updates`);
   // Hosts on an older plugin that a note says need an update: the Update button under the notes
   // (issue #189), or how to update by hand.
-  const compactAction = (label: string, onPress: () => void, selected?: boolean, accessibilityLabel = label) => (
-    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ selected }} aria-selected={selected} onPress={onPress} style={{ minHeight: heights.tap, flexShrink: sidebar ? 1 : 0, minWidth: 0, paddingHorizontal: space[2], justifyContent: "center", borderRadius: radii.md, backgroundColor: selected ? colors.selected : colors.page }}>
+  const compactAction = (label: string, onPress: () => void, selected?: boolean, accessibilityLabel = label, ref?: RefObject<View | null>) => (
+    <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ selected }} aria-selected={selected} onPress={onPress} style={{ minHeight: heights.tap, flexShrink: sidebar ? 1 : 0, minWidth: 0, paddingHorizontal: space[2], justifyContent: "center", borderRadius: radii.md, backgroundColor: selected ? colors.selected : colors.page }}>
       <Text numberOfLines={1} style={{ ...font.label, color: colors.text }}>{label}</Text>
     </Pressable>
   );
@@ -329,7 +331,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
               <Text style={{ ...font.label, color: colors.text, fontWeight: weight.semibold }}>{sidebar ? "Issues" : "More"}</Text>
             </Pressable>
           )}
-          {compactAction(sidebar ? "Search tickets" : "Search", onSearch, undefined, sidebar ? "Search Multica tickets" : "Search")}
+          {compactAction(sidebar ? "Search tickets" : "Search", onSearch, undefined, sidebar ? "Search Multica tickets" : "Search", searchRef)}
           {onActive && compactAction(activeLabel, onActive, Boolean(active))}
           <View style={{ flex: 1, minWidth: 0 }} />
           {!(sidebar && active) && <Pressable accessibilityRole="button" accessibilityLabel="Refresh Inbox" accessibilityState={{ busy: pull.refreshing }} onPress={pull.onRefresh} style={{ width: heights.tap, height: heights.tap, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>

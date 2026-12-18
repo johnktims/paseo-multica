@@ -20,6 +20,8 @@ type ReaderProps = Pick<PluginScreenProps, "theme" | "layout" | "host"> & {
   // The ticket an entry shows after an in-place advance inside it.
   onShown(index: number, ticket: ShownTicket): void;
   openScreen(input: PluginOpenScreenInput): void;
+  // What the reader goes back to at the bottom of its stack: the Inbox, or its Search (SWE-2523).
+  origin?: "Inbox" | "Search";
 };
 
 // An Inbox ticket's screen title is "Inbox"; the reader names the ticket itself, so Back to it is not
@@ -40,7 +42,7 @@ const entryTitle = (entry: ReaderEntry) => {
 // keeps the actual drawer underneath, including its mounted list and scroll position. It holds a
 // small stack: the ticket, and a pull request or followed ticket link on top of it. Each entry stays
 // mounted beneath the one on top, so going back finds its place and its draft.
-export function SidebarTicket({ stack, paseo, onBack, onClose, onShown, ...screen }: ReaderProps) {
+export function SidebarTicket({ stack, paseo, onBack, onClose, onShown, origin = "Inbox", ...screen }: ReaderProps) {
   const shown = useRef(onShown);
   shown.current = onShown;
   // One stable reporter per depth, so a report doesn't re-run when the stack changes.
@@ -58,7 +60,7 @@ export function SidebarTicket({ stack, paseo, onBack, onClose, onShown, ...scree
   }), []);
   const top = stack[stack.length - 1];
   const below = stack[stack.length - 2];
-  const backLabel = below ? `Back to ${entryName(below)}` : "Back to Inbox";
+  const backLabel = below ? `Back to ${entryName(below)}` : `Back to ${origin}`;
 
   return (
     // Escape and Android's Back reach this modal even while a picker or the chat sheet is open on
@@ -76,9 +78,9 @@ export function SidebarTicket({ stack, paseo, onBack, onClose, onShown, ...scree
                 {top ? entryTitle(top) : ""}
               </Text>
               {below ? (
-                <Pressable accessibilityRole="button" accessibilityLabel="Back to Inbox" onPress={onClose}
+                <Pressable accessibilityRole="button" accessibilityLabel={`Back to ${origin}`} onPress={onClose}
                   style={{ minWidth: heights.tap, height: heights.tap, paddingHorizontal: space[2], justifyContent: "center", alignItems: "center" }}>
-                  <Icon name="Inbox" size={iconSize.md} color={colors.textMuted} />
+                  <Icon name={origin === "Search" ? "Search" : "Inbox"} size={iconSize.md} color={colors.textMuted} />
                 </Pressable>
               ) : null}
             </View>

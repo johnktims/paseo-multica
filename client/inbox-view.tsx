@@ -3,6 +3,7 @@ import type { PluginOpenScreenInput, PluginScreenParams } from "@getpaseo/plugin
 import { activeTicketInput, keepActive, selectActive } from "./active-tickets";
 import { ActiveTicketsView } from "./active-tickets-view";
 import { SearchView, type SearchOpen } from "./search-view";
+import { endSession, sidebarSearchSession } from "./search-session";
 import { applyNavTarget } from "./nav";
 import { selectionKey } from "./picker";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
@@ -41,6 +42,8 @@ export interface InboxViewProps {
   openScreen(input: PluginOpenScreenInput): void;
   beforeOpen?(): void;
   presentTicket?(params: PluginScreenParams): void;
+  // The sidebar on a wide screen: a hardware keyboard drives its Search.
+  keyboard?: boolean;
 }
 
 let sidebarActive = false;
@@ -59,7 +62,7 @@ export function InboxScreenView(props: InboxViewProps) {
 
 // Wide layouts show a list and a ticket side by side. On a phone the sidebar presents a ticket
 // over the drawer, while the standalone Inbox opens the ticket as another screen.
-export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNavigation, beforeOpen, presentTicket }: InboxViewProps) {
+export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNavigation, beforeOpen, presentTicket, keyboard = false }: InboxViewProps) {
   const colors = paletteOf(theme);
   const split = useSplitInbox();
   const [active, setActiveState] = useState(() => Boolean(beforeOpen) && sidebarActive);
@@ -67,7 +70,22 @@ export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNaviga
     if (beforeOpen) sidebarActive = next;
     setActiveState(next);
   };
-  const [search, setSearch] = useState(false);
+  // The sidebar's Search is a session (search-session.ts, SWE-2523): opening a result leaves it showing,
+  // so Back from the ticket (or the drawer opened again) finds the same results; Close ends it.
+  const session = beforeOpen ? sidebarSearchSession() : undefined;
+  const [search, setSearchState] = useState(() => Boolean(session?.open));
+  const setSearch = (next: boolean) => {
+    if (session) session.open = next;
+    setSearchState(next);
+  };
+  const searchButton = useRef<View>(null);
+  const closeSearch = () => {
+    Keyboard.dismiss();
+    if (session) endSession(session);
+    setSearch(false);
+    // Focus goes back to the Search button that opened it.
+    requestAnimationFrame(() => (searchButton.current as unknown as { focus?(): void } | null)?.focus?.());
+  };
   const priorityZone = useRef<View>(null);
   const [dragging, setDragging] = useState(false);
   const drop: PriorityDrop = {
@@ -97,10 +115,7 @@ export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNaviga
   const hosts = useShownHosts();
   const opener = useOpener(openScreen);
   const open = (hostId: string, input: PluginOpenScreenInput) => {
-    if (beforeOpen && search) {
-      Keyboard.dismiss();
-      setSearch(false);
-    }
+    if (beforeOpen && search) Keyboard.dismiss();
     if (presentTicket && input.screenId === "issue" && input.params?.issueId) {
       presentTicket({ ...input.params, host: input.params.host ?? hostId });
       return;
@@ -200,6 +215,7 @@ export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNaviga
       split={split}
       onTab={(next) => { setActive(false); setTab(next); }}
       onSearch={compact ? () => setSearch(true) : undefined}
+      searchRef={searchButton}
       sidebar={Boolean(beforeOpen)}
       priorityDrop={beforeOpen ? drop : undefined}
       prioritySeparated={Boolean(excluded?.size)}
@@ -241,12 +257,8 @@ export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNaviga
         </View>
         {search && (
           <View style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}>
-            <SearchView theme={theme} compact open={searchOpen} onOpenActive={openActive} onClose={() => setSearch(false)}
-              // The sidebar's host and connection chips sit above the Inbox, so closing Search shows them.
-              onChooseSources={beforeOpen ? () => {
-                Keyboard.dismiss();
-                setSearch(false);
-              } : undefined} />
+            <SearchView theme={theme} compact open={searchOpen} onOpenActive={openActive} onClose={session ? closeSearch : () => setSearch(false)}
+              session={session} keyboard={keyboard} />
           </View>
         )}
         <NoticeSheet theme={theme} row={notice} open={Boolean(notice)} onClose={() => setNoticeKey(null)} onArchive={() => notice && archiveNotice(notice)} onUnread={() => (notice && act(notice, "unread"), setNoticeKey(null))} onRead={() => notice && act(notice, "read")} />
