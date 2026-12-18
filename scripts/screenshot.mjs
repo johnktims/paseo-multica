@@ -4762,8 +4762,29 @@ async function shootSidebarSearch(context, label, compact) {
   const sourcesButton = drawer.getByRole("button", { name: "Choose search sources", exact: true });
   const tall = async (locator, what) => {
     const box = await locator.boundingBox();
-    if (compact && (!box || box.height < 44)) throw new Error(`${label}: ${what} is under 44 pt: ${JSON.stringify(box)}`);
+    if (compact && (!box || box.height < 44 || box.width < 44)) throw new Error(`${label}: ${what} is under 44×44 pt: ${JSON.stringify(box)}`);
   };
+  // The header at this width: the field's Clear and the sidebar's Close never overlap, the field
+  // stays inside the drawer, and on a phone every new control is 44×44 (SWE-2523 review).
+  const overlap = (a, b) => a && b && a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  async function checkHeader(where, extra = []) {
+    const clear = await drawer.getByRole("button", { name: "Clear search", exact: true }).boundingBox();
+    const close = await closeSearch.boundingBox();
+    const field = await input.boundingBox();
+    const edge = await drawer.boundingBox();
+    if (!clear || !close || overlap(clear, close)) throw new Error(`${label} ${where}: Clear and Close overlap: ${JSON.stringify({ clear, close })}`);
+    if (!field || field.width < 40 || field.x < edge.x || close.x + close.width > edge.x + edge.width + 1) throw new Error(`${label} ${where}: the search field doesn't fit: ${JSON.stringify({ field, close, edge })}`);
+    for (const [locator, what] of [[closeSearch, "Close"], [sourcesButton, "Sources"], ...extra]) await tall(locator, `${what} at ${where}`);
+  }
+  async function atWidths(check) {
+    if (!compact) return check(`the ${Math.round((await drawer.boundingBox()).width)} px sidebar`);
+    const size = page.viewportSize();
+    for (const width of [320, 360, size.width]) {
+      await page.setViewportSize({ width, height: size.height });
+      await settle(page, 300);
+      await check(`${width} px`);
+    }
+  }
 
   // Empty Search offers the Active tickets, and starts across both hosts.
   await find.click();
@@ -4778,8 +4799,8 @@ async function shootSidebarSearch(context, label, compact) {
   await ops1.waitFor({ timeout: 30_000 });
   await pr.waitFor({ timeout: 30_000 });
   await ticketsOnly.waitFor();
-  await tall(ticketsOnly, "Show tickets only");
-  await tall(sourcesButton, "Sources");
+  const showAll = drawer.getByRole("tab", { name: "Show all results", exact: true });
+  await atWidths((where) => checkHeader(where, [[ticketsOnly, "Show tickets only"], [showAll, "Show all results"]]));
   await settle(page, 600);
   await shoot(page, `${label}-sidebar-search-mixed`);
   await ticketsOnly.click();
@@ -4790,6 +4811,17 @@ async function shootSidebarSearch(context, label, compact) {
   const picker = drawer.getByTestId("search-source-picker");
   await picker.waitFor();
   if ((await input.inputValue()) !== "retry") throw new Error(`${label}: opening Sources lost the query`);
+  const picked = picker.getByRole("button", { name: /^Search only Build box/ });
+  await atWidths((where) => checkHeader(where, [[picked, "Only"], [drawer.getByRole("button", { name: "Done choosing sources", exact: true }), "Done"]]));
+  // Esc with the picker open closes the picker, keeping the query.
+  if (!compact) {
+    await input.focus();
+    await page.keyboard.press("Escape");
+    await picker.waitFor({ state: "hidden" });
+    if ((await input.inputValue()) !== "retry") throw new Error(`${label}: Esc with Sources open cleared the query`);
+    await sourcesButton.click();
+    await picker.waitFor();
+  }
   await settle(page, 400);
   await shoot(page, `${label}-sidebar-search-sources`);
   await picker.getByRole("button", { name: /^Search only Build box/ }).click();
@@ -4799,17 +4831,6 @@ async function shootSidebarSearch(context, label, compact) {
   await lum1.waitFor({ state: "hidden", timeout: 10_000 });
   if ((await searching.textContent()).includes("Laptop")) throw new Error(`${label}: Build box only still searches Laptop`);
   if ((await ticketsOnly.getAttribute("aria-selected")) !== "true") throw new Error(`${label}: choosing sources reset Tickets`);
-
-  // Where the list was: scrolled, when it is long enough to scroll.
-  const scroller = (target) => ops1.evaluate((element, target) => {
-    let list = element.parentElement;
-    while (list && !["auto", "scroll"].includes(getComputedStyle(list).overflowY)) list = list.parentElement;
-    if (!list) return null;
-    if (target !== null) list.scrollTop = target;
-    return list.scrollTop;
-  }, target);
-  const offset = await scroller(24);
-  await settle(page, 300);
 
   // Open OPS-1 and leave a draft on it.
   const draft = "Draft from the sidebar search trial.";
@@ -4826,13 +4847,11 @@ async function shootSidebarSearch(context, label, compact) {
   } else {
     await expectPicker(page, "Build box", "OPS-1 opened from the sidebar's Search");
   }
-  // The same Search: query, scope, kind, the row and the place.
+  // The same Search: query, scope, kind and the row (the place is checked on a longer list below).
   if ((await input.inputValue()) !== "retry") throw new Error(`${label}: back from OPS-1 lost the query: ${await input.inputValue()}`);
   await ops1.waitFor();
   if (await lum1.isVisible()) throw new Error(`${label}: back from OPS-1 widened the sources`);
   if ((await ticketsOnly.getAttribute("aria-selected")) !== "true") throw new Error(`${label}: back from OPS-1 lost Tickets`);
-  const back = await scroller(null);
-  if (offset !== null && Math.abs(back - offset) > 2) throw new Error(`${label}: back from OPS-1 moved the results (${offset} -> ${back})`);
   await settle(page, 400);
   await shoot(page, `${label}-sidebar-search-back`);
 
@@ -4869,7 +4888,188 @@ async function shootSidebarSearch(context, label, compact) {
   if ((await input.inputValue()) !== "") throw new Error(`${label}: a new Search kept the closed session's query`);
   const again = await searching.textContent();
   if (!again.includes("Laptop") || !again.includes("Build box")) throw new Error(`${label}: the Inbox lost a host: ${again}`);
-  console.log(`${label}: sidebar Search kept query, Build box only, Tickets, OPS-1 and its place across the ticket (offset ${offset}), the draft stayed, Close ended it with both hosts on`);
+  console.log(`${label}: sidebar Search kept query, Build box only, Tickets, OPS-1 across the ticket, the draft stayed, Close ended it with both hosts on`);
+
+  // A list long enough to scroll, on both hosts: the place and the picked row after Back, and after
+  // the sidebar view is unmounted and mounted again (Settings → Sidebar, in the app: the session
+  // lives on globalThis, a reload would end it).
+  const ticketRows = drawer.getByRole("button", { name: /^[A-Z]+-\d+: / });
+  const labels = () => ticketRows.evaluateAll((els) => els.filter((el) => el.getClientRects().length).map((el) => el.getAttribute("aria-label")));
+  const listScroll = (target) => ticketRows.first().evaluate((element, target) => {
+    let list = element.parentElement;
+    while (list && !["auto", "scroll"].includes(getComputedStyle(list).overflowY)) list = list.parentElement;
+    if (!list) return null;
+    if (target !== null) list.scrollTop = target;
+    return { top: list.scrollTop, room: list.scrollHeight - list.clientHeight };
+  }, target);
+  async function settled(text) {
+    await input.fill(text);
+    await page.waitForFunction(() => !document.querySelector('[aria-label^="Searching "]'), null, { timeout: 30_000 });
+    await settle(page, 700);
+    return labels();
+  }
+  let longQuery = null;
+  for (const text of ["the", "on", "to", "re", "in"]) {
+    await settled(text);
+    const scroll = await listScroll(null);
+    if (scroll && scroll.room > 200) {
+      longQuery = text;
+      break;
+    }
+  }
+  if (!longQuery) throw new Error(`${label}: no fixture query gave a sidebar Search list long enough to scroll`);
+  const place = (await listScroll(160)).top;
+  await settle(page, 400);
+  // A row wholly in view, below the top: opened, then the same place and that row picked.
+  const target = await ticketRows.evaluateAll((els) => {
+    const shown = els.filter((el) => el.getClientRects().length);
+    let list = shown[0].parentElement;
+    while (list && !["auto", "scroll"].includes(getComputedStyle(list).overflowY)) list = list.parentElement;
+    const frame = list.getBoundingClientRect();
+    const inView = shown.filter((el) => { const box = el.getBoundingClientRect(); return box.top >= frame.top + 40 && box.bottom <= frame.bottom - 10; });
+    return inView[1]?.getAttribute("aria-label") ?? inView[0]?.getAttribute("aria-label");
+  });
+  const pickedRow = drawer.getByTestId("search-row-highlighted");
+  async function samePlace(where) {
+    if ((await input.inputValue()) !== longQuery) throw new Error(`${label}: ${where} lost the query: ${await input.inputValue()}`);
+    const both = await searching.textContent();
+    if (!both.includes("Laptop") || !both.includes("Build box")) throw new Error(`${label}: ${where} changed the sources: ${both}`);
+    let now = null;
+    for (let tries = 0; tries < 30; tries++) {
+      now = (await listScroll(null))?.top;
+      if (now !== undefined && Math.abs(now - place) <= 2) break;
+      await page.waitForTimeout(100);
+    }
+    if (Math.abs(now - place) > 2) throw new Error(`${label}: ${where} moved the results (${place} -> ${now})`);
+    const highlighted = await pickedRow.getAttribute("aria-label").catch(() => null);
+    if (highlighted !== target) throw new Error(`${label}: ${where} lost the picked row: ${highlighted}, wanted ${target}`);
+  }
+  await drawer.getByRole("button", { name: target, exact: true }).click();
+  if (compact) {
+    await reader.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await reader.getByRole("button", { name: "Back to Search", exact: true }).click();
+    await reader.waitFor({ state: "hidden" });
+  } else {
+    await page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  }
+  await samePlace("Back from the opened row");
+  // Unmount the sidebar view and mount it again without a reload.
+  const sidebarSettings = page.getByTestId("sidebar-settings").filter({ visible: true }).first();
+  await sidebarSettings.click();
+  await page.getByText("Sidebar", { exact: true }).filter({ visible: true }).first().click();
+  await page.getByRole("button", { name: "View: Multica", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Default view", exact: true }).click();
+  await page.getByRole("button", { name: "View: Default view", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Multica", exact: true }).click();
+  if (compact) {
+    // History back stays in the app (no reload); Paseo's own Back sits under its leading region here.
+    for (let tries = 0; tries < 4 && new URL(page.url()).pathname.includes("settings"); tries++) {
+      await page.goBack();
+      await settle(page, 400);
+    }
+  } else {
+    await page.getByTestId("settings-back-to-workspace").click();
+  }
+  const remountInput = drawer.getByRole("textbox", { name: "Search Multica", exact: true });
+  if (compact) {
+    const menu = page.getByRole("button", { name: "Open menu", exact: true }).filter({ visible: true }).first();
+    for (let tries = 0; tries < 3 && !(await remountInput.isVisible()); tries++) {
+      await remountInput.or(menu).first().waitFor({ timeout: 8000 }).catch(() => {});
+      if (await remountInput.isVisible()) break;
+      if (await menu.isVisible()) await menu.click();
+      else await page.keyboard.press("Control+b");
+    }
+  }
+  await remountInput.waitFor({ timeout: 30_000 });
+  await samePlace("Mounting the sidebar again");
+  console.log(`${label}: "${longQuery}" scrolled to ${place}, ${target} opened: Back and a remount of the sidebar kept the query, both hosts, the place (±2 px) and the picked row`);
+
+  // Timings, warm (the answers are cached): a typed key to the frame whose list changes (local
+  // narrowing), and on a phone Back to the frame showing Search again. Ten trials each.
+  const stats = (values) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return { median: Math.round(sorted[Math.floor(sorted.length / 2)]), worst: Math.round(sorted[sorted.length - 1]) };
+  };
+  let pair = null;
+  for (const [a, b] of [["re", "ret"], ["pa", "pay"], ["ch", "che"], ["ca", "car"], ["on", "on-"]]) {
+    const before = await settled(a);
+    const after = await settled(b);
+    if (before.join("|") !== after.join("|")) {
+      pair = [a, b, before.join("|")];
+      break;
+    }
+  }
+  if (!pair) throw new Error(`${label}: no fixture query pair narrows the list`);
+  const narrowing = [];
+  for (let trial = 0; trial < 10; trial++) {
+    await input.fill(pair[0]);
+    await page.waitForFunction((want) => [...document.querySelectorAll('[data-testid="multica-sidebar-inbox"] [aria-label]')].filter((el) => el.getClientRects().length && /^[A-Z]+-\d+: /.test(el.getAttribute("aria-label"))).map((el) => el.getAttribute("aria-label")).join("|") === want, pair[2], { timeout: 15_000 });
+    await settle(page, 300);
+    await page.evaluate((before) => {
+      const now = () => [...document.querySelectorAll('[data-testid="multica-sidebar-inbox"] [aria-label]')].filter((el) => el.getClientRects().length && /^[A-Z]+-\d+: /.test(el.getAttribute("aria-label"))).map((el) => el.getAttribute("aria-label")).join("|");
+      window.__narrow = null;
+      addEventListener("keydown", () => {
+        const start = performance.now();
+        const tick = () => (now() !== before ? (window.__narrow = performance.now() - start) : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      }, { capture: true, once: true });
+    }, pair[2]);
+    await page.keyboard.type(pair[1].slice(pair[0].length));
+    await page.waitForFunction(() => window.__narrow !== null, null, { timeout: 15_000 });
+    narrowing.push(await page.evaluate(() => window.__narrow));
+  }
+  const narrow = stats(narrowing);
+  let backTimes = null;
+  if (compact) {
+    await settled(longQuery);
+    const returns = [];
+    for (let trial = 0; trial < 10; trial++) {
+      await drawer.getByRole("button", { name: target, exact: true }).click();
+      const backButton = reader.getByRole("button", { name: "Back to Search", exact: true });
+      await backButton.waitFor({ timeout: 30_000 });
+      await settle(page, 300);
+      await page.evaluate(() => {
+        window.__back = null;
+        addEventListener("pointerdown", () => {
+          const start = performance.now();
+          const tick = () => {
+            const reader = document.querySelector('[data-testid="multica-sidebar-ticket"]');
+            const field = [...document.querySelectorAll('[aria-label="Search Multica"]')].find((el) => el.getClientRects().length);
+            if (!reader && field) window.__back = performance.now() - start;
+            else requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        }, { capture: true, once: true });
+      });
+      await backButton.click();
+      await page.waitForFunction(() => window.__back !== null, null, { timeout: 15_000 });
+      returns.push(await page.evaluate(() => window.__back));
+    }
+    backTimes = stats(returns);
+  }
+  const load = readFileSync("/proc/loadavg", "utf8").split(" ")[0];
+  console.log(`${label} timings (10 warm trials, load ${load}): narrowing "${pair[0]}" -> "${pair[1]}" median ${narrow.median} ms, worst ${narrow.worst} ms (budget 100 ms median)${backTimes ? `; Back to Search median ${backTimes.median} ms, worst ${backTimes.worst} ms (budget 250 ms)` : ""}`);
+
+  // A slower host lands after a row was picked with the keys: the pick stays on its row.
+  if (!compact) {
+    const control = join(secondHome, "fake-multica", "comment-control.json");
+    writeFileSync(control, JSON.stringify({ readDelayMs: 3500 }));
+    try {
+      await input.fill("payment");
+      await ticketRows.first().waitFor({ timeout: 30_000 });
+      await drawer.getByText("Searching Build box…", { exact: true }).waitFor({ timeout: 10_000 });
+      await input.focus();
+      await page.keyboard.press("ArrowDown");
+      const chosen = await pickedRow.getAttribute("aria-label");
+      await drawer.getByText("Searching Build box…", { exact: true }).waitFor({ state: "hidden", timeout: 30_000 });
+      await settle(page, 400);
+      const after = await pickedRow.getAttribute("aria-label");
+      if (after !== chosen) throw new Error(`${label}: Build box landing moved the picked row from ${chosen} to ${after}`);
+      console.log(`${label}: Build box answered 3.5 s late and the picked row stayed ${chosen}`);
+    } finally {
+      rmSync(control, { force: true });
+    }
+  }
 
   // A host that fails is not "no results".
   const failFlag = join(secondHome, "fake-multica", "fail-search");

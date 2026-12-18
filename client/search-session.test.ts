@@ -44,3 +44,21 @@ test("All / Tickets shows when results mix, and while Tickets is chosen", () => 
   assert.equal(showKindChoice("all", 3, 2), true);
   assert.equal(showKindChoice("tickets", 0, 0), true);
 });
+
+test("a picked row keeps its identity when a slower source lands, and the same key on two sources stays two rows", async () => {
+  const { moveHighlight } = await import("./search-model.ts");
+  const { sourceKey } = await import("./source-key.ts");
+  const row = (source: { hostId: string; connection: string | null }, issueId: string) => `t:${sourceKey(source)}:${issueId}`;
+  // Laptop answered; the user moved to its second row.
+  const first = [row(laptop, "lum-1"), row(laptop, "lum-20")];
+  const picked = moveHighlight(first, null, 0) && moveHighlight(first, first[0], 1);
+  assert.equal(picked, row(laptop, "lum-20"));
+  // Build box lands late, above and between: the pick stays on the same row.
+  const late = [row(buildBox, "ops-1"), row(laptop, "lum-1"), row(buildBox, "ops-20"), row(laptop, "lum-20")];
+  assert.equal(moveHighlight(late, picked, 0), picked);
+  // One ticket id on two connections of one host: two rows, and the pick names one of them.
+  const twin = [row(buildBox, "ops-1"), row(buildOps, "ops-1")];
+  assert.notEqual(twin[0], twin[1]);
+  assert.equal(moveHighlight(twin, twin[1], 0), twin[1]);
+  assert.equal(moveHighlight([...twin].reverse(), twin[1], 0), twin[1]);
+});

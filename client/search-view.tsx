@@ -133,10 +133,9 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
   };
   const [chosenScope, setScopeState] = useState<string[] | null>(memory.scope ?? null);
   const setScope = (next: string[] | null) => {
-    if (session) {
-      session.scope = next;
-      session.limits = {};
-    }
+    if (session) session.scope = next;
+    // Show more starts again for the new sources, on screen and in the session alike.
+    setLimits(() => ({}));
     setScopeState(next);
   };
   // The source picker, in place above the results (which keep their place under it).
@@ -285,7 +284,8 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
       event.preventDefault();
       move(key === "ArrowDown" ? 1 : -1);
     } else if (key === "Escape") {
-      if (text) setText("");
+      if (picking) setPicking(false);
+      else if (text) setText("");
       else if (onClose) onClose();
       else input.current?.blur();
     }
@@ -323,7 +323,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
     const where = matchLabel(hit.matchSource);
     const meta = [hit.projectName, hit.assigneeName].filter(Boolean).join(" · ");
     return (
-      <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${hit.identifier}: ${hit.title}${hosts.multi ? `, on ${label(row.source)}` : ""}`} accessibilityState={{ selected: showHighlight && key === current }} onPress={() => openTicket({ source: row.source, issueId: hit.id, identifier: hit.identifier, title: hit.title })} style={({ pressed }) => rowStyle(key, pressed)}>
+      <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${hit.identifier}: ${hit.title}${hosts.multi ? `, on ${label(row.source)}` : ""}`} accessibilityState={{ selected: showHighlight && key === current }} testID={showHighlight && key === current ? "search-row-highlighted" : undefined} onPress={() => openTicket({ source: row.source, issueId: hit.id, identifier: hit.identifier, title: hit.title })} style={({ pressed }) => rowStyle(key, pressed)}>
         <StatusIcon theme={theme} category={hit.statusCategory} label={hit.statusName} size={iconSize.sm} />
         <View style={{ flex: 1, gap: space[0.5] }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
@@ -357,7 +357,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
 
   // A project, pull request, agent or recent ticket: on a phone the detail gets a line of its own.
   const simpleRow = (key: string, icon: ReactNode, title: string, detail: string | null, source: string | null, a11y: string, onPress: () => void, lead?: string) => (
-    <Pressable key={key} accessibilityRole="button" accessibilityLabel={a11y} accessibilityState={{ selected: showHighlight && key === current }} onPress={pick(key, onPress)} style={({ pressed }) => rowStyle(key, pressed)}>
+    <Pressable key={key} accessibilityRole="button" accessibilityLabel={a11y} accessibilityState={{ selected: showHighlight && key === current }} testID={showHighlight && key === current ? "search-row-highlighted" : undefined} onPress={pick(key, onPress)} style={({ pressed }) => rowStyle(key, pressed)}>
       {icon}
       {compact ? (
         <View style={{ flex: 1, gap: space[0.5] }}>
@@ -448,7 +448,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
       <View testID="search-source-picker" style={{ borderBottomWidth: 1, borderBottomColor: colors.divider }}>
         {heading(
           "Search these sources",
-          <Pressable accessibilityRole="button" accessibilityLabel="Done choosing sources" onPress={() => setPicking(false)} style={{ minHeight: compact ? heights.tap : heights.button, justifyContent: "center", paddingHorizontal: space[1] }}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Done choosing sources" onPress={() => setPicking(false)} style={{ minHeight: compact ? heights.tap : heights.button, minWidth: compact ? heights.tap : 0, alignItems: "center", justifyContent: "center", paddingHorizontal: space[1] }}>
             <Text style={{ ...font.label, color: colors.link }}>Done</Text>
           </Pressable>,
         )}
@@ -467,7 +467,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
                 <Text numberOfLines={1} style={{ flex: 1, color: colors.text, ...font.body }}>{name}</Text>
               </Pressable>
               {hosts.shown.length > 1 && (
-                <Pressable accessibilityRole="button" accessibilityLabel={`Search only ${name}`} onPress={() => setScope(onlyScope(allKeys, key))} style={{ minHeight: compact ? heights.tap : heights.button, justifyContent: "center", paddingHorizontal: space[1] }}>
+                <Pressable accessibilityRole="button" accessibilityLabel={`Search only ${name}`} onPress={() => setScope(onlyScope(allKeys, key))} style={{ minHeight: compact ? heights.tap : heights.button, minWidth: compact ? heights.tap : 0, alignItems: "center", justifyContent: "center", paddingHorizontal: space[1] }}>
                   <Text style={{ ...font.caption, color: colors.link }}>Only</Text>
                 </Pressable>
               )}
@@ -605,7 +605,9 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
   }
 
   const searchBox = (
-    <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: inputFocused ? colors.focusRing : colors.inputBorder, backgroundColor: colors.surface }}>
+    // minWidth 0 on the box and the input: a browser's input keeps an intrinsic width otherwise, which
+    // pushed Clear onto Close in a 320 px sidebar (SWE-2523 review).
+    <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[2.5], borderRadius: radii.lg, borderWidth: 1, borderColor: inputFocused ? colors.focusRing : colors.inputBorder, backgroundColor: colors.surface }}>
       <Icon name="Search" size={iconSize.md} color={colors.textMuted} />
       <TextInput
         ref={input}
@@ -626,7 +628,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
         onKeyPress={onKeyPress}
         onFocus={() => setInputFocused(true)}
         onBlur={() => setInputFocused(false)}
-        style={{ flex: 1, paddingVertical: compact ? space[3] : space[1.5], color: colors.text, ...(compact ? font.inputCompact : font.body), ...NO_OUTLINE }}
+        style={{ flex: 1, flexBasis: 0, minWidth: 0, paddingVertical: compact ? space[3] : space[1.5], color: colors.text, ...(compact ? font.inputCompact : font.body), ...NO_OUTLINE }}
       />
       {anyFetching && term !== null ? <Loading /> : null}
       {text.length > 0 && (
@@ -655,7 +657,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
             {searchBox}
             {onClose && (scoped ? (
               // The sidebar's Close ends the session, so it says so apart from the field's Clear.
-              <Pressable accessibilityRole="button" accessibilityLabel="Close search" onPress={onClose} style={({ pressed }) => ({ minHeight: heights.tap, minWidth: heights.tap, justifyContent: "center", alignItems: "center", paddingHorizontal: space[1], borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : "transparent" })}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close search" onPress={onClose} style={({ pressed }) => ({ flexShrink: 0, minHeight: heights.tap, minWidth: heights.tap, justifyContent: "center", alignItems: "center", paddingHorizontal: space[1], borderRadius: radii.md, backgroundColor: pressed ? colors.pressed : "transparent" })}>
                 <Text style={{ ...font.label, color: colors.link }}>Close</Text>
               </Pressable>
             ) : <TapTarget size={44} label="Close search" onPress={onClose}><Icon name="X" size={iconSize.md} color={colors.textMuted} /></TapTarget>)}
@@ -668,7 +670,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
             </Text>
             {canChooseSources && (
               <Pressable accessibilityRole="button" accessibilityLabel="Choose search sources" accessibilityState={{ expanded: picking }} aria-expanded={picking} onPress={() => setPicking(!picking)}
-                style={{ minHeight: heights.tap, justifyContent: "center" }}>
+                style={{ minHeight: heights.tap, minWidth: heights.tap, alignItems: "center", justifyContent: "center" }}>
                 <Text style={{ ...font.label, color: colors.link }}>Sources</Text>
               </Pressable>
             )}
@@ -681,7 +683,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
             <Text style={{ ...font.caption, color: colors.textMuted, flex: 1 }}>
               {missing.map((key) => sourceName(parseSourceKey(key))).join(", ")} {missing.length === 1 ? "is" : "are"} no longer on, so {missing.length === 1 ? "it isn't" : "they aren't"} searched.
             </Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Search every source" onPress={() => setScope(null)} style={{ minHeight: heights.tap, justifyContent: "center" }}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Search every source" onPress={() => setScope(null)} style={{ minHeight: heights.tap, minWidth: heights.tap, alignItems: "center", justifyContent: "center" }}>
               <Text style={{ ...font.label, color: colors.link }}>Search all</Text>
             </Pressable>
           </View>
@@ -693,7 +695,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
               const label = value === "all" ? "All" : "Tickets";
               return (
                 <Pressable key={value} accessibilityRole="tab" accessibilityLabel={value === "all" ? "Show all results" : "Show tickets only"} accessibilityState={{ selected }} aria-selected={selected} onPress={() => setKind(value)}
-                  style={{ minHeight: compact ? heights.tap : heights.button, justifyContent: "center" }}>
+                  style={{ minHeight: compact ? heights.tap : heights.button, minWidth: compact ? heights.tap : 0, alignItems: "center", justifyContent: "center" }}>
                   <View style={{ height: heights.button, justifyContent: "center", paddingHorizontal: space[2], borderRadius: radii.md, backgroundColor: selected ? colors.selected : "transparent" }}>
                     <Text style={{ ...font.label, color: selected ? colors.text : colors.textMuted, fontWeight: weight.semibold }}>{label}</Text>
                   </View>
