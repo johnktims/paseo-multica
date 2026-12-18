@@ -5027,6 +5027,77 @@ async function shootPhoneInboxPoc(context, page) {
       throw new Error(`Back from a switched ticket did not restore Updates over ${name}: ${underlying} -> ${page.url()}, selected=${await updates.getAttribute("aria-selected")}`);
     }
   }
+  // The reader's own stack (SWE-1662 review): a child ticket and a linked PR open on top of the ticket,
+  // and Back walks down to it and then the Inbox; Escape in a picker or the chat sheet closes only that
+  // layer; the ticket keeps Paseo's Open workspace, which leaves the drawer for that workspace.
+  const checkout = join(home, "phone-inbox-workspaces", "Retry timeouts");
+  if (!existsSync(join(checkout, ".git"))) {
+    mkdirSync(checkout, { recursive: true });
+    const git = (...args) => execFileSync("git", ["-C", checkout, "-c", "user.name=Dev", "-c", "user.email=dev@example.invalid", ...args]);
+    git("init", "-q", "-b", "lum-1-retry-timeouts");
+    writeFileSync(join(checkout, "README.md"), "# checkout-web\n");
+    git("add", "README.md");
+    git("commit", "-qm", "Initial commit");
+    execFileSync(process.env.PASEO_DEV_BIN || "paseo", [
+      "--host", fixtureHost, "workspace", "create", "--isolation", "local", "--path", checkout, "--title", "Retry timeouts", "--json",
+    ], { encoding: "utf8" });
+  }
+  const stackUrl = page.url();
+  await showDrawer();
+  await find.click();
+  await search.fill("LUM-1");
+  await drawer.getByRole("button", { name: /^LUM-1: / }).click();
+  await reader.getByRole("button", { name: /^LUM-1: .*Scroll to the top/ }).waitFor();
+  const visibleIn = (locator) => locator.filter({ visible: true }).first();
+  const properties = visibleIn(reader.getByRole("button", { name: "Show properties", exact: true }));
+  await properties.scrollIntoViewIfNeeded();
+  await properties.click();
+  const status = visibleIn(reader.getByRole("button", { name: "Change status", exact: true }));
+  await status.scrollIntoViewIfNeeded();
+  await status.click();
+  await visibleIn(page.getByRole("button", { name: "Set status Done", exact: true })).waitFor();
+  await page.keyboard.press("Escape");
+  await visibleIn(page.getByRole("button", { name: "Set status Done", exact: true })).waitFor({ state: "hidden" });
+  await page.waitForTimeout(400);
+  if (!(await reader.isVisible())) throw new Error("Escape in the status picker also closed the sidebar reader");
+  const chat = visibleIn(reader.getByRole("button", { name: "Chat", exact: true }));
+  let chatChecked = false;
+  if (await chat.isVisible()) {
+    await chat.click();
+    await visibleIn(page.getByRole("button", { name: "Close chat", exact: true })).waitFor();
+    await page.keyboard.press("Escape");
+    await visibleIn(page.getByRole("button", { name: "Close chat", exact: true })).waitFor({ state: "hidden" });
+    await page.waitForTimeout(400);
+    if (!(await reader.isVisible())) throw new Error("Escape in the chat sheet also closed the sidebar reader");
+    chatChecked = true;
+  }
+  const openWorkspace = visibleIn(reader.getByRole("button", { name: "Open workspace Retry timeouts", exact: true }));
+  await openWorkspace.waitFor({ timeout: 15_000 });
+  await visibleIn(reader.getByRole("button", { name: "Open sub-issue LUM-3", exact: true })).click();
+  await reader.getByRole("button", { name: /^LUM-3: .*Scroll to the top/ }).waitFor();
+  const prCard = visibleIn(reader.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 102", exact: true }));
+  await prCard.click();
+  const toLum3 = reader.getByRole("button", { name: "Back to LUM-3", exact: true });
+  await toLum3.waitFor();
+  await shoot(page, "phone-inbox-poc-sidebar-pr");
+  if (page.url() !== stackUrl) throw new Error(`Opening a child ticket and its PR changed the underlying route: ${stackUrl} -> ${page.url()}`);
+  await toLum3.click();
+  await reader.getByRole("button", { name: /^LUM-3: .*Scroll to the top/ }).waitFor();
+  await reader.getByRole("button", { name: "Back to LUM-1", exact: true }).click();
+  await reader.getByRole("button", { name: /^LUM-1: .*Scroll to the top/ }).waitFor();
+  await back.click();
+  await reader.waitFor({ state: "hidden" });
+  await drawer.getByRole("tab", { name: "Show Needs me", exact: true }).or(drawer.getByRole("tab", { name: "Show Updates", exact: true })).first().waitFor();
+  if (page.url() !== stackUrl) throw new Error("Back through the reader's stack changed the underlying route");
+  await find.click();
+  await search.fill("LUM-1");
+  await drawer.getByRole("button", { name: /^LUM-1: / }).click();
+  await openWorkspace.click();
+  await reader.waitFor({ state: "hidden" });
+  await page.getByText("Retry timeouts", { exact: true }).filter({ visible: true }).first().waitFor();
+  if (page.url() === stackUrl || !new URL(page.url()).pathname.includes("/workspace/")) throw new Error(`Open workspace from the reader did not open the workspace: ${page.url()}`);
+  console.log(`phone POC: reader Back walked PR -> LUM-3 -> LUM-1 -> Inbox on one route, Escape closed only the status picker${chatChecked ? " and the chat sheet" : " (no chat button in the reader)"}, and Open workspace left for the workspace`);
+  await showDrawer();
   await cdp.detach();
   console.log("phone POC: one Back and the touch edge gesture restored the visible drawer over two workspaces, including scroll, tab and filter checks");
   await openIssues.click();

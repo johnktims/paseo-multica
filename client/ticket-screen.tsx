@@ -9,7 +9,7 @@ import { buildNavigationQueue, wrapIndex } from "./queue";
 import { RapidBanner, RapidBar, ticketNavigation, useRapid, type RapidTarget } from "./rapid-view";
 import { TicketPage } from "./ticket-page";
 import { sourceKey, sourceParams, useSource } from "./source";
-import { openInPlace, useOpener } from "./open-on";
+import { openInPlace, useInSidebarReader, useOpener } from "./open-on";
 import { useViewPrefs } from "./view-prefs";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 
@@ -34,6 +34,7 @@ interface TicketScreenProps {
 export function TicketScreen({ theme, compact, issueId, hostKey, highlightCommentId, forceLatest, issues, onBack, backLabel, openScreen, onOpenPr }: TicketScreenProps) {
   const source = useSource();
   const opener = useOpener(openScreen);
+  const inReader = useInSidebarReader();
   const me = useMe();
   const { categories, boardView } = useViewPrefs().prefs;
   const [current, setCurrent] = useState(issueId);
@@ -80,7 +81,9 @@ export function TicketScreen({ theme, compact, issueId, hostKey, highlightCommen
       navigation={ticketNavigation(rapid, index >= 0 && queue.length > 1 ? { previous: () => move(-1), next: () => move(1) } : null)}
       menu={compact ? [{ label: "Jump to next", checked: rapid.on, onPress: () => rapid.setOn(!rapid.on) }] : undefined}
       onOpenPr={(repo, number) => (onOpenPr ? onOpenPr(repo, number, current) : opener.open(source.hostId, { screenId: "pr", params: { repo, number: String(number), issueId: current, from: "ticket", ...sourceParams(source) } }))}
-      onOpenIssue={open}
+      onOpenIssue={inReader
+        ? (id, identifier) => opener.open(source.hostId, { screenId: "issue", params: { issueId: id, scope: "all", ...sourceParams(source), ...(identifier ? { identifier } : {}), ...(compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } })
+        : open}
       rapid={
         <>
           {compact ? null : <RapidBar theme={theme} rapid={rapid} compact={compact} navigation={false} />}

@@ -21,6 +21,12 @@ let advancing = false;
 
 // Opens a ticket as the next one in a queue: the phone's ticket reader swaps it in place, where a
 // followed link goes on top with a way back. Routed screens open it as before.
+// True inside the phone's sidebar reader, where a followed ticket link opens on the reader's stack
+// (so Back returns to the ticket it came from) instead of replacing the ticket in place.
+export function useInSidebarReader(): boolean {
+  return useContext(SidebarTicketNavigation) !== null;
+}
+
 export function openInPlace(open: () => void) {
   advancing = true;
   try {

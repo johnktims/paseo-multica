@@ -3,7 +3,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useMemo, useRef } from "react";
 import { KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, SafeAreaView, Text, View } from "react-native";
 import { IssueScreen } from "./issue-screen";
-import { layerOpen } from "./layers";
+import { closeTopLayer } from "./layers";
 import { paletteOf } from "./palette";
 import type { PaseoNavInput } from "./paseo-nav";
 import { PrScreen } from "./pr-screen";
@@ -19,10 +19,16 @@ type ReaderProps = Pick<PluginScreenProps, "theme" | "layout" | "host"> & {
   openScreen(input: PluginOpenScreenInput): void;
 };
 
-const entryTitle = (entry: ReaderEntry) =>
+// An Inbox ticket's screen title is "Inbox"; the reader names the ticket itself, so Back to it is not
+// mistaken for Back to the Inbox.
+const entryName = (entry: ReaderEntry) =>
   entry.screenId === "pr"
     ? `${(entry.params.repo ?? "").split("/").pop()}#${entry.params.number ?? ""}`
-    : issueScreenTitle(entry.params, { moved: false, inboxList: false });
+    : entry.params.identifier ?? "the ticket";
+const entryTitle = (entry: ReaderEntry) =>
+  entry.screenId === "pr" || !entry.params.identifier
+    ? entryName(entry)
+    : issueScreenTitle({ identifier: entry.params.identifier, title: entry.params.title }, { moved: false, inboxList: false });
 
 // Paseo's openScreen switches the phone out of the sidebar and pushes a route. A native modal
 // keeps the actual drawer underneath, including its mounted list and scroll position. It holds a
@@ -41,12 +47,12 @@ export function SidebarTicket({ stack, paseo, onBack, onClose, ...screen }: Read
   }), []);
   const top = stack[stack.length - 1];
   const below = stack[stack.length - 2];
-  const backLabel = below ? `Back to ${entryTitle(below)}` : "Back to Inbox";
+  const backLabel = below ? `Back to ${entryName(below)}` : "Back to Inbox";
 
   return (
     // Escape and Android's Back reach this modal even while a picker or the chat sheet is open on
     // top of it; then they are that layer's, and only it closes.
-    <Modal visible presentationStyle="fullScreen" animationType="none" onRequestClose={() => { if (!layerOpen()) onBack(); }}>
+    <Modal visible presentationStyle="fullScreen" animationType="none" onRequestClose={() => { if (!closeTopLayer()) onBack(); }}>
       <SafeAreaView style={{ flex: 1, backgroundColor: colors.page }}>
         <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
           <View {...edgeBack.panHandlers} testID="multica-sidebar-ticket" style={{ flex: 1 }}>
