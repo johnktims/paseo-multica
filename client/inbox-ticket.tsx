@@ -12,7 +12,7 @@ import { nextAfter, rowKey } from "./inbox-list";
 import { useShownHosts } from "./hosts";
 import { RapidBanner, RapidBar, ticketNavigation, useRapid } from "./rapid-view";
 import { SourceProvider, sourceOf, sourceParams } from "./source";
-import { useOpener } from "./open-on";
+import { openInPlace, useOpener } from "./open-on";
 import { HeaderButton, TicketPage } from "./ticket-page";
 import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { useFabInset } from "./chat-panel";
@@ -196,7 +196,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
         onOpenActive={compact ? (entry) => {
           const target = parseSourceKey(entry.source);
           if (target.hostId === source.hostId) onSelect({ ...target, issueId: entry.issueId, identifier: entry.identifier, title: entry.title });
-          else opener.open(target.hostId, activeTicketInput(entry));
+          else openInPlace(() => opener.open(target.hostId, activeTicketInput(entry)));
         } : undefined}
         navigation={navigation}
         menu={menu}

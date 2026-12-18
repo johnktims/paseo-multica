@@ -13,8 +13,22 @@ import { planOpen, type ScreenInput } from "./routing";
 
 export type OpenScreen = (input: PluginOpenScreenInput) => void;
 
-// An open sidebar ticket can handle navigation without adding Paseo history entries.
-export const SidebarTicketNavigation = createContext<((target: string, input: ScreenInput) => void) | null>(null);
+// An open sidebar ticket can handle navigation without adding Paseo history entries. `inPlace` says
+// the ticket advances (Next, Previous, Active, the Inbox queue) rather than following a link.
+export const SidebarTicketNavigation = createContext<((target: string, input: ScreenInput, inPlace: boolean) => void) | null>(null);
+
+let advancing = false;
+
+// Opens a ticket as the next one in a queue: the phone's ticket reader swaps it in place, where a
+// followed link goes on top with a way back. Routed screens open it as before.
+export function openInPlace(open: () => void) {
+  advancing = true;
+  try {
+    open();
+  } finally {
+    advancing = false;
+  }
+}
 
 interface Entry {
   queryKey: readonly unknown[];
@@ -79,7 +93,7 @@ export function useOpenOn(openScreen: OpenScreen, host: string): (target: string
   const cache = useQueryClient();
   const sidebarNavigation = useContext(SidebarTicketNavigation);
   return useCallback((target: string, input: ScreenInput) => {
-    if (sidebarNavigation) sidebarNavigation(target, input);
+    if (sidebarNavigation) sidebarNavigation(target, input, advancing);
     else openOn(target, input, { host, openScreen }, cache);
   }, [sidebarNavigation, openScreen, host, cache]);
 }

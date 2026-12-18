@@ -12,8 +12,9 @@ import { ScreenRoot } from "./screen-root";
 import { WithWorkspaceRail } from "./workspace-rail";
 import { TicketPage } from "./ticket-page";
 import { useOpenOn } from "./open-on";
+import type { PaseoNavInput } from "./paseo-nav";
 
-export function PriorityReview({ theme, layout, host, navigation, params, openScreen }: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void }) {
+export function PriorityReview({ theme, layout, host, navigation, params, openScreen, paseo }: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void; paseo?: PaseoNavInput }) {
   const hosts = useHosts();
   const colors = paletteOf(theme);
   const initialSource = recordSource(params, host.id);
@@ -50,7 +51,7 @@ export function PriorityReview({ theme, layout, host, navigation, params, openSc
 
   return (
     <ScreenRoot screenHost={host.id} source={record} keys={{ theme, compact: layout.compact }}
-      paseo={{ kind: "screen", hostId: host.id, navigation }}
+      paseo={paseo ?? { kind: "screen", hostId: host.id, navigation }}
       chat={{ theme, compact: layout.compact, params: reviewParams, openScreen }}>
       <WithWorkspaceRail theme={theme} compact={layout.compact} openScreen={openScreen}>
       {ready && !current && <ListEmpty theme={theme} title={tickets.length ? "Priority ticket cleared" : "Priority is empty"} hint="Open the sidebar to pick what to focus on next." />}

@@ -10,7 +10,8 @@ import { ScreenRoot } from "./screen-root";
 import { recordSource, sourceKey, sourceParams } from "./source";
 import { ticketDraftPrefix } from "./drafts";
 import { MovedScreen } from "./moved";
-import { useOpener } from "./open-on";
+import { openInPlace, useOpener } from "./open-on";
+import type { PaseoNavInput } from "./paseo-nav";
 import { movedByPicker } from "./routing";
 import { useShownHosts } from "./hosts";
 import { INBOX_LIST_SCOPE, INBOX_TICKET_SCOPE, TicketQueue } from "./ticket-queue";
@@ -26,10 +27,12 @@ export function isInboxScope(scope: string | undefined): boolean {
 
 // `host` and `connection` name where the ticket lives; without them (older links, pushes from the
 // host itself) it is the screen's host and the connection the push names, else the default one.
-export function IssueScreen(props: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void }) {
+// `paseo` replaces the screen's own Paseo navigation: the phone's ticket reader over the Inbox drawer
+// passes the sidebar view's, so the ticket can still open its Paseo workspaces, agents and terminals.
+export function IssueScreen(props: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void; paseo?: PaseoNavInput }) {
   const { theme, layout, params, host, openScreen } = props;
   const moved = movedByPicker(params, host.id);
-  const paseo = { kind: "screen" as const, hostId: host.id, navigation: props.navigation };
+  const paseo: PaseoNavInput = props.paseo ?? { kind: "screen", hostId: host.id, navigation: props.navigation };
   const chat = { theme, compact: layout.compact, params, openScreen };
   const source = recordSource(params, host.id);
   // A ticket moved by Paseo's host picker (routing.ts). Lists aren't: they show the hosts the
@@ -76,7 +79,7 @@ function InboxTicketScreen({ theme, compact, first, hostKey, openScreen }: { the
   // shown (client/screen-title.ts).
   const select = (next: TicketRef | null) => {
     if (next && next.hostId !== hosts.screenHost) {
-      opener.open(next.hostId, { screenId: "issue", params: { issueId: next.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}), ...(next.title ? { title: next.title } : {}) } });
+      openInPlace(() => opener.open(next.hostId, { screenId: "issue", params: { issueId: next.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(next), ...(next.identifier ? { identifier: next.identifier } : {}), ...(next.title ? { title: next.title } : {}) } }));
     } else setCurrent(next);
   };
   if (current) return <InboxTicket theme={theme} compact={compact} ticket={current} onSelect={select} openScreen={openScreen} hostKey={hostKey} />;

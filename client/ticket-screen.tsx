@@ -9,7 +9,7 @@ import { buildNavigationQueue, wrapIndex } from "./queue";
 import { RapidBanner, RapidBar, ticketNavigation, useRapid, type RapidTarget } from "./rapid-view";
 import { TicketPage } from "./ticket-page";
 import { sourceKey, sourceParams, useSource } from "./source";
-import { useOpener } from "./open-on";
+import { openInPlace, useOpener } from "./open-on";
 import { useViewPrefs } from "./view-prefs";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
 
@@ -50,7 +50,7 @@ export function TicketScreen({ theme, compact, issueId, hostKey, highlightCommen
   // Next can lead to another host's ticket (an unread inbox item there): that opens its own screen,
   // on its host.
   const jump = (target: RapidTarget) =>
-    sourceKey(target.source) === sourceKey(source) ? open(target.issueId) : opener.open(target.source.hostId, { screenId: "issue", params: { issueId: target.issueId, scope: "all", ...sourceParams(target.source), ...(target.identifier ? { identifier: target.identifier } : {}), ...(compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } });
+    sourceKey(target.source) === sourceKey(source) ? open(target.issueId) : openInPlace(() => opener.open(target.source.hostId, { screenId: "issue", params: { issueId: target.issueId, scope: "all", ...sourceParams(target.source), ...(target.identifier ? { identifier: target.identifier } : {}), ...(compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } }));
   const rapid = useRapid({ currentId: current, jump, openBoard: () => (onBack ? onBack() : opener.openBoard()) });
 
   function move(delta: number) {
@@ -72,7 +72,7 @@ export function TicketScreen({ theme, compact, issueId, hostKey, highlightCommen
       onOpenActive={compact ? (ticket) => {
         const target = parseSourceKey(ticket.source);
         if (ticket.source === sourceKey(source)) open(ticket.issueId);
-        else opener.open(target.hostId, activeTicketInput(ticket));
+        else openInPlace(() => opener.open(target.hostId, activeTicketInput(ticket)));
       } : undefined}
       onOpenInbox={compact && forceLatest ? () => opener.open(source.hostId, {
         screenId: "issue", params: { ...sourceParams(source), connection: source.connection ?? "default", scope: "inbox-list" },
