@@ -24,6 +24,8 @@ export function PriorityHandle({ theme, title, add, drop }: { theme: PluginTheme
     onPanResponderRelease: (_, gesture) => {
       latest.current.drop.end(gesture.moveX, gesture.moveY, latest.current.add);
     },
+    // A drag to Priority keeps the touch: the sidebar's panel swipe never takes it over.
+    onPanResponderTerminationRequest: () => false,
     onPanResponderTerminate: () => latest.current.drop.cancel(),
   }), []);
   return (

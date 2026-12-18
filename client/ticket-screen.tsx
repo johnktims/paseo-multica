@@ -12,6 +12,7 @@ import { sourceKey, sourceParams, useSource } from "./source";
 import { openInPlace, useInSidebarReader, useOpener } from "./open-on";
 import { useViewPrefs } from "./view-prefs";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
+import { useInboxSidebar } from "./sidebar-presence";
 
 interface TicketScreenProps {
   theme: PluginTheme;
@@ -35,6 +36,8 @@ export function TicketScreen({ theme, compact, issueId, hostKey, highlightCommen
   const source = useSource();
   const opener = useOpener(openScreen);
   const inReader = useInSidebarReader();
+  // The Multica sidebar holds the Inbox, so the ticket has no button to open another one.
+  const inboxInSidebar = useInboxSidebar();
   const me = useMe();
   const { categories, boardView } = useViewPrefs().prefs;
   const [current, setCurrent] = useState(issueId);
@@ -75,7 +78,7 @@ export function TicketScreen({ theme, compact, issueId, hostKey, highlightCommen
         if (ticket.source === sourceKey(source)) open(ticket.issueId);
         else openInPlace(() => opener.open(target.hostId, activeTicketInput(ticket)));
       } : undefined}
-      onOpenInbox={compact && forceLatest ? () => opener.open(source.hostId, {
+      onOpenInbox={compact && forceLatest && !inboxInSidebar ? () => opener.open(source.hostId, {
         screenId: "issue", params: { ...sourceParams(source), connection: source.connection ?? "default", scope: "inbox-list" },
       }) : undefined}
       navigation={ticketNavigation(rapid, index >= 0 && queue.length > 1 ? { previous: () => move(-1), next: () => move(1) } : null)}

@@ -1,10 +1,12 @@
-import { useReportShownTicket } from "./open-on";
+import { useInSidebarReader, useReportShownTicket } from "./open-on";
 import { countRender } from "./perf";
 import { adjacentActive, keepActive, removeActive, selectActive, useActiveTickets } from "./active-tickets";
 import { sameActiveTicket } from "./active-tickets-model";
 import type { RecentTicket } from "../shared/contracts";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { sourceKey, useRpc, useKey, useSource } from "./source";
+import { useWorkspaceTicket } from "./sidebar-presence";
+import { ticketIdentity } from "./reader-stack";
 import { useCommentsLoader } from "./issues-query";
 import { entriesFor, laneOf } from "./outbox";
 import { forgetShown, useOutboxEntries, useShownTicket } from "./outbox-store";
@@ -310,6 +312,9 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     if (text) setConfirmed({ label: item.label, text });
     else setMenuOpen(false);
   };
+  // In the workspace: the sidebar's swipe left goes back to this ticket only while it is here.
+  const inSidebarReader = useInSidebarReader();
+  useWorkspaceTicket(inSidebarReader ? null : ticketIdentity(source, issueId));
   // Search's "Recently opened", on this device.
   useRememberOpenedTicket(source, issue.data ? { issueId, identifier: issue.data.identifier, title: issue.data.title } : null);
   useReportShownTicket(issue.data ? { issueId, identifier: issue.data.identifier, title: issue.data.title } : null);

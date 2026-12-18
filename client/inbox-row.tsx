@@ -81,7 +81,8 @@ function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen,
         rest(target);
         latest.current.onSwipeOpen(target !== 0);
       },
-      onPanResponderTerminationRequest: () => true,
+      // Once the row has the swipe it keeps it: the sidebar's panel swipe never takes it over.
+      onPanResponderTerminationRequest: () => false,
       onPanResponderTerminate: () => rest(start.current),
     }),
   ).current;

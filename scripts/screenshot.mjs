@@ -5363,6 +5363,120 @@ async function shootPhoneInboxPoc(context, page) {
   }
   if (page.url() !== workspaceUrl || await reader.isVisible()) throw new Error("One Back did not return to the visible Inbox");
 
+  // SWE-2401: a swipe switches between the ticket and the sidebar's Inbox. Right over the ticket shows
+  // the drawer as it was; left in the drawer (Paseo's own gesture closes it) leaves the last ticket
+  // in the workspace underneath, once, however often you swipe.
+  async function swipeAt(x0, x1, y) {
+    await touch("touchStart", [{ x: x0, y }]);
+    for (let step = 1; step <= 8; step++) {
+      await touch("touchMove", [{ x: x0 + ((x1 - x0) * step) / 8, y }]);
+      await page.waitForTimeout(16);
+    }
+    await touch("touchEnd", []);
+  }
+  await drawerRow.click();
+  await composer.waitFor();
+  // No switch from a drag that drifts into a vertical one, or from a drag in the text being edited.
+  await touch("touchStart", [{ x: 150, y: 500 }]);
+  for (const [x, y] of [[170, 500], [195, 500], [215, 500], [235, 560], [255, 640], [270, 700]]) {
+    await touch("touchMove", [{ x, y }]);
+    await page.waitForTimeout(16);
+  }
+  await touch("touchEnd", []);
+  await page.waitForTimeout(600);
+  if (!(await reader.isVisible())) throw new Error("A drag that drifted into a vertical one closed the reader");
+  await composer.click();
+  const field = await composer.boundingBox();
+  await swipeAt(field.x + 20, field.x + field.width - 10, field.y + field.height / 2);
+  await page.waitForTimeout(600);
+  if (!(await reader.isVisible())) throw new Error("A drag in the comment being edited closed the reader");
+  await composer.blur();
+  await swipeAt(150, 330, 500);
+  await reader.waitFor({ state: "hidden" });
+  await drawerRow.waitFor();
+  if (page.url() !== workspaceUrl) throw new Error("Swiping right from the ticket changed the underlying route");
+  // Resume names the ticket the swipe left goes to, as a visible 44 pt button at every phone width.
+  const resume = (key) => drawer.getByRole("button", { name: `Resume ${key}`, exact: true });
+  for (const width of [390, 360, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const fits = (box) => box && box.height >= 44 && box.x >= 0 && box.x + box.width <= width + 1;
+    let box = await resume("LUM-12").boundingBox();
+    for (let tries = 0; tries < 20 && !fits(box); tries++) {
+      await page.waitForTimeout(100);
+      box = await resume("LUM-12").boundingBox();
+    }
+    if (!box || box.height < 44 || box.x < 0 || box.x + box.width > width + 1) throw new Error(`Resume LUM-12 was missing or cut off at ${width} px: ${JSON.stringify(box)}`);
+    if (width === 320) await shoot(page, "phone-sidebar-resume");
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  // A vertical drag scrolls the Inbox and never switches.
+  await touch("touchStart", [{ x: 200, y: 600 }]);
+  for (const dy of [30, 80, 160, 260]) await touch("touchMove", [{ x: 206, y: 600 - dy }]);
+  await touch("touchEnd", []);
+  await page.waitForTimeout(500);
+  if (!(await drawer.isVisible()) || page.url() !== workspaceUrl) throw new Error("A vertical drag in the drawer switched views");
+  await swipeAt(250, 80, 300);
+  await drawer.waitFor({ state: "hidden" });
+  await page.waitForURL((target) => target.pathname.endsWith("/plugin/multica/surface/issue") && target.searchParams.get("param.identifier") === "LUM-12");
+  await composer.waitFor();
+  const swipedTo = page.url();
+  const depth = () => page.evaluate(() => history.length);
+  const swipedDepth = await depth();
+  await shoot(page, "phone-sidebar-swipe-ticket");
+  await page.keyboard.press("Control+b");
+  await drawerRow.waitFor();
+  await page.waitForTimeout(800);
+  await swipeAt(250, 80, 300);
+  await drawer.waitFor({ state: "hidden" });
+  if (page.url() !== swipedTo || (await depth()) !== swipedDepth) throw new Error("A second swipe left pushed the same ticket again");
+  // Resume from the keyboard does the same, without another history entry.
+  await page.keyboard.press("Control+b");
+  await resume("LUM-12").focus();
+  await page.keyboard.press("Enter");
+  await drawer.waitFor({ state: "hidden" });
+  await button(/^LUM-12: .*Scroll to the top/).waitFor();
+  if (page.url() !== swipedTo || (await depth()) !== swipedDepth) throw new Error("Resume pushed the ticket already in the workspace again");
+  // After the sidebar sends the workspace elsewhere (Issues), the same ticket opened again comes back
+  // with a swipe left.
+  await page.keyboard.press("Control+b");
+  await drawerRow.waitFor();
+  await openIssues.click();
+  await drawer.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: /^Pull requests, / }).filter({ visible: true }).first().waitFor();
+  const multicaHome = page.url();
+  await page.keyboard.press("Control+b");
+  await drawerRow.waitFor();
+  await drawerRow.click();
+  await reader.waitFor();
+  await reader.getByRole("button", { name: /^LUM-12: .*Scroll to the top/ }).waitFor();
+  await swipeAt(150, 330, 500);
+  await reader.waitFor({ state: "hidden" });
+  await drawerRow.waitFor();
+  await page.waitForTimeout(800);
+  await swipeAt(250, 80, 300);
+  await drawer.waitFor({ state: "hidden" });
+  await page.waitForURL((target) => target.href !== multicaHome && target.pathname.endsWith("/plugin/multica/surface/issue") && target.searchParams.get("param.identifier") === "LUM-12");
+  await button(/^LUM-12: .*Scroll to the top/).waitFor();
+  // And with Resume after Issues, without a swipe: back to LUM-12, one entry deeper, then no deeper.
+  await page.keyboard.press("Control+b");
+  await openIssues.click();
+  await drawer.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: /^Pull requests, / }).filter({ visible: true }).first().waitFor();
+  const homeDepth = await depth();
+  await page.keyboard.press("Control+b");
+  await resume("LUM-12").click();
+  await drawer.waitFor({ state: "hidden" });
+  await page.waitForURL((target) => target.pathname.endsWith("/plugin/multica/surface/issue") && target.searchParams.get("param.identifier") === "LUM-12");
+  await button(/^LUM-12: .*Scroll to the top/).waitFor();
+  if ((await depth()) !== homeDepth + 1) throw new Error(`Resume after Issues added ${(await depth()) - homeDepth} history entries`);
+  await page.keyboard.press("Control+b");
+  await resume("LUM-12").click();
+  await drawer.waitFor({ state: "hidden" });
+  if ((await depth()) !== homeDepth + 1) throw new Error("A repeated Resume grew the history");
+  await page.goto(workspaceUrl);
+  await showDrawer();
+  console.log("phone POC: swipe right from the ticket to the drawer, swipe left and Resume (touch and keyboard, 320-390 px) to the ticket in the workspace with no history growth on repeats; vertical, drifting and text-edit drags never switch");
+
   const fixtureHost = `127.0.0.1:${readFileSync(join(home, "port"), "utf8").trim()}`;
   const serverId = readFileSync(join(home, "server-id"), "utf8").trim();
   if (new URL(url).host !== fixtureHost) throw new Error("The phone Inbox regression needs the isolated fixture daemon");
@@ -5427,10 +5541,28 @@ async function shootPhoneInboxPoc(context, page) {
     await reader.waitFor({ state: "hidden" });
     if (await search.filter({ visible: true }).first().inputValue() !== "LUM-4") throw new Error(`Back to ${name}'s drawer lost its Search`);
     await closeSearch.click();
+    // Back and the edge swipe leave Resume on the ticket the reader moved to.
+    await drawer.getByRole("button", { name: "Resume LUM-3", exact: true }).waitFor();
     await updates.waitFor();
     await markMatching.waitFor();
     if (!new URL(underlying).pathname.includes("/workspace/") || page.url() !== underlying || await updates.getAttribute("aria-selected") !== "true") {
       throw new Error(`Back from a switched ticket did not restore Updates over ${name}: ${underlying} -> ${page.url()}, selected=${await updates.getAttribute("aria-selected")}`);
+    }
+    if (name !== "Release notes") {
+      // SWE-2401: a swipe left follows the ticket the reader moved to (LUM-3), not the one it opened.
+      await swipeAt(250, 80, 300);
+      await drawer.waitFor({ state: "hidden" });
+      await page.waitForURL((target) => target.pathname.endsWith("/plugin/multica/surface/issue") && target.searchParams.get("param.identifier") === "LUM-3");
+      await button(/^LUM-3: .*Scroll to the top/).waitFor();
+      if (await button(/^LUM-4: .*Scroll to the top/).isVisible()) throw new Error("The swipe left showed the ticket the reader opened, not the one it moved to");
+      const advancedDepth = await page.evaluate(() => history.length);
+      await page.keyboard.press("Control+b");
+      await drawer.getByRole("button", { name: "Resume LUM-3", exact: true }).click();
+      await drawer.waitFor({ state: "hidden" });
+      await button(/^LUM-3: .*Scroll to the top/).waitFor();
+      if (await page.evaluate(() => history.length) !== advancedDepth) throw new Error("Resume after an advance pushed LUM-3 again");
+      await page.goto(underlying);
+      await showDrawer();
     }
   }
   // The reader's own stack (SWE-1662 review): a child ticket and a linked PR open on top of the ticket,
@@ -5507,7 +5639,6 @@ async function shootPhoneInboxPoc(context, page) {
   if (await search.filter({ visible: true }).first().inputValue() !== "LUM-1") throw new Error("The drawer lost its Search after Open workspace");
   await closeSearch.click();
   await closeSearch.waitFor({ state: "hidden" });
-  await cdp.detach();
   console.log("phone POC: one Back and the touch edge gesture restored the visible drawer over two workspaces, including scroll, tab and filter checks");
   await openIssues.click();
   await drawer.waitFor({ state: "hidden" });
@@ -5520,6 +5651,82 @@ async function shootPhoneInboxPoc(context, page) {
   if (new URL(page.url()).searchParams.get("param.section") !== "board") throw new Error("Issues did not open its board in the workspace");
   await shoot(page, "phone-inbox-poc-sidebar-home");
   console.log("phone POC: the drawer is the Inbox alone, its toolbar and tabs fit 320 px, the scroll offset survived a ticket, and Issues led to Multica's home and board");
+
+  // SWE-2401: cold links to the Inbox show Multica's home under Paseo's header "Multica", not "Inbox".
+  const coldInboxList = new URL(inbox);
+  coldInboxList.pathname = coldInboxList.pathname.replace(/surface\/board$/, "surface/issue");
+  coldInboxList.search = new URLSearchParams({ "param.issueId": "", "param.scope": "inbox-list", "param.connection": "default" }).toString();
+  for (const cold of [inbox, coldInboxList.href]) {
+    await page.goto(cold);
+    await page.getByRole("button", { name: /^Pull requests, / }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await expectSurfaceTitle(page, "Multica", `phone cold link ${new URL(cold).pathname.split("/").pop()}`);
+  }
+  console.log("phone POC: both cold Inbox links show Multica's home titled Multica");
+
+  // SWE-2401: after the drawer switches connection, Resume and the left swipe bring back the ticket
+  // from its own connection, one history entry each, with the comment drafted before the switch.
+  await page.goto(`${url}settings`);
+  await page.getByText("Plugins", { exact: true }).first().click();
+  await page.getByText("multica", { exact: true }).first().click();
+  await page.getByTestId("plugin-settings-tab-connections").click();
+  await page.getByTestId("multica-connections").waitFor({ timeout: 30_000 });
+  await fillSetting(page, "multica-connection-label", "Operations");
+  await fillSetting(page, "multica-connection-profile", "ops");
+  await pressIn(page, "multica-connection-add");
+  await page.locator("[data-testid^=\"multica-connection-operations-\"]").first().waitFor({ timeout: 15_000 });
+  await page.goto(inbox);
+  await page.getByRole("button", { name: /^Pull requests, / }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await showDrawer();
+  const operations = drawer.getByRole("button", { name: "Connection Operations", exact: true });
+  await operations.waitFor({ timeout: 30_000 });
+  const clearFilters = drawer.getByRole("button", { name: "Clear filters", exact: true });
+  if (await clearFilters.isVisible()) await clearFilters.click();
+  await drawerRow.click();
+  await composer.waitFor();
+  const draft = "Drafted on Lumen before the switch.";
+  await composer.fill(draft);
+  await back.click();
+  await reader.waitFor({ state: "hidden" });
+  await operations.click();
+  await drawerRow.waitFor({ state: "hidden", timeout: 30_000 });
+  if (!(await resume("LUM-12").isVisible())) throw new Error("Switching the drawer's connection dropped Resume LUM-12");
+  const lumenTicket = (target) => target.pathname.endsWith("/plugin/multica/surface/issue") && target.searchParams.get("param.identifier") === "LUM-12" && (target.searchParams.get("param.connection") ?? "default") === "default";
+  // Where in the history the page is (history.length can't tell a push from replacing a forward entry).
+  const entryIndex = () => page.evaluate(() => navigation.currentEntry.index);
+  const checkBack = async (how, before) => {
+    await page.waitForURL(lumenTicket, { timeout: 15_000 });
+    await button(/^LUM-12: .*Scroll to the top/).waitFor();
+    if ((await entryIndex()) !== before + 1) throw new Error(`${how} after switching connection moved ${(await entryIndex()) - before} history entries`);
+    if ((await composer.inputValue()) !== draft) throw new Error(`${how} after switching connection lost the draft: "${await composer.inputValue()}"`);
+  };
+  let before = await entryIndex();
+  await showDrawer();
+  await resume("LUM-12").click();
+  await drawer.waitFor({ state: "hidden" });
+  await checkBack("Resume", before);
+  await page.goBack();
+  await page.getByRole("button", { name: /^Pull requests, / }).filter({ visible: true }).first().waitFor();
+  before = await entryIndex();
+  await showDrawer();
+  await page.waitForTimeout(800);
+  await swipeAt(250, 80, 300);
+  await drawer.waitFor({ state: "hidden" });
+  await checkBack("The left swipe", before);
+  await composer.fill("");
+  await cdp.detach();
+  console.log("phone POC: after switching the drawer to Operations, Resume and the left swipe each pushed Lumen's LUM-12 once, with its draft");
+}
+
+// Paseo's header title over a plugin screen.
+async function expectSurfaceTitle(page, want, where) {
+  const title = page.getByTestId("plugin-surface-title").filter({ visible: true }).first();
+  let seen = null;
+  for (let tries = 0; tries < 50; tries++) {
+    seen = await title.innerText().catch(() => null);
+    if (seen?.trim() === want) return;
+    await page.waitForTimeout(200);
+  }
+  throw new Error(`${where}: Paseo's header says ${JSON.stringify(seen)}, not "${want}"`);
 }
 
 async function shootPriorityInbox(context, page) {
@@ -7233,7 +7440,7 @@ async function shootCommand(context, label, compact) {
 
 // Wide: the selected Paseo sidebar owns Inbox, including when it is collapsed, and has no More menu.
 // The workspace keeps Multica's navigation for Issues, Projects and Pull requests, without a second
-// Inbox or Search. A ticket and its composer stay in the workspace. Selecting the default view
+// Inbox or Search; asked for the Inbox, it shows Issues (SWE-2401). A ticket and its composer stay in the workspace. Selecting the default view
 // restores the full-screen fallback.
 async function shootSidebarView(page, label) {
   const workspace = new URL(page.url());
@@ -7251,8 +7458,10 @@ async function shootSidebarView(page, label) {
   const inboxInSidebar = page.getByText("Inbox is in the Paseo sidebar", { exact: true });
   await page.goto(workspace.href);
   await archived.waitFor();
-  await inboxInSidebar.waitFor();
   await rail.waitFor();
+  await boardReady(page);
+  if (await inboxInSidebar.count()) throw new Error("The workspace showed an Inbox placeholder beside the sidebar's Inbox");
+  await expectSurfaceTitle(page, "Multica", "desktop cold board link to the Inbox");
   if (await page.getByRole("tab", { name: "Show Archived" }).count() !== 1) throw new Error("The workspace showed a duplicate Inbox");
   if (await rail.getByRole("button", { name: /^Inbox, \d+ unread$/ }).count() || await rail.getByRole("button", { name: "Open Search", exact: true }).count()) {
     throw new Error("The workspace navigation repeated the sidebar's Inbox or Search");
@@ -7270,6 +7479,23 @@ async function shootSidebarView(page, label) {
     if (!box || box.x + box.width > edge.x + edge.width) throw new Error(`An Inbox tab was cut off: ${JSON.stringify(box)}`);
   }
   await shoot(page, `${label}-sidebar-view`);
+  // The other cold link, and G I from Pull requests, say "Multica" too (SWE-2401).
+  const inboxList = new URL(workspace.href);
+  inboxList.pathname = inboxList.pathname.replace(/surface\/board$/, "surface/issue");
+  inboxList.search = new URLSearchParams({ "param.issueId": "", "param.scope": "inbox-list", "param.connection": "default" }).toString();
+  await page.goto(inboxList.href);
+  await archived.waitFor();
+  await rail.getByRole("button", { name: /^Pull requests, / }).first().waitFor();
+  await expectSurfaceTitle(page, "Multica", "desktop cold inbox-list link");
+  await page.goto(workspace.href);
+  await boardReady(page);
+  await rail.getByRole("button", { name: /^Pull requests, / }).first().click();
+  await page.getByText("checkout-web#101", { exact: false }).or(page.getByText(/^#\d+/)).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("g");
+  await page.keyboard.press("i");
+  await boardReady(page);
+  await expectSurfaceTitle(page, "Multica", "desktop G I from Pull requests");
   await inbox.getByRole("button", { name: /, (un)?read$/ }).first().click();
   await page.getByRole("textbox", { name: /comment/i }).filter({ visible: true }).first().waitFor();
   // The ticket keeps Multica's navigation beside it, still without a second Inbox or Search.

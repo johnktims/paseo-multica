@@ -1,14 +1,17 @@
-import type { PluginOpenScreenInput, PluginSidebarViewProps } from "@getpaseo/plugin/client";
+import type { PluginOpenScreenInput, PluginScreenParams, PluginSidebarViewProps } from "@getpaseo/plugin/client";
 import { useMemo, useRef, useState } from "react";
 import { InboxView } from "./inbox-view";
-import { View } from "react-native";
+import { Pressable, Text, View } from "react-native";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { paletteOf } from "./palette";
+import { font, heights, iconSize, space, weight } from "./tokens";
 import { useOwnHostId } from "./host-links";
 import { ConnectionSwitcher, HostButtons } from "./nav";
 import { ScreenRoot } from "./screen-root";
-import { useRegisterInboxSidebar, useSidebarViewPresence } from "./sidebar-presence";
+import { useRegisterInboxSidebar, useSidebarViewPresence, workspaceShowsTicket } from "./sidebar-presence";
 import { SidebarTicketNavigation, useOpener } from "./open-on";
-import { readerAfterOpen, readerAfterShown, type ReaderEntry } from "./reader-stack";
-import { SidebarTicket } from "./sidebar-ticket";
+import { paramsIdentity, readerAfterOpen, readerAfterShown, readerTicket, type ReaderEntry } from "./reader-stack";
+import { SidebarTicket, usePanelSwipe } from "./sidebar-ticket";
 import { useShownHosts } from "./hosts";
 import { sidebarSearchSession } from "./search-session";
 
@@ -36,6 +39,28 @@ function SidebarInbox({ theme, layout, dismiss, openScreen, navigation, active }
   const [stack, setStack] = useState<ReaderEntry[]>([]);
   const latest = useRef(stack);
   latest.current = stack;
+  // The ticket the reader last showed. A swipe left closes Paseo's drawer (Paseo's own gesture), so
+  // the plugin puts that ticket in the workspace underneath: the phone then switches between the
+  // sidebar's Inbox and the ticket with swipes (client/panel-swipe.ts). Put there by this sidebar
+  // and still on screen, a swipe left only closes the drawer onto it; anything the sidebar opens in
+  // the workspace meanwhile clears that (Paseo may keep a covered screen mounted).
+  const last = useRef<PluginScreenParams | null>(null);
+  const shownTicket = readerTicket(stack);
+  if (shownTicket) last.current = shownTicket;
+  // The identity (host, connection, issue) of the ticket this sidebar last put in the workspace.
+  const inWorkspace = useRef<string | null>(null);
+  // Resume and a swipe left share this: the last ticket goes in the workspace, pushed again only when
+  // it isn't still there, and the drawer closes onto it.
+  function resume() {
+    const shown = last.current;
+    const id = shown ? paramsIdentity(shown, opener.here) : null;
+    if (shown && id && !(inWorkspace.current === id && workspaceShowsTicket(id))) {
+      inWorkspace.current = id;
+      opener.open(shown.host ?? opener.here, { screenId: "issue", params: shown });
+    }
+    dismiss();
+  }
+  const swipeOn = usePanelSwipe(-1, resume);
   function openFromTicket(target: string, input: PluginOpenScreenInput, inPlace: boolean) {
     const next = readerAfterOpen(latest.current, target, input, inPlace);
     if (next) {
@@ -43,6 +68,7 @@ function SidebarInbox({ theme, layout, dismiss, openScreen, navigation, active }
       return;
     }
     setStack([]);
+    inWorkspace.current = null;
     opener.open(target, input);
     dismiss();
   }
@@ -51,6 +77,7 @@ function SidebarInbox({ theme, layout, dismiss, openScreen, navigation, active }
   const readerNavigation = useMemo<PluginSidebarViewProps["navigation"]>(() => {
     const leave = <T,>(go: (ref: T) => void) => (ref: T) => {
       setStack([]);
+      inWorkspace.current = null;
       dismiss();
       go(ref);
     };
@@ -63,14 +90,19 @@ function SidebarInbox({ theme, layout, dismiss, openScreen, navigation, active }
   }, [navigation, dismiss]);
   function openBoard(params: Record<string, string>) {
     dismiss();
+    inWorkspace.current = null;
     opener.open(opener.here, { screenId: "board", params });
   }
   return (
-    <View testID="multica-sidebar-inbox" style={{ flex: 1 }}>
+    <View testID="multica-sidebar-inbox" style={{ flex: 1 }} {...(layout.compact ? swipeOn.panHandlers : {})}>
       {/* Source switching stays in the Inbox; each row shows only when there is a choice to make. */}
       <HostButtons theme={theme} compact />
       <ConnectionSwitcher theme={theme} compact />
-      <InboxView theme={theme} compact keyboard={!layout.compact} openScreen={openScreen} beforeOpen={dismiss}
+      {layout.compact && last.current ? <ResumeRow theme={theme} ticket={last.current} onResume={resume} /> : null}
+      <InboxView theme={theme} compact keyboard={!layout.compact} openScreen={openScreen} beforeOpen={() => {
+        inWorkspace.current = null;
+        dismiss();
+      }}
         presentTicket={layout.compact ? (params) => setStack([{ screenId: "issue", params }]) : undefined}
         // A phone's Issues button opens Multica's home (Issues, Projects, Pull requests). Wide layouts
         // keep that navigation beside the workspace, so the sidebar leaves the button out.
@@ -94,5 +126,22 @@ function SidebarInbox({ theme, layout, dismiss, openScreen, navigation, active }
         </SidebarTicketNavigation.Provider>
       )}
     </View>
+  );
+}
+
+// The visible, keyboard-operable way to do what a swipe left does: put the last ticket back in the
+// workspace and close the drawer onto it. Named for the ticket ("Resume LUM-12").
+function ResumeRow({ theme, ticket, onResume }: { theme: PluginSidebarViewProps["theme"]; ticket: PluginScreenParams; onResume(): void }) {
+  const colors = paletteOf(theme);
+  const name = ticket.identifier ?? "ticket";
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`Resume ${name}`} accessibilityHint="Shows it in the workspace and closes the sidebar" onPress={onResume}
+      style={({ pressed }) => ({ minHeight: heights.tap, flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[3], borderBottomWidth: 1, borderBottomColor: colors.divider, backgroundColor: pressed ? colors.selected : "transparent" })}>
+      <Icon name="ArrowRight" size={iconSize.sm} color={colors.textMuted} />
+      <Text numberOfLines={1} style={{ ...font.label, flex: 1, color: colors.text }}>
+        Resume <Text style={{ fontWeight: weight.semibold }}>{name}</Text>
+        {ticket.title ? <Text style={{ color: colors.textMuted }}>{` · ${ticket.title}`}</Text> : null}
+      </Text>
+    </Pressable>
   );
 }

@@ -1,5 +1,5 @@
 import "./client/perf-start";
-import type { PluginClientContext, PluginSidebarItemProps, PluginSurfaceProps } from "@getpaseo/plugin/client";
+import type { PluginClientContext, PluginScreenProps, PluginSidebarItemProps, PluginSurfaceProps } from "@getpaseo/plugin/client";
 import type { ComponentType } from "react";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { registerInstallation } from "./client/host-links";
@@ -14,7 +14,7 @@ import { CommandSettings } from "./client/command-settings";
 import { RapidSettings, toggleJumpToNext, useJumpToNext } from "./client/rapid-view";
 import { registerShortcuts } from "./client/shortcut-runtime";
 import { MulticaScreen } from "./client/screen";
-import { useInboxSidebar } from "./client/sidebar-presence";
+import { inboxSidebarNow, onInboxSidebarChange, useInboxSidebar } from "./client/sidebar-presence";
 import { MulticaSidebarView } from "./client/sidebar-view";
 import { updateViewSettings } from "./client/view-prefs";
 import { movedByPicker } from "./client/routing";
@@ -53,17 +53,30 @@ const movedHere = (params: Record<string, string>) => movedByPicker(params, ownH
 
 export default function contribute(client: PluginClientContext) {
   perfMark("pluginEvaluated");
+  // One component each for every registration, so adding a screen again keeps what it shows mounted.
+  const BoardScreen = themed((props: PluginScreenProps) => <MulticaScreen {...props} openScreen={client.openScreen} />);
+  const TicketScreen = themed((props: PluginScreenProps) => <IssueScreen {...props} openScreen={client.openScreen} />);
   const stopLink = registerInstallation(client);
-  client.addScreen({
-    id: "board",
-    // A phone shows the title in its header bar: each section names itself (issue #154).
-    title: (params) => boardScreenTitle(params, { moved: movedHere(params) }),
-    Component: themed((props) => <MulticaScreen {...props} openScreen={client.openScreen} />),
-  });
-  client.addScreen({
-    id: "issue",
-    title: (params) => issueScreenTitle(params, { moved: movedHere(params), inboxList: isInboxScope(params.scope) }),
-    Component: themed((props) => <IssueScreen {...props} openScreen={client.openScreen} />),
+  // Paseo works a screen's title out once per contribution and params, and on a cold link that is
+  // before the sidebar view mounts and takes the Inbox. So when the sidebar takes or releases it,
+  // the two screens whose titles depend on it are added again, and Paseo asks their titles anew.
+  const addTitledScreens = () => [
+    client.addScreen({
+      id: "board",
+      // A phone shows the title in its header bar: each section names itself (issue #154).
+      title: (params) => boardScreenTitle(params, { moved: movedHere(params), inboxInSidebar: inboxSidebarNow() }),
+      Component: BoardScreen,
+    }),
+    client.addScreen({
+      id: "issue",
+      title: (params) => issueScreenTitle(params, { moved: movedHere(params), inboxList: isInboxScope(params.scope), inboxInSidebar: inboxSidebarNow() }),
+      Component: TicketScreen,
+    }),
+  ];
+  let titledScreens = addTitledScreens();
+  const stopTitles = onInboxSidebarChange(() => {
+    for (const stop of titledScreens) stop();
+    titledScreens = addTitledScreens();
   });
   // A phone shows the title in its header bar, so it names the pull request ("checkout-web#101").
   client.addScreen({ id: "pr", title: (params) => (movedHere(params) ? "Pull requests" : params.repo && params.number ? `${params.repo.split("/").pop()}#${params.number}` : "Pull request"), Component: themed((props) => <PrScreen {...props} openScreen={client.openScreen} />) });
@@ -120,6 +133,8 @@ export default function contribute(client: PluginClientContext) {
   const stopThemes = typeof client.addTheme === "function" ? PASEO_THEMES.map((theme) => client.addTheme({ ...theme, colors: { ...theme.colors } })) : [];
   const stopLive = connectLive();
   return () => {
+    stopTitles();
+    for (const stop of titledScreens) stop();
     for (const stop of stopThemes) stop();
     stopShortcuts();
     stopLive();
