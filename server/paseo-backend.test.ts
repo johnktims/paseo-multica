@@ -67,7 +67,8 @@ async function call(name: string, input: Record<string, unknown>, paseo: unknown
 }
 
 test("support: offered when the SDK has the calls and lists workspaces", async () => {
-  assert.deepEqual(await call("multica.local.support", {}, stubPaseo()), { available: true, reason: null });
+  // This stub host has no addHook: no agent tools or local pushes, and the settings say so.
+  assert.deepEqual(await call("multica.local.support", {}, stubPaseo()), { available: true, reason: null, hooks: false });
   const old = await call("multica.local.support", {}, { workspaces: { list: async () => ({ entries: [] }) } });
   assert.equal(old.available, false);
   assert.match(old.reason, /update Paseo/);
@@ -744,6 +745,19 @@ test("push: a finished turn and a permission are pushed once each, through the e
     console.log = log;
     stopListening();
   }
+});
+
+test("push: a host with no local connection pushes nothing for local agents (the settings say so)", async () => {
+  const { localPushHooks } = await import("./watch/local-push.ts");
+  const paseo = inboxPaseo();
+  const hooks = new Map<string, (payload: unknown, context: unknown) => Promise<unknown>>();
+  const sent: unknown[] = [];
+  const sender = { prefs: async () => ({ enabled: true, onlyNeedsMe: false, kinds: contracts.ALL_PUSH_KINDS }), send: async (message: unknown) => (sent.push(message), true), rateLimited: () => false };
+  localPushHooks({ addHook: ((name: string, handler: never) => (hooks.set(name, handler), () => {})) as never }, { list: async () => [{ id: "default", label: "Lumen", profile: null, workspaceId: null }] }, sender);
+  await hooks.get("agent.permission.before")!({ agent: { id: WAITING_AGENT, workspaceId: "wks_bbbb000000000001", provider: "fake-agent" }, request: { id: "permission-9", name: "shell", kind: "tool", title: "Run ./deploy" } }, { paseo });
+  await hooks.get("agent.turn.after")!({ agent: { id: FINISHED_AGENT, workspaceId: "wks_aaaa000000000001", provider: "fake-agent", background: false }, turnId: "turn-9", outcome: { kind: "completed" } }, { paseo });
+  await new Promise((done) => setTimeout(done, 700));
+  assert.equal(sent.length, 0);
 });
 
 test("live: an agent changing state reaches the subscriber within a moment, inbox included", async () => {

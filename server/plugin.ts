@@ -67,13 +67,15 @@ export function contribute(host: PluginServerContext) {
     );
   });
   server.handle(localSupportRpc, async (_input, context) => {
+    // The agent tools and local pushes register on these hooks (agent-tools.ts, watch/local-push.ts).
+    const hooks = typeof server.addHook === "function";
     const api = localPaseo(context.paseo);
-    if (!api) return { available: false, reason: NO_LOCAL_API };
+    if (!api) return { available: false, reason: NO_LOCAL_API, hooks };
     try {
       await api.workspaces.list({ page: { limit: 1 } });
-      return { available: true, reason: null };
+      return { available: true, reason: null, hooks };
     } catch (error) {
-      return { available: false, reason: `This host's Paseo didn't list its workspaces: ${(error as Error).message}` };
+      return { available: false, reason: `This host's Paseo didn't list its workspaces: ${(error as Error).message}`, hooks };
     }
   });
   // A local connection's files are the images sent from here (SWE-1658), kept on this host.

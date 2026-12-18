@@ -23,6 +23,8 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // --only ticket|pr|pr-actions|pr-list|rapid|push: just the ticket page, pull request or rapid review shots (faster while
 // working on them). --only hosts: the several-hosts shots (needs --second-home). --only connections: adding a
 // connection and switching to it (run against a fresh dev daemon: the connection is saved on the host).
+// --only local-help: the local agent tools on Connections and local pushes' routing on Notifications (a fresh
+// plain daemon; local-help-local on a PASEO_DEV_NO_MULTICA=1 one, not seeded).
 // --only latest: a ticket opened at its latest update, Jump to latest and the setting (every other set turns
 // that setting off, so tickets open at the top as their shots expect).
 // --only enter: the send key (issue #121; desktop only, a fresh daemon): Enter sends in the ticket comment box, a
@@ -6071,6 +6073,126 @@ async function checkBoardColumns(page, label) {
   console.log(`${label}: the columns scroll sideways (Backlog ${leftBefore} -> ${sideways.columns.Backlog.left})`);
 }
 
+// --only local-help (SWE-2524): the local agent tools on Connections and the routing of local agents'
+// pushes on Notifications. On a Multica host (fresh, plain) it checks the tools are off, adds Local
+// (Paseo) and checks them on, checks Notifications with it, then removes it again and checks
+// Notifications says nothing is pushed for local agents; on a host without Multica (local-help-local) it
+// checks the default local connection says so. On Notifications it checks each route against the
+// switches: Only what needs me off pushes a routine finish, pushes off pushes nothing, a kind off
+// names that switch; then Defaults puts them back. The disclosures open and close from the keyboard
+// on desktop and by tap on a phone.
+async function shootLocalHelp(context, label, compact) {
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await page.goto(`${url}settings`);
+  await page.getByText("Plugins", { exact: true }).first().click();
+  await page.getByText("multica", { exact: true }).first().click();
+  await page.getByTestId("plugin-settings-tab-connections").click();
+  const state = page.getByTestId("multica-local-tools-state");
+  await state.waitFor({ timeout: 30_000 });
+  const stateText = async (pattern) => {
+    await state.getByText(pattern).first().waitFor({ timeout: 15_000 });
+    return (await state.innerText()).replace(/\s+/g, " ");
+  };
+  const toggle = async (testId) => {
+    const button = page.getByTestId(testId).getByRole("button").first();
+    if (compact) await button.tap().catch(() => button.click());
+    else {
+      await button.focus();
+      await page.keyboard.press("Enter");
+    }
+    await settle(page, 400);
+  };
+  // Paseo's plugin Details show where the plugin was installed from: a path on this machine. Keep it
+  // out of the PNGs (the shots below never need it).
+  const shootHere = async (name) => {
+    await page.evaluate(() => {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) if (/^\s*\/(home|Users|tmp|private)\//.test(node.nodeValue ?? "")) node.nodeValue = "/path/to/paseo-multica";
+    });
+    await shoot(page, name);
+  };
+  const defaultLocal = (await page.getByTestId("multica-connection-default").innerText()).includes("Local (Paseo)");
+  await toggle("multica-local-tools-more");
+  await page.getByTestId("multica-local-tools-scope").waitFor({ timeout: 10_000 });
+  for (const tool of ["Set ticket status", "Add a note", "Create a ticket"]) await page.getByTestId("multica-local-tools").getByText(tool, { exact: true }).waitFor({ timeout: 5000 });
+  if (defaultLocal) {
+    console.log(`${label}: ${await stateText(/^On\. Multica isn't set up/)}`);
+    await page.getByTestId("multica-local-tools").scrollIntoViewIfNeeded();
+    await settle(page, 400);
+    await shootHere(`${label}-local-help-connections-local`);
+  } else {
+    console.log(`${label}: ${await stateText(/^Off\. This host shows Multica only/)}`);
+    await page.getByTestId("multica-local-tools").scrollIntoViewIfNeeded();
+    await settle(page, 400);
+    await shootHere(`${label}-local-help-connections-remote`);
+    await pressIn(page, "multica-connection-local");
+    console.log(`${label}: ${await stateText(/^On\. Local \(Paseo\) is saved/)}`);
+    await page.getByTestId("multica-local-tools").scrollIntoViewIfNeeded();
+    await settle(page, 400);
+    await shootHere(`${label}-local-help-connections-mixed`);
+  }
+  await toggle("multica-local-tools-more");
+  if (await page.getByTestId("multica-local-tools-scope").count()) throw new Error(`${label}: Hide didn't close the local tools' details`);
+
+  const notifications = async () => {
+    await page.getByTestId("plugin-settings-tab-notifications").click();
+    await page.getByTestId("multica-push-routing").waitFor({ timeout: 30_000 });
+  };
+  await notifications();
+  await page.getByTestId("multica-push-route-agent_waiting").waitFor({ timeout: 15_000 });
+  if (await page.getByTestId("multica-push-routing-state").count()) throw new Error(`${label}: Notifications says local agents can't be pushed on a host with a local connection`);
+  const route = (kind) => page.getByTestId(`multica-push-route-${kind}`);
+  const expect = async (kind, pattern) => route(kind).getByText(pattern).first().waitFor({ timeout: 10_000 }).catch(async () => {
+    throw new Error(`${label}: the ${kind} route says "${(await route(kind).innerText()).replace(/\s+/g, " ")}", expected ${pattern}`);
+  });
+  const flip = async (testId) => {
+    await page.getByTestId(testId).getByRole("switch").first().click();
+    await settle(page, 600);
+  };
+  await expect("agent_waiting", /^Pushed, under Agents waiting on you\./);
+  await expect("task_failed", /^Pushed, under Failed runs\./);
+  await expect("agent_comment", /^Not pushed while Only what needs me is on/);
+  await toggle("multica-push-routing-more");
+  await page.getByTestId("multica-push-routing").getByText("Missed one?", { exact: true }).waitFor({ timeout: 5000 });
+  await page.getByTestId("multica-push-routing").scrollIntoViewIfNeeded();
+  await settle(page, 400);
+  await shootHere(`${label}-local-help-notifications`);
+  await flip("multica-push-needs-me");
+  await expect("agent_comment", /^Pushed, under Comments from agents\./);
+  await flip("multica-push-task_failed");
+  await expect("task_failed", /^Not pushed: Failed runs is off\./);
+  await page.getByTestId("multica-push-routing").scrollIntoViewIfNeeded();
+  await settle(page, 400);
+  await shootHere(`${label}-local-help-notifications-changed`);
+  await flip("multica-push-enabled");
+  for (const kind of ["agent_waiting", "task_failed", "agent_comment"]) await expect(kind, /^Not pushed: notifications are off\./);
+  await pressIn(page, "multica-push-defaults");
+  await settle(page, 600);
+  await expect("agent_waiting", /^Pushed/);
+  await expect("agent_comment", /^Not pushed while Only what needs me is on/);
+  console.log(`${label}: every route follows the switches, and Defaults puts them back`);
+  if (!defaultLocal) {
+    // Leave the host as it was (Edit, Remove, Confirm remove), then Notifications on a Multica-only
+    // host: no routes, and a line saying nothing is pushed for local agents and where to add one.
+    await page.getByTestId("plugin-settings-tab-connections").click();
+    await page.getByTestId("multica-connections").waitFor({ timeout: 30_000 });
+    await pressIn(page, "multica-connection-paseo");
+    await pressIn(page, "multica-connection-remove-paseo");
+    await pressIn(page, "multica-connection-remove-paseo");
+    await stateText(/^Off\./);
+    await notifications();
+    const line = page.getByTestId("multica-push-routing-state");
+    await line.getByText(/^Nothing is pushed for local agents: this host has no Local \(Paseo\) connection/).first().waitFor({ timeout: 15_000 });
+    if (await page.getByTestId("multica-push-route-agent_waiting").count()) throw new Error(`${label}: Notifications shows local routes on a Multica-only host`);
+    await page.getByTestId("multica-push-routing").scrollIntoViewIfNeeded();
+    await settle(page, 400);
+    await shootHere(`${label}-local-help-notifications-remote`);
+    console.log(`${label}: ${(await line.innerText()).replace(/\s+/g, " ")}`);
+  }
+  await page.close();
+}
+
 async function shootConnections(context, label, compact) {
   const page = await context.newPage();
   await openApp(page, compact);
@@ -8769,6 +8891,17 @@ try {
       await context.close();
     }
   }
+  if (only === "local-help" || only === "local-help-local") {
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, ...(compact ? { hasTouch: true } : {}) });
+      await shootLocalHelp(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `${only}-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
+      await context.close();
+    }
+  }
   if (only === "connections") {
     for (const label of sizes) {
       const compact = label === "phone";
@@ -8956,7 +9089,7 @@ try {
     }
   }
   if (only === "latest") seedLatestTargets();
-  for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local" || only === "local-write" || only === "local-uploads" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "sidebar-search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" || only === "needs-me" || only === "notices" || only === "update" ? [] : sizes) {
+  for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local-help" || only === "local-help-local" || only === "local" || only === "local-write" || only === "local-uploads" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "sidebar-search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" || only === "needs-me" || only === "notices" || only === "update" ? [] : sizes) {
     if (only === "theme") {
       await shootTheme(label);
       continue;
