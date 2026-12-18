@@ -61,6 +61,7 @@ const SETS = {
   "inbox-filters-old": "old",
   update: "update",
   "needs-me": "two",
+  "sidebar-search": "two",
 };
 // Sets that only make sense at one size: `measure` reads a phone's pinned PR toolbar ("Show the file
 // list" exists only there; a wide layout has the list beside the diff).
