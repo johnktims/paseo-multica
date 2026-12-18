@@ -19,6 +19,7 @@ import { chromium } from "playwright";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: "string" }, only: { type: "string" }, size: { type: "string" }, "second-home": { type: "string" }, "third-home": { type: "string" } } });
+// --only reply-row: the ticket's Reply action, with a touch check at phone size.
 // --only ticket|pr|pr-actions|pr-list|rapid|push: just the ticket page, pull request or rapid review shots (faster while
 // working on them). --only hosts: the several-hosts shots (needs --second-home). --only connections: adding a
 // connection and switching to it (run against a fresh dev daemon: the connection is saved on the host).
@@ -368,6 +369,54 @@ async function shootLatest(page, label, compact) {
 }
 
 // The ticket page: LUM-1 has a running agent, LUM-3 older activities and a review thread.
+async function checkReplyRow(page, label, compact) {
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  const first = page.getByRole("button", { name: "Reply to Alex Rivera", exact: true });
+  const firstBox = page.getByRole("textbox", { name: "Reply to Alex Rivera", exact: true });
+  await first.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await shoot(page, `${label}-ticket-reply-row`);
+  if (!compact) return;
+
+  const scroller = await markScroller(page, first, "reply-row");
+  const before = await scrollTopNow(scroller);
+  const row = await first.boundingBox();
+  if (row.height < 44 || row.width < 160) throw new Error("Expected a full-width, 44 px Reply action");
+  const x = row.x + row.width * 0.7;
+  const y = row.y + row.height / 2;
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    for (let step = 1; step <= 8; step++) {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + step * 15 }] });
+      await page.waitForTimeout(16);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForFunction((top) => document.querySelector('[data-scroll-check="reply-row"]').scrollTop < top - 20, before, { timeout: 5000 });
+    if (await page.getByRole("textbox", { name: /^Reply to / }).count()) throw new Error("Swiping Reply opened a composer");
+  } finally {
+    await cdp.detach();
+  }
+
+  await first.tap({ position: { x: row.width * 0.7, y: row.height / 2 } });
+  await firstBox.waitFor({ timeout: 5000 });
+  await firstBox.blur();
+  await first.waitFor({ timeout: 5000 });
+
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(url).origin });
+  const copyLink = page.getByRole("button", { name: "Copy link to Sam Okafor's comment", exact: true });
+  await copyLink.tap();
+  await page.waitForFunction(async () => (await navigator.clipboard.readText()).includes("/issues/LUM-1#comment-"), undefined, { timeout: 5000 });
+  if (await page.getByRole("textbox", { name: /^Reply to / }).count()) throw new Error("Copy link opened a reply composer");
+
+  const second = page.getByRole("button", { name: "Reply to Sam Okafor", exact: true });
+  const secondBox = page.getByRole("textbox", { name: "Reply to Sam Okafor", exact: true });
+  await second.getByText("Reply", { exact: true }).tap();
+  await secondBox.waitFor({ timeout: 5000 });
+  await secondBox.blur();
+  await second.waitFor({ timeout: 5000 });
+  console.log("phone: swiping Reply scrolls, its blank space and label open their own threads, and Copy link works");
+}
+
 async function shootTicket(page, label, compact) {
   await openTicket(page, TICKET, "Understood, timeouts only");
   await shoot(page, `${label}-ticket`);
@@ -8197,7 +8246,8 @@ try {
     const viewport = SIZES[label];
     const compact = label === "phone";
     if (only === "sidebar-view" && compact) continue;
-    const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, ...((only === "scroll" || only === "phone-inbox-poc" || only === "priority-inbox" || only === "issues-host") && compact ? { hasTouch: true } : {}) });
+    const hasTouch = compact && ["reply-row", "scroll", "phone-inbox-poc", "priority-inbox", "issues-host"].includes(only);
+    const context = await browser.newContext({ viewport, deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, hasTouch });
     const page = await context.newPage();
     await openApp(page, compact);
     if (only === "issues-host") {
@@ -8288,6 +8338,11 @@ try {
     if (only === "ticket") {
       await shootTicket(page, label, compact);
       await shootMention(page, label, compact);
+      await context.close();
+      continue;
+    }
+    if (only === "reply-row") {
+      await checkReplyRow(page, label, compact);
       await context.close();
       continue;
     }
