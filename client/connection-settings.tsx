@@ -5,9 +5,11 @@ import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, SettingsSelect, type SettingsInputHandle } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { Text } from "react-native";
-import { connectionsRpc, connectionsSettings, DEFAULT_CONNECTION_ID, localSupportRpc, workspacesRpc, type Connection } from "../shared/contracts";
+import { connectionsRpc, connectionsSettings, DEFAULT_CONNECTION_ID, isLocalConnection, localSupportRpc, workspacesRpc, type Connection } from "../shared/contracts";
 import { connectionsEdited } from "./connection-edits";
 import { connectionHint, connectionIssue, localConnection, newConnection, PROFILE_DEFAULT, renameIssue } from "./connection-model";
+import { localScope } from "./local-help";
+import { LocalToolsSection } from "./local-help-view";
 import { font } from "./tokens";
 
 const LOOKUP_DELAY_MS = 600;
@@ -22,6 +24,10 @@ export function ConnectionSettings() {
   // On a host without Multica the default connection is already the local one.
   const listConnections = useRpc(connectionsRpc);
   const [defaultLocal, setDefaultLocal] = useState(false);
+  // What the host said about local tickets, for the local tools' section; and whether the
+  // connection list has answered (until then whether the default is local is unknown).
+  const [support, setSupport] = useState<{ available: boolean; reason: string | null } | "checking" | "unknown">("checking");
+  const [defaultKnown, setDefaultKnown] = useState(false);
   // The default connection's name as the switcher shows it ("Lumen": its workspace's, or the user's).
   const [defaultName, setDefaultName] = useState("Default");
   // Which connection is open for editing ("default" or a saved id), what is typed in its Name box,
@@ -56,23 +62,35 @@ export function ConnectionSettings() {
     };
   }, [profile]);
 
+  // Asks the host again (Check again on the local tools' section).
+  const [checks, setChecks] = useState(0);
   useEffect(() => {
     let current = true;
+    setSupport("checking");
     localSupport({})
-      .then((support) => current && setLocalAvailable(support.available))
-      .catch(() => current && setLocalAvailable(false));
+      .then((answer) => {
+        if (!current) return;
+        setLocalAvailable(answer.available);
+        setSupport(answer);
+      })
+      .catch(() => {
+        if (!current) return;
+        setLocalAvailable(false);
+        setSupport("unknown");
+      });
     listConnections({})
       .then((list) => {
         if (!current) return;
         const main = list.find((item) => item.id === DEFAULT_CONNECTION_ID);
         setDefaultLocal(main?.local === true);
+        setDefaultKnown(true);
         if (main) setDefaultName(main.label);
       })
-      .catch(() => {});
+      .catch(() => current && setSupport("unknown"));
     return () => {
       current = false;
     };
-  }, []);
+  }, [checks]);
 
   if (settings.status === "loading") return null;
   if (settings.status === "error") return <Text style={{ ...font.body }}>{settings.error}</Text>;
@@ -201,6 +219,11 @@ export function ConnectionSettings() {
           )}
         </SettingsCard>
       </SettingsSection>
+      <LocalToolsSection
+        scope={localScope(support, defaultKnown ? defaultLocal : null, saved.some(isLocalConnection))}
+        reason={typeof support === "object" ? support.reason : null}
+        onRetry={() => setChecks((count) => count + 1)}
+      />
       {localAvailable && local && !defaultLocal ? (
         <SettingsSection title="Without Multica">
           <SettingsCard>
