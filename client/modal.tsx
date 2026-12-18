@@ -7,6 +7,7 @@ import { ShownHostsProvider, useOptionalShownHosts } from "./hosts";
 import { CompactKeysContext, useCompactKeys } from "./shortcut-runtime";
 import { SourceProvider, useOptionalSource } from "./source";
 import { space } from "./tokens";
+import { useLayer } from "./layers";
 
 // Multica's dialogs sit 20 px in, with 12 px between their parts (the SDK's default is 24 and 16).
 const DIALOG_BODY = { padding: space[5], gap: space[3] };
@@ -26,6 +27,7 @@ function Content({ children, contentContainerStyle = DIALOG_BODY, ...props }: Mo
 // Mounted the first time it opens, then kept (so it closes with its animation): a screen's closed
 // dialogs cost nothing on its first draw (issue #135).
 function LazyModal(props: Parameters<typeof SdkModal>[0]) {
+  useLayer(props.open);
   const [used, setUsed] = useState(props.open);
   if (props.open && !used) setUsed(true);
   return used || props.open ? <SdkModal {...props} /> : null;

@@ -6,6 +6,7 @@
 // as a sheet over the screen; the screen stays mounted under it, so closing the sheet finds it as it
 // was (scroll, open ticket, unsent text, tab). Hidden while no shown host has chats (a local
 // connection, a host that is down or off).
+import { useLayer } from "./layers";
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -157,6 +158,8 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
   // A phone's own Chat screen (the navigation's Chat) needs no button to itself.
   const chatScreen = compact && params?.section === "chat";
   const fab = fabBottom(Object.values(clearances), open || keyboard.top !== null || chatScreen || fabHidden);
+  // The phone's sheet is a layer over the screen: Escape there closes the sheet, not what is beneath.
+  useLayer(compact && open);
 
   if (compact) {
     return (

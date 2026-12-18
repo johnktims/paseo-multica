@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { choiceKey, startIndex } from "./choice-keys";
+import { useLayer } from "./layers";
 
 type Focusable = { focus?(): void } | null;
 export const focusNode = (target: unknown) => (target as Focusable)?.focus?.();
@@ -27,6 +28,9 @@ export function useChoiceFocus({ count, current, enabled, onClose, numbered = 0,
   const active = useRef(startIndex(current));
   const [focused, setFocused] = useState(-1);
   const ready = count > 0;
+  // The choices are open while this is mounted: Escape over the phone's sidebar reader closes them,
+  // not the reader.
+  useLayer(true, onClose);
   // Once, when the choices are there (a list that loads arrives a moment later).
   useEffect(() => {
     if (!keyboard || !ready) return;

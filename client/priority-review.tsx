@@ -11,9 +11,10 @@ import { recordSource, sourceKey, sourceParams } from "./source";
 import { ScreenRoot } from "./screen-root";
 import { WithWorkspaceRail } from "./workspace-rail";
 import { TicketPage } from "./ticket-page";
-import { openOn } from "./open-on";
+import { useOpenOn } from "./open-on";
+import type { PaseoNavInput } from "./paseo-nav";
 
-export function PriorityReview({ theme, layout, host, navigation, params, openScreen }: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void }) {
+export function PriorityReview({ theme, layout, host, navigation, params, openScreen, paseo }: PluginScreenProps & { openScreen(input: PluginOpenScreenInput): void; paseo?: PaseoNavInput }) {
   const hosts = useHosts();
   const colors = paletteOf(theme);
   const initialSource = recordSource(params, host.id);
@@ -35,7 +36,7 @@ export function PriorityReview({ theme, layout, host, navigation, params, openSc
   const record = issue ? recordSource(issue.params, host.id) : initialSource;
   const reviewParams = issue?.params ?? params;
   const recordHost = hosts.find(({ serverId }) => serverId === record.hostId)?.label ?? record.hostId;
-  const openTicketScreen = (target: string, input: Parameters<typeof openScreen>[0]) => openOn(target, input, { host: host.id, openScreen });
+  const openTicketScreen = useOpenOn(openScreen, host.id);
 
   function finish(ticket: RecentTicket, acknowledged = false) {
     if (!acknowledged) removePriority(ticket);
@@ -50,7 +51,7 @@ export function PriorityReview({ theme, layout, host, navigation, params, openSc
 
   return (
     <ScreenRoot screenHost={host.id} source={record} keys={{ theme, compact: layout.compact }}
-      paseo={{ kind: "screen", hostId: host.id, navigation }}
+      paseo={paseo ?? { kind: "screen", hostId: host.id, navigation }}
       chat={{ theme, compact: layout.compact, params: reviewParams, openScreen }}>
       <WithWorkspaceRail theme={theme} compact={layout.compact} openScreen={openScreen}>
       {ready && !current && <ListEmpty theme={theme} title={tickets.length ? "Priority ticket cleared" : "Priority is empty"} hint="Open the sidebar to pick what to focus on next." />}

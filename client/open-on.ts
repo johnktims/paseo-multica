@@ -6,12 +6,47 @@
 // copy) is handed over with it, and that copy's next screen takes what it lacks or has older.
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { createContext, useCallback, useContext, useEffect } from "react";
 import { openerFor, ownHostId } from "./host-links";
 import { useShownHosts } from "./hosts";
 import { planOpen, type ScreenInput } from "./routing";
 
 export type OpenScreen = (input: PluginOpenScreenInput) => void;
+
+// An open sidebar ticket can handle navigation without adding Paseo history entries. `inPlace` says
+// the ticket advances (Next, Previous, Active, the Inbox queue) rather than following a link.
+export const SidebarTicketNavigation = createContext<((target: string, input: ScreenInput, inPlace: boolean) => void) | null>(null);
+
+let advancing = false;
+
+// Opens a ticket as the next one in a queue: the phone's ticket reader swaps it in place, where a
+// followed link goes on top with a way back. Routed screens open it as before.
+// True inside the phone's sidebar reader, where a followed ticket link opens on the reader's stack
+// (so Back returns to the ticket it came from) instead of replacing the ticket in place.
+export function useInSidebarReader(): boolean {
+  return useContext(SidebarTicketNavigation) !== null;
+}
+
+// Inside the phone's sidebar reader, the ticket an entry shows right now. Next, Previous and the Inbox
+// queue change it inside the screen; the reader's top bar, its "Back to …" and a pull request's Back to
+// ticket follow it.
+export interface ShownTicket { issueId: string; identifier: string; title: string }
+export const SidebarReaderShown = createContext<((ticket: ShownTicket) => void) | null>(null);
+export function useReportShownTicket(ticket: ShownTicket | null) {
+  const report = useContext(SidebarReaderShown);
+  useEffect(() => {
+    if (report && ticket) report(ticket);
+  }, [report, ticket?.issueId, ticket?.identifier, ticket?.title]);
+}
+
+export function openInPlace(open: () => void) {
+  advancing = true;
+  try {
+    open();
+  } finally {
+    advancing = false;
+  }
+}
 
 interface Entry {
   queryKey: readonly unknown[];
@@ -74,7 +109,11 @@ export function openOn(target: string, input: ScreenInput, local: { host: string
 // openOn for a component: this installation's host (the screen's), its openScreen and its cache.
 export function useOpenOn(openScreen: OpenScreen, host: string): (target: string, input: ScreenInput) => void {
   const cache = useQueryClient();
-  return useCallback((target: string, input: ScreenInput) => openOn(target, input, { host, openScreen }, cache), [openScreen, host, cache]);
+  const sidebarNavigation = useContext(SidebarTicketNavigation);
+  return useCallback((target: string, input: ScreenInput) => {
+    if (sidebarNavigation) sidebarNavigation(target, input, advancing);
+    else openOn(target, input, { host, openScreen }, cache);
+  }, [sidebarNavigation, openScreen, host, cache]);
 }
 
 // For a component under a ScreenRoot: `open` on a host, and `openBoard`, the board on its host.

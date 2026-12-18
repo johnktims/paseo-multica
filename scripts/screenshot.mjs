@@ -4904,8 +4904,9 @@ async function shootPhoneInboxPoc(context, page) {
   await page.getByText("Sidebar", { exact: true }).first().click();
   await page.getByText("Default view", { exact: true }).first().click();
   await page.getByRole("menuitem", { name: "Multica", exact: true }).click();
-  await page.goto(url);
   const drawer = page.getByTestId("multica-sidebar-inbox").filter({ visible: true }).first();
+  const reader = page.getByTestId("multica-sidebar-ticket");
+  const back = reader.getByRole("button", { name: "Back to Inbox", exact: true });
   async function showDrawer() {
     const tab = drawer.getByRole("tab", { name: "Show Needs me", exact: true });
     const openMenu = page.getByRole("button", { name: "Open menu", exact: true }).filter({ visible: true }).first();
@@ -4914,7 +4915,13 @@ async function shootPhoneInboxPoc(context, page) {
     else if (!(await tab.isVisible())) await page.keyboard.press("Control+b");
     await tab.waitFor();
   }
-  await showDrawer();
+  if (!(await drawer.isVisible())) {
+    const settingsBack = page.getByRole("button", { name: "Back", exact: true }).filter({ visible: true }).first();
+    await settingsBack.click();
+    await page.getByText("Sidebar", { exact: true }).filter({ visible: true }).first().waitFor();
+    await settingsBack.click();
+    await showDrawer();
+  }
   const drawerRow = drawer.getByRole("button", { name: /^Fix crash when rotating the camera screen.*, read$/ }).first();
   await drawerRow.waitFor();
   const workspaceUrl = page.url();
@@ -4939,11 +4946,10 @@ async function shootPhoneInboxPoc(context, page) {
   const drawerOffset = await position(drawerRow, 50);
   await drawerRow.click();
   await composer.waitFor();
-  await drawer.waitFor({ state: "hidden" });
-  if (await page.getByRole("tab", { name: "Show Needs me", exact: true }).count()) throw new Error("Inbox queue showed beside the full-width ticket");
+  if (page.url() !== workspaceUrl) throw new Error("Opening the sidebar ticket replaced the underlying Paseo screen");
   if (await button("Archive this ticket").isVisible() || await button("Snooze this ticket").isVisible()) throw new Error("Inbox notification actions showed on the workspace ticket");
-  await page.goBack();
-  await showDrawer();
+  await back.click();
+  await reader.waitFor({ state: "hidden" });
   await drawerRow.waitFor();
   let drawerRestored = await position(drawerRow, null);
   for (let tries = 0; tries < 20 && Math.abs(drawerRestored - drawerOffset) > 1; tries++) {
@@ -4962,23 +4968,162 @@ async function shootPhoneInboxPoc(context, page) {
   await search.fill("LUM-4");
   await drawer.getByRole("button", { name: /^LUM-4: / }).click();
   await button(/^LUM-4: .*Scroll to the top/).waitFor();
-  const firstTicketUrl = page.url();
-  const firstHistoryLength = await page.evaluate(() => history.length);
+  await button("Next active ticket").click();
+  await button("Next active ticket").waitFor();
+  await back.click();
+  await drawerRow.waitFor();
   for (const number of [5, 6, 3]) {
-    await drawer.waitFor({ state: "hidden" });
-    await page.keyboard.press("Control+b");
     await find.click();
     await search.fill(`LUM-${number}`);
     await drawer.getByRole("button", { name: new RegExp(`^LUM-${number}: `) }).click();
     await button(new RegExp(`^LUM-${number}: .*Scroll to the top`)).waitFor();
-    if (page.url() !== firstTicketUrl || await page.evaluate(() => history.length) !== firstHistoryLength) {
-      throw new Error("Choosing another drawer ticket added a Back step");
+    if (page.url() !== workspaceUrl) throw new Error("Opening a searched ticket changed the underlying route");
+    await back.click();
+    await drawerRow.waitFor();
+  }
+  if (page.url() !== workspaceUrl || await reader.isVisible()) throw new Error("One Back did not return to the visible Inbox");
+
+  const fixtureHost = `127.0.0.1:${readFileSync(join(home, "port"), "utf8").trim()}`;
+  const serverId = readFileSync(join(home, "server-id"), "utf8").trim();
+  if (new URL(url).host !== fixtureHost) throw new Error("The phone Inbox regression needs the isolated fixture daemon");
+  for (const name of ["Release notes", "Design review"]) {
+    const cwd = join(home, "phone-inbox-workspaces", name);
+    mkdirSync(cwd, { recursive: true });
+    const { workspaceId } = JSON.parse(execFileSync(process.env.PASEO_DEV_BIN || "paseo", [
+      "--host", fixtureHost, "workspace", "create", "--isolation", "local", "--path", cwd, "--title", name, "--json",
+    ], { encoding: "utf8" }));
+    const id = /^[A-Za-z0-9._~-]+$/.test(workspaceId) ? workspaceId : `b64_${Buffer.from(workspaceId).toString("base64url")}`;
+    await page.goto(new URL(`/h/${encodeURIComponent(serverId)}/workspace/${encodeURIComponent(id)}`, url).href);
+    await page.getByText(name, { exact: true }).filter({ visible: true }).first().waitFor();
+    await showDrawer();
+    const updates = drawer.getByRole("tab", { name: "Show Updates", exact: true });
+    await updates.click();
+    const unread = drawer.getByRole("switch", { name: "Unread only", exact: true });
+    const markMatching = drawer.getByText("Mark matching as read", { exact: true });
+    if (!(await markMatching.isVisible())) await unread.click();
+    await markMatching.waitFor();
+    await find.click();
+    await search.fill("LUM-4");
+    const underlying = page.url();
+    await drawer.getByRole("button", { name: /^LUM-4: / }).click();
+    await reader.getByRole("textbox", { name: "Comment", exact: true }).waitFor();
+    await reader.getByRole("button", { name: "Next active ticket", exact: true }).click();
+    await reader.getByRole("button", { name: /^LUM-3: .*Scroll to the top/ }).waitFor();
+    if (name === "Release notes") {
+      // After an in-place advance the top bar names the ticket shown, and a pull request opened from it
+      // returns to it (SWE-1662 review at c06d619): one level, not a second copy of the ticket.
+      const title = reader.getByTestId("multica-sidebar-ticket-title");
+      const titleIs = async (prefix, what) => {
+        for (let tries = 0; tries < 30 && !(await title.textContent())?.startsWith(prefix); tries++) await page.waitForTimeout(100);
+        const text = await title.textContent();
+        if (!text?.startsWith(prefix)) throw new Error(`${what}: the reader's top bar says ${JSON.stringify(text)}, wanted ${prefix}…`);
+      };
+      await titleIs("LUM-3 · ", "After Next active ticket");
+      await shoot(page, "phone-inbox-poc-sidebar-ticket");
+      await reader.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 102", exact: true }).filter({ visible: true }).first().click();
+      const toShown = reader.getByRole("button", { name: "Back to LUM-3", exact: true });
+      try {
+        await toShown.waitFor({ timeout: 10_000 });
+      } catch {
+        const labels = await reader.getByRole("button", { name: /^Back to / }).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
+        throw new Error(`The pull request opened after Next active ticket does not go Back to LUM-3: ${JSON.stringify(labels)}`);
+      }
+      await titleIs("checkout-web#102", "On the pull request");
+      const prBack = reader.getByRole("button", { name: "Back to ticket", exact: true }).filter({ visible: true }).first();
+      if (await prBack.isVisible()) await prBack.click();
+      else await toShown.click();
+      await reader.getByRole("button", { name: /^LUM-3: .*Scroll to the top/ }).filter({ visible: true }).first().waitFor();
+      await titleIs("LUM-3 · ", "Back from the pull request");
+      if (await reader.getByRole("button", { name: "Back to Inbox", exact: true }).count() !== 1) throw new Error("Back from the pull request left a second copy of the ticket in the reader");
+      await back.click();
+    } else {
+      const y = 24;
+      await touch("touchStart", [{ x: 4, y }]);
+      for (const x of [16, 32, 56, 80, 108]) {
+        await touch("touchMove", [{ x, y }]);
+      }
+      await touch("touchEnd", []);
+    }
+    await reader.waitFor({ state: "hidden" });
+    await updates.waitFor();
+    await markMatching.waitFor();
+    if (!new URL(underlying).pathname.includes("/workspace/") || page.url() !== underlying || await updates.getAttribute("aria-selected") !== "true") {
+      throw new Error(`Back from a switched ticket did not restore Updates over ${name}: ${underlying} -> ${page.url()}, selected=${await updates.getAttribute("aria-selected")}`);
     }
   }
-  await page.goBack();
-  if (page.url() !== workspaceUrl || await composer.isVisible()) throw new Error("One Back did not return to the starting workspace");
+  // The reader's own stack (SWE-1662 review): a child ticket and a linked PR open on top of the ticket,
+  // and Back walks down to it and then the Inbox; Escape in a picker or the chat sheet closes only that
+  // layer; the ticket keeps Paseo's Open workspace, which leaves the drawer for that workspace.
+  const checkout = join(home, "phone-inbox-workspaces", "Retry timeouts");
+  if (!existsSync(join(checkout, ".git"))) {
+    mkdirSync(checkout, { recursive: true });
+    const git = (...args) => execFileSync("git", ["-C", checkout, "-c", "user.name=Dev", "-c", "user.email=dev@example.invalid", ...args]);
+    git("init", "-q", "-b", "lum-1-retry-timeouts");
+    writeFileSync(join(checkout, "README.md"), "# checkout-web\n");
+    git("add", "README.md");
+    git("commit", "-qm", "Initial commit");
+    execFileSync(process.env.PASEO_DEV_BIN || "paseo", [
+      "--host", fixtureHost, "workspace", "create", "--isolation", "local", "--path", checkout, "--title", "Retry timeouts", "--json",
+    ], { encoding: "utf8" });
+  }
+  const stackUrl = page.url();
   await showDrawer();
-  console.log("phone POC: four exact-key ticket selections shared one Back step");
+  await find.click();
+  await search.fill("LUM-1");
+  await drawer.getByRole("button", { name: /^LUM-1: / }).click();
+  await reader.getByRole("button", { name: /^LUM-1: .*Scroll to the top/ }).waitFor();
+  const visibleIn = (locator) => locator.filter({ visible: true }).first();
+  const properties = visibleIn(reader.getByRole("button", { name: "Show properties", exact: true }));
+  await properties.scrollIntoViewIfNeeded();
+  await properties.click();
+  const status = visibleIn(reader.getByRole("button", { name: "Change status", exact: true }));
+  await status.scrollIntoViewIfNeeded();
+  await status.click();
+  await visibleIn(page.getByRole("button", { name: "Set status Done", exact: true })).waitFor();
+  await page.keyboard.press("Escape");
+  await visibleIn(page.getByRole("button", { name: "Set status Done", exact: true })).waitFor({ state: "hidden" });
+  await page.waitForTimeout(400);
+  if (!(await reader.isVisible())) throw new Error("Escape in the status picker also closed the sidebar reader");
+  const chat = visibleIn(reader.getByRole("button", { name: "Chat", exact: true }));
+  let chatChecked = false;
+  if (await chat.isVisible()) {
+    await chat.click();
+    await visibleIn(page.getByRole("button", { name: "Close chat", exact: true })).waitFor();
+    await page.keyboard.press("Escape");
+    await visibleIn(page.getByRole("button", { name: "Close chat", exact: true })).waitFor({ state: "hidden" });
+    await page.waitForTimeout(400);
+    if (!(await reader.isVisible())) throw new Error("Escape in the chat sheet also closed the sidebar reader");
+    chatChecked = true;
+  }
+  const openWorkspace = visibleIn(reader.getByRole("button", { name: "Open workspace Retry timeouts", exact: true }));
+  await openWorkspace.waitFor({ timeout: 15_000 });
+  await visibleIn(reader.getByRole("button", { name: "Open sub-issue LUM-3", exact: true })).click();
+  await reader.getByRole("button", { name: /^LUM-3: .*Scroll to the top/ }).waitFor();
+  const prCard = visibleIn(reader.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 102", exact: true }));
+  await prCard.click();
+  const toLum3 = reader.getByRole("button", { name: "Back to LUM-3", exact: true });
+  await toLum3.waitFor();
+  await shoot(page, "phone-inbox-poc-sidebar-pr");
+  if (page.url() !== stackUrl) throw new Error(`Opening a child ticket and its PR changed the underlying route: ${stackUrl} -> ${page.url()}`);
+  await toLum3.click();
+  await reader.getByRole("button", { name: /^LUM-3: .*Scroll to the top/ }).waitFor();
+  await reader.getByRole("button", { name: "Back to LUM-1", exact: true }).click();
+  await reader.getByRole("button", { name: /^LUM-1: .*Scroll to the top/ }).waitFor();
+  await back.click();
+  await reader.waitFor({ state: "hidden" });
+  await drawer.getByRole("tab", { name: "Show Needs me", exact: true }).or(drawer.getByRole("tab", { name: "Show Updates", exact: true })).first().waitFor();
+  if (page.url() !== stackUrl) throw new Error("Back through the reader's stack changed the underlying route");
+  await find.click();
+  await search.fill("LUM-1");
+  await drawer.getByRole("button", { name: /^LUM-1: / }).click();
+  await openWorkspace.click();
+  await reader.waitFor({ state: "hidden" });
+  await page.getByText("Retry timeouts", { exact: true }).filter({ visible: true }).first().waitFor();
+  if (page.url() === stackUrl || !new URL(page.url()).pathname.includes("/workspace/")) throw new Error(`Open workspace from the reader did not open the workspace: ${page.url()}`);
+  console.log(`phone POC: reader Back walked PR -> LUM-3 -> LUM-1 -> Inbox on one route, Escape closed only the status picker${chatChecked ? " and the chat sheet" : " (no chat button in the reader)"}, and Open workspace left for the workspace`);
+  await showDrawer();
+  await cdp.detach();
+  console.log("phone POC: one Back and the touch edge gesture restored the visible drawer over two workspaces, including scroll, tab and filter checks");
   await openIssues.click();
   await drawer.waitFor({ state: "hidden" });
   // Multica's home in the workspace: Issues, Projects and Pull requests, but no second Inbox or Search.
@@ -5084,8 +5229,9 @@ async function shootPriorityInbox(context, page) {
   await send.click();
   await waitForComments(second, ["Second priority response."], 15_000);
   await page.getByText("Priority is empty", { exact: true }).waitFor();
-  await page.goBack();
-  await showDrawer();
+  const reader = page.getByTestId("multica-sidebar-ticket");
+  await reader.getByRole("button", { name: "Back to Inbox", exact: true }).click();
+  await reader.waitFor({ state: "hidden" });
   await zone.getByRole("heading", { name: "Priority · 0", exact: true }).waitFor();
   await drawer.getByRole("tab", { name: "Show Needs me", exact: true }).click();
   await drawer.getByRole("button", { name: /^Retry failed card payments.*, (un)?read$/ }).first().waitFor();
