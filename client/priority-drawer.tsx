@@ -21,7 +21,15 @@ export function PriorityDrawer({ theme, zone, dragging, onOpen }: { theme: Plugi
   const hosts = useShownHosts();
   return (
     <View ref={zone} collapsable={false} testID="priority-drop-zone" style={{ maxHeight: 148, backgroundColor: dragging ? colors.selected : colors.surface, borderBottomWidth: 1, borderBottomColor: colors.divider }}>
-      <Text accessibilityRole="header" style={{ paddingHorizontal: space[3], paddingVertical: space[1.5], color: colors.text, ...font.label, fontWeight: weight.semibold }}>Priority · {tickets.length}</Text>
+      {/* Empty, the hint shares the heading's line (SWE-1677): the Inbox below gets the height. */}
+      <View style={{ flexDirection: "row", alignItems: "baseline", gap: space[2], paddingHorizontal: space[3], paddingVertical: space[1.5] }}>
+        <Text accessibilityRole="header" style={{ color: colors.text, ...font.label, fontWeight: weight.semibold }}>Priority · {tickets.length}</Text>
+        {tickets.length ? null : (
+          <Text numberOfLines={1} style={{ flex: 1, ...font.caption, color: colors.textMuted }}>
+            {dragging ? "Drop to add" : "Drag a row here, or use its actions"}
+          </Text>
+        )}
+      </View>
       {tickets.length ? (
         <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled>
           {tickets.map((ticket) => (
@@ -38,11 +46,7 @@ export function PriorityDrawer({ theme, zone, dragging, onOpen }: { theme: Plugi
             </View>
           ))}
         </ScrollView>
-      ) : (
-        <Text style={{ ...font.caption, color: colors.textMuted, paddingHorizontal: space[3], paddingBottom: space[2] }}>
-          Drop tickets here to work through today.
-        </Text>
-      )}
+      ) : null}
     </View>
   );
 }

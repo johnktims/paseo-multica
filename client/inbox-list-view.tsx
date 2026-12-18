@@ -14,10 +14,10 @@ import { rememberTicketHint } from "./ticket-hint";
 import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
 import { INBOX_BULK_ACTIONS, INBOX_TABS, isNoticeId } from "../shared/contracts";
 import { SnoozeMenu } from "./snooze-menu";
-import { inboxListId, resetKept, type FilteredInboxRows, useInboxActions, useUnreadCounts, type InboxPage, type Until } from "./inbox-data";
+import { inboxListId, resetKept, type BulkOutcome, type FilteredInboxRows, useInboxActions, useUnreadCounts, type InboxPage, type Until } from "./inbox-data";
 import { isPlacedBack, resetOrder } from "./inbox-order";
-import { bulkConfirmText, bulkLabel, bulkRows, bulkScope, countText, quietNotes, type OptionContext } from "./inbox-filter";
-import { InboxFilterBar, type FilterPage } from "./inbox-filter-view";
+import { bulkConfirmText, bulkLabel, bulkResultText, bulkRows, bulkScope, countText, markReadLabel, markReadText, quietNotes, type OptionContext } from "./inbox-filter";
+import { FILTER_BAR_HEIGHT, InboxFilterBar, type FilterPage } from "./inbox-filter-view";
 import { usePresets } from "./inbox-preset-data";
 import { EMPTY_FILTERS } from "../shared/inbox-presets";
 import { parseSourceKey, sourceKey } from "./source-key";
@@ -64,6 +64,10 @@ interface InboxListProps {
 const ROW_SHORTCUTS: Partial<Record<string, string>> = { archive: "inbox.archive", read: "inbox.unread", unread: "inbox.unread" };
 
 type Menu = { kind: "row"; row: HostRow; stage: "main" | "snooze" } | { kind: "header"; stage: "main" | "confirm" } | null;
+
+// What the last scoped bulk action did (SWE-1677): said under the filter line, with Retry for the
+// sources that failed (only their rows).
+type BulkResult = { view: string; text: string; action: "read" | "archive"; failed: HostRow[]; failedLabel: string } | null;
 
 export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue, onOpenNavigation, onSearch, searchRef, onActive, active, sidebar, priorityDrop, prioritySeparated = false, activeLabel = "Active", selectedKey, onOpen, chatButton = false }: InboxListProps) {
   const colors = paletteOf(theme);
@@ -178,12 +182,36 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   const scope = bulkScope(rows.filter((row) => !row.changedSide), list.catalogs.legacy);
   const scoped = split || list.filtered || prioritySeparated;
   const canRead = scope.rows.some((row) => row.unread);
+  const [result, setResult] = useState<BulkResult>(null);
+  const shownResult = result && result.view === viewId ? result : null;
+  useEffect(() => {
+    if (!shownResult || shownResult.failed.length) return;
+    const timer = setTimeout(() => setResult((current) => (current === shownResult ? null : current)), RESULT_MS);
+    return () => clearTimeout(timer);
+  }, [shownResult]);
+  function sendRows(kind: "read" | "archive", some: readonly HostRow[]) {
+    const keptRead = kind === "read" && list.filters.unread;
+    void bulkSome(kind, some).then((outcomes: BulkOutcome[]) => {
+      const label = (outcome: BulkOutcome) => filterContext.hostLabel(sourceKey(outcome.source));
+      const failed = outcomes.filter((outcome) => !outcome.ok);
+      setResult({
+        view: viewId,
+        action: kind,
+        text: bulkResultText(kind, outcomes.map((outcome) => ({ source: label(outcome), count: outcome.rows.length, ok: outcome.ok })), keptRead),
+        failed: failed.flatMap((outcome) => outcome.rows),
+        failedLabel: failed.map(label).join(", "),
+      });
+    });
+  }
   function runBulk(action: BulkAction) {
     setMenu(null);
     if (!scoped) return bulk(action, hosts.shown);
     const some = bulkRows(scope.rows, action);
-    if (some.length) bulkSome(action === "read_all" ? "read" : "archive", some);
+    if (some.length) sendRows(action === "read_all" ? "read" : "archive", some);
   }
+  // The Updates tab's read action counts the unread rows it would send and names their sources.
+  const readable = bulkRows(scope.rows, "read_all");
+  const readSources = sourceKeys.filter((key) => readable.some((row) => sourceKey(sourceOf(row)) === key)).map(filterContext.hostLabel);
 
   function menuBody() {
     if (!menu) return null;
@@ -209,6 +237,12 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
               ? choice("Snooze ▸", () => setMenu({ ...menu, stage: "snooze" }), "Snooze", false, "inbox.snooze")
               : choice(ROW_ACTION_LABELS[action], () => runRowAction(row, action), ROW_ACTION_LABELS[action], false, ROW_SHORTCUTS[action]),
           )}
+          {priorityDrop && !isNoticeId(row.issueId) && !row.chatId
+            ? choice("Add to Priority", () => {
+              setMenu(null);
+              addPriority(row, { issueId: row.issueId, identifier: row.identifier, title: row.title });
+            })
+            : null}
         </View>
       );
     }
@@ -264,13 +298,14 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   // Hosts on an older plugin that a note says need an update: the Update button under the notes
   // (issue #189), or how to update by hand.
   const compactAction = (label: string, onPress: () => void, selected?: boolean, accessibilityLabel = label, ref?: RefObject<View | null>) => (
-    <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ selected }} aria-selected={selected} onPress={onPress} style={{ minHeight: heights.tap, flexShrink: sidebar ? 1 : 0, minWidth: 0, paddingHorizontal: space[2], justifyContent: "center", borderRadius: radii.md, backgroundColor: selected ? colors.selected : colors.page }}>
+    <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ selected }} aria-selected={selected} onPress={onPress} style={{ minHeight: heights.tap, flexShrink: sidebar ? 1 : 0, minWidth: 0, paddingHorizontal: sidebar ? space[2] : space[1.5], justifyContent: "center", borderRadius: radii.md, backgroundColor: selected ? colors.selected : colors.page }}>
       <Text numberOfLines={1} style={{ ...font.label, color: colors.text }}>{label}</Text>
     </Pressable>
   );
   const oldHosts = notes.some((note) => note.includes("needs a plugin update")) ? [...new Set([...[...list.catalogs.legacy, ...list.olderSources].map((key) => parseSourceKey(key).hostId), ...list.all.filter((row) => row.legacy).map((row) => row.hostId)])] : [];
   const listActions = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+    // 44 pt icon targets on a phone need no gap between them (SWE-1677: the row fits at 320).
+    <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 0 : space[1.5] }}>
       <Pressable accessibilityRole="button" accessibilityLabel="Create ticket" onPress={onNewIssue} style={{ padding: compact ? (heights.tap - iconSize.md) / 2 : space[1.5], borderRadius: radii.md, ...hover }}>
         <Icon name="Plus" size={iconSize.md} color={colors.textMuted} />
       </Pressable>
@@ -305,10 +340,11 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
                 // Multica's inbox tabs: 28 high, 14/20 semibold; a phone taps a 44 pt band around them.
                 style={{ height: compact ? heights.tap : heights.button, justifyContent: "center" }}
               >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], height: heights.button, paddingHorizontal: split ? space[1.5] : space[2], borderRadius: radii.md, backgroundColor: selected ? colors.selected : "transparent", ...hover }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], height: heights.button, paddingHorizontal: sidebar ? space[1] : split ? space[1.5] : space[2], borderRadius: radii.md, backgroundColor: selected ? colors.selected : "transparent", ...hover }}>
                   <Text style={{ color: selected ? colors.text : colors.textMuted, ...font.body, fontWeight: weight.semibold }}>{label}</Text>
                   {count > 0 && <Text style={{ color: colors.unread, ...font.body, fontWeight: weight.semibold }}>{count}</Text>}
-                  {selected && list.filtered && !list.loading ? (
+                  {/* The sidebar leaves "n of m" to the filter line's chips: it would wrap the tabs. */}
+                  {selected && list.filtered && !list.loading && !sidebar ? (
                     <Text accessibilityLabel={`${rows.length} of ${list.all.length} shown`} style={{ color: colors.textMuted, ...font.caption, fontVariant: ["tabular-nums"] }}>
                       {countText(rows.length, list.all.length)}
                     </Text>
@@ -324,11 +360,12 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], flexWrap: sidebar ? "nowrap" : "wrap", paddingHorizontal: space[2], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
           {onOpenNavigation && (
             // The sidebar is the Inbox alone: its button leads to the main Multica view instead of a menu.
+            // On the phone's Inbox screen the menu icon alone (SWE-1677): with its label, the row
+            // wrapped at 360 and pushed Create onto a line of its own.
             <Pressable accessibilityRole="button" accessibilityLabel={sidebar ? "Issues" : "More"} accessibilityHint={sidebar ? "Open Issues, Projects and Pull requests" : "Open Multica navigation"}
               onPress={onOpenNavigation}
-              style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1.5], flexShrink: 0, minHeight: heights.tap, paddingHorizontal: sidebar ? space[2] : space[2.5], borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, backgroundColor: pressed ? colors.selected : colors.surface })}>
-              {!sidebar && <Icon name="Menu" size={iconSize.sm} color={colors.text} />}
-              <Text style={{ ...font.label, color: colors.text, fontWeight: weight.semibold }}>{sidebar ? "Issues" : "More"}</Text>
+              style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[1.5], flexShrink: 0, minHeight: heights.tap, minWidth: heights.tap, paddingHorizontal: sidebar ? space[2] : 0, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, backgroundColor: pressed ? colors.selected : colors.surface })}>
+              {sidebar ? <Text style={{ ...font.label, color: colors.text, fontWeight: weight.semibold }}>Issues</Text> : <Icon name="Menu" size={iconSize.md} color={colors.text} />}
             </Pressable>
           )}
           {compactAction(sidebar ? "Search tickets" : "Search", onSearch, undefined, sidebar ? "Search Multica tickets" : "Search", searchRef)}
@@ -365,13 +402,30 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
         )}
         {(!onSearch || (sidebar && !active)) && listActions}
       </View>
-      {page === "updates" && (
-        <Pressable accessibilityRole="button" accessibilityLabel="Mark all updates as read" accessibilityState={{ disabled: !canRead }} disabled={!canRead} onPress={() => runBulk("read_all")}
-          style={{ alignSelf: "flex-end", minHeight: compact ? heights.tap : heights.button, justifyContent: "center", paddingHorizontal: space[3] }}>
-          <Text style={{ ...font.label, color: canRead ? colors.link : colors.textFaint }}>{list.filtered ? "Mark matching as read" : "Mark all read"}</Text>
-        </Pressable>
+      {!active && <InboxFilterBar theme={theme} compact={compact} tab={tab} prefs={list.prefs} filters={list.filters} presets={presets} rows={list.all} context={filterContext} page={filterPage} setPage={setFilterPage}
+        // Updates' read action shares the filter line instead of a row of its own (SWE-1677).
+        trailing={page === "updates" ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={markReadLabel(canRead ? readable.length : 0, readSources)} accessibilityState={{ disabled: !canRead }} disabled={!canRead} onPress={() => runBulk("read_all")}
+            style={{ flexShrink: 0, minHeight: compact ? heights.tap : FILTER_ROW, justifyContent: "center", paddingHorizontal: compact ? space[2] : space[3], borderRadius: radii.md, ...hover }}>
+            <Text numberOfLines={1} style={{ ...font.label, fontWeight: weight.medium, color: canRead ? colors.link : colors.textFaint }}>{markReadText(canRead ? readable.length : 0)}</Text>
+          </Pressable>
+        ) : undefined} />}
+      {shownResult && (
+        <View accessibilityLiveRegion="polite" aria-live="polite" style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingLeft: compact ? space[3] : space[3], paddingRight: space[1], minHeight: compact && shownResult.failed.length ? heights.tap : undefined, paddingVertical: space[1], borderBottomWidth: 1, borderBottomColor: colors.divider }}>
+          <Text accessibilityRole="text" testID="inbox-bulk-result" style={{ flex: 1, ...font.caption, color: shownResult.failed.length ? colors.danger : colors.textMuted }}>{shownResult.text}</Text>
+          {shownResult.failed.length ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={`Retry ${shownResult.failedLabel}`} onPress={() => sendRows(shownResult.action, shownResult.failed)}
+              style={{ minHeight: compact ? heights.tap : heights.button, minWidth: compact ? heights.tap : undefined, justifyContent: "center", paddingHorizontal: space[2] }}>
+              <Text style={{ ...font.label, color: colors.link, fontWeight: weight.medium }}>Retry</Text>
+            </Pressable>
+          ) : (
+            <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" onPress={() => setResult(null)}
+              style={{ width: compact ? heights.tap : heights.button, height: compact ? heights.tap : heights.button, alignItems: "center", justifyContent: "center" }}>
+              <Icon name="X" size={iconSize.sm} color={colors.textMuted} />
+            </Pressable>
+          )}
+        </View>
       )}
-      {!active && <InboxFilterBar theme={theme} compact={compact} tab={tab} prefs={list.prefs} filters={list.filters} presets={presets} rows={list.all} context={filterContext} page={filterPage} setPage={setFilterPage} />}
       <View style={{ flex: 1 }}>
       <View style={{ flex: 1 }} pointerEvents={active ? "none" : "auto"} accessibilityElementsHidden={Boolean(active)} importantForAccessibility={active ? "no-hide-descendants" : "auto"} aria-hidden={Boolean(active)}>
       <ScrollView
@@ -424,7 +478,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
           <View onLayout={leaving ? undefined : (event) => keep.onRow(row.key, event.nativeEvent.layout.y, event.nativeEvent.layout.height)} pointerEvents={leaving ? "none" : "auto"}>
           <SourceProvider source={sourceOf(row)}>
           <StaleRow stale={hosts.isStale(row.hostId)}>
-          <View style={{ flexDirection: "row", alignItems: "center" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", ...(compact ? { borderBottomWidth: 1, borderBottomColor: colors.divider } : null) }}>
           <View style={{ flex: 1, minWidth: 0 }}>
           <InboxRowView
             theme={theme}
@@ -438,10 +492,17 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
             {...handlersFor(row.key)}
           />
           </View>
-          {priorityDrop && !isNoticeId(row.issueId) && !row.chatId && (
-            <PriorityHandle theme={theme} title={row.title} drop={priorityDrop}
+          {priorityDrop && !isNoticeId(row.issueId) && !row.chatId ? (
+            // One trailing target per compact row (SWE-1677): a tap opens the row's actions, Add to
+            // Priority among them; a drag still drops it on Priority.
+            <PriorityHandle theme={theme} title={row.title} drop={priorityDrop} onTap={handlersFor(row.key).onMenu}
               add={() => addPriority(row, { issueId: row.issueId, identifier: row.identifier, title: row.title })} />
-          )}
+          ) : compact ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={`Actions for ${row.title}`} onPress={handlersFor(row.key).onMenu}
+              style={{ width: heights.tap, minHeight: heights.tap, alignItems: "center", justifyContent: "center" }}>
+              <Icon name="Ellipsis" size={iconSize.md} color={colors.textMuted} />
+            </Pressable>
+          ) : null}
           </View>
           </StaleRow>
           </SourceProvider>
@@ -483,6 +544,12 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
 
 // Rows enough to fill a tall screen, drawn first when the filter changes.
 const FIRST_SCREEN = 16;
+
+// How long a bulk action's result stays when nothing failed.
+const RESULT_MS = 10_000;
+
+// Wide layouts: the filter line's own height.
+const FILTER_ROW = FILTER_BAR_HEIGHT;
 
 // Keeps what is on screen still while rows come in above it (a newer event's ticket at the top):
 // the first row in view stays at the same height on screen, the list scrolls by what was added,

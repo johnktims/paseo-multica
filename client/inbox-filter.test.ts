@@ -33,6 +33,10 @@ import {
   type FilterRow,
   type InboxFilters,
   type OptionContext,
+  bulkResultText,
+  markReadLabel,
+  markReadText,
+  sourceList,
 } from "./inbox-filter.ts";
 import { tagRows, toRows } from "./inbox-list.ts";
 
@@ -371,4 +375,26 @@ test("isFilteredOn: Unread and the other filters a snoozed row lacks don't narro
   assert.equal(isFilteredOn(pick(NO_FILTERS, "type", "mentions"), "snoozed"), false);
   assert.equal(isFilteredOn(pick(unread, "label", "name:bug"), "snoozed"), true);
   assert.equal(isFilteredOn(NO_FILTERS, "inbox"), false);
+});
+
+test("the Updates read action counts eligible rows and names where they are (SWE-1677)", () => {
+  assert.equal(sourceList([]), "");
+  assert.equal(sourceList(["Laptop", "Laptop"]), "Laptop");
+  assert.equal(sourceList(["Laptop", "Build box"]), "Laptop and Build box");
+  assert.equal(sourceList(["Laptop", "Build box", "Desk"]), "Laptop, Build box and Desk");
+  assert.equal(markReadText(2), "Mark 2 read");
+  assert.equal(markReadText(0), "All read");
+  assert.equal(markReadLabel(1, ["Laptop"]), "Mark 1 update as read on Laptop");
+  assert.equal(markReadLabel(4, ["Laptop", "Build box"]), "Mark 4 updates as read on Laptop and Build box");
+  assert.equal(markReadLabel(0, ["Laptop"]), "No unread updates to mark as read");
+});
+
+test("a scoped bulk result keeps successes and names the source that failed (SWE-1677)", () => {
+  assert.equal(bulkResultText("read", [{ source: "Laptop", count: 2, ok: true }]), "Marked 2 read on Laptop.");
+  assert.equal(
+    bulkResultText("read", [{ source: "Laptop", count: 2, ok: true }, { source: "Build box", count: 3, ok: false }], true),
+    "Marked 2 read on Laptop. Couldn't update 3 on Build box; they stay unread. Read rows stay listed until you leave this view.",
+  );
+  assert.equal(bulkResultText("read", [{ source: "Build box", count: 1, ok: false }], true), "Couldn't update 1 on Build box; it stays unread.");
+  assert.equal(bulkResultText("archive", [{ source: "Laptop", count: 3, ok: true }]), "Archived 3 on Laptop.");
 });

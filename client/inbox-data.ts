@@ -206,6 +206,14 @@ let lastChange: { row: ActedRow; change: Change } | null = null;
 // of waiting for the host's list (issue #151). Per row, until it is restored.
 const takenOut = new Map<string, InboxListEntry[]>();
 
+// What a bulk action over some rows did on one source.
+export interface BulkOutcome {
+  source: Source;
+  rows: HostRow[];
+  ok: boolean;
+  error?: string;
+}
+
 // Actions go to the row's own host. Bulk actions run on every shown host.
 export function useInboxActions() {
   const queryClient = useQueryClient();
@@ -261,7 +269,9 @@ export function useInboxActions() {
   }
 
   // A bulk action over some rows (issue #138: the ones the filters show), each to its own host.
-  function bulkRows(action: "read" | "archive", rows: readonly HostRow[]) {
+  // Resolves with what each source did, so the list can say where it worked and retry only where it
+  // failed (a failed source's rows come back with its refetch).
+  function bulkRows(action: "read" | "archive", rows: readonly HostRow[]): Promise<BulkOutcome[]> {
     const bySource = new Map<string, { source: Source; rows: HostRow[] }>();
     for (const row of rows) {
       const source = sourceOf(row);
@@ -269,6 +279,7 @@ export function useInboxActions() {
       group.rows.push(row);
       bySource.set(sourceKey(source), group);
     }
+    const outcomes: Promise<BulkOutcome>[] = [];
     for (const { source, rows: some } of bySource.values()) {
       const ids = new Set(some.map((row) => row.issueId));
       queryClient.setQueryData<InboxListEntry[]>(listKey(source, "inbox"), (current) => current && afterRows(current, ids, action));
@@ -277,10 +288,12 @@ export function useInboxActions() {
       const picked = some.map((row) => ({ issueId: row.issueId, notificationId: row.notificationId }));
       const calls: Promise<unknown>[] = [];
       for (let at = 0; at < picked.length; at += 200) calls.push(callOn(source, inboxBulkRowsRpc, { action, rows: picked.slice(at, at + 200) }));
-      Promise.all(calls)
-        .catch((error: Error) => toast.error(`Couldn't update the inbox: ${error.message}`))
-        .finally(() => settle(source));
+      outcomes.push(Promise.all(calls)
+        .then((): BulkOutcome => ({ source, rows: some, ok: true }))
+        .catch((error: Error): BulkOutcome => ({ source, rows: some, ok: false, error: error.message }))
+        .finally(() => settle(source)));
     }
+    return Promise.all(outcomes);
   }
 
   // Reverses the last undoable change; returns its row, or null when there is nothing to undo.
