@@ -4,19 +4,34 @@
 // rules live on the server, and these explain them. Pure, so tests pin the text to the rules.
 import type { PushKind, PushPrefs } from "../shared/contracts.ts";
 
-// What the Connections screen knows about local tickets on this host. `checking`: the host hasn't
-// answered yet; `unknown`: it didn't answer (Check again asks once more).
-export type LocalScope = "checking" | "unknown" | "default" | "saved" | "saved-unavailable" | "remote-only" | "unavailable";
+// What the settings know about local tickets on this host, from two answers kept apart: Paseo's
+// support (can the plugin read its workspaces, has it agent hooks) and the host's connection list
+// (is the default local, is any connection local). `checking`: an answer hasn't come yet;
+// `unknown`: one failed (Check again asks once more). A failed list never waits on the other answer.
+export type LocalScope = "checking" | "unknown" | "default" | "saved" | "local-unavailable" | "no-hooks" | "remote-only" | "unavailable";
 
-export function localScope(support: { available: boolean } | "checking" | "unknown", defaultLocal: boolean | null, savedLocal: boolean): LocalScope {
-  if (support === "checking" || defaultLocal === null) return support === "unknown" ? "unknown" : "checking";
-  if (support === "unknown") return "unknown";
-  if (defaultLocal) return "default";
-  if (savedLocal) return support.available ? "saved" : "saved-unavailable";
-  return support.available ? "remote-only" : "unavailable";
+export type Answer<T> = "checking" | "unknown" | T;
+export type Support = { available: boolean; reason: string | null; hooks?: boolean };
+export type ConnectionFacts = { defaultLocal: boolean; anyLocal: boolean };
+
+// `savedLocal` overrides the list's answer where the screen has the saved connections at hand
+// (Connections, which changes them).
+export function localScope(support: Answer<Support>, list: Answer<ConnectionFacts>, savedLocal?: boolean): LocalScope {
+  if (support === "unknown" || list === "unknown") return "unknown";
+  if (support === "checking" || list === "checking") return "checking";
+  const local = list.defaultLocal || (savedLocal ?? list.anyLocal);
+  if (!local) return support.available ? "remote-only" : "unavailable";
+  if (!support.available) return "local-unavailable";
+  if (support.hooks === false) return "no-hooks";
+  return list.defaultLocal ? "default" : "saved";
 }
 
-// One line saying whether agents on this host get the tools, and why.
+// Whether agents get the tools and local agents' events are pushed.
+export const localWorks = (scope: LocalScope) => scope === "default" || scope === "saved";
+
+const reasonOf = (reason: string | null) => (reason ? ` ${reason}` : "");
+
+// One line on Connections saying whether agents on this host get the tools, and why.
 export function localScopeText(scope: LocalScope, reason: string | null = null): string {
   switch (scope) {
     case "checking":
@@ -27,12 +42,36 @@ export function localScopeText(scope: LocalScope, reason: string | null = null):
       return "On. Multica isn't set up on this host, so the default connection is Local (Paseo).";
     case "saved":
       return "On. Local (Paseo) is saved on this host.";
-    case "saved-unavailable":
-      return `Local (Paseo) is saved, but this host's Paseo doesn't let the plugin read its workspaces, so the tools answer agents with an error.${reason ? ` ${reason}` : ""}`;
+    case "local-unavailable":
+      return `Local (Paseo) is set up, but this host's Paseo doesn't let the plugin read its workspaces, so the tools answer agents with an error.${reasonOf(reason)}`;
+    case "no-hooks":
+      return "Off. Local (Paseo) is set up, but this host's Paseo has no agent hooks, so agents get no tools. Updating Paseo adds them.";
     case "remote-only":
       return "Off. This host shows Multica only; add Local (Paseo) below to give agents these tools. Agents on a Multica server use the multica CLI instead.";
     case "unavailable":
-      return `Off. This host's Paseo doesn't let the plugin read its workspaces, so it can't show local tickets.${reason ? ` ${reason}` : ""}`;
+      return `Off. This host's Paseo doesn't let the plugin read its workspaces, so it can't show local tickets.${reasonOf(reason)}`;
+  }
+}
+
+// The same line on Notifications: whether local agents' events can be pushed at all. Null when
+// they can (the routes below say which are).
+export function localPushText(scope: LocalScope, reason: string | null = null): string | null {
+  switch (scope) {
+    case "default":
+    case "saved":
+      return null;
+    case "checking":
+      return "Checking this host's Paseo…";
+    case "unknown":
+      return "Couldn't ask this host whether it has a local connection. Check again, or reopen this screen.";
+    case "remote-only":
+      return "Nothing is pushed for local agents: this host has no Local (Paseo) connection. Add it under Connections. Multica's own items follow the switches above.";
+    case "unavailable":
+      return `Nothing is pushed for local agents: this host's Paseo doesn't let the plugin read its workspaces, so it has no local connection.${reasonOf(reason)}`;
+    case "local-unavailable":
+      return `Nothing is pushed for local agents: Local (Paseo) is set up, but this host's Paseo doesn't let the plugin read its workspaces.${reasonOf(reason)}`;
+    case "no-hooks":
+      return "Nothing is pushed for local agents: this host's Paseo has no agent hooks. Their events still show in the Inbox. Updating Paseo adds them.";
   }
 }
 
@@ -44,7 +83,7 @@ export const LOCAL_TOOLS = [
 ] as const;
 
 export const LOCAL_TOOLS_SCOPE =
-  "Given to an agent you open in one of this host's workspaces, bound to that workspace's ticket. Chats and background agents don't get them, and a Paseo without agent hooks offers none. Opening an agent changes nothing on its own: only the agent's tool calls do, and the board shows them like your own edits.";
+  "Given to an agent you open in one of this host's workspaces, bound to that workspace's ticket. Chats and background agents don't get them. Opening an agent changes nothing on its own: only the agent's tool calls do, and the board shows them like your own edits.";
 
 // ---- Notifications ----
 

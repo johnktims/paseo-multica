@@ -5,11 +5,11 @@ import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, SettingsSelect, type SettingsInputHandle } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { Text } from "react-native";
-import { connectionsRpc, connectionsSettings, DEFAULT_CONNECTION_ID, isLocalConnection, localSupportRpc, workspacesRpc, type Connection } from "../shared/contracts";
+import { connectionsRpc, connectionsSettings, DEFAULT_CONNECTION_ID, isLocalConnection, workspacesRpc, type Connection } from "../shared/contracts";
 import { connectionsEdited } from "./connection-edits";
 import { connectionHint, connectionIssue, localConnection, newConnection, PROFILE_DEFAULT, renameIssue } from "./connection-model";
 import { localScope } from "./local-help";
-import { LocalToolsSection } from "./local-help-view";
+import { LocalToolsSection, useLocalHost } from "./local-help-view";
 import { font } from "./tokens";
 
 const LOOKUP_DELAY_MS = 600;
@@ -17,17 +17,13 @@ const LOOKUP_DELAY_MS = 600;
 export function ConnectionSettings() {
   const settings = useSettings(connectionsSettings);
   const listWorkspaces = useRpc(workspacesRpc);
-  const localSupport = useRpc(localSupportRpc);
-  // Whether this host's Paseo lets the plugin read its workspaces and agents; the local option is
-  // offered only then.
-  const [localAvailable, setLocalAvailable] = useState(false);
-  // On a host without Multica the default connection is already the local one.
+  // What the host says about local tickets: whether its Paseo lets the plugin read its workspaces
+  // and agents (the local option is offered only then), and whether the default connection is
+  // already the local one (a host without Multica). Each answer is kept apart (local-help-view.tsx).
+  const host = useLocalHost();
+  const localAvailable = typeof host.support === "object" && host.support.available;
+  const defaultLocal = typeof host.list === "object" && host.list.defaultLocal;
   const listConnections = useRpc(connectionsRpc);
-  const [defaultLocal, setDefaultLocal] = useState(false);
-  // What the host said about local tickets, for the local tools' section; and whether the
-  // connection list has answered (until then whether the default is local is unknown).
-  const [support, setSupport] = useState<{ available: boolean; reason: string | null } | "checking" | "unknown">("checking");
-  const [defaultKnown, setDefaultKnown] = useState(false);
   // The default connection's name as the switcher shows it ("Lumen": its workspace's, or the user's).
   const [defaultName, setDefaultName] = useState("Default");
   // Which connection is open for editing ("default" or a saved id), what is typed in its Name box,
@@ -62,35 +58,11 @@ export function ConnectionSettings() {
     };
   }, [profile]);
 
-  // Asks the host again (Check again on the local tools' section).
-  const [checks, setChecks] = useState(0);
+  // The default's name, once the host's list says it.
+  const listedName = typeof host.list === "object" ? host.list.defaultName : null;
   useEffect(() => {
-    let current = true;
-    setSupport("checking");
-    localSupport({})
-      .then((answer) => {
-        if (!current) return;
-        setLocalAvailable(answer.available);
-        setSupport(answer);
-      })
-      .catch(() => {
-        if (!current) return;
-        setLocalAvailable(false);
-        setSupport("unknown");
-      });
-    listConnections({})
-      .then((list) => {
-        if (!current) return;
-        const main = list.find((item) => item.id === DEFAULT_CONNECTION_ID);
-        setDefaultLocal(main?.local === true);
-        setDefaultKnown(true);
-        if (main) setDefaultName(main.label);
-      })
-      .catch(() => current && setSupport("unknown"));
-    return () => {
-      current = false;
-    };
-  }, [checks]);
+    if (listedName) setDefaultName(listedName);
+  }, [listedName]);
 
   if (settings.status === "loading") return null;
   if (settings.status === "error") return <Text style={{ ...font.body }}>{settings.error}</Text>;
@@ -220,9 +192,9 @@ export function ConnectionSettings() {
         </SettingsCard>
       </SettingsSection>
       <LocalToolsSection
-        scope={localScope(support, defaultKnown ? defaultLocal : null, saved.some(isLocalConnection))}
-        reason={typeof support === "object" ? support.reason : null}
-        onRetry={() => setChecks((count) => count + 1)}
+        scope={localScope(host.support, host.list, saved.some(isLocalConnection))}
+        reason={typeof host.support === "object" ? host.support.reason : null}
+        onRetry={host.reload}
       />
       {localAvailable && local && !defaultLocal ? (
         <SettingsSection title="Without Multica">

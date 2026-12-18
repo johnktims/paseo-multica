@@ -4,7 +4,7 @@ import { ALL_PUSH_KINDS, DEFAULT_PUSH_KINDS, PUSH_KINDS, type PushPrefs } from "
 import { localTools, registerAgentTools } from "../server/agent-tools.ts";
 import { pushKindOf, type LocalEvent, type LocalEventKind } from "../server/local-inbox.ts";
 import { skipReason } from "../server/watch/local-push.ts";
-import { LOCAL_ROUTES, LOCAL_TOOLS, localScope, localScopeText, routeState } from "./local-help.ts";
+import { LOCAL_ROUTES, LOCAL_TOOLS, localPushText, localScope, localScopeText, localWorks, routeState } from "./local-help.ts";
 
 const LOCAL = { id: "paseo", label: "Local (Paseo)", type: "paseo" as const, profile: null, workspaceId: null };
 const REMOTE = { id: "default", label: "Lumen", profile: null, workspaceId: null };
@@ -30,19 +30,49 @@ test("local tools: only a foreground agent in a workspace on a host with a local
   assert.equal(typeof registerAgentTools({}, { list: async () => [] }), "function");
 });
 
-test("local tools: the host's state", () => {
-  assert.equal(localScope("checking", null, false), "checking");
-  assert.equal(localScope({ available: true }, null, false), "checking");
-  assert.equal(localScope("unknown", null, false), "unknown");
-  assert.equal(localScope({ available: false }, true, false), "default");
-  assert.equal(localScope({ available: true }, false, true), "saved");
-  assert.equal(localScope({ available: false }, false, true), "saved-unavailable");
-  assert.equal(localScope({ available: true }, false, false), "remote-only");
-  assert.equal(localScope({ available: false }, false, false), "unavailable");
+const yes = { available: true, reason: null, hooks: true };
+const no = { available: false, reason: "No workspaces API.", hooks: true };
+const remote = { defaultLocal: false, anyLocal: false };
+const saved = { defaultLocal: false, anyLocal: true };
+const bare = { defaultLocal: true, anyLocal: true };
+
+test("local host: each answer is kept apart, and a failed one is unknown whatever the other says", () => {
+  assert.equal(localScope("checking", "checking"), "checking");
+  assert.equal(localScope(yes, "checking"), "checking");
+  assert.equal(localScope("checking", remote), "checking");
+  // The connection list failing before or after support answers: unknown, never stuck checking.
+  assert.equal(localScope("checking", "unknown"), "unknown");
+  assert.equal(localScope(yes, "unknown"), "unknown");
+  assert.equal(localScope("unknown", remote), "unknown");
+  assert.equal(localScope(yes, bare), "default");
+  assert.equal(localScope(yes, saved), "saved");
+  assert.equal(localScope(yes, remote), "remote-only");
+  assert.equal(localScope(no, remote), "unavailable");
+  assert.equal(localScope(no, saved), "local-unavailable");
+  assert.equal(localScope(no, bare), "local-unavailable");
+  assert.equal(localScope({ ...yes, hooks: false }, saved), "no-hooks");
+  assert.equal(localScope({ ...yes, hooks: false }, remote), "remote-only");
+  // Connections passes the saved connections it has at hand, ahead of the list's answer.
+  assert.equal(localScope(yes, remote, true), "saved");
+  assert.equal(localScope(yes, saved, false), "remote-only");
+  assert.equal(localScope(yes, bare, false), "default");
+});
+
+test("local host: Connections and Notifications say what this host does", () => {
   assert.match(localScopeText("remote-only"), /^Off\./);
+  assert.match(localScopeText("no-hooks"), /^Off\..*no agent hooks/);
   assert.match(localScopeText("default"), /^On\./);
   assert.match(localScopeText("unavailable", "No workspaces API."), /No workspaces API\.$/);
   assert.match(localScopeText("unknown"), /Check again/);
+  // Notifications: the routes show only where local agents can be pushed at all.
+  for (const scope of ["default", "saved"] as const) assert.equal(localPushText(scope), null);
+  for (const scope of ["checking", "unknown", "remote-only", "unavailable", "local-unavailable", "no-hooks"] as const) {
+    assert.ok(localPushText(scope), scope);
+    assert.equal(localWorks(scope), false);
+  }
+  assert.match(localPushText("remote-only")!, /^Nothing is pushed for local agents: this host has no Local \(Paseo\) connection\. Add it under Connections\./);
+  assert.match(localPushText("no-hooks")!, /no agent hooks/);
+  assert.match(localPushText("unknown")!, /Check again/);
 });
 
 // The event the server would push for a route: a routine finish ends without a question and leaves

@@ -5868,7 +5868,8 @@ async function checkBoardColumns(page, label) {
 
 // --only local-help (SWE-2524): the local agent tools on Connections and the routing of local agents'
 // pushes on Notifications. On a Multica host (fresh, plain) it checks the tools are off, adds Local
-// (Paseo) and checks them on, then removes it again; on a host without Multica (local-help-local) it
+// (Paseo) and checks them on, checks Notifications with it, then removes it again and checks
+// Notifications says nothing is pushed for local agents; on a host without Multica (local-help-local) it
 // checks the default local connection says so. On Notifications it checks each route against the
 // switches: Only what needs me off pushes a routine finish, pushes off pushes nothing, a kind off
 // names that switch; then Defaults puts them back. The disclosures open and close from the keyboard
@@ -5923,17 +5924,17 @@ async function shootLocalHelp(context, label, compact) {
     await page.getByTestId("multica-local-tools").scrollIntoViewIfNeeded();
     await settle(page, 400);
     await shootHere(`${label}-local-help-connections-mixed`);
-    // Leave the host as it was: Edit, Remove, Confirm remove.
-    await pressIn(page, "multica-connection-paseo");
-    await pressIn(page, "multica-connection-remove-paseo");
-    await pressIn(page, "multica-connection-remove-paseo");
-    await stateText(/^Off\./);
   }
   await toggle("multica-local-tools-more");
   if (await page.getByTestId("multica-local-tools-scope").count()) throw new Error(`${label}: Hide didn't close the local tools' details`);
 
-  await page.getByTestId("plugin-settings-tab-notifications").click();
-  await page.getByTestId("multica-push-routing").waitFor({ timeout: 30_000 });
+  const notifications = async () => {
+    await page.getByTestId("plugin-settings-tab-notifications").click();
+    await page.getByTestId("multica-push-routing").waitFor({ timeout: 30_000 });
+  };
+  await notifications();
+  await page.getByTestId("multica-push-route-agent_waiting").waitFor({ timeout: 15_000 });
+  if (await page.getByTestId("multica-push-routing-state").count()) throw new Error(`${label}: Notifications says local agents can't be pushed on a host with a local connection`);
   const route = (kind) => page.getByTestId(`multica-push-route-${kind}`);
   const expect = async (kind, pattern) => route(kind).getByText(pattern).first().waitFor({ timeout: 10_000 }).catch(async () => {
     throw new Error(`${label}: the ${kind} route says "${(await route(kind).innerText()).replace(/\s+/g, " ")}", expected ${pattern}`);
@@ -5964,6 +5965,24 @@ async function shootLocalHelp(context, label, compact) {
   await expect("agent_waiting", /^Pushed/);
   await expect("agent_comment", /^Not pushed while Only what needs me is on/);
   console.log(`${label}: every route follows the switches, and Defaults puts them back`);
+  if (!defaultLocal) {
+    // Leave the host as it was (Edit, Remove, Confirm remove), then Notifications on a Multica-only
+    // host: no routes, and a line saying nothing is pushed for local agents and where to add one.
+    await page.getByTestId("plugin-settings-tab-connections").click();
+    await page.getByTestId("multica-connections").waitFor({ timeout: 30_000 });
+    await pressIn(page, "multica-connection-paseo");
+    await pressIn(page, "multica-connection-remove-paseo");
+    await pressIn(page, "multica-connection-remove-paseo");
+    await stateText(/^Off\./);
+    await notifications();
+    const line = page.getByTestId("multica-push-routing-state");
+    await line.getByText(/^Nothing is pushed for local agents: this host has no Local \(Paseo\) connection/).first().waitFor({ timeout: 15_000 });
+    if (await page.getByTestId("multica-push-route-agent_waiting").count()) throw new Error(`${label}: Notifications shows local routes on a Multica-only host`);
+    await page.getByTestId("multica-push-routing").scrollIntoViewIfNeeded();
+    await settle(page, 400);
+    await shootHere(`${label}-local-help-notifications-remote`);
+    console.log(`${label}: ${(await line.innerText()).replace(/\s+/g, " ")}`);
+  }
   await page.close();
 }
 

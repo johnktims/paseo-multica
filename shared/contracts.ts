@@ -47,10 +47,12 @@ export function isLocalConnection(connection: Pick<Connection, "type">): boolean
 }
 
 // Whether this host's Paseo exposes what the "Local (Paseo)" connection reads, for the settings.
+// `hooks`: whether it has agent lifecycle hooks, without which local agents get no tools and nothing
+// is pushed for them (absent from a host before SWE-2524).
 export const localSupportRpc = defineRpc({
   name: "multica.local.support",
   input: z.object({}),
-  output: z.object({ available: z.boolean(), reason: z.string().nullable() }),
+  output: z.object({ available: z.boolean(), reason: z.string().nullable(), hooks: z.boolean().optional() }),
 });
 
 // The host's connections, the default first, for the navigation's switcher.
