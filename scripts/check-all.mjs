@@ -46,7 +46,7 @@ const { values } = parseArgs({
 // #189, `--third-home`).
 const SETS = {
   default: "plain",
-  ticket: "plain", latest: "plain", links: "plain", rapid: "plain", outbox: "plain", steer: "plain", send: "plain",
+  ticket: "plain", "reply-row": "plain", latest: "plain", links: "plain", rapid: "plain", outbox: "plain", steer: "plain", send: "plain",
   scroll: "plain", pr: "plain", "pr-actions": "plain", "pr-list": "plain", push: "plain", keys: "plain",
   connections: "plain", theme: "plain", motion: "plain", chat: "plain", loading: "plain", back: "plain",
   enter: "plain", measure: "plain", "inbox-filters": "plain", "inbox-usability": "plain",
