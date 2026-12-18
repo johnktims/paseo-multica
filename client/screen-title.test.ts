@@ -22,6 +22,8 @@ test("a phone ticket from a list names the list; older links keep KEY · title",
 test("moved screens and the inbox list keep their titles", () => {
   assert.equal(issueScreenTitle({ issueId: "i1", list: "Issues" }, { moved: true, inboxList: false }), "Multica");
   assert.equal(issueScreenTitle({ scope: "inbox-list" }, { moved: false, inboxList: true }), "Inbox");
+  // A ticket the sidebar put in the workspace names itself.
+  assert.equal(issueScreenTitle({ issueId: "i1", scope: "inbox-ticket", identifier: "LUM-1", title: "Retry" }, { moved: false, inboxList: true, inboxInSidebar: true }), "LUM-1 · Retry");
 });
 
 // Issue #154: every phone section was titled "Multica" (only Search named itself).
@@ -44,4 +46,14 @@ test("a phone's board screen names its section", () => {
   assert.equal(boardScreenTitle({ section: "inbox" }, { moved: true }), "Multica");
   // A ticket opened from a section names it.
   assert.equal(sectionTitle("working"), "Working");
+});
+
+test("a screen asked for the Inbox is titled Multica while the sidebar holds the Inbox", () => {
+  assert.equal(boardScreenTitle({ section: "inbox" }, { moved: false, inboxInSidebar: true }), "Multica");
+  assert.equal(boardScreenTitle({ section: "inbox" }, { moved: false, inboxInSidebar: false }), "Inbox");
+  assert.equal(boardScreenTitle({ section: "prs" }, { moved: false, inboxInSidebar: true }), "Pull requests");
+  assert.equal(issueScreenTitle({ scope: "inbox-list" }, { moved: false, inboxList: true, inboxInSidebar: true }), "Multica");
+  assert.equal(issueScreenTitle({ scope: "inbox-list" }, { moved: false, inboxList: true }), "Inbox");
+  // A ticket the sidebar put in the workspace names itself.
+  assert.equal(issueScreenTitle({ issueId: "i1", scope: "inbox-ticket", identifier: "LUM-1", title: "Retry" }, { moved: false, inboxList: true, inboxInSidebar: true }), "LUM-1 · Retry");
 });

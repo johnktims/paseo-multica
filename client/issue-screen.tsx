@@ -17,6 +17,8 @@ import { useShownHosts } from "./hosts";
 import { INBOX_LIST_SCOPE, INBOX_TICKET_SCOPE, TicketQueue } from "./ticket-queue";
 import { titleKey } from "./screen-title";
 import { WithWorkspaceRail } from "./workspace-rail";
+import { useInboxSidebar } from "./sidebar-presence";
+import { MulticaScreen } from "./screen";
 
 // "inbox" is what older builds stored as the last ticket for the unread queue.
 const LIST_SCOPES = new Set([INBOX_LIST_SCOPE, "inbox"]);
@@ -35,6 +37,7 @@ export function IssueScreen(props: PluginScreenProps & { openScreen(input: Plugi
   const paseo: PaseoNavInput = props.paseo ?? { kind: "screen", hostId: host.id, navigation: props.navigation };
   const chat = { theme, compact: layout.compact, params, openScreen };
   const source = recordSource(params, host.id);
+  const inboxInSidebar = useInboxSidebar();
   // A ticket moved by Paseo's host picker (routing.ts). Lists aren't: they show the hosts the
   // navigation has on, whichever host renders them.
   if (params.issueId && moved) {
@@ -42,6 +45,11 @@ export function IssueScreen(props: PluginScreenProps & { openScreen(input: Plugi
   }
   if (params.scope === PRIORITY_SCOPE && params.issueId) {
     return <PriorityReview key={JSON.stringify([sourceKey(source), params.issueId])} {...props} openScreen={openScreen} params={params} />;
+  }
+  if (LIST_SCOPES.has(params.scope ?? "") && inboxInSidebar) {
+    // The Multica sidebar holds the Inbox: a push for a burst of notifications opens Multica's home
+    // (a phone) or Issues (wide) here instead of a second Inbox.
+    return <MulticaScreen {...props} params={{ section: layout.compact ? "navigation" : "board" }} />;
   }
   if (LIST_SCOPES.has(params.scope ?? "")) {
     // A connection's burst push opens that connection's inbox; older pushes the usual merged one.

@@ -15,3 +15,11 @@ export function boardSectionFromParams(params: Record<string, string | undefined
   if (params.boardView === "all" || params.boardView === "mine" || params.entry === "mine" || params.ticket) return "board";
   return "inbox";
 }
+
+// With the Multica sidebar selected, the sidebar holds the Inbox (and, on a phone, Search), so the
+// workspace never repeats it: it shows Issues on wide layouts and Multica's home on a phone.
+export function workspaceSection(section: Section, inboxInSidebar: boolean, compact: boolean): Section {
+  if (!inboxInSidebar) return section;
+  if (section === "inbox" || (compact && section === "search")) return compact ? "navigation" : "board";
+  return section;
+}

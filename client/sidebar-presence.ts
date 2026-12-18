@@ -65,8 +65,26 @@ export function useRegisterInboxSidebar(): void {
   }, []);
 }
 
+function inboxSidebarNow(): boolean {
+  return (presence().compactInbox ?? 0) > 0;
+}
+
 export function useInboxSidebar(): boolean {
-  return useSyncExternalStore(subscribe, () => (presence().compactInbox ?? 0) > 0);
+  return useSyncExternalStore(subscribe, inboxSidebarNow);
+}
+
+// For screen titles, which Paseo asks for outside React.
+export { inboxSidebarNow };
+
+// Calls back when the sidebar takes or releases the Inbox (not on other presence changes).
+export function onInboxSidebarChange(listener: () => void): () => void {
+  let last = inboxSidebarNow();
+  return subscribe(() => {
+    const now = inboxSidebarNow();
+    if (now === last) return;
+    last = now;
+    listener();
+  });
 }
 
 // The wide screen says what it shows (null when it closes); the sidebar view reads it.
@@ -83,4 +101,31 @@ export function useSharedCurrent<T>(value: T | null, key: string): void {
 
 export function useCurrentOnScreen<T>(): T | null {
   return useSyncExternalStore(subscribe, () => presence().current as T | null);
+}
+
+// Tickets the workspace has on screen (a ticket page outside the sidebar's drawer), by full identity
+// (ticketIdentity in client/reader-stack.ts), so the sidebar's Resume and swipe left know whether
+// its ticket is still there to go back to.
+const TICKETS = Symbol.for("paseo-plugin-multica.workspace-tickets");
+
+function workspaceTickets(): Map<string, number> {
+  const scope = globalThis as unknown as Record<symbol, Map<string, number> | undefined>;
+  return (scope[TICKETS] ??= new Map());
+}
+
+export function useWorkspaceTicket(key: string | null): void {
+  useEffect(() => {
+    if (!key) return;
+    const tickets = workspaceTickets();
+    tickets.set(key, (tickets.get(key) ?? 0) + 1);
+    return () => {
+      const left = (tickets.get(key) ?? 1) - 1;
+      if (left > 0) tickets.set(key, left);
+      else tickets.delete(key);
+    };
+  }, [key]);
+}
+
+export function workspaceShowsTicket(key: string): boolean {
+  return (workspaceTickets().get(key) ?? 0) > 0;
 }

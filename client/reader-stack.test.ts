@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readerAfterOpen, readerAfterShown, shownIssueId, type ReaderEntry } from "./reader-stack.ts";
+import { paramsIdentity, readerAfterOpen, readerAfterShown, readerTicket, shownIssueId, ticketIdentity, type ReaderEntry } from "./reader-stack.ts";
 
 const ticket = (issueId: string, identifier: string): ReaderEntry => ({ screenId: "issue", params: { issueId, identifier, host: "h1" } });
 const pr = { screenId: "pr", params: { repo: "acme/web", number: "7", issueId: "b", host: "h1" } } as const;
@@ -31,4 +31,26 @@ test("a followed ticket goes on top, and Back to the first ticket takes it off",
   assert.equal(swapped.length, 2);
   assert.equal(swapped[1].params.host, "h2");
   assert.equal(readerAfterOpen(child, "h1", { screenId: "board" }, false), null);
+});
+
+test("the reader's ticket is its topmost ticket, as advanced in place", () => {
+  const four: ReaderEntry = { screenId: "issue", params: { issueId: "i4", identifier: "LUM-4", title: "Four", host: "h", scope: "all" } };
+  const link: ReaderEntry = { screenId: "pr", params: { repo: "lumen/web", number: "7", host: "h" } };
+  assert.equal(readerTicket([]), null);
+  assert.deepEqual(readerTicket([four, link]), four.params);
+  // Next active ticket moved it to LUM-3: the swipe target follows, keeping host and scope.
+  assert.deepEqual(readerTicket([{ ...four, shown: { issueId: "i3", identifier: "LUM-3", title: "Three" } }]), { issueId: "i3", identifier: "LUM-3", title: "Three", host: "h", scope: "all" });
+  assert.deepEqual(readerTicket([{ ...four, shown: { issueId: "i4", identifier: "LUM-4", title: "Four, renamed" } }]), { ...four.params, title: "Four, renamed" });
+});
+
+test("a ticket's identity carries host, connection and issue", () => {
+  const sameId = { issueId: "i12", identifier: "LUM-12" };
+  // The same issue id on two connections of one host are two tickets.
+  assert.notEqual(paramsIdentity({ ...sameId, host: "h", connection: "ops" }, "h"), paramsIdentity({ ...sameId, host: "h" }, "h"));
+  assert.notEqual(paramsIdentity({ ...sameId, host: "h" }, "h"), paramsIdentity({ ...sameId, host: "other" }, "h"));
+  // The default connection, named or not, and a missing host (the screen's) are the same ticket.
+  assert.equal(paramsIdentity({ ...sameId, host: "h", connection: "default" }, "h"), paramsIdentity(sameId, "h"));
+  // What the workspace registers matches what the sidebar looks up, titles aside.
+  assert.equal(ticketIdentity({ hostId: "h", connection: "ops" }, "i12"), paramsIdentity({ ...sameId, title: "Renamed", host: "h", connection: "ops" }, "elsewhere"));
+  assert.equal(paramsIdentity({ host: "h" }, "h"), null);
 });

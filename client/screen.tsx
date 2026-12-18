@@ -9,7 +9,7 @@ import { AgentsView } from "./agents-view";
 import { BoardSection, type DialogTarget } from "./board-section";
 import { useShownHosts } from "./hosts";
 import type { TicketRef } from "./inbox-data";
-import { InboxScreenView, InboxSidebarHint } from "./inbox-view";
+import { InboxScreenView } from "./inbox-view";
 import { PrListView } from "./pr-list";
 import { PrBody } from "./pr-screen";
 import { useLiveUpdates } from "./live";
@@ -32,7 +32,7 @@ import { useShortcut } from "./shortcut-runtime";
 import { SearchView, type SearchOpen } from "./search-view";
 import { selectionKey } from "./picker";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
-import { boardSectionFromParams } from "./nav-sections";
+import { boardSectionFromParams, workspaceSection } from "./nav-sections";
 import { ChatHome } from "./chat-view";
 import { useChatHost, useFabInset, useOpenChat } from "./chat-panel";
 import { keepActive } from "./active-tickets";
@@ -87,12 +87,13 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   // asking for the chat section opens it and keeps the section. A phone's Chat is a screen of its own.
   const wideChat = paramSection === "chat" && !layout.compact;
   const incomingSection = !layout.compact && paramSection === "navigation" ? "inbox" : paramSection;
-  const [section, setSectionState] = useState<Section>(wideChat ? wideSection(rememberedSection) : incomingSection);
+  const [chosenSection, setSectionState] = useState<Section>(wideChat ? wideSection(rememberedSection) : incomingSection);
+  const inboxInSidebar = useInboxSidebar();
+  const section = workspaceSection(chosenSection, inboxInSidebar, layout.compact);
   const [inboxEntry, setInboxEntry] = useState(0);
   const chat = useChatHost();
   // The phone's home has the Chat button beside New issue (issue #120), so no floating one.
   const onPhoneHome = layout.compact && section === "navigation";
-  const inboxInSidebar = useInboxSidebar();
   const { setFabHidden } = chat;
   useEffect(() => {
     setFabHidden(onPhoneHome);
@@ -267,8 +268,6 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
         <TicketPane theme={theme} ticket={ticket} onBack={() => setTicket(null)} backLabel={section === "search" ? "Back to search" : undefined} openScreen={openScreen} onOpenPr={(repo, number, issueId) => showPr(sourceOf(ticket), { repo, number, issueId }, "ticket")} />
       </SourceProvider>
     );
-  } else if (layout.compact && inboxInSidebar && section === "search") {
-    content = <InboxSidebarHint theme={theme} />;
   } else if (onPhoneHome) {
     content = nav;
   } else if (section === "search") {
