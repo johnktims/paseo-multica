@@ -1,4 +1,4 @@
-import type { PluginOpenScreenInput, PluginScreenParams, PluginSidebarViewProps } from "@getpaseo/plugin/client";
+import type { PluginOpenScreenInput, PluginSidebarViewProps } from "@getpaseo/plugin/client";
 import { useMemo, useRef, useState } from "react";
 import { InboxView } from "./inbox-view";
 import { View } from "react-native";
@@ -7,6 +7,7 @@ import { ConnectionSwitcher, HostButtons } from "./nav";
 import { ScreenRoot } from "./screen-root";
 import { useRegisterInboxSidebar, useSidebarViewPresence } from "./sidebar-presence";
 import { SidebarTicketNavigation, useOpener } from "./open-on";
+import { readerAfterOpen, readerAfterShown, type ReaderEntry } from "./reader-stack";
 import { SidebarTicket } from "./sidebar-ticket";
 import { useShownHosts } from "./hosts";
 
@@ -25,33 +26,6 @@ export function MulticaSidebarView(props: PluginSidebarViewProps & { openScreen(
       </ScreenRoot>
     </View>
   );
-}
-
-// What the phone's ticket reader shows: a ticket, with a pull request or a followed ticket link on
-// top of it. Back takes one off; with none left the Inbox drawer shows again.
-export interface ReaderEntry {
-  screenId: "issue" | "pr";
-  params: PluginScreenParams;
-}
-
-const sameTicket = (a: PluginScreenParams, b: PluginScreenParams) =>
-  a.issueId === b.issueId && (a.host ?? "") === (b.host ?? "") && (a.connection ?? "") === (b.connection ?? "");
-
-// Where an open from the reader goes. A queue advance (Next, Previous, Active, the Inbox's next row)
-// swaps the ticket in place; a followed ticket link or a pull request goes on top; returning to the
-// ticket just beneath (a pull request's Back to ticket) takes the top off. Anything else is not the
-// reader's: it closes and Paseo opens it.
-export function readerAfterOpen(stack: readonly ReaderEntry[], target: string, input: PluginOpenScreenInput, inPlace: boolean): ReaderEntry[] | null {
-  const params: PluginScreenParams = { ...(input.params ?? {}), host: input.params?.host ?? target };
-  if (input.screenId === "issue" && params.issueId) {
-    const entry: ReaderEntry = { screenId: "issue", params };
-    const below = stack[stack.length - 2];
-    if (inPlace && stack.length) return [...stack.slice(0, -1), entry];
-    if (below?.screenId === "issue" && sameTicket(below.params, params)) return stack.slice(0, -1);
-    return [...stack, entry];
-  }
-  if (input.screenId === "pr" && params.repo && params.number) return [...stack, { screenId: "pr", params }];
-  return null;
 }
 
 function SidebarInbox({ theme, layout, dismiss, openScreen, navigation, active }: PluginSidebarViewProps & { openScreen(input: PluginOpenScreenInput): void }) {
@@ -111,6 +85,7 @@ function SidebarInbox({ theme, layout, dismiss, openScreen, navigation, active }
             paseo={{ kind: "sidebar", hostId: opener.here, navigation: readerNavigation, active }}
             onBack={() => setStack((current) => current.slice(0, -1))}
             onClose={() => setStack([])}
+            onShown={(index, ticket) => setStack((current) => readerAfterShown(current, index, ticket))}
             openScreen={(input) => openFromTicket(opener.here, input, false)}
           />
         </SidebarTicketNavigation.Provider>

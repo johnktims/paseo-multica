@@ -6,7 +6,7 @@
 // copy) is handed over with it, and that copy's next screen takes what it lacks or has older.
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { createContext, useCallback, useContext } from "react";
+import { createContext, useCallback, useContext, useEffect } from "react";
 import { openerFor, ownHostId } from "./host-links";
 import { useShownHosts } from "./hosts";
 import { planOpen, type ScreenInput } from "./routing";
@@ -25,6 +25,18 @@ let advancing = false;
 // (so Back returns to the ticket it came from) instead of replacing the ticket in place.
 export function useInSidebarReader(): boolean {
   return useContext(SidebarTicketNavigation) !== null;
+}
+
+// Inside the phone's sidebar reader, the ticket an entry shows right now. Next, Previous and the Inbox
+// queue change it inside the screen; the reader's top bar, its "Back to …" and a pull request's Back to
+// ticket follow it.
+export interface ShownTicket { issueId: string; identifier: string; title: string }
+export const SidebarReaderShown = createContext<((ticket: ShownTicket) => void) | null>(null);
+export function useReportShownTicket(ticket: ShownTicket | null) {
+  const report = useContext(SidebarReaderShown);
+  useEffect(() => {
+    if (report && ticket) report(ticket);
+  }, [report, ticket?.issueId, ticket?.identifier, ticket?.title]);
 }
 
 export function openInPlace(open: () => void) {

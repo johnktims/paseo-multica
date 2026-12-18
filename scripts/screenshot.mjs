@@ -5010,7 +5010,31 @@ async function shootPhoneInboxPoc(context, page) {
     await reader.getByRole("button", { name: "Next active ticket", exact: true }).click();
     await reader.getByRole("button", { name: /^LUM-3: .*Scroll to the top/ }).waitFor();
     if (name === "Release notes") {
+      // After an in-place advance the top bar names the ticket shown, and a pull request opened from it
+      // returns to it (SWE-1662 review at c06d619): one level, not a second copy of the ticket.
+      const title = reader.getByTestId("multica-sidebar-ticket-title");
+      const titleIs = async (prefix, what) => {
+        for (let tries = 0; tries < 30 && !(await title.textContent())?.startsWith(prefix); tries++) await page.waitForTimeout(100);
+        const text = await title.textContent();
+        if (!text?.startsWith(prefix)) throw new Error(`${what}: the reader's top bar says ${JSON.stringify(text)}, wanted ${prefix}…`);
+      };
+      await titleIs("LUM-3 · ", "After Next active ticket");
       await shoot(page, "phone-inbox-poc-sidebar-ticket");
+      await reader.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 102", exact: true }).filter({ visible: true }).first().click();
+      const toShown = reader.getByRole("button", { name: "Back to LUM-3", exact: true });
+      try {
+        await toShown.waitFor({ timeout: 10_000 });
+      } catch {
+        const labels = await reader.getByRole("button", { name: /^Back to / }).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
+        throw new Error(`The pull request opened after Next active ticket does not go Back to LUM-3: ${JSON.stringify(labels)}`);
+      }
+      await titleIs("checkout-web#102", "On the pull request");
+      const prBack = reader.getByRole("button", { name: "Back to ticket", exact: true }).filter({ visible: true }).first();
+      if (await prBack.isVisible()) await prBack.click();
+      else await toShown.click();
+      await reader.getByRole("button", { name: /^LUM-3: .*Scroll to the top/ }).filter({ visible: true }).first().waitFor();
+      await titleIs("LUM-3 · ", "Back from the pull request");
+      if (await reader.getByRole("button", { name: "Back to Inbox", exact: true }).count() !== 1) throw new Error("Back from the pull request left a second copy of the ticket in the reader");
       await back.click();
     } else {
       const y = 24;

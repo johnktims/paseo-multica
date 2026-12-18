@@ -1,3 +1,4 @@
+import { useReportShownTicket } from "./open-on";
 import { countRender } from "./perf";
 import { adjacentActive, keepActive, removeActive, selectActive, useActiveTickets } from "./active-tickets";
 import { sameActiveTicket } from "./active-tickets-model";
@@ -311,6 +312,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   };
   // Search's "Recently opened", on this device.
   useRememberOpenedTicket(source, issue.data ? { issueId, identifier: issue.data.identifier, title: issue.data.title } : null);
+  useReportShownTicket(issue.data ? { issueId, identifier: issue.data.identifier, title: issue.data.title } : null);
   // The chat offers this ticket as context (issue #156).
   useChatPage(issue.data ? { kind: "issue", id: issueId, label: issue.data.identifier, title: issue.data.title, source: sourceKey(source) } : null);
   const activity = useQuery({
