@@ -704,6 +704,8 @@ export interface BulkResultPart {
   source: string;
   count: number;
   ok: boolean;
+  // Why it failed, as the host said.
+  error?: string;
 }
 
 export function bulkResultText(action: "read" | "archive", parts: readonly BulkResultPart[], keptRead = false): string {
@@ -716,8 +718,22 @@ export function bulkResultText(action: "read" | "archive", parts: readonly BulkR
     sentences.push(`${verb} ${count}${action === "read" ? " read" : ""} on ${sourceList(done.map((part) => part.source))}.`);
   }
   for (const part of failed) {
-    sentences.push(`Couldn't update ${part.count} on ${part.source}; ${part.count === 1 ? "it stays" : "they stay"} ${action === "read" ? "unread" : "in the inbox"}.`);
+    const why = part.error ? ` (${shortError(part.error)})` : "";
+    sentences.push(`Couldn't update ${part.count} on ${part.source}${why}; ${part.count === 1 ? "it stays" : "they stay"} ${action === "read" ? "unread" : "in the inbox"}.`);
   }
   if (keptRead && action === "read" && done.length) sentences.push("Read rows stay listed until you leave this view.");
   return sentences.join(" ");
+}
+
+// A host's error as the result line says it: one line, without the transport's prefix and request
+// fields, at most 80 characters.
+export function shortError(error: string): string {
+  const text = error
+    .replace(/\s+/g, " ")
+    .replace(/^(Request failed|Error): /i, "")
+    .replace(/ (requestType|code)=\S+/g, "")
+    .replace(/: multica\.\S+$/, "")
+    .trim()
+    .replace(/\.$/, "");
+  return text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text;
 }

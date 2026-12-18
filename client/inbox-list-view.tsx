@@ -183,7 +183,8 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   const scoped = split || list.filtered || prioritySeparated;
   const canRead = scope.rows.some((row) => row.unread);
   const [result, setResult] = useState<BulkResult>(null);
-  const shownResult = result && result.view === viewId ? result : null;
+  // A failure stays in view on every tab until it is retried or dismissed; a success only where it ran.
+  const shownResult = result && (result.view === viewId || result.failed.length) ? result : null;
   useEffect(() => {
     if (!shownResult || shownResult.failed.length) return;
     const timer = setTimeout(() => setResult((current) => (current === shownResult ? null : current)), RESULT_MS);
@@ -197,7 +198,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
       setResult({
         view: viewId,
         action: kind,
-        text: bulkResultText(kind, outcomes.map((outcome) => ({ source: label(outcome), count: outcome.rows.length, ok: outcome.ok })), keptRead),
+        text: bulkResultText(kind, outcomes.map((outcome) => ({ source: label(outcome), count: outcome.rows.length, ok: outcome.ok, error: outcome.error })), keptRead),
         failed: failed.flatMap((outcome) => outcome.rows),
         failedLabel: failed.map(label).join(", "),
       });
@@ -418,12 +419,11 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
               style={{ minHeight: compact ? heights.tap : heights.button, minWidth: compact ? heights.tap : undefined, justifyContent: "center", paddingHorizontal: space[2] }}>
               <Text style={{ ...font.label, color: colors.link, fontWeight: weight.medium }}>Retry</Text>
             </Pressable>
-          ) : (
-            <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" onPress={() => setResult(null)}
-              style={{ width: compact ? heights.tap : heights.button, height: compact ? heights.tap : heights.button, alignItems: "center", justifyContent: "center" }}>
-              <Icon name="X" size={iconSize.sm} color={colors.textMuted} />
-            </Pressable>
-          )}
+          ) : null}
+          <Pressable accessibilityRole="button" accessibilityLabel="Dismiss result" onPress={() => setResult(null)}
+            style={{ width: compact ? heights.tap : heights.button, height: compact ? heights.tap : heights.button, alignItems: "center", justifyContent: "center" }}>
+            <Icon name="X" size={iconSize.sm} color={colors.textMuted} />
+          </Pressable>
         </View>
       )}
       <View style={{ flex: 1 }}>

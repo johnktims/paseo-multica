@@ -3,7 +3,7 @@ import { countRender } from "./perf";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { memo, useEffect, useRef, useState } from "react";
-import { Animated, PanResponder, Pressable, Text, View } from "react-native";
+import { Animated, PanResponder, Platform, Pressable, Text, View } from "react-native";
 import { ActivityBadge } from "./activity-badge";
 import { isHorizontalDrag, rowPressHandlers, sameRow, settleSwipe, SWIPE_REVEAL, swipeOffset, type InboxRow } from "./inbox-list";
 import { HostTag } from "./host-tag";
@@ -89,6 +89,8 @@ function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen,
   ).current;
 
   const titleColor = row.unread ? colors.text : colors.textMuted;
+  const details = rowDetails(row, hostTag);
+  const detailsId = `inbox-row-details-${`${hostTagId ?? "host"}-${row.issueId}`.replace(/[^A-Za-z0-9_-]/g, "_")}`;
   return (
     // Compact: the list draws the divider under the row and its Actions target together.
     <View style={{ borderBottomWidth: compact ? 0 : 1, borderBottomColor: colors.divider, overflow: "hidden", backgroundColor: colors.page }}>
@@ -106,6 +108,7 @@ function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen,
           <Text style={{ ...font.body, color: colors.onDanger, fontWeight: weight.semibold }}>Archive</Text>
         </Pressable>
       )}
+      {Platform.OS === "web" ? <Text nativeID={detailsId} style={{ ...font.caption, display: "none" }}>{details}</Text> : null}
       <Animated.View
         {...(swipeable ? pan.panHandlers : {})}
         style={{ transform: [{ translateX: x }], backgroundColor: selected ? colors.selected : colors.page, flexDirection: "row", alignItems: "flex-start", paddingLeft: space[3], paddingRight: space[1] }}
@@ -113,8 +116,11 @@ function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen,
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${row.title}, ${row.unread ? "unread" : "read"}`}
-          // The rest of what the row says, read after its name: key, reason, who, where.
-          accessibilityHint={rowDetails(row, hostTag)}
+          // The rest of what the row says, read after its name: key, reason, who, where (SWE-1677). A
+          // phone reads the hint; the web build drops it, so there the row is described by a hidden
+          // element instead. The label keeps ending ", unread" / ", read".
+          accessibilityHint={details}
+          {...(Platform.OS === "web" ? { "aria-describedby": detailsId } : {})}
           accessibilityState={{ selected }}
           accessibilityActions={swipeable ? [{ name: "archive", label: "Archive notification" }] : undefined}
           onAccessibilityAction={({ nativeEvent }) => { if (swipeable && nativeEvent.actionName === "archive") onArchive(); }}

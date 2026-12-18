@@ -36,6 +36,7 @@ import {
   bulkResultText,
   markReadLabel,
   markReadText,
+  shortError,
   sourceList,
 } from "./inbox-filter.ts";
 import { tagRows, toRows } from "./inbox-list.ts";
@@ -397,4 +398,14 @@ test("a scoped bulk result keeps successes and names the source that failed (SWE
   );
   assert.equal(bulkResultText("read", [{ source: "Build box", count: 1, ok: false }], true), "Couldn't update 1 on Build box; it stays unread.");
   assert.equal(bulkResultText("archive", [{ source: "Laptop", count: 3, ok: true }]), "Archived 3 on Laptop.");
+  assert.equal(
+    bulkResultText("archive", [{ source: "Build box", count: 2, ok: false, error: "inbox archive failed:\n  permission denied." }]),
+    "Couldn't update 2 on Build box (inbox archive failed: permission denied); they stay in the inbox.",
+  );
+});
+
+test("a failed source's reason is one short line (SWE-1677)", () => {
+  assert.equal(shortError("Request failed: Plugin RPC timed out: multica.multica.inbox.bulk-rows requestType=plugin.rpc.invoke.request code=handler_error"), "Plugin RPC timed out");
+  assert.equal(shortError("inbox read failed:\n  permission denied."), "inbox read failed: permission denied");
+  assert.equal(shortError("x".repeat(120)).length, 80);
 });

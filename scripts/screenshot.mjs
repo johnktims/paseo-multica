@@ -9,7 +9,7 @@
 // run (and between sizes, with --size) to reseed the fixtures.
 import { boardInbox, phoneNavigation } from "./board-inbox.mjs";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import zlib from "node:zlib";
 import { dirname, join, resolve } from "node:path";
@@ -3197,6 +3197,14 @@ async function waitUntil(check, what, ms = 20_000) {
   }
 }
 
+async function untilAsync(check, what, ms = 20_000) {
+  const deadline = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
+    await new Promise((done) => setTimeout(done, 250));
+  }
+}
+
 async function chooseSendKey(page, option, current) {
   await page.goto(`${url}settings`);
   await page.getByText("Plugins", { exact: true }).first().click();
@@ -5495,9 +5503,11 @@ async function shootPhoneInboxPoc(context, page) {
     const updates = drawer.getByRole("tab", { name: "Show Updates", exact: true });
     await updates.click();
     const unread = drawer.getByRole("switch", { name: "Unread only", exact: true });
-    const markMatching = drawer.getByText("Mark matching as read", { exact: true });
-    if (!(await markMatching.isVisible())) await unread.click();
-    await markMatching.waitFor();
+    // Unread on (SWE-1677: the read action says "Mark N read" either way, so the filter button says it).
+    const unreadOn = async () => (await drawer.getByRole("button", { name: /^Inbox filter: / }).first().getAttribute("aria-label")) !== "Inbox filter: none";
+    if (!(await unreadOn())) await unread.click();
+    await untilAsync(unreadOn, "Unread only on", 5000);
+    await drawer.getByRole("button", { name: MARK_READ }).first().waitFor();
     await find.click();
     await search.fill("LUM-4");
     const underlying = page.url();
@@ -5546,7 +5556,8 @@ async function shootPhoneInboxPoc(context, page) {
     // Back and the edge swipe leave Resume on the ticket the reader moved to.
     await drawer.getByRole("button", { name: "Resume LUM-3", exact: true }).waitFor();
     await updates.waitFor();
-    await markMatching.waitFor();
+    await untilAsync(unreadOn, "Unread still on after Back", 5000);
+    await drawer.getByRole("button", { name: MARK_READ }).first().waitFor();
     if (!new URL(underlying).pathname.includes("/workspace/") || page.url() !== underlying || await updates.getAttribute("aria-selected") !== "true") {
       throw new Error(`Back from a switched ticket did not restore Updates over ${name}: ${underlying} -> ${page.url()}, selected=${await updates.getAttribute("aria-selected")}`);
     }
@@ -8944,6 +8955,13 @@ async function shootInboxDensity(context, label, compact) {
   await settle(page, 1200);
   const mark = drawer.getByRole("button", { name: MARK_READ }).filter({ visible: true }).first();
 
+  // Each row is described on the web (aria-describedby; React Native's hint is dropped there): key,
+  // reason, actor and host after its "<title>, unread" name.
+  const described = await rows.evaluateAll((els) => els.map((el) => document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent ?? ""));
+  const bad = described.filter((text) => !/^[A-Z]+-\d+, .*from .+, on (Laptop|Build box)/.test(text));
+  if (bad.length) throw new Error(`${label}: rows without a web description: ${JSON.stringify(bad.slice(0, 3))}`);
+  console.log(`${label}: rows are described, e.g. "${described[0]}"`);
+
   // Where the list starts, and how many whole rows the sidebar shows.
   async function measure(what) {
     const edge = await drawer.boundingBox();
@@ -9041,6 +9059,35 @@ async function shootInboxDensity(context, label, compact) {
   await undo.click();
   await drawer.getByRole("button", { name: new RegExp(`^${next.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, (un)?read$`) }).first().waitFor({ timeout: 10_000 });
   console.log(`${label}: Actions added "${escaped}" to Priority, archived "${next}" and Undo brought it back`);
+
+  // A source that fails: Build box's fake can't write. Laptop's rows are marked, the line names Build
+  // box with its reason, and Retry sends only Build box's rows once it can write again.
+  const dir = join(secondHome, "fake-multica");
+  await settle(page, 1000);
+  const owed = await mark.getAttribute("aria-label");
+  if (!/on Laptop and Build box$/.test(owed)) throw new Error(`${label}: expected unread updates on both hosts, Mark read says "${owed}"`);
+  const pre = { a: reads(home).length, b: reads(secondHome).length };
+  chmodSync(dir, 0o555);
+  let failed;
+  try {
+    await mark.click();
+    const line = drawer.getByTestId("inbox-bulk-result").first();
+    await untilAsync(async () => /Couldn't update \d+ on Build box \(.+\); (it stays|they stay) unread\./.test(await line.innerText().catch(() => "")), "the failed source named on the result line", 60_000);
+    failed = await line.innerText();
+  } finally {
+    chmodSync(dir, 0o755);
+  }
+  if (reads(home).length === pre.a) throw new Error(`${label}: Laptop's rows weren't marked while Build box failed`);
+  await settle(page, 1500);
+  const retry = drawer.getByRole("button", { name: "Retry Build box", exact: true }).first();
+  await retry.click();
+  await waitUntil(() => reads(secondHome).length > pre.b, "Build box's retried read");
+  const laptopAfter = reads(home).length;
+  await untilAsync(async () => /^Marked \d+ read on Build box\.$/.test(await drawer.getByTestId("inbox-bulk-result").first().innerText().catch(() => "")), "the retry's result");
+  if (reads(home).length !== laptopAfter) throw new Error(`${label}: Retry sent to Laptop too`);
+  await drawer.getByRole("button", { name: "Dismiss result", exact: true }).first().click();
+  await drawer.getByTestId("inbox-bulk-result").first().waitFor({ state: "hidden", timeout: 5000 });
+  console.log(`${label}: with Build box failing the line said "${failed.split(". ").slice(0, 2).join(". ")}"; Retry sent Build box's rows only`);
 }
 
 const browser = await chromium.launch();
