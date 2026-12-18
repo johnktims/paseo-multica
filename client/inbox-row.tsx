@@ -3,7 +3,7 @@ import { countRender } from "./perf";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { memo, useEffect, useRef, useState } from "react";
-import { Animated, PanResponder, Pressable, Text, View } from "react-native";
+import { Animated, PanResponder, Platform, Pressable, Text, View } from "react-native";
 import { ActivityBadge } from "./activity-badge";
 import { isHorizontalDrag, rowPressHandlers, sameRow, settleSwipe, SWIPE_REVEAL, swipeOffset, type InboxRow } from "./inbox-list";
 import { HostTag } from "./host-tag";
@@ -28,7 +28,8 @@ interface InboxRowViewProps {
   hostTag?: string | null;
   // Which host the tag names, for its colour.
   hostTagId?: string;
-  // Phone layout: no status icon or "…" button (swipe and long-press do those), a host dot for the host tag.
+  // Compact (a phone, or Paseo's sidebar): the list puts the row's one Actions target beside it (SWE-1677),
+  // the source goes ahead of the preview, and the actor is named after the reason.
   compact?: boolean;
 }
 
@@ -88,8 +89,11 @@ function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen,
   ).current;
 
   const titleColor = row.unread ? colors.text : colors.textMuted;
+  const details = rowDetails(row, hostTag);
+  const detailsId = `inbox-row-details-${`${hostTagId ?? "host"}-${row.issueId}`.replace(/[^A-Za-z0-9_-]/g, "_")}`;
   return (
-    <View style={{ borderBottomWidth: 1, borderBottomColor: colors.divider, overflow: "hidden", backgroundColor: colors.page }}>
+    // Compact: the list draws the divider under the row and its Actions target together.
+    <View style={{ borderBottomWidth: compact ? 0 : 1, borderBottomColor: colors.divider, overflow: "hidden", backgroundColor: colors.page }}>
       {swipeable && (
         <Pressable
           accessibilityRole="button"
@@ -104,13 +108,19 @@ function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen,
           <Text style={{ ...font.body, color: colors.onDanger, fontWeight: weight.semibold }}>Archive</Text>
         </Pressable>
       )}
+      {Platform.OS === "web" ? <Text nativeID={detailsId} style={{ ...font.caption, display: "none" }}>{details}</Text> : null}
       <Animated.View
         {...(swipeable ? pan.panHandlers : {})}
-        style={{ transform: [{ translateX: x }], backgroundColor: selected ? colors.selected : colors.page, flexDirection: "row", alignItems: "flex-start", paddingLeft: space[3], paddingRight: compact ? space[3] : space[1] }}
+        style={{ transform: [{ translateX: x }], backgroundColor: selected ? colors.selected : colors.page, flexDirection: "row", alignItems: "flex-start", paddingLeft: space[3], paddingRight: space[1] }}
       >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${row.title}, ${row.unread ? "unread" : "read"}`}
+          // The rest of what the row says, read after its name: key, reason, who, where (SWE-1677). A
+          // phone reads the hint; the web build drops it, so there the row is described by a hidden
+          // element instead. The label keeps ending ", unread" / ", read".
+          accessibilityHint={details}
+          {...(Platform.OS === "web" ? { "aria-describedby": detailsId } : {})}
           accessibilityState={{ selected }}
           accessibilityActions={swipeable ? [{ name: "archive", label: "Archive notification" }] : undefined}
           onAccessibilityAction={({ nativeEvent }) => { if (swipeable && nativeEvent.actionName === "archive") onArchive(); }}
@@ -128,15 +138,16 @@ function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen,
               </Text>
               <Text style={{ color: colors.textFaint, ...font.caption }}>{row.age}</Text>
             </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? space[1.5] : space[2] }}>
               <ActivityBadge theme={theme} activity={row.activity} compact />
+              {hostTag && compact ? <HostTag theme={theme} label={hostTag} hostId={hostTagId} maxWidth={84} /> : null}
               <Text numberOfLines={1} style={{ flex: 1, color: colors.textMuted, ...font.caption }}>
-                {row.reason && <Text accessibilityLabel={`Reason: ${row.reason}`} style={{ color: colors.text, fontWeight: weight.semibold }}>{row.reason}{row.preview === row.reason ? "" : " · "}</Text>}
+                {row.reason && <Text accessibilityLabel={`Reason: ${row.reason}`} style={{ color: colors.text, fontWeight: weight.semibold }}>{row.reason}{row.preview === row.reason && !(compact && row.actorName) ? "" : " · "}</Text>}
+                {compact && row.actorName ? <Text style={{ color: colors.text }}>{row.actorName}{row.preview === row.reason ? "" : " · "}</Text> : null}
                 {row.preview !== row.reason && row.preview}
               </Text>
               {!compact && <PrChips theme={theme} issueId={row.issueId} max={1} />}
               {hostTag && !compact ? <HostTag theme={theme} label={hostTag} hostId={hostTagId} /> : null}
-              {hostTag && compact ? <HostTag theme={theme} label={hostTag} hostId={hostTagId} maxWidth={84} /> : null}
               {row.status && <StatusIcon theme={theme} category={row.status.category} label={row.status.name} size={iconSize.xs} />}
             </View>
             {compact && <CompactPrs theme={theme} issueId={row.issueId} />}
@@ -155,6 +166,16 @@ function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen,
       </Animated.View>
     </View>
   );
+}
+
+// "LUM-1, Asked you, from Builder, on Laptop": what a screen reader hears after the row's name.
+export function rowDetails(row: Pick<InboxRow, "identifier" | "reason" | "actorName"> & { connection?: string | null }, hostTag?: string | null): string {
+  return [
+    row.identifier,
+    row.reason,
+    row.actorName ? `from ${row.actorName}` : null,
+    hostTag ? `on ${hostTag}${row.connection ? ` · ${row.connection}` : ""}` : row.connection ? `on ${row.connection}` : null,
+  ].filter(Boolean).join(", ");
 }
 
 // Rendered again only when what it draws changed: the list re-renders on every live update and filter

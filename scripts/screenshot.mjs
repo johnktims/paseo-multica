@@ -9,7 +9,7 @@
 // run (and between sizes, with --size) to reseed the fixtures.
 import { boardInbox, phoneNavigation } from "./board-inbox.mjs";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import zlib from "node:zlib";
 import { dirname, join, resolve } from "node:path";
@@ -130,7 +130,7 @@ async function openApp(page, compact) {
       changed = true;
     }
     return changed;
-  }, { atLatest: only === "latest" || only === "attachments", splitInbox: ["inbox-home", "sidebar-search", "phone-inbox-poc", "priority-inbox", "needs-me", "inbox-filters", "inbox-usability"].includes(only) });
+  }, { atLatest: only === "latest" || only === "attachments", splitInbox: ["inbox-home", "sidebar-search", "phone-inbox-poc", "priority-inbox", "needs-me", "inbox-density", "inbox-filters", "inbox-usability"].includes(only) });
   if (relabelled) {
     await page.reload();
     await passOnboarding(page, compact);
@@ -3197,6 +3197,14 @@ async function waitUntil(check, what, ms = 20_000) {
   }
 }
 
+async function untilAsync(check, what, ms = 20_000) {
+  const deadline = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
+    await new Promise((done) => setTimeout(done, 250));
+  }
+}
+
 async function chooseSendKey(page, option, current) {
   await page.goto(`${url}settings`);
   await page.getByText("Plugins", { exact: true }).first().click();
@@ -5495,9 +5503,11 @@ async function shootPhoneInboxPoc(context, page) {
     const updates = drawer.getByRole("tab", { name: "Show Updates", exact: true });
     await updates.click();
     const unread = drawer.getByRole("switch", { name: "Unread only", exact: true });
-    const markMatching = drawer.getByText("Mark matching as read", { exact: true });
-    if (!(await markMatching.isVisible())) await unread.click();
-    await markMatching.waitFor();
+    // Unread on (SWE-1677: the read action says "Mark N read" either way, so the filter button says it).
+    const unreadOn = async () => (await drawer.getByRole("button", { name: /^Inbox filter: / }).first().getAttribute("aria-label")) !== "Inbox filter: none";
+    if (!(await unreadOn())) await unread.click();
+    await untilAsync(unreadOn, "Unread only on", 5000);
+    await drawer.getByRole("button", { name: MARK_READ }).first().waitFor();
     await find.click();
     await search.fill("LUM-4");
     const underlying = page.url();
@@ -5546,7 +5556,8 @@ async function shootPhoneInboxPoc(context, page) {
     // Back and the edge swipe leave Resume on the ticket the reader moved to.
     await drawer.getByRole("button", { name: "Resume LUM-3", exact: true }).waitFor();
     await updates.waitFor();
-    await markMatching.waitFor();
+    await untilAsync(unreadOn, "Unread still on after Back", 5000);
+    await drawer.getByRole("button", { name: MARK_READ }).first().waitFor();
     if (!new URL(underlying).pathname.includes("/workspace/") || page.url() !== underlying || await updates.getAttribute("aria-selected") !== "true") {
       throw new Error(`Back from a switched ticket did not restore Updates over ${name}: ${underlying} -> ${page.url()}, selected=${await updates.getAttribute("aria-selected")}`);
     }
@@ -5747,7 +5758,8 @@ async function shootPriorityInbox(context, page) {
   }
   await showDrawer();
   await zone.getByRole("heading", { name: "Priority · 0", exact: true }).waitFor();
-  const handle = drawer.getByRole("button", { name: /^Add Retry failed card payments.* to Priority$/ }).first();
+  // The row's one trailing target (SWE-1677): a tap opens its actions, a drag adds it to Priority.
+  const handle = drawer.getByRole("button", { name: /^Actions for Retry failed card payments/ }).first();
   // The drawer slides in and its tab row settles after the fonts load, moving the rows: drag only
   // once the grip and the drop zone have held still, and tell a moved grip from a lost drop.
   async function stableBox(locator) {
@@ -8579,7 +8591,7 @@ async function shootInboxUsability(context, label, compact) {
   if (compact) await page.goBack();
   await settle(page, 800);
   await visible(page.getByRole("tab", { name: "Show Snoozed", exact: true })).click();
-  await visible(page.getByText(/^Snoozed until tomorrow, 10:30 AM$/)).waitFor({ timeout: 10_000 });
+  await visible(page.getByText(/(^|· )Snoozed until tomorrow, 10:30 AM$/)).waitFor({ timeout: 10_000 });
   await settle(page, 600);
   await shoot(page, `${label}-inbox-snoozed-tab`);
 
@@ -8776,6 +8788,47 @@ async function shootRotate(context, page, label, compact) {
   await rotateNewIssue(page, label, compact);
 }
 
+// The Updates read action: "Mark 2 updates as read on Laptop", or disabled with nothing to mark.
+const MARK_READ = /^(Mark \d+ updates? as read|No unread updates to mark as read)/;
+
+// A compact toolbar fits (SWE-1677): every named control in the viewport, at least 44x44, on one line,
+// clear of the others, and a tap at its centre lands on it; `extra` (a tab, Mark read) in the
+// viewport and clear of the toolbar's controls.
+async function checkToolbarFits(page, names, extra, what, within = null) {
+  const { width, height } = page.viewportSize();
+  const edge = within ? await within.boundingBox() : { x: 0, y: 0, width, height };
+  const boxes = [];
+  for (const name of names) {
+    const control = (within ?? page).getByRole("button", { name, exact: true }).filter({ visible: true }).first();
+    const box = await control.boundingBox();
+    if (!box) throw new Error(`${what}: ${name} isn't shown`);
+    boxes.push({ name, ...box });
+  }
+  for (const locator of extra) {
+    const box = await locator.boundingBox();
+    if (!box) throw new Error(`${what}: ${locator} isn't shown`);
+    boxes.push({ name: (await locator.getAttribute("aria-label")) ?? String(locator), extra: true, ...box });
+  }
+  const inside = (box) => box.x >= edge.x - 0.5 && box.y >= edge.y - 0.5 && box.x + box.width <= edge.x + edge.width + 0.5 && box.y + box.height <= edge.y + edge.height + 0.5;
+  const overlap = (a, b) => a.x + 0.5 < b.x + b.width && b.x + 0.5 < a.x + a.width && a.y + 0.5 < b.y + b.height && b.y + 0.5 < a.y + a.height;
+  const toolbar = boxes.filter((box) => !box.extra);
+  const row = toolbar[0].y + toolbar[0].height / 2;
+  for (const box of boxes) {
+    if (!inside(box)) throw new Error(`${what}: ${box.name} is clipped: ${JSON.stringify(box)} in ${JSON.stringify(edge)}`);
+    if (!box.extra && (box.width < 44 || box.height < 44)) throw new Error(`${what}: ${box.name} is under 44x44: ${JSON.stringify(box)}`);
+    if (!box.extra && Math.abs(box.y + box.height / 2 - row) > 4) throw new Error(`${what}: the toolbar wrapped, ${box.name} is on another line: ${JSON.stringify(toolbar)}`);
+  }
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      if ((!boxes[i].extra || !boxes[j].extra) && overlap(boxes[i], boxes[j])) throw new Error(`${what}: ${boxes[i].name} and ${boxes[j].name} overlap: ${JSON.stringify([boxes[i], boxes[j]])}`);
+    }
+  }
+  for (const box of toolbar) {
+    const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("[aria-label]")?.getAttribute("aria-label") ?? null, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+    if (hit !== box.name) throw new Error(`${what}: a tap on ${box.name} lands on ${hit}`);
+  }
+}
+
 // One fresh pair per size. Check the device counts against the rows, then check
 // both hosts' actual writes and the entire still-unread side.
 async function shootNeedsMe(context, label, compact) {
@@ -8783,7 +8836,7 @@ async function shootNeedsMe(context, label, compact) {
   const tab = (name) => page.getByRole("tab", { name: `Show ${name}`, exact: true }).filter({ visible: true }).first();
   const rows = (unread = false) => page.getByRole("button", { name: unread ? /, unread$/ : /, (un)?read$/ }).filter({ visible: true });
   const count = async (name) => Number((await tab(name).innerText()).match(/\d+/)?.[0] ?? 0);
-  const mark = page.getByLabel("Mark all updates as read", { exact: true }).filter({ visible: true }).first();
+  const mark = page.getByRole("button", { name: MARK_READ }).filter({ visible: true }).first();
   const homes = secondHome ? [home, secondHome] : [home];
   const calls = (dir) => readFileSync(join(dir, "fake-multica", "calls.log"), "utf8");
   const lists = () => homes.map((dir) => calls(dir).match(/inbox list/g)?.length).join();
@@ -8816,16 +8869,23 @@ async function shootNeedsMe(context, label, compact) {
   if (lists() !== reads) throw new Error("Switching sides fetched another inbox list");
   await shoot(page, `${label}-updates`);
   if (compact) {
-    await page.setViewportSize({ width: 360, height: 844 });
-    for (const name of ["Needs me", "Updates"]) {
-      await tab(name).click();
-      await settle(page, 300);
-      const a = await tab(name).boundingBox();
-      const create = await checkInboxCreateTarget(page, compact);
-      if (a.x < 0 || a.x + a.width > create.x) throw new Error(`${name} or actions clipped at 360`);
+    // Both axes, the viewport and what a tap at each centre actually hits (SWE-1677: at 360 the
+    // toolbar wrapped and Create sat on a line above the tabs, which comparing x alone missed).
+    for (const width of [320, 360, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const name of ["Needs me", "Updates"]) {
+        await tab(name).click();
+        await settle(page, 300);
+        await checkInboxCreateTarget(page, compact);
+        const extra = [tab(name), ...(name === "Updates" ? [mark] : [])];
+        await checkToolbarFits(page, ["More", "Search", "Active", "Refresh Inbox", "Create ticket", "Inbox actions"], extra, `${name} at ${width}`);
+      }
     }
     await page.setViewportSize(SIZES.phone);
+    await settle(page, 300);
   }
+  const markSays = `Mark ${updates} updates as read on ${secondHome ? "Laptop and Build box" : "Laptop"}`;
+  if (await mark.getAttribute("aria-label") !== markSays) throw new Error(`Mark read doesn't count or name its sources: ${await mark.getAttribute("aria-label")}`);
   await mark.click();
   for (const dir of homes) {
     await waitUntil(() => /inbox read [a-f0-9-]+/.test(calls(dir)), "read specific updates");
@@ -8833,6 +8893,8 @@ async function shootNeedsMe(context, label, compact) {
   }
   await settle(page, 1200);
   if (await count("Updates") || await rows(true).count() || !(await mark.isDisabled())) throw new Error("Mark all read didn't clear Updates");
+  const said = await page.getByTestId("inbox-bulk-result").filter({ visible: true }).first().innerText().catch(() => "");
+  if (!/^Marked \d+ read on /.test(said)) throw new Error(`Mark read didn't say what it did: ${said}`);
   await tab("Needs me").click();
   await settle(page, 600);
   if (await names() !== before || await count("Needs me") !== needs) throw new Error("Mark all read touched Needs me");
@@ -8858,6 +8920,176 @@ async function shootNeedsMe(context, label, compact) {
   await shoot(page, `${label}-needs-me-off`);
 }
 
+// --only inbox-density (SWE-1677; a fresh pair per size, Build box an Operations fake): Multica as
+// Paseo's sidebar view with two hosts, no Priority pins, Updates open. It measures where the first row
+// starts (desktop y <= 325, phone y <= 438 at 390x844 with six whole rows), checks the toolbar and the
+// tab line fit at 320/360/390 on a phone, then filters Unread + From one agent on Laptop, marks the
+// matches read (only Laptop's calls.log gets them, Needs me keeps its count) and uses a row's Actions
+// target for Add to Priority, then Archive with Undo.
+async function shootInboxDensity(context, label, compact) {
+  const page = await context.newPage();
+  const calls = (dir) => readFileSync(join(dir, "fake-multica", "calls.log"), "utf8");
+  const reads = (dir) => calls(dir).split("\n").filter((line) => / multica inbox read /.test(line));
+  await openApp(page, compact);
+  await addSecondHost(page, compact);
+  await page.goto(`${url}settings`);
+  await page.getByText("Sidebar", { exact: true }).first().click();
+  await page.getByText("Default view", { exact: true }).first().click();
+  await page.getByRole("menuitem", { name: "Multica", exact: true }).click();
+  await page.goto(url);
+  const drawer = page.getByTestId("multica-sidebar-inbox").filter({ visible: true }).first();
+  const zone = drawer.getByTestId("priority-drop-zone");
+  if (compact) {
+    const openMenu = page.getByRole("button", { name: "Open menu", exact: true }).filter({ visible: true }).first();
+    await openMenu.or(zone).first().waitFor({ timeout: 30_000 });
+    if (await openMenu.isVisible()) await openMenu.click();
+  }
+  await zone.waitFor({ timeout: 30_000 });
+  await zone.getByRole("heading", { name: "Priority · 0", exact: true }).waitFor();
+  const tab = (name) => drawer.getByRole("tab", { name: `Show ${name}`, exact: true }).filter({ visible: true }).first();
+  const count = async (name) => Number((await tab(name).innerText()).match(/\d+/)?.[0] ?? 0);
+  const rows = drawer.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true });
+  await drawer.getByLabel("On Build box", { exact: true }).first().waitFor({ timeout: 30_000 });
+  await tab("Updates").click();
+  await rows.first().waitFor({ timeout: 30_000 });
+  await settle(page, 1200);
+  const mark = drawer.getByRole("button", { name: MARK_READ }).filter({ visible: true }).first();
+
+  // Each row is described on the web (aria-describedby; React Native's hint is dropped there): key,
+  // reason, actor and host after its "<title>, unread" name.
+  const described = await rows.evaluateAll((els) => els.map((el) => document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent ?? ""));
+  const bad = described.filter((text) => !/^[A-Z]+-\d+, .*from .+, on (Laptop|Build box)/.test(text));
+  if (bad.length) throw new Error(`${label}: rows without a web description: ${JSON.stringify(bad.slice(0, 3))}`);
+  console.log(`${label}: rows are described, e.g. "${described[0]}"`);
+
+  // Where the list starts, and how many whole rows the sidebar shows.
+  async function measure(what) {
+    const edge = await drawer.boundingBox();
+    const bottom = Math.min(edge.y + edge.height, page.viewportSize().height);
+    const boxes = await rows.evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { y: r.y, bottom: r.bottom }; }));
+    const whole = boxes.filter((box) => box.y >= 0 && box.bottom <= bottom + 0.5).length;
+    console.log(`${label} ${what}: first row at y ${Math.round(boxes[0].y)} (${Math.round(boxes[0].y - edge.y)} below the sidebar's top), ${whole} whole rows above y ${Math.round(bottom)}`);
+    return { first: boxes[0].y, whole };
+  }
+  const tabs = ["Needs me", "Updates", "Snoozed", "Archived"].map(tab);
+  const filter = drawer.getByRole("button", { name: /^Inbox filter: / }).first();
+  // The toolbar on one line; Create and the list menu on the tab line, clear of the tabs. With two
+  // hosts the tabs may take two lines in a 320-wide sidebar (logged).
+  async function fits(what) {
+    await checkToolbarFits(page, [...(compact ? ["Issues"] : []), "Search Multica tickets", "Running", "Refresh Inbox"], [], `${label} sidebar toolbar ${what}`, drawer);
+    await checkToolbarFits(page, ["Create ticket", "Inbox actions"], [...tabs, mark, filter], `${label} sidebar tab line ${what}`, drawer);
+    const tops = new Set(await Promise.all(tabs.map(async (locator) => Math.round((await locator.boundingBox()).y))));
+    console.log(`${label} ${what}: the tabs take ${tops.size} line(s)`);
+  }
+  const at = await measure(compact ? "390x844" : "1440x900");
+  await fits(compact ? "at 390" : "at 1440");
+  if (at.first > (compact ? 438 : 325)) throw new Error(`${label}: the first Updates row starts at y ${Math.round(at.first)}, over ${compact ? 438 : 325}`);
+  if (compact && at.whole < 6) throw new Error(`${label}: only ${at.whole} whole Updates rows at 390x844`);
+  await shoot(page, `${label}-inbox-density`);
+  if (compact) {
+    for (const width of [360, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await settle(page, 500);
+      await fits(`at ${width}`);
+    }
+    await page.setViewportSize(SIZES.phone);
+    await settle(page, 500);
+  }
+
+  // Unread + From one agent on Laptop: the action counts the matches and names Laptop alone.
+  const needs = await count("Needs me");
+  const updates = await count("Updates");
+  await drawer.getByRole("switch", { name: "Unread only", exact: true }).click();
+  await settle(page, 400);
+  await drawer.getByRole("button", { name: /^Inbox filter: / }).first().click();
+  const search = page.getByLabel("Search filters", { exact: true }).filter({ visible: true }).first();
+  await search.waitFor({ timeout: 10_000 });
+  await search.fill("Docs Bot");
+  await settle(page, 400);
+  const options = await page.getByRole("checkbox", { name: /Docs Bot/ }).filter({ visible: true }).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
+  const pick = options.find((name) => /^From: .*Docs Bot.*Laptop/.test(name ?? "")) ?? options.find((name) => /^From: /.test(name ?? ""));
+  if (!pick) throw new Error(`${label}: no From option for Docs Bot: ${JSON.stringify(options)}`);
+  await page.getByRole("checkbox", { name: pick, exact: true }).filter({ visible: true }).first().click();
+  if (!/Laptop/.test(pick)) {
+    // A From option for both hosts: narrow to Laptop with the Host filter.
+    await search.fill("Laptop");
+    await settle(page, 300);
+    await page.getByRole("checkbox", { name: /^Host: Laptop/ }).filter({ visible: true }).first().click();
+  }
+  // The sidebar is compact on every size: the filter menu is a sheet with Done.
+  await page.getByRole("button", { name: "Done filtering", exact: true }).filter({ visible: true }).first().click();
+  await search.waitFor({ state: "hidden", timeout: 5000 });
+  await settle(page, 800);
+  const markSays = await mark.getAttribute("aria-label");
+  const marked = Number(markSays.match(/^Mark (\d+) updates? as read on Laptop$/)?.[1] ?? NaN);
+  if (!(marked > 0) || marked !== await rows.count()) throw new Error(`${label}: Mark read says "${markSays}" over ${await rows.count()} matching rows`);
+  const before = { a: reads(home).length, b: reads(secondHome).length };
+  await mark.click();
+  await waitUntil(() => reads(home).length > before.a, "Laptop's inbox read");
+  await settle(page, 1200);
+  const sent = reads(home).slice(before.a).join(" ").match(/[0-9a-f]{8}-[0-9a-f-]{27}/g) ?? [];
+  if (sent.length !== marked) throw new Error(`${label}: Laptop got ${sent.length} ids for ${marked} rows`);
+  if (reads(secondHome).length !== before.b) throw new Error(`${label}: Build box got an inbox read`);
+  const said = await drawer.getByTestId("inbox-bulk-result").first().innerText();
+  if (said !== `Marked ${marked} read on Laptop. Read rows stay listed until you leave this view.`) throw new Error(`${label}: the result said "${said}"`);
+  if (await count("Updates") !== updates - marked || await count("Needs me") !== needs) throw new Error(`${label}: counts after marking: Updates ${await count("Updates")} (was ${updates}), Needs me ${await count("Needs me")} (was ${needs})`);
+  console.log(`${label}: ${markSays}; Laptop got ${sent.length} ids, Build box none; Updates ${updates} -> ${updates - marked}, Needs me ${needs}`);
+  await shoot(page, `${label}-inbox-density-marked`);
+  // Clear takes Unread off too.
+  await drawer.getByRole("button", { name: "Clear filters", exact: true }).first().click();
+  await settle(page, 800);
+
+  // A row's one Actions target: Add to Priority, then Archive and Undo from the same menu.
+  const first = async () => (await rows.first().getAttribute("aria-label")).replace(/, (un)?read$/, "");
+  const title = await first();
+  const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const actions = drawer.getByRole("button", { name: `Actions for ${title}`, exact: true }).first();
+  await actions.click();
+  await page.getByRole("button", { name: "Add to Priority", exact: true }).filter({ visible: true }).first().click();
+  await zone.getByRole("heading", { name: "Priority · 1", exact: true }).waitFor({ timeout: 5000 });
+  // A ticket in Priority leaves the Inbox list.
+  await drawer.getByRole("button", { name: `Actions for ${title}`, exact: true }).waitFor({ state: "hidden", timeout: 5000 });
+  await settle(page, 400);
+  const next = await first();
+  await drawer.getByRole("button", { name: `Actions for ${next}`, exact: true }).first().click();
+  await page.getByRole("button", { name: "Archive", exact: true }).filter({ visible: true }).first().click();
+  await drawer.getByRole("button", { name: new RegExp(`^${next.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, (un)?read$`) }).first().waitFor({ state: "hidden", timeout: 5000 });
+  const undo = page.getByRole("button", { name: "Undo", exact: true }).filter({ visible: true }).first();
+  await undo.waitFor({ timeout: 5000 });
+  await undo.click();
+  await drawer.getByRole("button", { name: new RegExp(`^${next.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, (un)?read$`) }).first().waitFor({ timeout: 10_000 });
+  console.log(`${label}: Actions added "${escaped}" to Priority, archived "${next}" and Undo brought it back`);
+
+  // A source that fails: Build box's fake can't write. Laptop's rows are marked, the line names Build
+  // box with its reason, and Retry sends only Build box's rows once it can write again.
+  const dir = join(secondHome, "fake-multica");
+  await settle(page, 1000);
+  const owed = await mark.getAttribute("aria-label");
+  if (!/on Laptop and Build box$/.test(owed)) throw new Error(`${label}: expected unread updates on both hosts, Mark read says "${owed}"`);
+  const pre = { a: reads(home).length, b: reads(secondHome).length };
+  chmodSync(dir, 0o555);
+  let failed;
+  try {
+    await mark.click();
+    const line = drawer.getByTestId("inbox-bulk-result").first();
+    await untilAsync(async () => /Couldn't update \d+ on Build box \(.+\); (it stays|they stay) unread\./.test(await line.innerText().catch(() => "")), "the failed source named on the result line", 60_000);
+    failed = await line.innerText();
+  } finally {
+    chmodSync(dir, 0o755);
+  }
+  if (reads(home).length === pre.a) throw new Error(`${label}: Laptop's rows weren't marked while Build box failed`);
+  await settle(page, 1500);
+  const retry = drawer.getByRole("button", { name: "Retry Build box", exact: true }).first();
+  await retry.click();
+  await waitUntil(() => reads(secondHome).length > pre.b, "Build box's retried read");
+  const laptopAfter = reads(home).length;
+  await untilAsync(async () => /^Marked \d+ read on Build box\.$/.test(await drawer.getByTestId("inbox-bulk-result").first().innerText().catch(() => "")), "the retry's result");
+  if (reads(home).length !== laptopAfter) throw new Error(`${label}: Retry sent to Laptop too`);
+  await drawer.getByRole("button", { name: "Dismiss result", exact: true }).first().click();
+  await drawer.getByTestId("inbox-bulk-result").first().waitFor({ state: "hidden", timeout: 5000 });
+  console.log(`${label}: with Build box failing the line said "${failed.split(". ").slice(0, 2).join(". ")}"; Retry sent Build box's rows only`);
+}
+
 const browser = await chromium.launch();
 {
   // Every page of every context reports its uncaught errors (the guard in assertNoCrash).
@@ -8880,11 +9112,11 @@ try {
       await context.close();
     }
   }
-  if (only === "inbox-usability" || only === "needs-me") {
+  if (only === "inbox-usability" || only === "needs-me" || only === "inbox-density") {
     for (const label of sizes) {
       const compact = label === "phone";
       const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, ...(compact ? { hasTouch: true } : {}) });
-      await (only === "needs-me" ? shootNeedsMe : shootInboxUsability)(context, label, compact).catch(async (error) => {
+      await (only === "needs-me" ? shootNeedsMe : only === "inbox-density" ? shootInboxDensity : shootInboxUsability)(context, label, compact).catch(async (error) => {
         for (const page of context.pages()) await page.screenshot({ path: join(out, `${only}-failed-${label}.png`) }).catch(() => {});
         throw error;
       });
@@ -9089,7 +9321,7 @@ try {
     }
   }
   if (only === "latest") seedLatestTargets();
-  for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local-help" || only === "local-help-local" || only === "local" || only === "local-write" || only === "local-uploads" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "sidebar-search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" || only === "needs-me" || only === "notices" || only === "update" ? [] : sizes) {
+  for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local-help" || only === "local-help-local" || only === "local" || only === "local-write" || only === "local-uploads" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "sidebar-search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" || only === "needs-me" || only === "inbox-density" || only === "notices" || only === "update" ? [] : sizes) {
     if (only === "theme") {
       await shootTheme(label);
       continue;

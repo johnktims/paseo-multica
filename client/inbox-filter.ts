@@ -678,3 +678,62 @@ export function bulkConfirmText(count: number, filtered: boolean): string {
 export function countText(shown: number, total: number): string {
   return `${shown} of ${total}`;
 }
+
+// "Laptop", "Laptop and Build box", "Laptop, Build box and Desk": the sources an action reaches.
+export function sourceList(labels: readonly string[]): string {
+  const unique = [...new Set(labels)];
+  if (unique.length <= 1) return unique[0] ?? "";
+  return `${unique.slice(0, -1).join(", ")} and ${unique[unique.length - 1]}`;
+}
+
+// The Updates tab's read action, on the filter line (SWE-1677): what it will mark, counted from the
+// eligible unread rows shown, and where they are.
+export function markReadText(count: number): string {
+  return count > 0 ? `Mark ${count} read` : "All read";
+}
+
+export function markReadLabel(count: number, sources: readonly string[]): string {
+  if (count === 0) return "No unread updates to mark as read";
+  const where = sources.length ? ` on ${sourceList(sources)}` : "";
+  return `Mark ${count} ${count === 1 ? "update" : "updates"} as read${where}`;
+}
+
+// What a scoped bulk read or archive did, per source: the ones that worked, then the ones that
+// failed (their rows come back), and why rows already read stay listed under Unread.
+export interface BulkResultPart {
+  source: string;
+  count: number;
+  ok: boolean;
+  // Why it failed, as the host said.
+  error?: string;
+}
+
+export function bulkResultText(action: "read" | "archive", parts: readonly BulkResultPart[], keptRead = false): string {
+  const done = parts.filter((part) => part.ok);
+  const failed = parts.filter((part) => !part.ok);
+  const verb = action === "read" ? "Marked" : "Archived";
+  const sentences: string[] = [];
+  if (done.length) {
+    const count = done.reduce((sum, part) => sum + part.count, 0);
+    sentences.push(`${verb} ${count}${action === "read" ? " read" : ""} on ${sourceList(done.map((part) => part.source))}.`);
+  }
+  for (const part of failed) {
+    const why = part.error ? ` (${shortError(part.error)})` : "";
+    sentences.push(`Couldn't update ${part.count} on ${part.source}${why}; ${part.count === 1 ? "it stays" : "they stay"} ${action === "read" ? "unread" : "in the inbox"}.`);
+  }
+  if (keptRead && action === "read" && done.length) sentences.push("Read rows stay listed until you leave this view.");
+  return sentences.join(" ");
+}
+
+// A host's error as the result line says it: one line, without the transport's prefix and request
+// fields, at most 80 characters.
+export function shortError(error: string): string {
+  const text = error
+    .replace(/\s+/g, " ")
+    .replace(/^(Request failed|Error): /i, "")
+    .replace(/ (requestType|code)=\S+/g, "")
+    .replace(/: multica\.\S+$/, "")
+    .trim()
+    .replace(/\.$/, "");
+  return text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text;
+}

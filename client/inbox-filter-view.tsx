@@ -70,12 +70,14 @@ interface FilterBarProps {
   context: OptionContext;
   page: FilterPage;
   setPage(page: FilterPage): void;
+  // Kept at the line's end, outside the chips' scroll (SWE-1677: the Updates tab's Mark N read).
+  trailing?: ReactNode;
 }
 
 // The bar's height on wide layouts: a 24-high chip with 6 above and below.
 export const FILTER_BAR_HEIGHT = heights.chip + space[3];
 
-export function InboxFilterBar({ theme, compact, tab, prefs, filters, presets, rows, context, page, setPage }: FilterBarProps) {
+export function InboxFilterBar({ theme, compact, tab, prefs, filters, presets, rows, context, page, setPage, trailing }: FilterBarProps) {
   const colors = paletteOf(theme);
   const hover = useWebHover();
   const offered = offeredDimensions(context.sources.length);
@@ -232,10 +234,11 @@ export function InboxFilterBar({ theme, compact, tab, prefs, filters, presets, r
 
   if (compact) {
     return (
-      <View style={{ borderBottomWidth: 1, borderBottomColor: colors.divider }}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[2] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: colors.divider }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[2] }}>
           {items}
         </ScrollView>
+        {trailing}
         <Modal title="Filter" open={page !== null} onOpenChange={(open) => !open && setPage(null)}>
           <Modal.Content>{menu}</Modal.Content>
         </Modal>
@@ -244,9 +247,12 @@ export function InboxFilterBar({ theme, compact, tab, prefs, filters, presets, r
   }
   return (
     <View style={{ zIndex: 20, borderBottomWidth: 1, borderBottomColor: colors.divider }}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: space[1.5], height: FILTER_BAR_HEIGHT, paddingHorizontal: space[3] }}>
-        {items}
-      </ScrollView>
+      <View style={{ flexDirection: "row", alignItems: "center" }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: space[1.5], height: FILTER_BAR_HEIGHT, paddingHorizontal: space[3] }}>
+          {items}
+        </ScrollView>
+        {trailing}
+      </View>
       {page !== null ? (
         <View
           accessibilityRole="menu"
