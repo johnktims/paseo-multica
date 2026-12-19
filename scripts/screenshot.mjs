@@ -130,7 +130,7 @@ async function openApp(page, compact) {
       changed = true;
     }
     return changed;
-  }, { atLatest: only === "latest" || only === "attachments", splitInbox: ["inbox-home", "sidebar-search", "phone-inbox-poc", "priority-inbox", "needs-me", "inbox-density", "inbox-filters", "inbox-usability"].includes(only) });
+  }, { atLatest: only === "latest" || only === "attachments", splitInbox: ["inbox-home", "sidebar-search", "phone-inbox-poc", "priority-inbox", "needs-me", "inbox-density", "inbox-filters", "inbox-usability", "sidebar-chat"].includes(only) });
   if (relabelled) {
     await page.reload();
     await passOnboarding(page, compact);
@@ -8920,6 +8920,139 @@ async function shootNeedsMe(context, label, compact) {
   await shoot(page, `${label}-needs-me-off`);
 }
 
+// --only sidebar-chat (SWE-2696; a fresh plain daemon per size): Multica as Paseo's sidebar view.
+// Phone: Chat sits among the Inbox actions (44x44, one line, clear of the tabs at 320/360/390, and in
+// the toolbar while Running is shown), opens the chat as a sheet over the sidebar, New chat picks
+// Builder ("with Builder" in the header), the message box and Send sit inside the viewport, a message
+// is sent once, a failed one keeps its text with Retry and goes once, and Close (then reopening on the
+// same chat, All chats for the picker) finds the sidebar on the same tab and scroll offset (±2 px;
+// from "the place to come back to" on, the phone is 390x640 so the list scrolls).
+// Desktop: the wide sidebar has no Chat of its own (the workspace's top row keeps it).
+async function shootSidebarChat(context, label, compact) {
+  const page = await context.newPage();
+  await openApp(page, compact);
+  await page.goto(`${url}settings`);
+  await page.getByText("Sidebar", { exact: true }).first().click();
+  await page.getByText("Default view", { exact: true }).first().click();
+  await page.getByRole("menuitem", { name: "Multica", exact: true }).click();
+  await page.goto(url);
+  const drawer = page.getByTestId("multica-sidebar-inbox").filter({ visible: true }).first();
+  const tab = (name) => drawer.getByRole("tab", { name: `Show ${name}`, exact: true }).filter({ visible: true }).first();
+  if (compact) {
+    const openMenu = page.getByRole("button", { name: "Open menu", exact: true }).filter({ visible: true }).first();
+    await openMenu.or(drawer).first().waitFor({ timeout: 30_000 });
+    if (await openMenu.isVisible()) await openMenu.click();
+  }
+  await tab("Updates").waitFor({ timeout: 30_000 });
+  const rows = drawer.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true });
+  await rows.first().waitFor({ timeout: 30_000 });
+  await settle(page, 1200);
+  const chat = drawer.getByRole("button", { name: "Chat", exact: true }).filter({ visible: true }).first();
+  if (!compact) {
+    if (await chat.count()) throw new Error(`${label}: the wide sidebar shows a Chat button of its own`);
+    console.log(`${label}: the wide sidebar has no Chat of its own`);
+    return;
+  }
+  await chat.waitFor({ timeout: 15_000 });
+
+  // The tab line fits with Chat at every phone width.
+  const tabs = ["Needs me", "Updates", "Snoozed", "Archived"].map(tab);
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await settle(page, 500);
+    await checkToolbarFits(page, ["Create ticket", "Inbox actions", "Chat"], tabs, `${label} sidebar tab line with Chat at ${width}`, drawer);
+    if (width === 320) await shoot(page, "phone-sidebar-chat-320");
+  }
+  await page.setViewportSize(SIZES.phone);
+  await settle(page, 500);
+  // Running hides the tab line's actions; Chat moves to the toolbar there.
+  await drawer.getByRole("button", { name: "Running", exact: true }).filter({ visible: true }).first().click();
+  await settle(page, 500);
+  await checkToolbarFits(page, ["Issues", "Search Multica tickets", "Running", "Chat"], [], `${label} sidebar toolbar with Running shown`, drawer);
+  await drawer.getByRole("button", { name: "Running", exact: true }).filter({ visible: true }).first().click();
+  await settle(page, 500);
+
+  await shoot(page, "phone-sidebar-chat-button");
+
+  // The place to come back to: Updates, scrolled (a shorter phone, so the list overflows).
+  await page.setViewportSize({ width: 390, height: 640 });
+  await tab("Updates").click();
+  await rows.first().waitFor({ timeout: 15_000 });
+  await settle(page, 600);
+  const scroller = async (top) => rows.first().evaluate((el, to) => {
+    let node = el.parentElement;
+    while (node && !(node.scrollHeight > node.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(node).overflowY))) node = node.parentElement;
+    if (!node) return null;
+    if (to !== null) node.scrollTop = to;
+    return node.scrollTop;
+  }, top);
+  const scrolled = await scroller(120);
+  await settle(page, 400);
+  const before = await scroller(null);
+  if (scrolled === null || !before) throw new Error(`${label}: the Updates list didn't scroll at 390x640`);
+  console.log(`${label}: Updates scrolled to ${before}`);
+
+  // Open, pick a recipient, check the composer's place, send once.
+  const sheet = page.getByTestId("chat-sheet").filter({ visible: true }).first();
+  const box = sheet.getByRole("textbox", { name: "Message", exact: true }).filter({ visible: true }).first();
+  const send = sheet.getByRole("button", { name: "Send message", exact: true }).filter({ visible: true }).first();
+  const retry = sheet.getByRole("button", { name: "Retry sending" }).filter({ visible: true }).first();
+  await chat.click();
+  await sheet.waitFor({ timeout: 10_000 });
+  await sheet.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().click();
+  await page.getByRole("button", { name: /^Chat with Builder/ }).first().click();
+  await box.waitFor({ timeout: 15_000 });
+  await sheet.getByText("with Builder", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 5_000 });
+  const viewport = page.viewportSize();
+  for (const [name, control] of [["Message", box], ["Send message", send]]) {
+    const b = await control.boundingBox();
+    if (!b || b.y < 0 || b.y + b.height > viewport.height || b.x < 0 || b.x + b.width > viewport.width) throw new Error(`${label}: ${name} is outside the viewport: ${JSON.stringify(b)}`);
+  }
+  chatControl({ replyMs: 1500 });
+  const first = `Sidebar chat check: is the nightly build green? (${label})`;
+  await box.fill(first);
+  await send.click();
+  await send.click({ timeout: 1000 }).catch(() => {}); // a second tap sends nothing more
+  await waitForChat(first, sentOnce([first]), "a sidebar chat message sent once");
+  await sheet.getByText(`On "${first}`, { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 400);
+  await shoot(page, "phone-sidebar-chat-sheet");
+  console.log(`${label}: a message from the sidebar's sheet reached Builder once and the reply showed`);
+
+  // A failed send keeps its text with Retry and goes once.
+  chatControl({ fail: "before", times: 1, replyMs: 1500 });
+  const failing = `Sidebar chat check: fails once (${label})`;
+  await box.fill(failing);
+  await send.click();
+  await retry.waitFor({ timeout: 15_000 });
+  await sheet.getByText(failing, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 5_000 });
+  if (fakeChatWith(first).some((line) => line.includes(failing))) throw new Error(`${label}: a failed message was posted`);
+  await retry.click();
+  await waitForChat(first, sentOnce([first, failing]), "Retry from the sidebar's sheet");
+  chatControl(null);
+  console.log(`${label}: a failed message kept its text and Retry sent it once`);
+
+  // Close: the same tab and scroll offset under it.
+  const placeIsKept = async (what) => {
+    await sheet.waitFor({ state: "hidden", timeout: 10_000 });
+    await settle(page, 500);
+    if ((await tab("Updates").getAttribute("aria-selected")) !== "true") throw new Error(`${label}: ${what} left Updates`);
+    const after = await scroller(null);
+    if (before !== null && Math.abs((after ?? 0) - before) > 2) throw new Error(`${label}: ${what} moved the list from ${before} to ${after}`);
+  };
+  await sheet.getByRole("button", { name: "Close chat", exact: true }).click();
+  await placeIsKept("closing the chat");
+  // Reopening shows the same conversation; All chats offers the others.
+  await chat.click();
+  await sheet.waitFor({ timeout: 10_000 });
+  await sheet.getByText(failing, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+  await sheet.getByRole("button", { name: "All chats", exact: true }).filter({ visible: true }).first().click();
+  await sheet.getByRole("button", { name: /^Chat What to check in a payments PR with Reviewer/ }).first().waitFor({ timeout: 15_000 });
+  await sheet.getByRole("button", { name: "Close chat", exact: true }).click();
+  await placeIsKept("reopening and closing the chat");
+  console.log(`${label}: closing the sheet kept Updates at ${before} px; reopening showed the same chat and All chats the rest`);
+}
+
 // --only inbox-density (SWE-1677; a fresh pair per size, Build box an Operations fake): Multica as
 // Paseo's sidebar view with two hosts, no Priority pins, Updates open. It measures where the first row
 // starts (desktop y <= 325, phone y <= 438 at 390x844 with six whole rows), checks the toolbar and the
@@ -8977,7 +9110,7 @@ async function shootInboxDensity(context, label, compact) {
   // hosts the tabs may take two lines in a 320-wide sidebar (logged).
   async function fits(what) {
     await checkToolbarFits(page, [...(compact ? ["Issues"] : []), "Search Multica tickets", "Running", "Refresh Inbox"], [], `${label} sidebar toolbar ${what}`, drawer);
-    await checkToolbarFits(page, ["Create ticket", "Inbox actions"], [...tabs, mark, filter], `${label} sidebar tab line ${what}`, drawer);
+    await checkToolbarFits(page, ["Create ticket", "Inbox actions", ...(compact ? ["Chat"] : [])], [...tabs, mark, filter], `${label} sidebar tab line ${what}`, drawer);
     const tops = new Set(await Promise.all(tabs.map(async (locator) => Math.round((await locator.boundingBox()).y))));
     console.log(`${label} ${what}: the tabs take ${tops.size} line(s)`);
   }
@@ -9244,6 +9377,17 @@ try {
       await context.close();
     }
   }
+  if (only === "sidebar-chat") {
+    for (const label of sizes) {
+      const compact = label === "phone";
+      const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, hasTouch: compact });
+      await shootSidebarChat(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `sidebar-chat-failed-${label}.png`) }).catch(() => {});
+        throw error;
+      });
+      await context.close();
+    }
+  }
   if (only === "sidebar-search") {
     if (!secondHome) throw new Error("--only sidebar-search needs --second-home");
     for (const label of sizes) {
@@ -9321,7 +9465,7 @@ try {
     }
   }
   if (only === "latest") seedLatestTargets();
-  for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local-help" || only === "local-help-local" || only === "local" || only === "local-write" || only === "local-uploads" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "sidebar-search" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" || only === "needs-me" || only === "inbox-density" || only === "notices" || only === "update" ? [] : sizes) {
+  for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local-help" || only === "local-help-local" || only === "local" || only === "local-write" || only === "local-uploads" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "sidebar-search" || only === "sidebar-chat" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" || only === "needs-me" || only === "inbox-density" || only === "notices" || only === "update" ? [] : sizes) {
     if (only === "theme") {
       await shootTheme(label);
       continue;
