@@ -5,7 +5,7 @@ import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { queuedCommentRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, commentPageRpc, commentRepliesRpc, CommentCursor, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { issueActivity, summarizeRuns, toRun, usableAgents, type InvocableAgent, type IssueActivity, type RawRun } from "./agents.ts";
 import { fetchFolders, listPins, multicaApi, setProjectPin } from "./api.ts";
-import { CliTimeoutError, runMultica, runMulticaText, runMulticaWithStdin } from "./cli.ts";
+import { CliTimeoutError, runMultica, runMulticaText, runMulticaResult, runMulticaWithStdin } from "./cli.ts";
 import { moveQueued, type QueuedCli, type RawQueuedRun, type RawThreadComment } from "./queued-comment.ts";
 import { attachmentNames, COMMENT_LIMIT, COMMENT_TIMEOUT_MS, failureMessage, findEarlier, idempotencyKey, imageOnlyBody, keyUnsupported, replayed } from "./comment-add.ts";
 import { findDelivery, forgetStaged, readMeta, recordDelivery, stagedPath } from "./uploads.ts";
@@ -238,19 +238,17 @@ function compareCommentKeys(a: CommentCursor, b: CommentCursor): number {
 
 async function readReplies(issueId: string, rootId: string, before: CommentCursor | null) {
   const cursorArgs = before ? ["--before", before.at, "--before-id", before.id] : [];
-  const output = await runMultica([
-    "issue", "comment", "list", issueId, "--thread", rootId, "--tail", String(REPLY_PAGE_SIZE + 1), ...cursorArgs,
+  const { output, stderr } = await runMulticaResult([
+    "issue", "comment", "list", issueId, "--thread", rootId, "--tail", String(REPLY_PAGE_SIZE), ...cursorArgs,
   ]);
   const rows = (output ?? []) as RawComment[];
   rememberEnds(rows);
-  const replies = rows.filter((row) => row.id !== rootId)
-    .sort((a, b) => compareCommentKeys({ at: a.created_at, id: a.id }, { at: b.created_at, id: b.id }));
-  const shown = replies.slice(-REPLY_PAGE_SIZE);
-  const oldest = shown[0];
+  // JSON timestamps lose subsecond precision. Keep the CLI's order and exact cursor.
+  const cursor = /^Next reply cursor: --before (\S+) --before-id (\S+)[ \t]*$/m.exec(stderr);
   return {
     root: rows.find((row) => row.id === rootId),
-    replies: shown,
-    next: oldest && replies.length > REPLY_PAGE_SIZE ? { at: oldest.created_at, id: oldest.id } : undefined,
+    replies: rows.filter((row) => row.id !== rootId),
+    next: cursor ? { at: cursor[1]!, id: cursor[2]! } : undefined,
   };
 }
 

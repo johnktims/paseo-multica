@@ -1970,6 +1970,13 @@ test("ticket comment windows reach recent and older comments without a complete 
   });
   const roots = Array.from({ length: 27 }, (_, index) => row(index, null));
   const replies = Array.from({ length: 35 }, (_, index) => row(index + 27, roots[0]!.id));
+  // A page boundary splits these two replies. Their JSON timestamps are equal
+  // and their UUID order is the reverse of their actual timestamp order.
+  const olderAtBoundary = replies[18]!;
+  const newerAtBoundary = replies[19]!;
+  olderAtBoundary.created_at = newerAtBoundary.created_at.replace(".000Z", ".234567Z");
+  newerAtBoundary.created_at = newerAtBoundary.created_at.replace(".000Z", ".789123Z");
+  [olderAtBoundary.id, newerAtBoundary.id] = [newerAtBoundary.id, olderAtBoundary.id];
   state.comments.push(...roots, ...replies);
   writeFileSync(statePath, JSON.stringify(state));
   const log = join(dir, "calls.log");
@@ -1982,9 +1989,11 @@ test("ticket comment windows reach recent and older comments without a complete 
   assert.deepEqual(latest.threads[0]?.replies.map((reply) => reply.id), replies.slice(-16).map((reply) => reply.id));
 
   const cursor = latest.threads[0]?.olderReplies;
+  assert.deepEqual(cursor, { at: newerAtBoundary.created_at, id: newerAtBoundary.id });
   assert.ok(cursor);
   const before = await handlers.getCommentReplies({ issueId, rootId: roots[0]!.id, before: cursor });
   assert.deepEqual(before.replies.map((reply) => reply.id), replies.slice(3, -16).map((reply) => reply.id));
+  assert.equal(before.replies.at(-1)?.createdAt, latest.threads[0]?.replies[0]?.createdAt);
   assert.ok(before.next);
   const firstReplies = await handlers.getCommentReplies({ issueId, rootId: roots[0]!.id, before: before.next });
   assert.deepEqual(firstReplies.replies.map((reply) => reply.id), replies.slice(0, 3).map((reply) => reply.id));
@@ -2003,5 +2012,5 @@ test("ticket comment windows reach recent and older comments without a complete 
   const calls = readFileSync(log, "utf8").slice(offset).split("\n")
     .filter((line) => line.includes(`issue comment list ${issueId}`));
   assert.ok(calls.length > 0);
-  assert.ok(calls.every((line) => line.includes("--roots-only --summary") || line.includes("--tail 17")));
+  assert.ok(calls.every((line) => line.includes("--roots-only --summary") || line.includes("--tail 16")));
 });

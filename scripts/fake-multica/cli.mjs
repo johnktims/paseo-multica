@@ -463,7 +463,12 @@ function run(argv) {
             const before = { created_at: flags.before, id: flags["before-id"] };
             const replies = rows.filter((row) => row !== root && (!before.created_at || byTime(row, before) < 0)).sort(byTime);
             const limit = Number(flags.tail);
-            return [root, ...replies.slice(Math.max(0, replies.length - limit))];
+            const page = replies.slice(Math.max(0, replies.length - limit));
+            if (page.length && replies.length > page.length) {
+              const oldest = page[0];
+              process.stderr.write(`Next reply cursor: --before ${oldest.created_at} --before-id ${oldest.id}\n`);
+            }
+            return [root, ...page].map((row) => ({ ...row, created_at: row.created_at.replace(/\.\d+Z$/, "Z") }));
           }
         }
         if (flags.full) return rows;

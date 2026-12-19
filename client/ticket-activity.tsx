@@ -444,10 +444,12 @@ function CommentCardBody({ theme, issueId, identifier, thread, live, compact, ru
   });
   const recent = new Set(thread.replies.map((reply) => reply.id));
   const earlier = new Map<string, Comment>();
-  for (const page of readingHistory ? history.data?.pages ?? [] : []) {
+  // Pages arrive newest first, while the replies in each page are already in order.
+  const pages = readingHistory ? history.data?.pages ?? [] : [];
+  for (const page of [...pages].reverse()) {
     for (const reply of page.replies) if (!recent.has(reply.id)) earlier.set(reply.id, reply);
   }
-  const comments = [thread.root, ...[...earlier.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt)), ...thread.replies];
+  const comments = [thread.root, ...earlier.values(), ...thread.replies];
   const moreReplies = readingHistory ? history.hasNextPage : Boolean(thread.olderReplies);
   return (
     // Multica's comment card: 12 above and below, 16 at the sides, 12 px corners.

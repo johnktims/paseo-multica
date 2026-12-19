@@ -75,34 +75,33 @@ export async function runMulticaText(args: string[]): Promise<string> {
 
 // Every call carries the current connection's --profile / --workspace-id (none for the default).
 export function runMultica(args: string[], timeout = 30_000): Promise<unknown> {
-  return execMultica(multicaArgs(args, true), args, timeout);
+  return runMulticaResult(args, timeout).then(({ output }) => output);
 }
 
-async function execMultica(full: string[], args: string[], timeout: number): Promise<unknown> {
+export async function runMulticaResult(args: string[], timeout = 30_000): Promise<MulticaResult> {
   const started = perfEnabled ? performance.now() : 0;
   try {
-    const { stdout } = await execCommand(multicaBinary, full, {
+    const { stdout, stderr } = await execCommand(multicaBinary, multicaArgs(args, true), {
       timeout,
       maxBuffer: 32 * 1024 * 1024,
     });
     if (perfEnabled) noteSpawn(args, performance.now() - started, Buffer.byteLength(stdout));
-    return stdout.trim() ? JSON.parse(stdout) : null;
+    return { output: stdout.trim() ? JSON.parse(stdout) : null, stderr };
   } catch (error) {
     const stderr = (error as { stderr?: string }).stderr?.trim();
     throw new Error(`multica ${args.slice(0, 2).join(" ")} failed: ${stderr || (error as Error).message}`);
   }
 }
 
-// The result of a call that also reports on stderr (`issue comment add` says there whether an
-// earlier attempt had already posted the comment).
-export interface StdinResult {
+// Some commands put metadata such as paging cursors or replay notices on stderr.
+export interface MulticaResult {
   output: unknown;
   stderr: string;
 }
 
 // Every call runs in its own process, at once: there is no queue in which a write could wait behind
 // slow reads (a ticket's transcripts while an agent works). server/harness.test.ts checks that.
-export function runMulticaWithStdin(args: string[], input: string, options: { timeoutMs?: number; cwd?: string } = {}): Promise<StdinResult> {
+export function runMulticaWithStdin(args: string[], input: string, options: { timeoutMs?: number; cwd?: string } = {}): Promise<MulticaResult> {
   const timeoutMs = options.timeoutMs ?? 30_000;
   return new Promise((resolve, reject) => {
     let full: string[];
