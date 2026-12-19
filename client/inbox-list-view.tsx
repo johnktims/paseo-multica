@@ -18,7 +18,8 @@ import { inboxListId, resetKept, type BulkOutcome, type FilteredInboxRows, useIn
 import { isPlacedBack, resetOrder } from "./inbox-order";
 import { bulkConfirmText, bulkLabel, bulkResultText, bulkRows, bulkScope, countText, markReadLabel, markReadText, quietNotes, type OptionContext } from "./inbox-filter";
 import { FILTER_BAR_HEIGHT, InboxFilterBar, type FilterPage } from "./inbox-filter-view";
-import { useStoredState } from "./use-stored";
+import { readDraft, writeDraft } from "./drafts";
+import { justFlipped } from "./layout-flip";
 import { usePresets } from "./inbox-preset-data";
 import { EMPTY_FILTERS } from "../shared/inbox-presets";
 import { parseSourceKey, sourceKey } from "./source-key";
@@ -87,8 +88,13 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   const viewId = list.viewId;
   const presets = usePresets(hosts.shown, list.prefs);
   // The filter menu (wide) or sheet (phone); a long press on the Inbox tab opens it on a phone.
-  // Kept across a rotation that redraws the list, so a filter menu under way stays open (issue #187).
-  const [filterPage, setFilterPage] = useStoredState<FilterPage>("inbox-filter:page", null, { afterFlip: true });
+  // A covered Inbox can stay mounted. Open the filter on this list and save it for a remount.
+  const filterKey = `inbox-filter:page:${sidebar ? "sidebar" : "screen"}:${hosts.screenHost}`;
+  const [filterPage, setFilterPageState] = useState<FilterPage>(() => justFlipped() ? readDraft<FilterPage>(filterKey) ?? null : null);
+  function setFilterPage(next: FilterPage) {
+    setFilterPageState(next);
+    writeDraft(filterKey, next);
+  }
   const pull = usePullRefresh(list.refetch);
   const fabInset = useFabInset();
   const { rows } = list;

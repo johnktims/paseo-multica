@@ -4,8 +4,8 @@ import { EMPTY_FIELDS, claimsOpen, closeNewIssue, hasNewIssueContent, openNewIss
 
 test("an open form is kept outside its component, with what it was opened for", () => {
   assert.equal(readNewIssueOpen("t1"), undefined);
-  openNewIssue("t1", "t1:board", { category: "todo" });
-  assert.deepEqual(readNewIssueOpen("t1"), { slot: "t1:board", meta: { category: "todo" }, restored: false });
+  openNewIssue("t1", "t1:board", { category: "todo" }, 2);
+  assert.deepEqual(readNewIssueOpen("t1"), { slot: "t1:board", meta: { category: "todo" }, restored: false, owner: 2 });
   closeNewIssue("t1");
   assert.equal(readNewIssueOpen("t1"), undefined);
 });
