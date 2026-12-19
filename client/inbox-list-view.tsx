@@ -90,10 +90,23 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   // The filter menu (wide) or sheet (phone); a long press on the Inbox tab opens it on a phone.
   // A covered Inbox can stay mounted. Open the filter on this list and save it for a remount.
   const filterKey = `inbox-filter:page:${sidebar ? "sidebar" : "screen"}:${hosts.screenHost}`;
-  const [filterPage, setFilterPageState] = useState<FilterPage>(() => justFlipped() ? readDraft<FilterPage>(filterKey) ?? null : null);
+  const owner = useRef({ mounted: false }).current;
+  type OpenFilter = { page: NonNullable<FilterPage>; owner: { mounted: boolean } };
+  const [filterPage, setFilterPageState] = useState<FilterPage>(null);
+  useEffect(() => {
+    const saved = readDraft<OpenFilter>(filterKey);
+    if (saved && !saved.owner.mounted && justFlipped()) {
+      writeDraft(filterKey, { page: saved.page, owner });
+      setFilterPageState(saved.page);
+    }
+    owner.mounted = true;
+    return () => { owner.mounted = false; };
+  }, [filterKey, owner]);
   function setFilterPage(next: FilterPage) {
     setFilterPageState(next);
-    writeDraft(filterKey, next);
+    if (next || readDraft<OpenFilter>(filterKey)?.owner === owner) {
+      writeDraft(filterKey, next ? { page: next, owner } : null);
+    }
   }
   const pull = usePullRefresh(list.refetch);
   const fabInset = useFabInset();
