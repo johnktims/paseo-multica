@@ -29,6 +29,11 @@ export function justFlipped(now = Date.now(), withinMs = 15_000): boolean {
   return state.flippedAt > 0 && now - state.flippedAt < withinMs;
 }
 
+// Identifies which layout change a remounted view can restore state for.
+export function recentLayoutFlip(): number | null {
+  return justFlipped() ? flip().flippedAt : null;
+}
+
 // Resizing the window makes the browser report a scroll to the top as the old tree goes, so the last
 // non-zero place is kept beside it, and a mount right after a flip prefers it to a zero that arrived
 // with the flip.

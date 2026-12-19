@@ -19,7 +19,8 @@ import { isPlacedBack, resetOrder } from "./inbox-order";
 import { bulkConfirmText, bulkLabel, bulkResultText, bulkRows, bulkScope, countText, markReadLabel, markReadText, quietNotes, type OptionContext } from "./inbox-filter";
 import { FILTER_BAR_HEIGHT, InboxFilterBar, type FilterPage } from "./inbox-filter-view";
 import { readDraft, writeDraft } from "./drafts";
-import { justFlipped } from "./layout-flip";
+import { recentLayoutFlip } from "./layout-flip";
+import { useStored } from "./use-stored";
 import { usePresets } from "./inbox-preset-data";
 import { EMPTY_FILTERS } from "../shared/inbox-presets";
 import { parseSourceKey, sourceKey } from "./source-key";
@@ -90,23 +91,20 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   // The filter menu (wide) or sheet (phone); a long press on the Inbox tab opens it on a phone.
   // A covered Inbox can stay mounted. Open the filter on this list and save it for a remount.
   const filterKey = `inbox-filter:page:${sidebar ? "sidebar" : "screen"}:${hosts.screenHost}`;
-  const owner = useRef({ mounted: false }).current;
-  type OpenFilter = { page: NonNullable<FilterPage>; owner: { mounted: boolean } };
-  const [filterPage, setFilterPageState] = useState<FilterPage>(null);
+  const owner = useRef(Symbol()).current;
+  type OpenFilter = { page: NonNullable<FilterPage>; owner: symbol; flip: number | null };
+  const [openFilter, setOpenFilter] = useStored<OpenFilter>(filterKey);
+  const filterPage = openFilter?.owner === owner ? openFilter.page : null;
   useEffect(() => {
+    const flip = recentLayoutFlip();
     const saved = readDraft<OpenFilter>(filterKey);
-    if (saved && !saved.owner.mounted && justFlipped()) {
-      writeDraft(filterKey, { page: saved.page, owner });
-      setFilterPageState(saved.page);
+    if (flip !== null && saved && saved.flip !== flip) {
+      writeDraft(filterKey, { page: saved.page, owner, flip });
     }
-    owner.mounted = true;
-    return () => { owner.mounted = false; };
   }, [filterKey, owner]);
   function setFilterPage(next: FilterPage) {
-    setFilterPageState(next);
-    if (next || readDraft<OpenFilter>(filterKey)?.owner === owner) {
-      writeDraft(filterKey, next ? { page: next, owner } : null);
-    }
+    if (!next && readDraft<OpenFilter>(filterKey)?.owner !== owner) return;
+    setOpenFilter(next ? { page: next, owner, flip: recentLayoutFlip() } : null);
   }
   const pull = usePullRefresh(list.refetch);
   const fabInset = useFabInset();
