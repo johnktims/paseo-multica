@@ -104,7 +104,8 @@ async function boardReady(page) {
 }
 
 async function settle(page, ms = 800) {
-  await page.waitForLoadState("networkidle").catch(() => {});
+  // Rotation waits for the visible screen and its draft fields while live requests keep running.
+  if (only !== "rotate") await page.waitForLoadState("networkidle").catch(() => {});
   await page.waitForTimeout(ms);
 }
 
@@ -4537,6 +4538,72 @@ async function checkRowHostText(page, host, where) {
   if (text !== host) throw new Error(`${where}: the merged row's host mark reads "${text}", expected the host's name "${host}"`);
 }
 
+
+// New issue on a host the navigation doesn't show (issue #190): with only Laptop selected, the form's
+// host field picks Build box; the ticket lands in Build box's Multica (its fake), the navigation's
+// selection and the inbox filter stay as they were, and a notice offers Open instead of moving the
+// screen. Needs --second-home.
+async function checkCreateOnOtherHost(page, label, compact) {
+  const title = `Idea for another host ${label}`;
+  const v = (locator) => visibleOf(page, locator);
+  // Only Laptop selected: Laptop on, Build box off.
+  if (compact) await navTo(page, compact, "Host Laptop");
+  else await (await hostChip(page, "Host Laptop")).click();
+  await settle(page, 500);
+  if (compact) await navTo(page, compact, "Host Build box");
+  else await (await hostChip(page, "Host Build box")).click();
+  await settle(page, 500);
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await settle(page, 1000);
+  if (!compact) await v(page.getByRole("switch", { name: "Unread only" })).click();
+  const chips = async () => page.evaluate(() => [...document.querySelectorAll('[aria-label^="Host "]')].filter((el) => el.offsetParent !== null).map((el) => `${el.getAttribute("aria-label")}|${el.getAttribute("aria-pressed")}|${el.getAttribute("aria-checked")}|${el.getAttribute("aria-selected")}|${el.getAttribute("aria-disabled")}`).join(";"));
+  const unreadSig = () => v(page.getByRole("switch", { name: "Unread only" })).evaluate((el) => el.outerHTML);
+  const unreadBefore = compact ? null : await unreadSig();
+  const navBefore = compact ? null : await chips();
+  const ownIssues = () => JSON.parse(readFileSync(join(secondHome, "fake-multica", "state.json"), "utf8")).issues;
+  const before = ownIssues().length;
+  if (compact) await navTo(page, compact, "New issue");
+  else await page.getByRole("button", { name: "New issue", exact: true }).filter({ visible: true }).first().click();
+  await v(page.getByRole("radio", { name: "Write it myself", exact: true })).click();
+  const host = v(page.getByRole("button", { name: "Choose host", exact: true }));
+  await host.waitFor({ timeout: 10_000 });
+  if (!/Laptop/.test((await host.textContent()) ?? "")) throw new Error(`${label}: the form starts on ${await host.textContent()}, not the selected host`);
+  await v(page.getByRole("textbox", { name: "Title", exact: true })).fill(title);
+  await v(page.getByRole("textbox", { name: "Description", exact: true })).fill("Kept when the host changes");
+  await host.click();
+  await settle(page, 300);
+  await shoot(page, `${label}-hosts-new-issue`);
+  await v(page.getByRole("menuitem", { name: "Create on Build box", exact: true })).click();
+  await v(page.getByRole("button", { name: "Choose host", exact: true })).filter({ hasText: "Build box" }).waitFor({ timeout: 15_000 });
+  const titleBox = v(page.getByRole("textbox", { name: "Title", exact: true }));
+  if ((await titleBox.inputValue()) !== title) throw new Error(`${label}: the title was lost when the host changed`);
+  if ((await v(page.getByRole("textbox", { name: "Description", exact: true })).inputValue()) !== "Kept when the host changes") throw new Error(`${label}: the description was lost when the host changed`);
+  await settle(page, 800);
+  await shoot(page, `${label}-hosts-new-issue-other`);
+  await v(page.getByRole("button", { name: /^Create(?! ticket| another)/ })).click();
+  const deadline = Date.now() + 20_000;
+  while (!ownIssues().some((issue) => issue.title === title)) {
+    if (Date.now() > deadline) throw new Error(`${label}: Build box's Multica didn't get the ticket`);
+    await page.waitForTimeout(300);
+  }
+  if (ownIssues().length !== before + 1) throw new Error(`${label}: Build box got ${ownIssues().length - before} tickets, not one`);
+  if (process.env.ROTATE_DEBUG) { await page.waitForTimeout(1500); await page.screenshot({ path: join(tmpdir(), `hosts-after-create-${label}.png`) }); console.log("store now:", JSON.stringify(await page.evaluate(() => globalThis[Symbol.for("paseo-plugin-multica.drafts")]?.get("created-notice") ?? null))); }
+  const notice = v(page.getByLabel(/^Created OPS-\d+ on Build box$/));
+  await notice.waitFor({ timeout: 15_000 }).catch(async (error) => {
+    await page.screenshot({ path: join(tmpdir(), `hosts-notice-failed-${label}.png`) }).catch(() => {});
+    console.log("notice store:", JSON.stringify(await page.evaluate(() => globalThis[Symbol.for("paseo-plugin-multica.drafts")]?.get("created-notice") ?? null)));
+    throw error;
+  });
+  await settle(page, 400);
+  await shoot(page, `${label}-hosts-created-notice`);
+  // The screen stayed on Laptop's inbox, unfiltered by the new host; the filter and selection are as they were.
+  if (!compact && (await unreadSig()) !== unreadBefore) throw new Error(`${label}: the inbox filter changed`);
+  if (!compact && (await chips()) !== navBefore) throw new Error(`${label}: the navigation's host selection changed: ${navBefore} -> ${await chips()}`);
+  await v(page.getByRole("button", { name: /^Open OPS-\d+$/ })).click();
+  await v(page.getByText(title, { exact: false })).waitFor({ timeout: 20_000 });
+  console.log(`${label}: created on Build box with only Laptop selected; the notice opened it`);
+}
+
 async function shootHosts(context, label, compact) {
   const page = await context.newPage();
   await openApp(page, compact);
@@ -4559,10 +4626,10 @@ async function shootHosts(context, label, compact) {
   await checkRowHostText(page, "Build box", `${label} merged inbox`);
   const create = page.getByRole("button", { name: "Create ticket", exact: true });
   await create.click();
-  await page.getByText("New issue on which host?", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "New issue on Build box", exact: true }).click();
-  const form = page.getByText("New ticket on Build box", { exact: true });
-  await form.waitFor();
+  const form = page.getByRole("button", { name: "Choose host", exact: true }).filter({ visible: true });
+  await form.click();
+  await page.getByRole("menuitem", { name: "Create on Build box", exact: true }).filter({ visible: true }).click();
+  await form.filter({ hasText: "Build box" }).waitFor();
   await page.getByRole("button", { name: "Close", exact: true }).filter({ visible: true }).last().click();
   await form.waitFor({ state: "hidden" });
   await create.click({ trial: true });
@@ -4575,17 +4642,6 @@ async function shootHosts(context, label, compact) {
     await settle(page, 600);
   }
   await shootHeaderHost(page, label, compact);
-  if (compact) {
-    await navTo(page, compact, "New issue");
-    await page.getByText("New issue on which host?").waitFor({ timeout: 10_000 });
-    await settle(page, 500);
-    await shoot(page, `${label}-hosts-new-issue`);
-    await page.keyboard.press("Escape");
-    await settle(page, 400);
-    await page.goBack();
-    await settle(page, 600);
-  }
-
   if (compact) {
     // The phone home screen: both hosts on, Projects open.
     const home = page.getByRole("button", { name: "New issue", exact: true });
@@ -4613,9 +4669,12 @@ async function shootHosts(context, label, compact) {
     await shoot(page, `${label}-hosts-single-board`);
   }
 
+  await checkCreateOnOtherHost(page, label, compact);
+
   // A host without the plugin: its button is disabled and says why. Shown from Laptop's Multica
   // screen (a Build box list opens on Build box, whose screen goes once its plugin does).
   await page.goto(`${url}h/${encodeURIComponent(readFileSync(join(home, "server-id"), "utf8").trim())}/plugin/multica/surface/board`);
+  if (compact) await phoneNavigation(page);
   await (await hostChip(page, "Host Laptop")).waitFor({ timeout: 30_000 });
   await expectPicker(page, "Laptop", "Laptop's Multica screen");
   paseoOn(secondHome, "plugin", "disable", "multica");
@@ -8810,8 +8869,165 @@ async function rotateNewIssue(page, label, compact) {
   await box("What the ticket is about").waitFor({ state: "hidden", timeout: 10_000 });
 }
 
+
+// Whether an element is within a screen of the viewport (scroll position kept to about a screen).
+async function nearView(page, locator, where) {
+  const box = await locator.boundingBox({ timeout: 2000 });
+  // A screen of a phone held upright, however short the window has become.
+  const height = Math.max(page.viewportSize().height, 844);
+  if (!box) throw new Error(`${where} isn't drawn`);
+  if (process.env.ROTATE_DEBUG) console.log(`${where}: y ${Math.round(box.y)} of ${height}`);
+  if (box.y + box.height < -height || box.y > 2 * height) throw new Error(`${where} is ${Math.round(box.y)} px down, more than a screen from the view of ${height}`);
+}
+
+// A half-typed ticket comment and a thread reply, on the same ticket after every size.
+async function rotateTicket(page, label, compact) {
+  const v = (locator) => visibleOf(page, locator);
+  if (compact) await navTo(page, compact, /^Issues/);
+  await boardReady(page);
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  const comment = v(page.getByRole("textbox", { name: "Comment", exact: true }));
+  await comment.fill("Half a comment that stays");
+  await v(page.getByRole("button", { name: /^Reply to Sam/ })).click();
+  const reply = v(page.getByRole("textbox", { name: /^Reply to Sam/ }));
+  await reply.fill("Half a reply that stays");
+  await reply.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await settle(page, 400);
+  const same = async () => {
+    await v(page.getByText("Understood, timeouts only", { exact: false })).waitFor({ timeout: 1500 });
+    await expectValue(v(page.getByRole("textbox", { name: "Comment", exact: true })), "Half a comment that stays", "the comment");
+    const box = v(page.getByRole("textbox", { name: /^Reply to Sam/ }));
+    await expectValue(box, "Half a reply that stays", "the thread reply");
+    await nearView(page, box, "the thread reply");
+  };
+  await rotateThrough(page, label, "a ticket's comment and thread reply", same, { shots: "ticket" });
+  // The title and description being edited.
+  await v(page.getByRole("button", { name: "Edit title and description", exact: true })).evaluate((el) => el.scrollIntoView({ block: "center" })).catch(() => {});
+  await v(page.getByRole("button", { name: "Edit title and description", exact: true })).click();
+  await v(page.getByRole("textbox", { name: "Ticket title", exact: true })).fill("Half a new title");
+  await v(page.getByRole("textbox", { name: "Ticket description", exact: true })).fill("Half a new description");
+  const editing = async () => {
+    await expectValue(v(page.getByRole("textbox", { name: "Ticket title", exact: true })), "Half a new title", "the title being edited");
+    await expectValue(v(page.getByRole("textbox", { name: "Ticket description", exact: true })), "Half a new description", "the description being edited");
+  };
+  await rotateThrough(page, label, "a ticket's title and description being edited", editing);
+  await v(page.getByRole("button", { name: "Cancel editing", exact: true })).click();
+  await closeTicket(page, compact);
+}
+
+// A half-typed chat message in an open chat, then in a chat not made yet (New chat).
+async function rotateChat(page, label, compact) {
+  const v = (locator) => visibleOf(page, locator);
+  await openChatSection(page, compact);
+  await v(page.getByRole("button", { name: /^Chat What to check in a payments PR with Reviewer/ })).click();
+  await v(page.getByText("Amounts", { exact: false })).waitFor({ timeout: 15_000 });
+  const message = () => v(page.getByRole("textbox", { name: "Message", exact: true }));
+  await message().fill("Half a chat message that stays");
+  const same = async () => {
+    await v(page.getByText("Amounts", { exact: false })).waitFor({ timeout: 1500 });
+    await expectValue(message(), "Half a chat message that stays", "the chat message");
+  };
+  await rotateThrough(page, label, "a chat message", same, { shots: "chat" });
+  await v(page.getByRole("button", { name: "All chats", exact: true })).click();
+  // New chat: the agent picked, a message typed, nothing sent yet (the chat is made on the first send).
+  await v(page.getByRole("button", { name: "New chat", exact: true })).click();
+  await v(page.getByRole("button", { name: /^Chat with Builder/ })).click();
+  await message().fill("A first message not sent yet");
+  const draft = async () => {
+    await v(page.getByText("Ask Builder anything", { exact: false })).waitFor({ timeout: 1500 });
+    await expectValue(message(), "A first message not sent yet", "the new chat's message");
+  };
+  await rotateThrough(page, label, "a new chat's message", draft, { shots: "chat-new" });
+  await message().fill("");
+}
+
+// A pull request's line comment, on the same pull request and file after every size.
+async function rotatePr(page, label, compact) {
+  const v = (locator) => visibleOf(page, locator);
+  const button = (name) => v(page.getByRole("button", { name, exact: true }));
+  if (compact) await navTo(page, compact, /^Issues/);
+  await boardReady(page);
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  await page.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 101" }).click();
+  await v(page.getByLabel("Pull request overview")).waitFor({ timeout: 30_000 });
+  await v(page.getByRole("tab", { name: /^Show Files/ })).click();
+  if (compact) await button("Show the file list").click();
+  await button("Jump to src/payments/retry.ts").click();
+  await settle(page, 600);
+  await button("Added 10 of src/payments/retry.ts").click();
+  const box = () => v(page.getByRole("textbox", { name: "Line comment", exact: true }));
+  await box().fill("Half a line comment that stays");
+  const same = async () => {
+    await v(page.getByText("Retry card payments once on a gateway timeout", { exact: false })).waitFor({ timeout: 1500 });
+    await expectValue(box(), "Half a line comment that stays", "the line comment");
+  };
+  await rotateThrough(page, label, "a pull request's line comment", same, { shots: "pr" });
+  await box().fill("");
+  // The review sheet with a summary typed in it.
+  await button("Review changes").click();
+  const summary = () => v(page.getByRole("textbox", { name: "Review summary", exact: true }));
+  await summary().fill("Half a review summary that stays");
+  const sheet = async () => {
+    await expectValue(summary(), "Half a review summary that stays", "the review summary");
+  };
+  await rotateThrough(page, label, "a review's summary", sheet, { shots: "pr-review" });
+  await page.keyboard.press("Escape");
+  await settle(page, 400);
+  await page.goBack().catch(() => {});
+}
+
+// The section shown (the inbox) and the ticket open in its pane stay after every size.
+async function rotateSection(page, label, compact) {
+  const v = (locator) => visibleOf(page, locator);
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await v(page.getByRole("button", { name: /^Push notifications arrive twice.*, (un)?read$/ })).click();
+  await v(page.getByRole("button", { name: /^Archive this ticket|Mark this ticket/ })).waitFor({ timeout: 15_000 }).catch(() => {});
+  await settle(page, 800);
+  const same = async () => {
+    await v(page.getByText("Push notifications arrive twice", { exact: false })).waitFor({ timeout: 1500 });
+    if (!compact && !(await v(page.getByRole("tab", { name: /^Snoozed/ }).or(page.getByText("Snoozed", { exact: true }))).isVisible().catch(() => false))) {
+      // Phone-layout screens name themselves in Paseo's header instead of the tabs.
+    }
+  };
+  await rotateThrough(page, label, "the inbox ticket shown", same, { shots: "inbox" });
+}
+
+// The inbox filter's "Save current filter" name.
+async function rotateFilterName(page, label, compact) {
+  const v = (locator) => visibleOf(page, locator);
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await v(page.getByRole("switch", { name: "Unread only" })).click();
+  await v(page.getByRole("button", { name: /^Inbox filter: / })).click();
+  await v(page.getByLabel("Save current filter", { exact: true })).click();
+  const name = () => v(page.getByLabel("Name for this filter", { exact: true }));
+  await name().fill("Half a name that stays");
+  const same = async () => {
+    await expectValue(name(), "Half a name that stays", "the filter's name");
+  };
+  await rotateThrough(page, label, "the inbox filter's name", same, { shots: "filter" });
+  await page.getByRole("button", { name: "Close", exact: true }).filter({ visible: true }).last().click();
+  await name().waitFor({ state: "hidden" });
+}
+
 async function shootRotate(context, page, label, compact) {
+  try {
+    await shootRotateSteps(context, page, label, compact);
+  } catch (error) {
+    await page.screenshot({ path: join(tmpdir(), `rotate-failed-${label}.png`) }).catch(() => {});
+    throw error;
+  }
+}
+
+async function shootRotateSteps(context, page, label, compact) {
   await rotateNewIssue(page, label, compact);
+  // A ticket opened in place on a wide layout has no phone equivalent to come back to (the phone shows
+  // screens), so the screens below start from a phone.
+  if (!compact) return;
+  await rotateTicket(page, label, compact);
+  await rotateSection(page, label, compact);
+  await rotatePr(page, label, compact);
+  await rotateFilterName(page, label, compact);
+  await rotateChat(page, label, compact);
 }
 
 // The Updates read action: "Mark 2 updates as read on Laptop", or disabled with nothing to mark.

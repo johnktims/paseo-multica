@@ -30,7 +30,8 @@ import { UndoToastRow } from "./inbox-ticket";
 import { UnreadBadge, useFabInset } from "./chat-panel";
 import { chatGone, messageHint, pendingFor, queuePositions, rowPreview, ticketFromChat, turnLine, type ChatRow } from "./chat-model";
 import { CreateTicketDialog } from "./create-ticket";
-import { closeNewIssue, openNewIssue, useNewIssueOpen } from "./new-issue-draft";
+import { useStored } from "./use-stored";
+import { closeNewIssue, useNewIssueOpen } from "./new-issue-draft";
 import { Option, Options, useProjects } from "./field-editors";
 import { useIsLocal } from "./local";
 import { timeAgo } from "./format";
@@ -112,9 +113,13 @@ export function ChatHome({ theme, compact, mode, newRequest, focusRequest, viewH
   // and connection are still on show.
   const place = chatToShow(prefs, viewHost, shownKeys);
   const current: OpenChat | null = place ? { source: parseSourceKey(place.source), chatId: place.chatId } : null;
-  const [creating, setCreating] = useState(false);
+  // Both kept outside the component (use-stored.ts), so a rotation that redraws the chat finds the picker
+  // open or the chat not made yet where it was (issue #187).
+  const [creatingStored, setCreatingStored] = useStored<true>("chat:new-picker");
+  const creating = creatingStored === true;
+  const setCreating = (open: boolean) => setCreatingStored(open ? true : null);
   // An agent picked in New chat: the chat itself is made when the first message is sent (issue #156).
-  const [draftChat, setDraftChat] = useState<DraftChat | null>(null);
+  const [draftChat, setDraftChat] = useStored<DraftChat>("chat:new-draft");
   // Puts the cursor in the message box of the chat just made from a draft.
   const [madeFocus, setMadeFocus] = useState(0);
   useEffect(() => {
@@ -544,9 +549,9 @@ function ChatConversation({ theme, compact, mode, chatId, page, focusRequest, on
   // Make this a ticket: open or not is kept outside the component (new-issue-draft.ts), so a layout
   // flip that redraws the chat finds the form where it was.
   const ticketSite = `chat:${sourceKey(source)}:${chatId}`;
-  const ticketOpen = useNewIssueOpen<null>(ticketSite);
+  const [ticketOpen, openTicketForm] = useNewIssueOpen<null>(ticketSite);
   const ticketing = ticketOpen !== null;
-  const setTicketing = (next: boolean) => (next ? openNewIssue(ticketSite, ticketSite, null) : closeNewIssue(ticketSite));
+  const setTicketing = (next: boolean) => (next ? openTicketForm(ticketSite, null) : closeNewIssue(ticketSite));
 
   // Follows the newest message, unless you scrolled up to read.
   const scrollRef = useRef<ScrollView>(null);
@@ -760,8 +765,9 @@ function ChatConversation({ theme, compact, mode, chatId, page, focusRequest, on
           restored={ticketOpen?.restored ?? false}
           project={chat.projectId ? { id: chat.projectId, label: chat.projectName ?? "Project" } : null}
           prefill={ticketFromChat(chat, data.messages)}
+          opensHere={(target) => sourceKey(target) === sourceKey(source)}
           onClose={() => setTicketing(false)}
-          onCreated={(issueId) => onOpenTicket(source, issueId)}
+          onCreated={(issueId, made) => onOpenTicket(made, issueId)}
         />
       ) : null}
     </KeyboardAwareView>

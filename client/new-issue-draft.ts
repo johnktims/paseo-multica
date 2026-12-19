@@ -7,6 +7,7 @@
 // Discard clear them. Kept for the app session only, like the comment drafts.
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { readDraft, watchDraft, writeDraft } from "./drafts.ts";
+import type { AssigneeIdentity } from "./create-target.ts";
 
 export type NewIssueMode = "agent" | "manual";
 export type NewIssueFocus = "prompt" | "title" | "description";
@@ -25,6 +26,13 @@ export interface NewIssueFields {
   another: boolean;
   // The box that last had the cursor, so a remounted form puts it back there.
   focus?: NewIssueFocus;
+  // Where the ticket goes (a source key: host and connection), once picked in the form (issue #190).
+  target?: string;
+  // Right after the target changed: the names of the project, assignee and agent of the workspace the
+  // form left, for the new one to look up by name (client/create-target.ts).
+  carry?: { project: string | null; assignee: AssigneeIdentity | null; agent: AssigneeIdentity | null };
+  // What didn't come along, as a quiet note under the host field.
+  note?: string;
 }
 
 export const EMPTY_FIELDS: NewIssueFields = { prompt: "", title: "", description: "", priority: "none", another: false };
@@ -69,8 +77,8 @@ export function readNewIssueOpen<Meta>(site: string): NewIssueOpen<Meta> | undef
 }
 
 // Opens the form of `site`; it comes back with what was typed under `slot` before, if anything.
-export function openNewIssue<Meta>(site: string, slot: string, meta: Meta) {
-  writeDraft(openKey(site), { slot, meta, restored: hasNewIssueContent(readNewIssueFields(slot)) } satisfies NewIssueOpen<Meta>);
+export function openNewIssue<Meta>(site: string, slot: string, meta: Meta, owner?: number) {
+  writeDraft(openKey(site), { slot, meta, owner, restored: hasNewIssueContent(readNewIssueFields(slot)) } satisfies NewIssueOpen<Meta>);
 }
 
 // Closes the form. What was typed stays for the next New issue unless `discard` (Create, Discard),
@@ -83,7 +91,12 @@ export function closeNewIssue(site: string, options: { discard?: boolean } = {})
 }
 
 const ALIVE = Symbol.for("paseo-plugin-multica.new-issue-alive");
-let nextId = 1;
+const NEXT_ID = Symbol.for("paseo-plugin-multica.new-issue-next-id");
+
+function nextOwnerId(): number {
+  const scope = globalThis as unknown as Record<symbol, number | undefined>;
+  return (scope[NEXT_ID] = (scope[NEXT_ID] ?? 0) + 1);
+}
 
 function alive(): Set<number> {
   const scope = globalThis as unknown as Record<symbol, Set<number> | undefined>;
@@ -91,9 +104,9 @@ function alive(): Set<number> {
 }
 
 // The open form of `site`, for the one mounted instance that draws it (`mine`).
-export function useNewIssueOpen<Meta>(site: string): NewIssueOpen<Meta> | null {
+export function useNewIssueOpen<Meta>(site: string): [NewIssueOpen<Meta> | null, (slot: string, meta: Meta) => void] {
   const id = useRef(0);
-  if (!id.current) id.current = nextId++;
+  if (!id.current) id.current = nextOwnerId();
   const open = useSyncExternalStore(
     (listener) => watchDraft(openKey(site), listener),
     () => readNewIssueOpen<Meta>(site) ?? null,
@@ -113,7 +126,19 @@ export function useNewIssueOpen<Meta>(site: string): NewIssueOpen<Meta> | null {
   }, [site]);
   const claim = claimsOpen(open, id.current, alive());
   useEffect(() => {
-    if (claim === "takes" && open) writeDraft(openKey(site), { ...open, owner: id.current });
+    const latest = readNewIssueOpen<Meta>(site);
+    if (latest && claimsOpen(latest, id.current, alive()) === "takes") {
+      writeDraft(openKey(site), { ...latest, owner: id.current });
+    }
   }, [claim, open, site]);
-  return claim === "owns" ? open : null;
+  return [claim === "owns" ? open : null, (slot, meta) => openNewIssue(site, slot, meta, id.current)];
+}
+
+// The target picked in the form under `slot`, for the part of the form that draws it.
+export function useNewIssueTarget(slot: string): string | undefined {
+  return useSyncExternalStore(
+    (listener) => watchDraft(fieldsKey(slot), listener),
+    () => readNewIssueFields(slot)?.target,
+    () => undefined,
+  );
 }

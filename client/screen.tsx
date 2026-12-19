@@ -139,7 +139,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
     if (params.projects === "1") setPickerRequest(Date.now());
     // After the section, which clears the ticket.
     if (paramTicket) setTicket(paramTicket);
-  }, [paramSection, layout.compact, params.boardView, params.projects, params.at, params.ticket]);
+  }, [paramSection, params.boardView, params.projects, params.at, params.ticket]);
 
   // The chat opens on the host of the ticket shown in place, and a ticket made from a chat opens here.
   useEffect(() => chat.setViewHost(ticket && !layout.compact ? ticket.hostId : null), [ticket?.hostId, layout.compact]);

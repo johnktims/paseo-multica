@@ -18,6 +18,9 @@ import { inboxListId, resetKept, type BulkOutcome, type FilteredInboxRows, useIn
 import { isPlacedBack, resetOrder } from "./inbox-order";
 import { bulkConfirmText, bulkLabel, bulkResultText, bulkRows, bulkScope, countText, markReadLabel, markReadText, quietNotes, type OptionContext } from "./inbox-filter";
 import { FILTER_BAR_HEIGHT, InboxFilterBar, type FilterPage } from "./inbox-filter-view";
+import { readDraft } from "./drafts";
+import { justFlipped } from "./layout-flip";
+import { useStored } from "./use-stored";
 import { usePresets } from "./inbox-preset-data";
 import { EMPTY_FILTERS } from "../shared/inbox-presets";
 import { parseSourceKey, sourceKey } from "./source-key";
@@ -86,7 +89,19 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   const viewId = list.viewId;
   const presets = usePresets(hosts.shown, list.prefs);
   // The filter menu (wide) or sheet (phone); a long press on the Inbox tab opens it on a phone.
-  const [filterPage, setFilterPage] = useState<FilterPage>(null);
+  // A covered Inbox can stay mounted. Open the filter on this list and save it for a remount.
+  const filterKey = `inbox-filter:page:${sidebar ? "sidebar" : "screen"}:${hosts.screenHost}`;
+  const [savedFilter, setSavedFilter] = useStored<FilterPage>(filterKey);
+  const [filterPageState, setFilterPageState] = useState<FilterPage>(() => justFlipped() ? readDraft<FilterPage>(filterKey) ?? null : null);
+  // Closing a restored sheet also clears its session state on any covered copy of the list.
+  const filterPage = savedFilter === null ? null : filterPageState;
+  useEffect(() => {
+    if (savedFilter === null) setFilterPageState(null);
+  }, [savedFilter]);
+  function setFilterPage(next: FilterPage) {
+    setFilterPageState(next);
+    setSavedFilter(next);
+  }
   const pull = usePullRefresh(list.refetch);
   const fabInset = useFabInset();
   const { rows } = list;

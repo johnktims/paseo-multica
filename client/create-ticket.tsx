@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useKey, useRpc, useSource } from "./source";
-import { useOptionalShownHosts } from "./hosts";
+import { SourceProvider, sourceKey, useKey, useRpc, useSource, type Source } from "./source";
+import { useShownHosts } from "./hosts";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -14,14 +14,18 @@ import { choiceLabel, groupChoices } from "./assignee-picker";
 import { COLUMN_LABELS } from "./board";
 import { StatusIcon } from "./status-icon";
 import { agentStartNote, statusForColumn } from "./statuses";
-import { Option, Options, PRIORITY_LABELS, ProjectOptions, useProjects } from "./field-editors";
+import { Option, Options, PRIORITY_LABELS, ProjectOptions, useProjectsState } from "./field-editors";
+import { HostPip } from "./host-tag";
+import { linkProtocol } from "./host-links";
+import { carryAssignee, carryByName, carryNote, defaultTarget, needsTargetField, targetOptions, type Carried, type TargetOption } from "./create-target";
+import { showCreatedNotice } from "./created-notice";
 import { ValueDropdown } from "./value-dropdown";
 import { useIsLocal } from "./local";
-import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
+import { updateViewSettings, useUpdateViewPrefs, useViewPrefs, useViewSettings } from "./view-prefs";
 import { failureText } from "./outbox";
 import { buttonBox, font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
-import { EMPTY_FIELDS, readNewIssueFields, writeNewIssueFields, type NewIssueFields, type NewIssueFocus } from "./new-issue-draft";
+import { EMPTY_FIELDS, readNewIssueFields, useNewIssueTarget, writeNewIssueFields, type NewIssueFields, type NewIssueFocus } from "./new-issue-draft";
 
 type Mode = "agent" | "manual";
 
@@ -41,17 +45,19 @@ interface CreateTicketDialogProps {
   statusCategory?: string | null;
   // "Make this a ticket" from a chat (issue #100): opens on "Write it myself" with these filled in.
   prefill?: { title: string; description: string; assigneeId: string | null } | null;
+  // The host the form was opened from (a board column's, a chat's); the form starts there.
+  origin?: Source | null;
+  // Whether the site can show a ticket of that host in place (else the notice with Open says where it went).
+  opensHere?(source: Source): boolean;
   onClose(): void;
-  onCreated(issueId: string): void;
+  onCreated(issueId: string, source: Source): void;
 }
 
-export function CreateTicketDialog({ theme, compact: compactLayout, open, slot, restored = false, project, statusCategory = null, prefill = null, onClose, onCreated }: CreateTicketDialogProps) {
-  // With several hosts on show, the title says where the ticket goes.
+export function CreateTicketDialog({ theme, compact: compactLayout, open, slot, restored = false, project, origin, opensHere, statusCategory = null, prefill = null, onClose, onCreated }: CreateTicketDialogProps) {
   const source = useSource();
-  const hosts = useOptionalShownHosts();
   const compact = compactLayout && Platform.OS !== "web";
   return (
-    <Modal title={hosts?.multi ? `New ticket on ${hosts.label(source.hostId)}` : "New ticket"} open={open} onOpenChange={(next) => !next && onClose()}>
+    <Modal title="New ticket" open={open} onOpenChange={(next) => !next && onClose()}>
       <Modal.Content
         scrollable={!compact}
         contentContainerStyle={compact ? { padding: 0, gap: 0 } : undefined}
@@ -59,11 +65,46 @@ export function CreateTicketDialog({ theme, compact: compactLayout, open, slot, 
       >
         {open && (
           <KeyboardInHostSheet>
-            <CreateTicketForm key={slot} theme={theme} compact={compact} slot={slot} restored={restored} project={project} statusCategory={statusCategory} prefill={prefill} onClose={onClose} onCreated={onCreated} />
+            <CreateTicketTarget theme={theme} compact={compact} slot={slot} restored={restored} project={project} origin={origin === undefined ? source : origin} opensHere={opensHere} statusCategory={statusCategory} prefill={prefill} onClose={onClose} onCreated={onCreated} />
           </KeyboardInHostSheet>
         )}
       </Modal.Content>
     </Modal>
+  );
+}
+
+// Where the ticket goes (issue #190): any host with the plugin and each of its connections, in the
+// navigation or not. The form's fields don't depend on it, so the text stays when it changes; the
+// parts that belong to a workspace load again for the new one.
+function CreateTicketTarget({ theme, compact, slot, restored, project, origin, opensHere, statusCategory, prefill, onClose, onCreated }: Omit<CreateTicketDialogProps, "open" | "origin"> & { origin: Source | null }) {
+  const hosts = useShownHosts();
+  const last = useViewSettings().settings.lastCreateTarget;
+  const options = targetOptions({ buttons: hosts.buttons, connections: (hostId) => hosts.connections(hostId), protocolOf: linkProtocol });
+  const picked = useNewIssueTarget(slot);
+  // Opened from somewhere (a column, a chat): that host. From the navigation: the one used last, else the board's.
+  const preferred = last && options.some((option) => option.key === last && !option.disabled) ? last : sourceKey(hosts.board);
+  const targetKey = (picked && options.find((option) => option.key === picked && !option.disabled)?.key) ?? defaultTarget(options, origin, preferred) ?? sourceKey(hosts.board);
+  const target = options.find((option) => option.key === targetKey)?.source ?? hosts.board;
+  const sameAsOrigin = origin !== null && targetKey === sourceKey(origin);
+  return (
+    <SourceProvider source={target}>
+      <CreateTicketForm
+        key={targetKey}
+        theme={theme}
+        compact={compact}
+        slot={slot}
+        restored={restored}
+        project={sameAsOrigin ? project : null}
+        statusCategory={statusCategory}
+        prefill={sameAsOrigin ? prefill : prefill ? { ...prefill, assigneeId: null } : null}
+        options={options}
+        targetKey={targetKey}
+        shown={hosts.shown.some((item) => sourceKey(item) === targetKey)}
+        opensHere={opensHere ? opensHere(target) : true}
+        onClose={onClose}
+        onCreated={onCreated}
+      />
+    </SourceProvider>
   );
 }
 
@@ -81,7 +122,18 @@ function useFields(slot: string, initial: NewIssueFields) {
   return [fields, patch, latest] as const;
 }
 
-function CreateTicketForm({ theme, compact, slot, restored, project, statusCategory, prefill, onClose, onCreated }: Omit<CreateTicketDialogProps, "open">) {
+interface FormProps extends Omit<CreateTicketDialogProps, "open" | "origin" | "opensHere" | "onCreated"> {
+  options: TargetOption[];
+  targetKey: string;
+  // Whether the navigation shows the target, and whether this screen can open its ticket in place.
+  shown: boolean;
+  opensHere: boolean;
+  onCreated(issueId: string, source: Source): void;
+}
+
+function CreateTicketForm({ theme, compact, slot, restored, project, statusCategory, prefill, options, targetKey, shown, opensHere, onClose, onCreated }: FormProps) {
+  const hosts = useShownHosts();
+  const target = useSource();
   const phone = useCompactKeys();
   const updateViewPrefs = useUpdateViewPrefs();
   const qk = useKey();
@@ -90,7 +142,8 @@ function CreateTicketForm({ theme, compact, slot, restored, project, statusCateg
   const queryClient = useQueryClient();
   const savedAgentId = useViewPrefs().prefs.quickCreateAgentId;
   const listAgents = useRpc(usableAgentsRpc);
-  const agents = useQuery({ queryKey: qk("usable-agents"), queryFn: () => listAgents({}), staleTime: 5 * 60_000 }).data ?? [];
+  const agentsQuery = useQuery({ queryKey: qk("usable-agents"), queryFn: () => listAgents({}), staleTime: 5 * 60_000 });
+  const agents = agentsQuery.data ?? [];
   // Quick Create can't take a status, so a column's + starts on "Write it myself". A local
   // connection has no Quick Create: you write the ticket, and picking an agent starts it.
   const local = useIsLocal();
@@ -136,7 +189,55 @@ function CreateTicketForm({ theme, compact, slot, restored, project, statusCateg
   const projectId = values.projectId !== undefined ? values.projectId : (project?.id ?? null);
   const setProjectId = (value: string | null) => patch({ projectId: value });
   const [choosingProject, setChoosingProject] = useState(false);
-  const projectTitle = useProjects().find((candidate) => candidate.id === projectId)?.title ?? (projectId === project?.id ? project?.label : undefined);
+  const projectsState = useProjectsState();
+  const projectTitle = projectsState.projects.find((candidate) => candidate.id === projectId)?.title ?? (projectId === project?.id ? project?.label : undefined);
+  // Where the ticket goes, and the field that changes it (issue #190).
+  const optionLabel = (option: TargetOption) => (option.connectionLabel ? `${option.hostLabel} · ${option.connectionLabel}` : option.hostLabel);
+  const targetOption = options.find((option) => option.key === targetKey);
+  const targetLabel = targetOption ? optionLabel(targetOption) : hosts.label(target.hostId);
+  const [choosingHost, setChoosingHost] = useState(false);
+  function pickTarget(next: TargetOption) {
+    setChoosingHost(false);
+    if (next.key === targetKey || next.disabled) return;
+    // The text, mode and priority stay; what belongs to the workspace is looked up by name in the new one.
+    patch({
+      target: next.key,
+      carry: values.carry ?? {
+        project: projectId ? (projectTitle ?? null) : null,
+        assignee: assigneeChoice ?? null,
+        agent: values.agentId ? (agent ?? null) : null,
+      },
+      projectId: null,
+      assignee: null,
+      agentId: null,
+      note: undefined,
+    });
+  }
+  const agentsLoaded = agentsQuery.isSuccess || agentsQuery.isError;
+  useEffect(() => {
+    const carry = values.carry;
+    if (!carry || !projectsState.loaded || !agentsLoaded) return;
+    const cleared: Carried[] = [];
+    const change: Partial<NewIssueFields> = { carry: undefined };
+    if (carry.project) {
+      const id = carryByName(carry.project, projectsState.projects.map((item) => ({ id: item.id, name: item.title })));
+      if (id) change.projectId = id;
+      else cleared.push({ field: "project", name: carry.project });
+    }
+    if (carry.assignee) {
+      const id = carryAssignee(carry.assignee, agents);
+      if (id) change.assignee = id;
+      else cleared.push({ field: "assignee", name: carry.assignee.group ? `${carry.assignee.group} · ${carry.assignee.name}` : carry.assignee.name });
+    }
+    if (carry.agent) {
+      const id = carryAssignee(carry.agent, agents);
+      if (id) change.agentId = id;
+      else cleared.push({ field: "agent", name: carry.agent.group ? `${carry.agent.group} · ${carry.agent.name}` : carry.agent.name });
+    }
+    const note = carryNote(targetLabel, cleared);
+    if (note) change.note = note;
+    patch(change);
+  }, [values.carry, projectsState.loaded, agentsLoaded]);
 
   const quickCreate = useRpc(quickCreateRpc);
   const createIssue = useRpc(createIssueRpc);
@@ -165,9 +266,11 @@ function CreateTicketForm({ theme, compact, slot, restored, project, statusCateg
     },
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: qk() });
+      updateViewSettings((current) => (current.lastCreateTarget === targetKey ? current : { ...current, lastCreateTarget: targetKey }));
+      const where = options.length > 1 ? ` on ${targetLabel}` : "";
       if (created && another) {
         // Stay open for the next one: the project, assignee and priority carry over, the text does not.
-        toast.show(`Created ${created.identifier}.`, { variant: "success" });
+        toast.show(`Created ${created.identifier}${where}.`, { variant: "success" });
         setLastCreated(created);
         patch({ title: "", description: "", focus: "title" });
         setTimeout(() => titleRef.current?.focus?.(), 0);
@@ -177,10 +280,14 @@ function CreateTicketForm({ theme, compact, slot, restored, project, statusCateg
       writeNewIssueFields(slot, null);
       onClose();
       if (created) {
-        toast.show(`Created ${created.identifier}.`, { variant: "success" });
-        onCreated(created.id);
+        // A host the navigation doesn't show (or this screen can't open) is not shown to you: a notice says
+        // where the ticket is, with Open, and the screen stays where it is.
+        if (shown && opensHere) {
+          toast.show(`Created ${created.identifier}${where}.`, { variant: "success" });
+          onCreated(created.id, target);
+        } else showCreatedNotice({ identifier: created.identifier, issueId: created.id, source: sourceKey(target), where: targetLabel });
       } else {
-        toast.show(`${agent!.name} is writing the ticket. It will show up in your inbox.`, { variant: "success" });
+        toast.show(`${agent!.name} is writing the ticket${where}. It will show up in its inbox.`, { variant: "success" });
       }
     },
     onError: (failure: Error) => toast.error(`Couldn't create the ticket: ${failureText(failure.message)}`),
@@ -188,7 +295,7 @@ function CreateTicketForm({ theme, compact, slot, restored, project, statusCateg
   // A local ticket is a workspace in one of the host's projects, so it needs one.
   const needsProject = local && !projectId;
   const ready = mode === "manual" ? title.trim().length > 0 && !needsProject : Boolean(agent) && prompt.trim().length > 0;
-  const canSubmit = ready && !send.isPending;
+  const canSubmit = ready && !values.carry && !send.isPending;
 
   const inputStyle = {
     color: colors.text,
@@ -223,8 +330,52 @@ function CreateTicketForm({ theme, compact, slot, restored, project, statusCateg
     );
   }
 
+  const hostRow = needsTargetField(options) ? (
+    <>
+      <View style={{ flexDirection: "row" }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Choose host"
+          accessibilityState={{ expanded: choosingHost }}
+          onPress={() => setChoosingHost(!choosingHost)}
+          hitSlop={4}
+          style={({ pressed }) => ({ flex: 1, flexDirection: "row", alignItems: "center", gap: space[1.5], paddingHorizontal: space[2.5], paddingVertical: space[1.5], borderRadius: radii.md, borderWidth: 1, borderColor: choosingHost ? colors.selectedBorder : colors.border, backgroundColor: pressed ? colors.pressed : colors.surface })}
+        >
+          <HostPip color={hosts.tint(target.hostId, theme)} size={8} />
+          <Text numberOfLines={1} style={{ ...font.body, flexShrink: 1, color: colors.text }}>{targetOption?.hostLabel ?? hosts.hostName(target.hostId)}</Text>
+          {targetOption?.connectionLabel ? <Text numberOfLines={1} style={{ ...font.body, flex: 1, color: colors.textMuted }}>{`· ${targetOption.connectionLabel}`}</Text> : <View style={{ flex: 1 }} />}
+          <Icon name={choosingHost ? "ChevronUp" : "ChevronDown"} size={iconSize.md} color={colors.textMuted} />
+        </Pressable>
+      </View>
+      {choosingHost && (
+        <View accessibilityRole="menu" accessibilityLabel="Hosts" style={{ gap: space[0.5] }}>
+          {options.map((option) => (
+            <Pressable
+              key={option.key}
+              accessibilityRole="menuitem"
+              accessibilityLabel={`Create on ${optionLabel(option)}`}
+              accessibilityState={{ selected: option.key === targetKey, disabled: option.disabled }}
+              disabled={option.disabled}
+              onPress={() => pickTarget(option)}
+              style={({ pressed }) => ({ gap: 2, paddingHorizontal: space[2.5], paddingVertical: space[1.5], borderRadius: radii.md, opacity: option.disabled ? 0.6 : 1, backgroundColor: option.key === targetKey ? colors.selected : pressed ? colors.pressed : "transparent" })}
+            >
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+                <HostPip color={hosts.tint(option.source.hostId, theme)} size={8} hollow={option.disabled} />
+                <Text numberOfLines={1} style={{ ...font.body, color: colors.text }}>{option.hostLabel}</Text>
+                {option.connectionLabel ? <Text numberOfLines={1} style={{ ...font.body, color: colors.textMuted }}>{`· ${option.connectionLabel}`}</Text> : null}
+              </View>
+              {option.reason ? <Text style={{ ...font.caption, color: colors.textMuted }}>{option.reason}</Text> : option.older ? <Text style={{ ...font.caption, color: colors.textMuted }}>An older plugin: its default Multica only.</Text> : null}
+            </Pressable>
+          ))}
+        </View>
+      )}
+      {values.note && !choosingHost ? <Text accessibilityLabel="Not carried over" style={{ ...font.caption, color: colors.textMuted }}>{values.note}</Text> : null}
+    </>
+  ) : null;
+
   const fields = (
     <>
+      {hostRow}
       {!local && (
         <View style={{ flexDirection: "row", gap: space[1.5] }}>
           <Chip label="Agent writes it" selected={mode === "agent"} onPress={() => setMode("agent")} />
@@ -359,7 +510,8 @@ function CreateTicketForm({ theme, compact, slot, restored, project, statusCateg
                 accessibilityLabel={`Open ${lastCreated.identifier}`}
                 onPress={() => {
                   onClose();
-                  onCreated(lastCreated.id);
+                  if (shown && opensHere) onCreated(lastCreated.id, target);
+                  else showCreatedNotice({ identifier: lastCreated.identifier, issueId: lastCreated.id, source: sourceKey(target), where: targetLabel });
                 }}
                 hitSlop={8}
               >

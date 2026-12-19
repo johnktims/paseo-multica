@@ -8,6 +8,9 @@ import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
+import { prDraftKey } from "./drafts";
+import { sourceKey, useSource } from "./source";
+import { useStoredState } from "./use-stored";
 import { Pressable, Text, View } from "react-native";
 import { issueRpc, prOptionsRpc, setStatusRpc, statusesRpc, type MergeMethod, type PrPage } from "../shared/contracts";
 import { availability, defaultMergeMethod, mergeBlocker } from "../shared/pr-rules";
@@ -311,8 +314,10 @@ export function PeopleEditor({ theme, page, onDone }: { theme: PluginTheme; page
 function EditDetails({ theme, page, onDone }: { theme: PluginTheme; page: PrPage; onDone(): void }) {
   const colors = paletteOf(theme);
   const { pr } = page;
-  const [title, setTitle] = useState(pr.title);
-  const [body, setBody] = useState(pr.body);
+  // Kept outside the component, so a rotation doesn't lose an edit under way (issue #187).
+  const kept = prDraftKey(sourceKey(useSource()), pr.repo, pr.number);
+  const [title, setTitle] = useStoredState(`${kept}:edit-title`, pr.title);
+  const [body, setBody] = useStoredState(`${kept}:edit-body`, pr.body);
   const op = editOp(pr, { ...initialChoice(pr), title, body });
   return (
     <View style={{ gap: space[2] }}>
@@ -324,7 +329,7 @@ function EditDetails({ theme, page, onDone }: { theme: PluginTheme; page: PrPage
         multiline
         style={{ minHeight: 160, color: colors.text, textAlignVertical: "top", borderWidth: 1, borderColor: colors.inputBorder, borderRadius: radii.md, padding: space[2], fontFamily: MONO, ...mono.base }}
       />
-      <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={op} label="Save title and description" onDone={onDone} />
+      <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={op} label="Save title and description" onDone={() => { setTitle(pr.title); setBody(pr.body); onDone(); }} />
     </View>
   );
 }
@@ -333,7 +338,7 @@ function CloseForm({ theme, page, onDone }: { theme: PluginTheme; page: PrPage; 
   const colors = paletteOf(theme);
   const { pr } = page;
   const [deleteBranch, setDeleteBranch] = useState(false);
-  const [comment, setComment] = useState("");
+  const [comment, setComment] = useStoredState(`${prDraftKey(sourceKey(useSource()), pr.repo, pr.number)}:close-comment`, "");
   return (
     <View style={{ gap: space[2] }}>
       <TextInput
@@ -346,7 +351,7 @@ function CloseForm({ theme, page, onDone }: { theme: PluginTheme; page: PrPage; 
         style={{ ...font.body, minHeight: 60, color: colors.text, textAlignVertical: "top", borderWidth: 1, borderColor: colors.inputBorder, borderRadius: radii.md, padding: space[2] }}
       />
       <CheckBox theme={theme} label={`Delete ${pr.headRef}`} checked={deleteBranch} onChange={setDeleteBranch} />
-      <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={{ kind: "close", deleteBranch, comment }} label="Close pull request" tone="danger" onDone={onDone} />
+      <ConfirmOp theme={theme} repo={pr.repo} number={pr.number} op={{ kind: "close", deleteBranch, comment }} label="Close pull request" tone="danger" onDone={() => { setComment(""); onDone(); }} />
     </View>
   );
 }
@@ -458,8 +463,9 @@ export function ManageSheet({ theme, page, issueId, onMerged, view, onView, open
 // "Dismiss" on a review card, with the required message.
 export function DismissReview({ theme, page, reviewId, author }: { theme: PluginTheme; page: PrPage; reviewId: string; author: string }) {
   const colors = paletteOf(theme);
-  const [open, setOpen] = useState(false);
-  const [message, setMessage] = useState("");
+  const kept = `${prDraftKey(sourceKey(useSource()), page.pr.repo, page.pr.number)}:dismiss:${reviewId}`;
+  const [open, setOpen] = useStoredState(`${kept}:open`, false);
+  const [message, setMessage] = useStoredState(`${kept}:message`, "");
   const verdict = availability(page).dismiss;
   if (!verdict.ok) return null;
   if (!open) return <Button theme={theme} small label="Dismiss" accessibilityLabel={`Dismiss review by ${author}`} onPress={() => setOpen(true)} style={{ alignSelf: "flex-end" }} />;
@@ -474,9 +480,9 @@ export function DismissReview({ theme, page, reviewId, author }: { theme: Plugin
         style={{ ...font.body, color: colors.text, borderWidth: 1, borderColor: colors.inputBorder, borderRadius: radii.md, padding: space[2] }}
       />
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2], alignItems: "flex-start" }}>
-        <Button theme={theme} small label="Cancel" accessibilityLabel="Cancel dismissing" onPress={() => setOpen(false)} />
+        <Button theme={theme} small label="Cancel" accessibilityLabel="Cancel dismissing" onPress={() => { setOpen(false); setMessage(""); }} />
         <View style={{ flex: 1 }}>
-          <ConfirmOp theme={theme} repo={page.pr.repo} number={page.pr.number} op={message.trim() ? { kind: "dismiss", reviewId, message: message.trim() } : null} label="Dismiss review" tone="danger" onDone={() => setOpen(false)} />
+          <ConfirmOp theme={theme} repo={page.pr.repo} number={page.pr.number} op={message.trim() ? { kind: "dismiss", reviewId, message: message.trim() } : null} label="Dismiss review" tone="danger" onDone={() => { setOpen(false); setMessage(""); }} />
         </View>
       </View>
     </View>

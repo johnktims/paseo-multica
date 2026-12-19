@@ -5,6 +5,9 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { useState } from "react";
+import { prDraftKey } from "./drafts";
+import { sourceKey, useSource } from "./source";
+import { useStoredState } from "./use-stored";
 import { useCompactKeys } from "./shortcut-runtime";
 import { Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import type { PrPage } from "../shared/contracts";
@@ -37,8 +40,10 @@ export function SubmitReviewSheet({ theme, page, pendingCount, open, onOpenChang
   // A phone's keyboard waits for a tap.
   const summary = useFocusWhen<NativeTextInput>(open && !useCompactKeys());
   const verdicts = availability(page);
-  const [event, setEvent] = useState<Event>(verdicts.approve.ok ? "APPROVE" : "COMMENT");
-  const [body, setBody] = useState("");
+  // Kept outside the component (a rotation redraws the sheet in the other layout, issue #187).
+  const kept = prDraftKey(sourceKey(useSource()), page.pr.repo, page.pr.number);
+  const [event, setEvent] = useStoredState<Event>(`${kept}:review-event`, verdicts.approve.ok ? "APPROVE" : "COMMENT");
+  const [body, setBody] = useStoredState(`${kept}:review-summary`, "");
   const [trigger, setTrigger] = useState(0);
   const choice = CHOICES.find((c) => c.event === event)!;
   const blocked = verdicts[choice.rule].ok ? null : verdicts[choice.rule].reason;

@@ -7,6 +7,7 @@
 // shows how many rows it would leave. Models: client/inbox-filter.ts, shared/inbox-presets.ts.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
+import { useStoredState } from "./use-stored";
 import { memo, useDeferredValue, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, Text, TextInput, View, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
 import type { InboxPreset } from "../shared/contracts";
@@ -307,8 +308,9 @@ type Naming = { mode: "new" } | { mode: "rename"; preset: InboxPreset } | null;
 function FilterMenu({ theme, compact, tab, prefs, filters, presets, state, rows, context, offered, page, setPage }: MenuProps) {
   const colors = paletteOf(theme);
   const hover = useWebHover();
-  const [naming, setNaming] = useState<Naming>(null);
-  const [name, setName] = useState("");
+  // A name being typed outlives a rotation that redraws the menu (use-stored.ts, issue #187).
+  const [naming, setNaming] = useStoredState<Naming>("inbox-filter:naming", null, { afterFlip: true });
+  const [name, setName] = useStoredState("inbox-filter:name", "", { afterFlip: true });
   const [managing, setManaging] = useState<string | null>(null);
   const [removed, setRemoved] = useState<InboxPreset | null>(null);
   const [query, setQuery] = useState("");

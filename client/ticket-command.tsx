@@ -9,6 +9,7 @@ import * as sdkUi from "@getpaseo/plugin/client/ui";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useStoredState } from "./use-stored";
 import { FlatList, Pressable, ScrollView, Text, View, type NativeSyntheticEvent, type TextInput as NativeTextInput, type TextInputKeyPressEventData } from "react-native";
 import { COMMAND_HISTORY_MAX, COMMAND_MAX_LENGTH, ticketWorkDirRpc } from "../shared/contracts";
 import { exitSummary, formatCountdown, outputLines, rememberCommand, shortDir, type CommandRun } from "./command-model";
@@ -16,7 +17,7 @@ import { useCommandPrefs, updateCommandPrefs } from "./command-prefs";
 import { isRunning, keepRunning, startCommand, stopCommand, useCommandRuns } from "./command-runs";
 import { TextInput } from "./keyboard";
 import { MONO } from "./pr-ui";
-import { useKey, useRpc, useSource } from "./source";
+import { sourceKey, useKey, useRpc, useSource } from "./source";
 import { useNow } from "./use-now";
 import { font, iconSize, mono, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
@@ -53,8 +54,9 @@ function Prompt({ theme, compact, issueId, identifier, dir, focusRequest }: { th
   const { prefs } = useCommandPrefs();
   const last = runs[runs.length - 1];
   const running = isRunning(last);
-  const [open, setOpen] = useState(runs.length > 0);
-  const [text, setText] = useState("");
+  // What is typed is kept outside the component (a rotation redraws the ticket, issue #187).
+  const [text, setText] = useStoredState(`ticket-command:${sourceKey(source)}:${issueId}`, "");
+  const [open, setOpen] = useState(runs.length > 0 || text.length > 0);
   const [shownId, setShownId] = useState<string | null>(null);
   const recall = useRef(-1);
   const inputRef = useRef<NativeTextInput>(null);
