@@ -2,12 +2,12 @@ import { useInSidebarReader, useReportShownTicket } from "./open-on";
 import { countRender } from "./perf";
 import { adjacentActive, keepActive, removeActive, selectActive, useActiveTickets } from "./active-tickets";
 import { sameActiveTicket } from "./active-tickets-model";
-import type { RecentTicket } from "../shared/contracts";
+import type { CommentCursor, RecentTicket } from "../shared/contracts";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { sourceKey, useRpc, useKey, useSource } from "./source";
 import { useWorkspaceTicket } from "./sidebar-presence";
 import { ticketIdentity } from "./reader-stack";
-import { useCommentsLoader } from "./issues-query";
+import { useCommentPageLoader, useCommentsLoader } from "./issues-query";
 import { entriesFor, laneOf } from "./outbox";
 import { forgetShown, useOutboxEntries, useShownTicket } from "./outbox-store";
 import { useRememberOpenedTicket } from "./search-prefs";
@@ -15,7 +15,7 @@ import { HostTag } from "./host-tag";
 import { Avatar } from "./avatar";
 import { useOptionalShownHosts } from "./hosts";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { openExternalUrl, useSettings } from "@getpaseo/plugin/client";
 import { useLinkScope } from "./link-chips";
@@ -201,6 +201,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const colors = paletteOf(theme);
   const getIssue = useRpc(issueRpc);
   const getComments = useCommentsLoader();
+  const getCommentPage = useCommentPageLoader();
   const getActivity = useRpc(ticketActivityRpc);
   const queryClient = useQueryClient();
   const { live, stream } = useLiveUpdates();
@@ -226,6 +227,8 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   // activity starts; what floats over it (the context bar, Jump to latest and its dot).
   const nav = useSettings(navSettings);
   const openAtLatest = forceLatest || nav.status !== "ready" || !nav.values.openTicketsAtTop;
+  const [jumpedToLatest, setJumpedToLatest] = useState(false);
+  const order = openAtLatest || jumpedToLatest ? "latest" : "oldest";
   const padTop = compact ? space[4] : space[8];
   const geometry = useRef<ScrollGeometry>({ y: 0, viewport: 0, content: 0, titleBottom: null, latestTop: null });
   const latestRef = useRef<View>(null);
@@ -331,12 +334,32 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   });
   const runs = activity.data?.runs ?? [];
   const working = runs.some(isActive);
-  const comments = useQuery({
+  // Comment links keep the full timeline for arbitrary targets. Normal opens fetch only one window.
+  const commentInterval = live ? (working && !stream ? LIVE_COMMENTS_REFRESH_MS : false) : working ? ACTIVE_REFRESH_MS : IDLE_REFRESH_MS;
+  const linkedComments = useQuery({
     queryKey: qk("comments", issueId),
     queryFn: () => getComments({ issueId }),
-    // With Multica's events (issue #134) a new comment is announced as it lands.
-    refetchInterval: () => (live ? (working && !stream ? LIVE_COMMENTS_REFRESH_MS : false) : working ? ACTIVE_REFRESH_MS : IDLE_REFRESH_MS),
+    enabled: Boolean(highlightCommentId),
+    refetchInterval: commentInterval,
   });
+  const pages = useInfiniteQuery({
+    queryKey: qk("comments", issueId, order),
+    queryFn: ({ pageParam }) => getCommentPage({ issueId, order, cursor: pageParam }),
+    initialPageParam: null as CommentCursor | null,
+    getNextPageParam: (page) => page.next,
+    enabled: !highlightCommentId && (forceLatest || nav.status !== "loading"),
+    refetchInterval: commentInterval,
+  });
+  const pagedComments = useMemo(() => {
+    const [first, ...rest] = pages.data?.pages ?? [];
+    if (!first) return undefined;
+    const threads = new Map(first.threads.map((thread) => [thread.root.id, thread]));
+    for (const page of rest) {
+      for (const thread of page.threads) if (!threads.has(thread.root.id)) threads.set(thread.root.id, thread);
+    }
+    return { ...first, threads: [...threads.values()] };
+  }, [pages.data]);
+  const comments = highlightCommentId ? linkedComments : { ...pages, data: pagedComments };
   const now = useNow(working);
 
   const data = issue.data;
@@ -404,9 +427,9 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   // Wait for the opening fetch even when the previous timeline is already in cache.
   const timelineReady = Boolean(comments.data && activity.data);
   const timelineRefetching = (comments.isFetching && !comments.isFetchedAfterMount) || (activity.isFetching && !activity.isFetchedAfterMount);
-  const start = (!forceLatest && nav.status === "loading") || (openAtLatest && !highlightCommentId && (!timelineReady || timelineRefetching))
+  const start = (!forceLatest && nav.status === "loading") || (order === "latest" && !highlightCommentId && (!timelineReady || timelineRefetching))
     ? null
-    : initialScroll({ highlightCommentId, openAtLatest, hasLatest: latestKey !== null });
+    : initialScroll({ highlightCommentId, openAtLatest: order === "latest", hasLatest: latestKey !== null });
 
   function updateLive() {
     const g = geometry.current;
@@ -463,8 +486,14 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
 
   // A tap on Latest or the title: one scroll, which also ends whatever the page was finishing.
   function scrollOnTap(y: number | "latest") {
-    initialDone.current = true;
     auto.current = cancel(auto.current);
+    if (y === "latest" && !highlightCommentId && order === "oldest" && pages.hasNextPage) {
+      initialDone.current = false;
+      anchor.current = null;
+      setJumpedToLatest(true);
+      return;
+    }
+    initialDone.current = true;
     if (y === "latest") jumpToLatest(true);
     else scrollTo(y, true);
   }
@@ -487,7 +516,11 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     });
   }
 
-  function startFollow(id: string) {
+  function startFollow(id: string, topLevel = false) {
+    if (topLevel && !highlightCommentId && order === "oldest" && pages.hasNextPage) {
+      anchor.current = null;
+      setJumpedToLatest(true);
+    }
     initialDone.current = true;
     auto.current = begin(auto.current, "send", Date.now(), FOLLOW_MAX_MS);
     setFollowing(id);
@@ -569,6 +602,16 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const chipRun = runs.find((run) => isActive(run) && run.status !== "queued") ?? runs.find(isActive);
   const chipRingColor = waitingOn ? colors.warning : chipRun?.status === "queued" ? colors.queued : colors.working;
   const agents = comments.data?.agents ?? data?.agents ?? [];
+
+  function moreComments(label: string) {
+    return (
+      <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={pages.isFetching} onPress={() => void pages.fetchNextPage()}>
+        <Text style={{ color: colors.link, ...font.label }}>
+          {pages.isFetchingNextPage ? "Loading comments…" : pages.isFetchNextPageError ? "Retry loading comments" : label}
+        </Text>
+      </Pressable>
+    );
+  }
 
   function refresh() {
     setRefreshing(true);
@@ -861,8 +904,9 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       <TicketCommand theme={theme} compact={compact} issueId={data.id} identifier={data.identifier} focusRequest={commandRequest} />
 
       {(comments.isPending || activity.isPending) && <TicketSkeleton theme={theme} />}
-      {comments.error && <Text style={{ ...font.body, color: colors.danger }}>{comments.error.message}</Text>}
+      {comments.error && (highlightCommentId || !pages.isFetchNextPageError) && <Text style={{ ...font.body, color: colors.danger }}>{comments.error.message}</Text>}
       {activity.error && <Text style={{ ...font.body, color: colors.danger }}>{activity.error.message}</Text>}
+      {!highlightCommentId && order === "latest" && pages.hasNextPage && moreComments("Load older comments")}
       {comments.data && activity.data && (
         <StopUnavailable.Provider value={activity.data.stop && !activity.data.stop.available ? activity.data.stop.reason : null}>
         <WaitingRuns.Provider value={waitingRuns}>
@@ -892,11 +936,12 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           liveRowRef={liveRowRef}
           onLiveLayout={measureLive}
           settling={settledRuns.settling}
-          windowFrom={openAtLatest ? "end" : "start"}
+          windowFrom={order === "latest" ? "end" : "start"}
         />
         </WaitingRuns.Provider>
         </StopUnavailable.Provider>
       )}
+      {!highlightCommentId && order === "oldest" && pages.hasNextPage && moreComments("Load more comments")}
     </View>
   );
 
@@ -907,7 +952,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           <TicketPermissions theme={theme} compact={compact} issueId={data.id} permissions={activity.data.permissions} />
         </View>
       ) : null}
-      <Composer theme={theme} issueId={data.id} identifier={data.identifier} parentId={null} agents={agents} placeholder="Leave a comment…" accessibilityLabel="Comment" onQueued={startFollow} onSent={onCommentSent} focusRequest={replyRequest} />
+      <Composer theme={theme} issueId={data.id} identifier={data.identifier} parentId={null} agents={agents} placeholder="Leave a comment…" accessibilityLabel="Comment" onQueued={(id) => startFollow(id, true)} onSent={onCommentSent} focusRequest={replyRequest} />
     </View>
   );
 
@@ -966,7 +1011,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
           </View>
           {/* The phone's floating chat button stays above all three (chat-host.tsx). */}
           <ChatFabClearance>
-            <Fade show={floating.offscreen} appear>
+            <Fade show={floating.offscreen || (!highlightCommentId && order === "oldest" && pages.hasNextPage)} appear>
               <JumpToLatest theme={theme} compact={compact} unseen={floating.unseen} onPress={() => scrollOnTap("latest")} />
             </Fade>
             {footer ?? <UndoToastRow theme={theme} compact={compact} onReopen={() => {}} />}

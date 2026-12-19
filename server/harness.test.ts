@@ -1954,3 +1954,54 @@ test("images: a chat message uploads its images once and carries them; image-onl
   assert.equal(uploadCount(), start + 2);
   assert.equal((await chat.getChat({ chatId: target!.id })).messages.length, posted);
 });
+
+test("ticket comment windows reach recent and older comments without a complete read", async () => {
+  const { id: issueId } = await handlers.createIssue({ title: "Comment paging fixture", description: "", projectId: null });
+  const statePath = join(dir, "state.json");
+  const state = JSON.parse(readFileSync(statePath, "utf8"));
+  const row = (index: number, parentId: string | null) => ({
+    id: `71000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    issue_id: issueId,
+    parent_id: parentId,
+    author_type: "member",
+    author_id: state.me,
+    created_at: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(),
+    content: `Comment ${index} ${"full text ".repeat(30)}`,
+  });
+  const roots = Array.from({ length: 27 }, (_, index) => row(index, null));
+  const replies = Array.from({ length: 35 }, (_, index) => row(index + 27, roots[0]!.id));
+  state.comments.push(...roots, ...replies);
+  writeFileSync(statePath, JSON.stringify(state));
+  const log = join(dir, "calls.log");
+  const offset = readFileSync(log, "utf8").length;
+
+  const latest = await handlers.getCommentPage({ issueId, order: "latest", cursor: null });
+  assert.equal(latest.threads.length, 12);
+  assert.equal(latest.threads[0]?.root.id, roots[0]?.id, "a fresh reply promotes an old thread");
+  assert.equal(latest.threads[0]?.root.content, roots[0]?.content, "summary previews never become comment bodies");
+  assert.deepEqual(latest.threads[0]?.replies.map((reply) => reply.id), replies.slice(-16).map((reply) => reply.id));
+
+  const cursor = latest.threads[0]?.olderReplies;
+  assert.ok(cursor);
+  const before = await handlers.getCommentReplies({ issueId, rootId: roots[0]!.id, before: cursor });
+  assert.deepEqual(before.replies.map((reply) => reply.id), replies.slice(3, -16).map((reply) => reply.id));
+  assert.ok(before.next);
+  const firstReplies = await handlers.getCommentReplies({ issueId, rootId: roots[0]!.id, before: before.next });
+  assert.deepEqual(firstReplies.replies.map((reply) => reply.id), replies.slice(0, 3).map((reply) => reply.id));
+  assert.equal(firstReplies.next, undefined);
+
+  assert.ok(latest.next);
+  const older = await handlers.getCommentPage({ issueId, order: "latest", cursor: latest.next });
+  assert.ok(older.next);
+  const oldest = await handlers.getCommentPage({ issueId, order: "latest", cursor: older.next });
+  assert.equal(oldest.next, undefined);
+  assert.deepEqual([...latest.threads, ...older.threads, ...oldest.threads].map((thread) => thread.root.id),
+    [roots[0]!, ...roots.slice(1).reverse()].map((root) => root.id));
+  const start = await handlers.getCommentPage({ issueId, order: "oldest", cursor: null });
+  assert.deepEqual(start.threads.map((thread) => thread.root.id), roots.slice(0, 12).map((root) => root.id));
+
+  const calls = readFileSync(log, "utf8").slice(offset).split("\n")
+    .filter((line) => line.includes(`issue comment list ${issueId}`));
+  assert.ok(calls.length > 0);
+  assert.ok(calls.every((line) => line.includes("--roots-only --summary") || line.includes("--tail 17")));
+});

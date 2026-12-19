@@ -433,14 +433,40 @@ function run(argv) {
         const issue = findIssue(state, c);
         const all = state.comments.filter((comment) => comment.issue_id === issue.id);
         if (flags.since) return all.filter((comment) => Date.parse(comment.created_at) > Date.parse(flags.since));
+        const byId = new Map(all.map((row) => [row.id, row]));
+        const byTime = (a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
+        const rootOf = (row) => {
+          while (row.parent_id && byId.has(row.parent_id)) row = byId.get(row.parent_id);
+          return row;
+        };
+        if (flags["roots-only"]) {
+          const roots = new Map(all.filter((row) => !row.parent_id).map((row) => [
+            row.id, { ...row, reply_count: 0, last_activity_at: row.created_at },
+          ]));
+          for (const reply of all.filter((row) => row.parent_id)) {
+            const root = roots.get(rootOf(reply).id);
+            if (!root) continue;
+            root.reply_count++;
+            if (reply.created_at > root.last_activity_at) root.last_activity_at = reply.created_at;
+          }
+          return [...roots.values()].map((root) => flags.summary && root.content.length > 120
+            ? { ...root, content: root.content.slice(0, 120), content_truncated: true }
+            : root);
+        }
         let rows = all;
         if (flags.thread) {
-          const target = all.find((comment) => comment.id === flags.thread);
+          const target = byId.get(flags.thread);
           if (!target) return [];
-          const root = target.parent_id ?? target.id;
-          rows = all.filter((comment) => comment.id === root || comment.parent_id === root);
+          const root = rootOf(target);
+          rows = all.filter((row) => rootOf(row) === root);
+          if (flags.tail !== undefined) {
+            const before = { created_at: flags.before, id: flags["before-id"] };
+            const replies = rows.filter((row) => row !== root && (!before.created_at || byTime(row, before) < 0)).sort(byTime);
+            const limit = Number(flags.tail);
+            return [root, ...replies.slice(Math.max(0, replies.length - limit))];
+          }
         }
-        if (flags.full || flags.tail) return rows;
+        if (flags.full) return rows;
         // Complete reads fold resolved threads to their root and last reply.
         const resolved = new Set(rows.filter((row) => row.resolved_at).map((row) => row.id));
         const last = new Map();

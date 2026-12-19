@@ -4,10 +4,10 @@ import { useRpc, useKey, useSource } from "./source";
 import { ConfirmButtons } from "./pr-ui";
 import { Icon, Loading, useToast } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, memo, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
-import { cancelRunRpc, runTranscriptRpc, type Comment, type RunEntry, type Thread } from "../shared/contracts";
+import { cancelRunRpc, commentRepliesRpc, runTranscriptRpc, type Comment, type CommentCursor, type RunEntry, type Thread } from "../shared/contracts";
 import { Composer } from "./ticket-composer";
 import { useIsLocal } from "./local";
 import { commentRunHint, runDuration, runOutcome, runRowModel, WAITING_HINT, type TimelineItem, type TimelineLine } from "./ticket-timeline";
@@ -152,7 +152,7 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, tar
   const shown = useProgressiveWindow(
     items.map((item) => item.id),
     highlightCommentId ? "all" : windowFrom,
-    issueId,
+    `${issueId}:${windowFrom}`,
   );
   const agentsKey = agents.map((agent) => `${agent.id}:${agent.name}`).join(",");
   return (
@@ -427,7 +427,28 @@ function CommentCardBody({ theme, issueId, identifier, thread, live, compact, ru
   const local = useIsLocal();
   const waiting = useContext(WaitingRuns);
   const linkScope = useLinkScope(useSource());
-  const comments = [thread.root, ...thread.replies];
+  const qk = useKey();
+  const getReplies = useRpc(commentRepliesRpc);
+  const [readingHistory, setReadingHistory] = useState(false);
+  const history = useInfiniteQuery({
+    queryKey: qk("comments", issueId, "replies", thread.root.id),
+    queryFn: ({ pageParam }) => getReplies({ issueId, rootId: thread.root.id, before: pageParam }),
+    initialPageParam: null as CommentCursor | null,
+    initialData: () => thread.olderReplies ? {
+      pages: [{ replies: thread.replies, next: thread.olderReplies }],
+      pageParams: [null],
+    } : undefined,
+    getNextPageParam: (page) => page.next,
+    enabled: readingHistory,
+    staleTime: Infinity,
+  });
+  const recent = new Set(thread.replies.map((reply) => reply.id));
+  const earlier = new Map<string, Comment>();
+  for (const page of readingHistory ? history.data?.pages ?? [] : []) {
+    for (const reply of page.replies) if (!recent.has(reply.id)) earlier.set(reply.id, reply);
+  }
+  const comments = [thread.root, ...[...earlier.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt)), ...thread.replies];
+  const moreReplies = readingHistory ? history.hasNextPage : Boolean(thread.olderReplies);
   return (
     // Multica's comment card: 12 above and below, 16 at the sides, 12 px corners.
     <View style={{ gap: space[3], paddingVertical: space[3], paddingHorizontal: space[4], borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...colors.cardShadow }}>
@@ -449,6 +470,22 @@ function CommentCardBody({ theme, issueId, identifier, thread, live, compact, ru
             <Arrive animate={index > 0 && Boolean(arrived?.has(comment.id)) && !sent.has(comment.id)}>
               <CommentView theme={theme} comment={comment} now={now} highlighted={highlighted} small={index > 0} hint={commentRunHint(comment.id, runs, local, waiting)} justSent={sent.has(comment.id)} link={canCopy ? commentWebUrl(linkScope, identifier, comment.id) : null} queued={target ? { issueId, identifier, ...target } : null} compact={compact} />
             </Arrive>
+            {index === 0 && moreReplies && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Load older replies"
+                disabled={history.isFetching}
+                onPress={() => {
+                  setReadingHistory(true);
+                  void history.fetchNextPage();
+                }}
+                style={{ marginTop: space[2] }}
+              >
+                <Text style={{ color: colors.link, ...font.label }}>
+                  {history.isFetchingNextPage ? "Loading replies…" : history.isFetchNextPageError ? "Retry loading replies" : "Load older replies"}
+                </Text>
+              </Pressable>
+            )}
             {live
               .filter((run) => run.triggerCommentId === comment.id)
               .map((run) => (

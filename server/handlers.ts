@@ -2,7 +2,7 @@ import { currentUserId, inboxEvidence, rememberEnds } from "./inbox-events.ts";
 import { inboxPage } from "../shared/needs-me.ts";
 import { messageFiles, type RawAttachment } from "./attachments.ts";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { queuedCommentRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import type { queuedCommentRpc, workspacesRpc, cancelRunRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, searchRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, commentPageRpc, commentRepliesRpc, CommentCursor, issueRpc, issuesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 import { issueActivity, summarizeRuns, toRun, usableAgents, type InvocableAgent, type IssueActivity, type RawRun } from "./agents.ts";
 import { fetchFolders, listPins, multicaApi, setProjectPin } from "./api.ts";
 import { CliTimeoutError, runMultica, runMulticaText, runMulticaWithStdin } from "./cli.ts";
@@ -180,16 +180,17 @@ export async function getAgents(_: RpcInput<typeof agentsRpc>): Promise<RpcOutpu
   }));
 }
 
-export async function getComments({ issueId }: RpcInput<typeof commentsRpc>): Promise<RpcOutput<typeof commentsRpc>> {
-  const [agents, people, comments, activeRuns, me] = await Promise.all([
-    mentionableAgents(knownAgents()),
-    knownPeople(),
-    runMultica(["issue", "comment", "list", issueId]) as Promise<RawComment[] | null>,
-    runMultica(["issue", "runs", issueId, "--active"]) as Promise<RawRun[] | null>,
-    currentUserId().catch(() => null),
-  ]);
-  rememberEnds(comments);
-  const toComment = (raw: RawComment) => ({
+const THREAD_PAGE_SIZE = 12;
+const REPLY_PAGE_SIZE = 16;
+
+interface CommentRoot extends RawComment {
+  last_activity_at?: string;
+  reply_count: number;
+  content_truncated?: boolean;
+}
+
+function commentView(raw: RawComment, people: Map<string, string>, me: string | null) {
+  return {
     id: raw.id,
     authorName: people.get(raw.author_id) ?? (raw.author_type === "agent" ? "Agent" : "Member"),
     authorIsAgent: raw.author_type === "agent",
@@ -198,17 +199,98 @@ export async function getComments({ issueId }: RpcInput<typeof commentsRpc>): Pr
     createdAt: raw.created_at,
     mine: raw.author_type === "member" && raw.author_id === me,
     attachments: raw.attachments?.length ?? 0,
-  });
+  };
+}
+
+function commentContext(issueId: string) {
+  const people = knownPeople();
+  return Promise.all([
+    mentionableAgents(knownAgents()),
+    people,
+    runMultica(["issue", "runs", issueId, "--active"]) as Promise<RawRun[] | null>,
+    currentUserId().catch(() => null),
+  ]).then(([agents, names, activeRuns, me]) => ({
+    agents,
+    workingAgents: [...new Set((activeRuns ?? []).map((run) => names.get(run.agent_id ?? "") ?? "Agent"))],
+    toComment: (raw: RawComment) => commentView(raw, names, me),
+  }));
+}
+
+export async function getComments({ issueId }: RpcInput<typeof commentsRpc>): Promise<RpcOutput<typeof commentsRpc>> {
+  const [{ toComment, ...context }, comments] = await Promise.all([
+    commentContext(issueId),
+    runMultica(["issue", "comment", "list", issueId]) as Promise<RawComment[] | null>,
+  ]);
+  rememberEnds(comments);
   const threads = buildThreads(comments ?? []).map(({ root, replies }) => ({
     root: toComment(root),
     replies: replies.map(toComment),
   }));
-  const workingAgents = [...new Set((activeRuns ?? []).map((run) => people.get(run.agent_id ?? "") ?? "Agent"))];
+  return { ...context, threads };
+}
+
+function compareCommentKeys(a: CommentCursor, b: CommentCursor): number {
+  const fractionalSecond = (at: string) => (at.match(/\.(\d+)/)?.[1] ?? "").padEnd(9, "0");
+  return Date.parse(a.at) - Date.parse(b.at) ||
+    fractionalSecond(a.at).localeCompare(fractionalSecond(b.at)) ||
+    a.id.localeCompare(b.id);
+}
+
+async function readReplies(issueId: string, rootId: string, before: CommentCursor | null) {
+  const cursorArgs = before ? ["--before", before.at, "--before-id", before.id] : [];
+  const output = await runMultica([
+    "issue", "comment", "list", issueId, "--thread", rootId, "--tail", String(REPLY_PAGE_SIZE + 1), ...cursorArgs,
+  ]);
+  const rows = (output ?? []) as RawComment[];
+  rememberEnds(rows);
+  const replies = rows.filter((row) => row.id !== rootId)
+    .sort((a, b) => compareCommentKeys({ at: a.created_at, id: a.id }, { at: b.created_at, id: b.id }));
+  const shown = replies.slice(-REPLY_PAGE_SIZE);
+  const oldest = shown[0];
   return {
-    threads,
-    workingAgents,
-    agents,
+    root: rows.find((row) => row.id === rootId),
+    replies: shown,
+    next: oldest && replies.length > REPLY_PAGE_SIZE ? { at: oldest.created_at, id: oldest.id } : undefined,
   };
+}
+
+export async function getCommentReplies({ issueId, rootId, before }: RpcInput<typeof commentRepliesRpc>): Promise<RpcOutput<typeof commentRepliesRpc>> {
+  const [page, people, me] = await Promise.all([readReplies(issueId, rootId, before), knownPeople(), currentUserId().catch(() => null)]);
+  return { replies: page.replies.map((reply) => commentView(reply, people, me)), next: page.next };
+}
+
+export async function getCommentPage({ issueId, order, cursor }: RpcInput<typeof commentPageRpc>): Promise<RpcOutput<typeof commentPageRpc>> {
+  try {
+    // Multica exposes bounded reply reads, and a summary index with one row per root.
+    // The index identifies the window without transferring every thread's comment bodies.
+    const [index, { toComment, ...context }] = await Promise.all([
+      runMultica(["issue", "comment", "list", issueId, "--roots-only", "--summary"]) as Promise<CommentRoot[] | null>,
+      commentContext(issueId),
+    ]);
+    if (index?.some((row) => row.parent_id || !Number.isInteger(row.reply_count))) return getComments({ issueId });
+    const key = (root: CommentRoot) => ({
+      at: order === "latest" ? root.last_activity_at ?? root.created_at : root.created_at,
+      id: root.id,
+    });
+    const compare = (a: CommentCursor, b: CommentCursor) =>
+      (order === "latest" ? -1 : 1) * compareCommentKeys(a, b);
+    const window = (index ?? []).filter((row) => !cursor || compare(key(row), cursor) > 0)
+      .sort((a, b) => compare(key(a), key(b))).slice(0, THREAD_PAGE_SIZE + 1);
+    const roots = window.slice(0, THREAD_PAGE_SIZE);
+    const threads = await Promise.all(roots.map(async (summary) => {
+      if (summary.reply_count === 0 && !summary.content_truncated) {
+        rememberEnds([summary]);
+        return { root: toComment(summary), replies: [] };
+      }
+      const page = await readReplies(issueId, summary.id, null);
+      if (!page.root) return null; // Removed after the index was read.
+      return { root: toComment(page.root), replies: page.replies.map(toComment), olderReplies: page.next };
+    }));
+    return { ...context, threads: threads.filter((thread) => thread !== null), next: window.length > THREAD_PAGE_SIZE ? key(roots.at(-1)!) : undefined };
+  } catch (error) {
+    if (error instanceof Error && /unknown flag: --(?:roots-only|summary|tail)\b/.test(error.message)) return getComments({ issueId });
+    throw error;
+  }
 }
 
 // Whether this CLI takes --idempotency-key; learnt from the first refusal.

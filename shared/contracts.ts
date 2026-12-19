@@ -279,7 +279,10 @@ const comment = z.object({
   attachments: z.number().optional(),
 });
 
-const thread = z.object({ root: comment, replies: z.array(comment) });
+const commentCursor = z.object({ at: z.iso.datetime({ offset: true }), id: recordId });
+export type CommentCursor = z.infer<typeof commentCursor>;
+
+const thread = z.object({ root: comment, replies: z.array(comment), olderReplies: commentCursor.optional() });
 
 export type Comment = z.infer<typeof comment>;
 export type Thread = z.infer<typeof thread>;
@@ -294,6 +297,18 @@ export const commentsRpc = defineRpc({
   name: "multica.comments",
   input: z.object({ issueId: recordId }),
   output: commentsOutput,
+});
+
+export const commentPageRpc = defineRpc({
+  name: "multica.comments.page",
+  input: z.object({ issueId: recordId, order: z.enum(["oldest", "latest"]), cursor: commentCursor.nullable() }),
+  output: commentsOutput.extend({ next: commentCursor.optional() }),
+});
+
+export const commentRepliesRpc = defineRpc({
+  name: "multica.comments.replies",
+  input: z.object({ issueId: recordId, rootId: recordId, before: commentCursor.nullable() }),
+  output: z.object({ replies: z.array(comment), next: commentCursor.optional() }),
 });
 
 // A long list as the changes since the client's version (shared/issues-delta.ts, performance round 3).
