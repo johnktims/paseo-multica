@@ -17,7 +17,7 @@ import { agentStartNote, statusForColumn } from "./statuses";
 import { Option, Options, PRIORITY_LABELS, ProjectOptions, useProjectsState } from "./field-editors";
 import { HostPip } from "./host-tag";
 import { linkProtocol } from "./host-links";
-import { carryByName, carryNote, defaultTarget, needsTargetField, targetOptions, type Carried, type TargetOption } from "./create-target";
+import { carryAssignee, carryByName, carryNote, defaultTarget, needsTargetField, targetOptions, type Carried, type TargetOption } from "./create-target";
 import { showCreatedNotice } from "./created-notice";
 import { ValueDropdown } from "./value-dropdown";
 import { useIsLocal } from "./local";
@@ -202,9 +202,13 @@ function CreateTicketForm({ theme, compact, slot, restored, project, statusCateg
     // The text, mode and priority stay; what belongs to the workspace is looked up by name in the new one.
     patch({
       target: next.key,
-      carry: { from: targetLabel, project: projectId ? (projectTitle ?? null) : null, assignee: values.assignee ? assigneeName : null, agent: values.agentId ? (agent?.name ?? null) : null },
-      projectId: undefined,
-      assignee: undefined,
+      carry: values.carry ?? {
+        project: projectId ? (projectTitle ?? null) : null,
+        assignee: assigneeChoice ?? null,
+        agent: values.agentId ? (agent ?? null) : null,
+      },
+      projectId: null,
+      assignee: null,
       agentId: null,
       note: undefined,
     });
@@ -221,14 +225,14 @@ function CreateTicketForm({ theme, compact, slot, restored, project, statusCateg
       else cleared.push({ field: "project", name: carry.project });
     }
     if (carry.assignee) {
-      const id = carryByName(carry.assignee, agents.map((item) => ({ id: item.id, name: item.name })));
+      const id = carryAssignee(carry.assignee, agents);
       if (id) change.assignee = id;
-      else cleared.push({ field: "assignee", name: carry.assignee });
+      else cleared.push({ field: "assignee", name: carry.assignee.group ? `${carry.assignee.group} · ${carry.assignee.name}` : carry.assignee.name });
     }
     if (carry.agent) {
-      const id = carryByName(carry.agent, agents.map((item) => ({ id: item.id, name: item.name })));
+      const id = carryAssignee(carry.agent, agents);
       if (id) change.agentId = id;
-      else cleared.push({ field: "agent", name: carry.agent });
+      else cleared.push({ field: "agent", name: carry.agent.group ? `${carry.agent.group} · ${carry.agent.name}` : carry.agent.name });
     }
     const note = carryNote(targetLabel, cleared);
     if (note) change.note = note;
@@ -291,7 +295,7 @@ function CreateTicketForm({ theme, compact, slot, restored, project, statusCateg
   // A local ticket is a workspace in one of the host's projects, so it needs one.
   const needsProject = local && !projectId;
   const ready = mode === "manual" ? title.trim().length > 0 && !needsProject : Boolean(agent) && prompt.trim().length > 0;
-  const canSubmit = ready && !send.isPending;
+  const canSubmit = ready && !values.carry && !send.isPending;
 
   const inputStyle = {
     color: colors.text,

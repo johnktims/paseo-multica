@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { carryByName, carryNote, defaultTarget, needsTargetField, targetOptions } from "./create-target.ts";
+import { carryAssignee, carryByName, carryNote, defaultTarget, needsTargetField, targetOptions } from "./create-target.ts";
 
 const button = (id: string, label: string, over: object = {}) => ({ id, label, usable: true, reason: null, dot: "ok" as const, ...over });
 const input = (buttons: ReturnType<typeof button>[], connections: Record<string, { id: string; label: string }[]> = {}, protocols: Record<string, number | null> = {}) => ({
@@ -62,4 +62,14 @@ test("the note names what was cleared", () => {
   assert.equal(carryNote("Build box", []), null);
   assert.equal(carryNote("Build box", [{ field: "project", name: "Status page" }]), 'Build box has no project "Status page", so it was cleared.');
   assert.equal(carryNote("Build box", [{ field: "project", name: "A" }, { field: "assignee", name: "Builder" }]), 'Build box has no project "A" and assignee "Builder", so they were cleared.');
+});
+
+test("a grouped Local assignee carries across connections by provider and model name", () => {
+  const previous = { id: "old-opus", group: "Claude", name: "Opus" };
+  const grouped = { id: "new-opus", group: " claude ", name: "OPUS" };
+  const ungrouped = { id: "agent", name: "Opus" };
+  const differentProvider = { id: "different", group: "Other", name: "Opus" };
+  assert.equal(carryAssignee(previous, [ungrouped, differentProvider, grouped]), grouped.id);
+  assert.equal(carryAssignee(previous, [ungrouped, differentProvider]), null);
+  assert.equal(carryAssignee(ungrouped, [grouped, ungrouped]), ungrouped.id);
 });

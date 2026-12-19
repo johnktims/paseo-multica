@@ -79,6 +79,17 @@ export function carryByName(name: string | null | undefined, choices: readonly {
   return choices.find((choice) => choice.name.trim().toLowerCase() === wanted)?.id ?? null;
 }
 
+export interface AssigneeIdentity {
+  name: string;
+  group?: string;
+}
+
+export function carryAssignee(wanted: AssigneeIdentity, choices: readonly (AssigneeIdentity & { id: string })[]): string | null {
+  const normalize = (value: string | undefined) => value?.trim().toLowerCase() ?? "";
+  const group = normalize(wanted.group);
+  return carryByName(wanted.name, choices.filter((choice) => normalize(choice.group) === group));
+}
+
 export interface Carried {
   field: "project" | "assignee" | "agent";
   name: string;

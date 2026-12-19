@@ -4625,10 +4625,10 @@ async function shootHosts(context, label, compact) {
   await checkRowHostText(page, "Build box", `${label} merged inbox`);
   const create = page.getByRole("button", { name: "Create ticket", exact: true });
   await create.click();
-  await page.getByText("New issue on which host?", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "New issue on Build box", exact: true }).click();
-  const form = page.getByText("New ticket on Build box", { exact: true });
-  await form.waitFor();
+  const form = page.getByRole("button", { name: "Choose host", exact: true }).filter({ visible: true });
+  await form.click();
+  await page.getByRole("menuitem", { name: "Create on Build box", exact: true }).filter({ visible: true }).click();
+  await form.filter({ hasText: "Build box" }).waitFor();
   await page.getByRole("button", { name: "Close", exact: true }).filter({ visible: true }).last().click();
   await form.waitFor({ state: "hidden" });
   await create.click({ trial: true });

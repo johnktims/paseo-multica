@@ -1,3 +1,4 @@
+import type { AssigneeIdentity } from "./create-target";
 // The New issue form kept outside its component (issue #186). Rotating a phone can flip
 // `layout.compact`; Paseo then draws the other layout's tree and every component of this plugin
 // mounts afresh, taking the form's open flag and its fields with it. So both live in drafts.ts's
@@ -29,7 +30,7 @@ export interface NewIssueFields {
   target?: string;
   // Right after the target changed: the names of the project, assignee and agent of the workspace the
   // form left, and its label, for the new one to look up by name (client/create-target.ts).
-  carry?: { from: string; project: string | null; assignee: string | null; agent: string | null };
+  carry?: { project: string | null; assignee: AssigneeIdentity | null; agent: AssigneeIdentity | null };
   // What didn't come along, as a quiet note under the host field.
   note?: string;
 }
