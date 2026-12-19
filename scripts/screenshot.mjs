@@ -104,7 +104,8 @@ async function boardReady(page) {
 }
 
 async function settle(page, ms = 800) {
-  await page.waitForLoadState("networkidle").catch(() => {});
+  // Rotation waits for the visible screen and its draft fields while live requests keep running.
+  if (only !== "rotate") await page.waitForLoadState("networkidle").catch(() => {});
   await page.waitForTimeout(ms);
 }
 
@@ -8755,8 +8756,7 @@ async function rotateThrough(page, label, what, check, { shots = null } = {}) {
   let n = 0;
   for (const [name, width, height] of ROTATIONS[label]) {
     await page.setViewportSize({ width, height });
-    // The draft assertions below wait for the rotated layout. Live requests can keep it busy.
-    await page.waitForTimeout(1000);
+    await settle(page, 1000);
     const deadline = Date.now() + 15_000;
     let failure = null;
     for (;;) {
