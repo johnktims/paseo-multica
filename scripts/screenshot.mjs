@@ -8951,6 +8951,7 @@ async function shootSidebarChat(context, label, compact) {
   if (!compact) {
     if (await chat.count()) throw new Error(`${label}: the wide sidebar shows a Chat button of its own`);
     console.log(`${label}: the wide sidebar has no Chat of its own`);
+    await shoot(page, "desktop-sidebar-chat");
     return;
   }
   await chat.waitFor({ timeout: 15_000 });
