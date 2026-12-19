@@ -4579,7 +4579,7 @@ async function checkCreateOnOtherHost(page, label, compact) {
   if ((await v(page.getByRole("textbox", { name: "Description", exact: true })).inputValue()) !== "Kept when the host changes") throw new Error(`${label}: the description was lost when the host changed`);
   await settle(page, 800);
   await shoot(page, `${label}-hosts-new-issue-other`);
-  await v(page.getByRole("button", { name: /^Create(?! another)/ })).click();
+  await v(page.getByRole("button", { name: /^Create(?! ticket| another)/ })).click();
   const deadline = Date.now() + 20_000;
   while (!ownIssues().some((issue) => issue.title === title)) {
     if (Date.now() > deadline) throw new Error(`${label}: Build box's Multica didn't get the ticket`);
@@ -4673,6 +4673,7 @@ async function shootHosts(context, label, compact) {
   // A host without the plugin: its button is disabled and says why. Shown from Laptop's Multica
   // screen (a Build box list opens on Build box, whose screen goes once its plugin does).
   await page.goto(`${url}h/${encodeURIComponent(readFileSync(join(home, "server-id"), "utf8").trim())}/plugin/multica/surface/board`);
+  if (compact) await phoneNavigation(page);
   await (await hostChip(page, "Host Laptop")).waitFor({ timeout: 30_000 });
   await expectPicker(page, "Laptop", "Laptop's Multica screen");
   paseoOn(secondHome, "plugin", "disable", "multica");
@@ -9003,6 +9004,8 @@ async function rotateFilterName(page, label, compact) {
     await expectValue(name(), "Half a name that stays", "the filter's name");
   };
   await rotateThrough(page, label, "the inbox filter's name", same, { shots: "filter" });
+  await v(page.getByRole("button", { name: "Close", exact: true })).click();
+  await name().waitFor({ state: "hidden" });
 }
 
 async function shootRotate(context, page, label, compact) {
