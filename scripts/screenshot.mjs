@@ -8755,7 +8755,8 @@ async function rotateThrough(page, label, what, check, { shots = null } = {}) {
   let n = 0;
   for (const [name, width, height] of ROTATIONS[label]) {
     await page.setViewportSize({ width, height });
-    await settle(page, 1000);
+    // The draft assertions below wait for the rotated layout. Live requests can keep it busy.
+    await page.waitForTimeout(1000);
     const deadline = Date.now() + 15_000;
     let failure = null;
     for (;;) {
@@ -9004,7 +9005,7 @@ async function rotateFilterName(page, label, compact) {
     await expectValue(name(), "Half a name that stays", "the filter's name");
   };
   await rotateThrough(page, label, "the inbox filter's name", same, { shots: "filter" });
-  await v(page.getByRole("button", { name: "Close", exact: true })).click();
+  await page.getByRole("button", { name: "Close", exact: true }).filter({ visible: true }).last().click();
   await name().waitFor({ state: "hidden" });
 }
 
