@@ -372,6 +372,32 @@ async function shootLatest(page, label, compact) {
   console.log(`${label}: an explicit comment link kept its target and a newer timeline event took precedence over an older reply`);
 }
 
+// Use FAKE_MULTICA_HEAVY=1 and FAKE_MULTICA_SCALE=80 with --only comment-paging.
+async function shootCommentPaging(page, label) {
+  const long = fakeState().issues.find((issue) => issue.title === "Long thread: roll out payment retries");
+  if (!long) throw new Error("Start the dev daemon with FAKE_MULTICA_HEAVY=1 and FAKE_MULTICA_SCALE=80");
+  const visibleText = (text) => page.getByText(text, { exact: false }).filter({ visible: true }).first();
+  const serverId = readFileSync(join(home, "server-id"), "utf8").trim();
+  const log = join(home, "fake-multica", "calls.log");
+  const offset = readFileSync(log, "utf8").length;
+  const params = new URLSearchParams({ "param.issueId": long.id, "param.scope": "all", "param.connection": "default" });
+  await page.goto(`${url}h/${serverId}/plugin/multica/surface/issue?${params}`);
+  await visibleText("Update 3:").waitFor({ timeout: 15_000 });
+  if (await visibleText("Update 242:").count()) throw new Error("Opening at the top loaded the latest comment");
+  await page.getByRole("button", { name: /^Jump to latest/ }).filter({ visible: true }).first().click();
+  await expectInViewport(visibleText("Update 242:"), "The newest comment after jumping across a 240-comment ticket");
+  if (await visibleText("Update 3:").count()) throw new Error("Jump to latest kept the first comment window mounted");
+  await shoot(page, `${label}-ticket-paged-latest`);
+  await page.getByRole("button", { name: "Load older comments" }).click();
+  await visibleText("Update 210:").waitFor({ timeout: 15_000 });
+  const reads = readFileSync(log, "utf8").slice(offset).split("\n")
+    .filter((line) => line.includes(`issue comment list ${long.id}`));
+  if (reads.length === 0 || reads.some((line) => !line.includes("--roots-only --summary") && !line.includes("--tail"))) {
+    throw new Error("The long ticket made an unbounded comment read");
+  }
+  console.log(`${label}: a 240-comment ticket opened with a bounded window, jumped to the newest one and loaded an older page`);
+}
+
 // The ticket page: LUM-1 has a running agent, LUM-3 older activities and a review thread.
 async function checkReplyRow(page, label, compact) {
   await openTicket(page, TICKET, "Understood, timeouts only");
@@ -9395,6 +9421,11 @@ try {
     }
     if (only === "links") {
       await shootLinks(context, page, label, compact);
+      await context.close();
+      continue;
+    }
+    if (only === "comment-paging") {
+      await shootCommentPaging(page, label);
       await context.close();
       continue;
     }

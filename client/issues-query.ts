@@ -2,8 +2,9 @@
 // the version this client holds (shared/issues-delta.ts) and patches its copy, instead of fetching
 // the whole list on every live update: a board's tickets, a ticket's comment threads, a chat's
 // messages. A host whose plugin predates it gets the whole answer, as before.
+import type { RpcInput } from "@getpaseo/plugin";
 import { useCallback } from "react";
-import { chatRpc, chatSinceRpc, commentsRpc, commentsSinceRpc, issuesRpc, issuesSinceRpc, type IssueCard } from "../shared/contracts";
+import { chatRpc, chatSinceRpc, commentsRpc, commentPageRpc, commentsSinceRpc, issuesRpc, issuesSinceRpc, type IssueCard } from "../shared/contracts";
 import { applyDelta, applyObjectDelta } from "../shared/issues-delta";
 import { callOn, sourceKey, useSource, type Source } from "./source";
 
@@ -100,6 +101,19 @@ export function loadComments(source: Source, issueId: string): Promise<Comments>
   );
 }
 
+async function loadCommentPage(source: Source, input: RpcInput<typeof commentPageRpc>) {
+  const host = `comment-page#${sourceKey(source)}`;
+  if (!noDelta.has(host)) {
+    try {
+      return await callOn(source, commentPageRpc, input);
+    } catch (error) {
+      if (!unknownRpc(error)) throw error;
+      noDelta.add(host);
+    }
+  }
+  return { ...await loadComments(source, input.issueId), next: undefined };
+}
+
 function loadChatWhole(source: Source, chatId: string) {
   return callOn(source, chatRpc, { chatId });
 }
@@ -120,6 +134,12 @@ export function useCommentsLoader(): (input: { issueId: string }) => Promise<Com
   const source = useSource();
   const key = sourceKey(source);
   return useCallback((input) => loadComments(source, input.issueId), [key]);
+}
+
+export function useCommentPageLoader() {
+  const source = useSource();
+  const key = sourceKey(source);
+  return useCallback((input: RpcInput<typeof commentPageRpc>) => loadCommentPage(source, input), [key]);
 }
 
 export function useChatLoader(): (input: { chatId: string }) => Promise<Chat> {

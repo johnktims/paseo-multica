@@ -1,3 +1,4 @@
+import { getCommentPage, getCommentReplies } from "./handlers.ts";
 import { downloadAttachment } from "./api.ts";
 import { attachmentRpc, attachmentStageRpc } from "../shared/contracts.ts";
 import { readStaged, stageFile } from "./uploads.ts";
@@ -26,7 +27,7 @@ import { registerAgentTools } from "./agent-tools.ts";
 import { registerPluginUpdate } from "./plugin-update-handlers.ts";
 import { DEFAULT_CONNECTION_ID } from "../shared/contracts.ts";
 import { chatArchiveRpc, chatCreateRpc, chatReadRpc, chatRpc, chatSendRpc, chatsRpc, chatStopRpc, chatUnsentRpc, imageSupportRpc } from "../shared/contracts.ts";
-import { permissionRespondRpc, archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, queuedCommentRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, inboxPresetsRpc, inboxPresetsPutRpc, searchRpc, linkScopeRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, issueRpc, issuesRpc, issuesSinceRpc, commentsSinceRpc, chatSinceRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
+import { permissionRespondRpc, archiveIssueRpc, connectionsRpc, localSupportRpc, workspacesRpc, cancelRunRpc, queuedCommentRpc, runTranscriptRpc, ticketActivityRpc, labelsRpc, updateIssueRpc, createIssueRpc, quickCreateRpc, usableAgentsRpc, inboxActionRpc, inboxCountRpc, inboxBulkRpc, inboxBulkRowsRpc, inboxFilterOptionsRpc, inboxListRpc, inboxPresetsRpc, inboxPresetsPutRpc, searchRpc, linkScopeRpc, jobStepsRpc, stepLogRpc, prFileLinesRpc, prListRpc, prOpPreviewRpc, prOpRunRpc, prOptionsRpc, prPageRpc, ticketPrsRpc, ticketWorkDirRpc, runWorkDirsRpc, addCommentRpc, agentsRpc, assignRpc, setStatusRpc, statusesRpc, whoamiRpc, commentsRpc, commentPageRpc, commentRepliesRpc, issueRpc, issuesRpc, issuesSinceRpc, commentsSinceRpc, chatSinceRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts.ts";
 // What each list of tickets last answered with, for issuesSinceRpc (performance round 3).
 // Versions of the long lists, for the *.since RPCs (performance round 3): each kind its own, so
 // many open chats never push a board's list out.
@@ -90,6 +91,8 @@ export function contribute(host: PluginServerContext) {
   route(issueRpc, (backend, input) => backend.issue(input));
   route(agentsRpc, (backend, input) => backend.agents(input));
   route(commentsRpc, (backend, input) => backend.comments(input));
+  route(commentPageRpc, (backend, input) => currentConnection().type === "paseo" ? backend.comments({ issueId: input.issueId }) : getCommentPage(input));
+  route(commentRepliesRpc, (_backend, input) => currentConnection().type === "paseo" ? Promise.resolve({ replies: [] }) : getCommentReplies(input));
   route(commentsSinceRpc, async (backend, input) => answerObject(commentDeltas, `${connectionKey()}#${input.issueId}`, await backend.comments({ issueId: input.issueId }), "threads", input.since, (thread) => thread.root.id));
   route(addCommentRpc, (backend, input) => backend.addComment(input));
   route(pinsRpc, (backend, input) => backend.pins(input));
