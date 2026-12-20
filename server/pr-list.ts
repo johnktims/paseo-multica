@@ -20,6 +20,10 @@ const CACHE_MS = 60_000;
 const BATCH = 50;
 const PARALLEL = 8;
 let scanBudgetMs = 3_000;
+// A ticket whose refs couldn't be read is asked again after this, doubling up to RETRY_MAX_MS, or at
+// once on a refresh or when it changes; until then builds report its error and don't wait for it.
+let retryMs = 30_000;
+const RETRY_MAX_MS = 10 * 60_000;
 // Statuses where an agent may have opened a PR. Backlog and closed tickets are left out.
 const LOOK_CLOSER = new Set(["in_progress", "in_review", "blocked", "todo"]);
 
@@ -70,6 +74,10 @@ interface Scan {
   promise: Promise<void>;
 }
 const scans = new Map<string, Scan>();
+// Keyed like refsByTicket: the last failed read of a ticket, at its `updatedAt`.
+// `retryAt` counts from the end of the scan that failed it, so a long scan can't outlast the delay
+// of the tickets it read first.
+const failures = new Map<string, { updatedAt: string; attempts: number; delayMs: number; retryAt: number; message: string }>();
 // Bumped by every change made through the plugin. A build started before the change still answers
 // the calls that wait for it, but isn't cached, so the stale list isn't served for a minute.
 let generation = 0;
@@ -102,12 +110,23 @@ function scanTickets(key: string, prefix: string, stale: ListTicket[]): Scan {
   const ordered = [...stale].sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0));
   const scan: Scan = { done: false, answered: false, errors: new Map(), promise: Promise.resolve() };
   scan.promise = pool(ordered, PARALLEL, async (ticket) => {
+    const id = prefix + ticket.id;
     try {
-      refsByTicket.set(prefix + ticket.id, { updatedAt: ticket.updated_at, refs: await ticketPrRefs(ticket.id, ticket.description ?? null) });
+      refsByTicket.set(id, { updatedAt: ticket.updated_at, refs: await ticketPrRefs(ticket.id, ticket.description ?? null) });
+      failures.delete(id);
     } catch (error) {
-      scan.errors.set(ticket.id, (error as Error).message);
+      const message = (error as Error).message;
+      const before = failures.get(id);
+      const attempts = before && before.updatedAt === ticket.updated_at ? before.attempts + 1 : 1;
+      failures.set(id, { updatedAt: ticket.updated_at, attempts, delayMs: Math.min(retryMs * 2 ** (attempts - 1), RETRY_MAX_MS), retryAt: Infinity, message });
+      scan.errors.set(ticket.id, message);
     }
   }).finally(() => {
+    const now = Date.now();
+    for (const id of scan.errors.keys()) {
+      const failure = failures.get(prefix + id);
+      if (failure) failure.retryAt = now + failure.delayMs;
+    }
     scan.done = true;
     if (scans.get(key) === scan) scans.delete(key);
     if (scan.answered) {
@@ -149,7 +168,7 @@ export function toRow(ticket: Pick<ListTicket, "id" | "identifier" | "title">, p
   };
 }
 
-async function build(): Promise<Built> {
+async function build(refresh: boolean): Promise<Built> {
   const errors: string[] = [];
   const tickets = ((await issueRows()) as unknown as ListTicket[]).filter(
     (ticket) => ticket.status_category !== "done" && ticket.status_category !== "cancelled",
@@ -166,13 +185,20 @@ async function build(): Promise<Built> {
   const prefix = `${key}:`;
   const keep = new Set(closer.map((ticket) => prefix + ticket.id));
   for (const ref of refsByTicket.keys()) if (ref.startsWith(prefix) && !keep.has(ref)) refsByTicket.delete(ref);
+  for (const ref of failures.keys()) if (ref.startsWith(prefix) && !keep.has(ref)) failures.delete(ref);
+  // A ticket that failed and hasn't changed waits for its retry time, so the build that a scan's end
+  // triggers doesn't read it again at once (and end with another `prs`, and so on).
+  const waiting = (ticket: ListTicket) => {
+    const failure = failures.get(prefix + ticket.id);
+    return !refresh && failure !== undefined && failure.updatedAt === ticket.updated_at && Date.now() < failure.retryAt;
+  };
   // Until every open ticket's refs are current, or the budget runs out. A scan already running may
   // have missed tickets changed since it started, so whatever is still stale gets another.
   const deadline = Date.now() + scanBudgetMs;
   const failed = new Map<string, string>();
   let complete = true;
   for (;;) {
-    const stale = closer.filter((ticket) => !failed.has(ticket.id) && refsByTicket.get(prefix + ticket.id)?.updatedAt !== ticket.updated_at);
+    const stale = closer.filter((ticket) => !failed.has(ticket.id) && !waiting(ticket) && refsByTicket.get(prefix + ticket.id)?.updatedAt !== ticket.updated_at);
     if (stale.length === 0) break;
     const scan = scanTickets(key, prefix, stale);
     const ended = await beforeDeadline(scan.promise, deadline);
@@ -183,8 +209,10 @@ async function build(): Promise<Built> {
       break;
     }
   }
-  const byId = new Map(closer.map((ticket) => [ticket.id, ticket]));
-  for (const [id, message] of failed) if (byId.has(id)) errors.push(`${byId.get(id)!.identifier}: ${message}`);
+  for (const ticket of closer) {
+    const failure = failures.get(prefix + ticket.id);
+    if (failure && failure.updatedAt === ticket.updated_at && refsByTicket.get(prefix + ticket.id)?.updatedAt !== ticket.updated_at) errors.push(`${ticket.identifier}: ${failure.message}`);
+  }
   for (const ticket of tickets) {
     const found = LOOK_CLOSER.has(ticket.status_category) ? (refsByTicket.get(prefix + ticket.id)?.refs ?? extractPrRefs([ticket.description])) : extractPrRefs([ticket.description]);
     for (const ref of found) add(ticket, ref);
@@ -213,7 +241,7 @@ export async function getPrList({ refresh }: RpcInput<typeof prListRpc>): Promis
   let running = inflight.get(key);
   if (!running || running.generation !== generation) {
     const started = generation;
-    const promise = build().finally(() => {
+    const promise = build(refresh === true).finally(() => {
       if (inflight.get(key)?.promise === promise) inflight.delete(key);
     });
     running = { generation: started, promise };
@@ -235,6 +263,11 @@ export function forgetPrList() {
 // For tests: how long a build waits for the per-ticket scan.
 export function setScanBudget(ms: number): void {
   scanBudgetMs = ms;
+}
+
+// For tests: the first wait before a failed ticket is read again.
+export function setRetryDelay(ms: number): void {
+  retryMs = ms;
 }
 
 // For tests: whether the current connection has a scan running, and a promise for its end.
