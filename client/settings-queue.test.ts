@@ -33,7 +33,7 @@ test("an edit made while loading waits, then lands on the loaded values, not the
   const shared = store({ status: "loading" });
   const port = shared.port();
   const queue = new ChangeQueue(DEFAULTS);
-  queue.push((current) => ({ ...current, last: "LUM-1" }));
+  queue.push((current) => ({ ...current, last: "LUM-1" }), port.read());
   assert.deepEqual(queue.view(port.read()), { ...DEFAULTS, last: "LUM-1" });
   assert.equal(await queue.flush(port), "wait");
   shared.set({ status: "ready", values: { hosts: "laptop", last: null, view: "mine" }, revision: "1" });
@@ -46,8 +46,9 @@ test("an edit made while loading waits, then lands on the loaded values, not the
 test("invalid or failed settings are never overwritten", async () => {
   for (const status of ["invalid", "error"] as const) {
     const queue = new ChangeQueue(DEFAULTS);
-    queue.push((current) => ({ ...current, view: "mine" }));
-    assert.equal(await queue.flush(store({ status }).port()), "wait");
+    const port = store({ status }).port();
+    queue.push((current) => ({ ...current, view: "mine" }), port.read());
+    assert.equal(await queue.flush(port), "wait");
   }
 });
 
@@ -56,10 +57,34 @@ test("on a conflict the edits are replayed over the other installation's save", 
   const mine = shared.port();
   const theirs = shared.port();
   const queue = new ChangeQueue(DEFAULTS);
-  queue.push((current) => ({ ...current, last: "LUM-2" }));
+  queue.push((current) => ({ ...current, last: "LUM-2" }), mine.read());
   // The other installation saves first, from the same revision.
   assert.equal(await theirs.save({ ...DEFAULTS, hosts: "build-box" }, "1"), true);
   assert.equal(await queue.flush(mine), "retry");
   assert.equal(await queue.flush(mine), "done");
   assert.deepEqual(shared.get().status === "ready" && shared.get(), { status: "ready", values: { hosts: "build-box", last: "LUM-2", view: "all" }, revision: "3" });
+});
+
+const setView = (view: string) => (current: S) => current.view === view ? current : { ...current, view };
+
+test("loaded no-op edits are skipped against both saved and pending settings", async () => {
+  const port = store({ status: "ready", values: DEFAULTS, revision: "1" }).port();
+  const queue = new ChangeQueue(DEFAULTS);
+  assert.equal(queue.push(setView("all"), port.read()), false);
+  assert.equal(queue.pending, false);
+  assert.equal(queue.push(setView("mine"), port.read()), true);
+  assert.equal(queue.push(setView("mine"), port.read()), false);
+  assert.equal(await queue.flush(port), "done");
+  assert.deepEqual(port.read(), { status: "ready", values: { ...DEFAULTS, view: "mine" }, revision: "2" });
+});
+
+test("an edit matching the defaults can still change the settings once they load", async () => {
+  const shared = store({ status: "loading" });
+  const port = shared.port();
+  const queue = new ChangeQueue(DEFAULTS);
+  assert.equal(queue.push(setView("all"), port.read()), true);
+  shared.set({ status: "ready", values: { ...DEFAULTS, view: "mine" }, revision: "1" });
+  await port.reload();
+  assert.equal(await queue.flush(port), "done");
+  assert.deepEqual(shared.get(), { status: "ready", values: DEFAULTS, revision: "2" });
 });

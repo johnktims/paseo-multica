@@ -28,8 +28,15 @@ export class ChangeQueue<T> {
     return this.changes.length > 0;
   }
 
-  push(change: Change<T>): void {
+  push(change: Change<T>, settings: Loaded<T>): boolean {
+    // A change that leaves the loaded view alone needs neither a notification nor a save.
+    // While loading, the defaults cannot tell us what the saved values will need.
+    if (settings.status === "ready") {
+      const current = this.view(settings);
+      if (change(current) === current) return false;
+    }
     this.changes.push(change);
+    return true;
   }
 
   // What to show: the queued edits over the loaded values (or, until they load, the defaults).

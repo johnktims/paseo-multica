@@ -71,7 +71,7 @@ export function createDeviceStore<Schema extends ZodType>(definition: SettingsDe
 
   return {
     update(change) {
-      queue.push(change);
+      if (!queue.push(change, port.read())) return;
       emit();
       scheduleSave();
     },

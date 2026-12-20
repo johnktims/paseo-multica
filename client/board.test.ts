@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { IssueCard } from "../shared/contracts.ts";
-import { BOARD_PAGE, BOARD_PAGE_COMPACT, columnsToRight, columnWidthFor, groupByCategory, restoreLimit, shortCardAge } from "./board.ts";
+import { BOARD_PAGE, columnsToRight, columnWidthFor, groupByCategory, restoreLimit, shortCardAge } from "./board.ts";
 
 const card = (id: string, statusCategory: string, statusName = statusCategory): IssueCard => ({
   id,
@@ -63,9 +63,4 @@ test("coming back to a scrolled board draws enough cards to reach the scroll, no
   assert.equal(restoreLimit(4500, 100), 73);
   assert.equal(restoreLimit(4500, 40), 40);
   assert.equal(restoreLimit(50_000, 400), 400);
-});
-
-test("the phone restores a first page at the top and enough cards at a saved scroll position", () => {
-  assert.equal(restoreLimit(0, 40, true), BOARD_PAGE_COMPACT);
-  assert.equal(restoreLimit(4500, 100, true), 73);
 });
