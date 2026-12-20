@@ -82,11 +82,14 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   const listId = inboxListId(tab, hosts.shown);
   const tabs: readonly InboxPage[] = split ? ["inbox", "updates", "snoozed", "archived"] : INBOX_TABS;
   const [tabWidth, setTabWidth] = useState(0);
-  const foldTabs = sidebar && split && tabWidth < 420;
+  const foldTabs = sidebar && (split || hosts.multi) && tabWidth < 450;
+  // At the narrowest phone width, Chat's tap target takes more space than the tabs can spare.
+  const chatInToolbar = Boolean(foldTabs && tabWidth <= 340 && onOpenNavigation);
   const secondaryLabel = page === "snoozed" || page === "archived" ? TAB_LABELS[page] : undefined;
   const secondarySelected = Boolean(secondaryLabel);
   const [secondaryOpen, setSecondaryOpen] = useState(false);
   const secondaryButton = useRef<View>(null);
+  useEffect(() => { if (!foldTabs) setSecondaryOpen(false); }, [foldTabs]);
   const strip = useRef<ScrollView>(null);
   const positions = useRef(new Map<string, number>());
   function reveal() {
@@ -146,7 +149,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   const [focused, setFocused] = useState<string | null>(null);
   const [focusRequest, setFocusRequest] = useState<{ view: string; key: string | null } | null>(null);
   const focusedRow = rows.find((row) => row.key === focused);
-  const keysEnabled = Boolean(sidebarKeys && focused !== null && !active && !menu && !filterPage && !secondaryOpen);
+  const keysEnabled = Boolean(sidebarKeys && (focusedRow || (focused === "" && rows.length === 0)) && !active && !menu && !filterPage && !secondaryOpen);
   const sidebarScope = useShortcutScope("sidebar-inbox", keysEnabled);
   const keyOptions = { scope: sidebarScope, enabled: keysEnabled };
 
@@ -408,7 +411,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
         </Pressable>
       )}
       {chatButton && <View style={{ marginRight: space[3] }}><HeaderChatButton theme={theme} /></View>}
-      {sidebar && compact && <ToolbarChatButton theme={theme} />}
+      {sidebar && compact && !chatInToolbar && <ToolbarChatButton theme={theme} />}
     </View>
   );
   const heading = sidebar ? {
@@ -416,7 +419,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
     onFocus: () => setFocused(""),
     onBlur: () => setFocused((current) => current === "" ? null : current),
   } : undefined;
-  const tabItems = (foldTabs ? tabs.slice(0, 2) : tabs).map((value) => {
+  const tabItems = (foldTabs ? tabs.slice(0, -2) : tabs).map((value) => {
             const selected = !active && page === value;
             const label = value === "updates" ? "Updates" : value === "inbox" && split ? "Needs me" : TAB_LABELS[value];
             const count = value === "inbox" ? unread : value === "updates" ? counts.updates : 0;
@@ -439,9 +442,9 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
                 // Multica's inbox tabs: 28 high, 14/20 semibold; a phone taps a 44 pt band around them.
                 style={{ height: compact ? heights.tap : heights.button, justifyContent: "center", flexShrink: foldTabs ? 1 : undefined }}
               >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], height: heights.button, paddingHorizontal: sidebar ? space[1] : split ? space[1.5] : space[2], borderRadius: radii.md, backgroundColor: selected ? colors.selected : "transparent", ...hover }}>
-                  <Text numberOfLines={foldTabs ? 1 : undefined} style={{ flexShrink: foldTabs ? 1 : undefined, color: selected ? colors.text : colors.textMuted, ...font.body, fontWeight: weight.semibold }}>{label}</Text>
-                  {count > 0 && <Text style={{ color: colors.unread, ...font.body, fontWeight: weight.semibold }}>{count}</Text>}
+                <View style={{ flexDirection: "row", alignItems: "center", gap: foldTabs ? space[0.5] : space[1], height: heights.button, paddingHorizontal: foldTabs ? space[0.5] : sidebar ? space[1] : split ? space[1.5] : space[2], borderRadius: radii.md, backgroundColor: selected ? colors.selected : "transparent", ...hover }}>
+                  <Text numberOfLines={foldTabs ? 1 : undefined} style={{ flexShrink: foldTabs ? 1 : undefined, color: selected ? colors.text : colors.textMuted, ...(foldTabs ? font.label : font.body), fontWeight: weight.semibold }}>{label}</Text>
+                  {count > 0 && <Text style={{ color: colors.unread, ...(foldTabs ? font.label : font.body), fontWeight: weight.semibold }}>{count}</Text>}
                   {/* The sidebar leaves "n of m" to the filter line's chips: it would wrap the tabs. */}
                   {selected && list.filtered && !list.loading && !sidebar ? (
                     <Text accessibilityLabel={`${rows.length} of ${list.all.length} shown`} style={{ color: colors.textMuted, ...font.caption, fontVariant: ["tabular-nums"] }}>
@@ -467,14 +470,14 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
               {sidebar ? <Text style={{ ...font.label, color: colors.text, fontWeight: weight.semibold }}>Issues</Text> : <Icon name="Menu" size={iconSize.md} color={colors.text} />}
             </Pressable>
           )}
-          {compactAction(sidebar ? "Search tickets" : "Search", onSearch, undefined, sidebar ? "Search Multica tickets" : "Search", searchRef)}
+          {compactAction(sidebar && !chatInToolbar ? "Search tickets" : "Search", onSearch, undefined, sidebar ? "Search Multica tickets" : "Search", searchRef)}
           {onActive && compactAction(activeLabel, onActive, Boolean(active))}
           <View style={{ flex: 1, minWidth: 0 }} />
           {!(sidebar && active) && <Pressable accessibilityRole="button" accessibilityLabel="Refresh Inbox" accessibilityState={{ busy: pull.refreshing }} onPress={pull.onRefresh} style={{ width: heights.tap, height: heights.tap, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
             <Icon name="RefreshCw" size={iconSize.md} color={colors.textMuted} />
           </Pressable>}
           {/* Priority hides the tab row's actions; Chat stays one tap away there too (SWE-2696). */}
-          {sidebar && active && compact && <ToolbarChatButton theme={theme} />}
+          {sidebar && compact && (active || chatInToolbar) && <ToolbarChatButton theme={theme} />}
           {!sidebar && listActions}
         </View>
       )}
@@ -498,12 +501,12 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
             {tabItems}
             {foldTabs && (
               <Pressable ref={secondaryButton} accessibilityRole="button"
-                accessibilityLabel={secondaryLabel ? `Other Inbox tabs, ${secondaryLabel} selected` : "Other Inbox tabs"}
+                accessibilityLabel={secondaryLabel && !active ? `Other Inbox tabs, ${secondaryLabel} selected` : "Other Inbox tabs"}
                 accessibilityState={{ expanded: secondaryOpen, selected: secondarySelected && !active }}
                 onPress={() => setSecondaryOpen(true)}
                 style={{ minWidth: heights.tap, height: heights.tap, justifyContent: "center", flexShrink: 1 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[0.5], paddingHorizontal: space[1], height: heights.button, borderRadius: radii.md, backgroundColor: secondarySelected && !active ? colors.selected : "transparent", ...hover }}>
-                  <Text numberOfLines={1} style={{ flexShrink: 1, color: secondarySelected && !active ? colors.text : colors.textMuted, ...font.body, fontWeight: weight.semibold }}>{secondaryLabel ?? "Other"}</Text>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[0.5], paddingHorizontal: space[0.5], height: heights.button, borderRadius: radii.md, backgroundColor: secondarySelected && !active ? colors.selected : "transparent", ...hover }}>
+                  <Text numberOfLines={1} style={{ flexShrink: 1, color: secondarySelected && !active ? colors.text : colors.textMuted, ...font.label, fontWeight: weight.semibold }}>{secondaryLabel ?? "Other"}</Text>
                   <Icon name="ChevronDown" size={iconSize.sm} color={colors.textMuted} />
                 </View>
               </Pressable>
@@ -647,7 +650,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
       </View>
       {active && <View style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: colors.page }}>{active}</View>}
       </View>
-      {compact && <UndoToastRow theme={theme} compact />}
+      {compact && <UndoToastRow theme={theme} compact sidebar={sidebar} />}
       {foldTabs && (
         <Modal title="Other Inbox tabs" open={secondaryOpen} onOpenChange={setSecondaryOpen}>
           <Modal.Content>

@@ -9263,13 +9263,16 @@ async function shootSidebarChat(context, label, compact) {
   }
   await chat.waitFor({ timeout: 15_000 });
 
-  // The tab line fits with Chat at every phone width.
+  // Chat stays in the toolbar or beside the tabs as space allows.
   const otherTabs = drawer.getByRole("button", { name: /^Other Inbox tabs/ });
   const tabs = ["Needs me", "Updates"].map(tab).concat(otherTabs);
   for (const width of [320, 360, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await settle(page, 500);
-    await checkToolbarFits(page, ["Create ticket", "Inbox actions", "Chat"], tabs, `${label} sidebar tab line with Chat at ${width}`, drawer);
+    if (width === 320) {
+      await checkToolbarFits(page, ["Issues", "Search Multica tickets", "Running", "Refresh Inbox", "Chat"], [], `${label} sidebar toolbar at ${width}`, drawer);
+    }
+    await checkToolbarFits(page, ["Create ticket", "Inbox actions", ...(width === 320 ? [] : ["Chat"])], tabs, `${label} sidebar tab line at ${width}`, drawer);
     if (width === 320) await shoot(page, "phone-sidebar-chat-320");
   }
   await page.setViewportSize(SIZES.phone);
@@ -9414,12 +9417,13 @@ async function shootInboxDensity(context, label, compact) {
     console.log(`${label} ${what}: first row at y ${Math.round(boxes[0].y)} (${Math.round(boxes[0].y - edge.y)} below the sidebar's top), ${whole} whole rows above y ${Math.round(bottom)}`);
     return { first: boxes[0].y, whole };
   }
-  const tabs = ["Needs me", "Updates", "Snoozed", "Archived"].map(tab);
+  const otherTabs = drawer.getByRole("button", { name: /^Other Inbox tabs/ });
+  const tabs = ["Needs me", "Updates"].map(tab).concat(otherTabs);
   const filter = drawer.getByRole("button", { name: /^Inbox filter: / }).first();
   // The toolbar and the tab strip each fit on one line with both hosts enabled.
   async function fits(what) {
     await checkToolbarFits(page, [...(compact ? ["Issues"] : []), "Search Multica tickets", "Running", "Refresh Inbox"], [], `${label} sidebar toolbar ${what}`, drawer);
-    await checkToolbarFits(page, ["Create ticket", "Inbox actions", ...(compact ? ["Chat"] : [])], [...tabs, mark, filter], `${label} sidebar tab line ${what}`, drawer);
+    await checkToolbarFits(page, ["Create ticket", "Inbox actions", ...(compact && page.viewportSize().width > 340 ? ["Chat"] : [])], [...tabs, mark, filter], `${label} sidebar tab line ${what}`, drawer);
     const tops = new Set(await Promise.all(tabs.map(async (locator) => Math.round((await locator.boundingBox()).y))));
     if (tops.size !== 1) throw new Error(`${label} ${what}: tabs take ${tops.size} lines`);
     console.log(`${label} ${what}: one tab line`);
@@ -9511,6 +9515,8 @@ async function shootInboxDensity(context, label, compact) {
   await expectFocus(following);
   const undo = page.getByRole("button", { name: "Undo", exact: true }).filter({ visible: true }).first();
   await undo.waitFor({ timeout: 5000 });
+  const announcement = drawer.locator('[aria-live="polite"]').filter({ hasText: /^Archived .+\.$/ });
+  await announcement.waitFor({ timeout: 5000 });
   await undo.click();
   await drawer.getByRole("button", { name: new RegExp(`^${next.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, (un)?read$`) }).first().waitFor({ timeout: 10_000 });
   console.log(`${label}: Actions added "${escaped}" to Priority, archived "${next}" and Undo brought it back`);
@@ -9544,7 +9550,7 @@ async function shootInboxDensity(context, label, compact) {
     const input = drawer.getByRole("textbox", { name: "Search Multica", exact: true }).filter({ visible: true }).first();
     await input.waitFor();
     await input.focus();
-    const writes = () => [home, secondHome].map((dir) => calls(dir).split("\n").filter((line) => / multica inbox (read|unread|done|unarchive) /.test(line)).length).join(",");
+    const writes = () => [home, secondHome].map((dir) => calls(dir).split("\n").filter((line) => / multica inbox (read|unread|archive|unarchive) /.test(line)).length).join(",");
     const beforeTyping = writes();
     await input.pressSequentially("jkeuz");
     if (await input.inputValue() !== "jkeuz" || beforeTyping !== writes()) throw new Error("Sidebar triage ran in Search");
