@@ -3497,7 +3497,9 @@ async function shootScroll(page, context, label, compact) {
   };
 
   await openTicket(page, TICKET, "Understood, timeouts only");
-  const page1 = page.getByText("Understood, timeouts only", { exact: false }).first();
+  // On a phone the board stays mounted behind the ticket, and its card's hidden preview of the latest
+  // comment matches this text first: take the thread's visible message.
+  const page1 = page.getByText("Understood, timeouts only", { exact: false }).filter({ visible: true }).first();
 
   // A thread's reply box, in the thread whose run is in flight.
   await page.getByRole("button", { name: /^Reply to Sam/ }).first().click();
@@ -3513,7 +3515,7 @@ async function shootScroll(page, context, label, compact) {
   // The same box, empty and focused.
   await reply.fill("");
   await reply.focus();
-  await page.getByText("Understood, timeouts only", { exact: false }).first().scrollIntoViewIfNeeded();
+  await page1.scrollIntoViewIfNeeded();
   await settle(page, 400);
   await check("thread reply, empty", reply, "", scroller);
   await reply.fill(draft);
@@ -3533,13 +3535,13 @@ async function shootScroll(page, context, label, compact) {
   const filler = [1, 2, 3, 4].map((n) => `Scroll check filler ${n} (${label}): ${"a longer comment that takes a few lines on any screen, ".repeat(4)}`);
   for (const text of filler) fakeMultica(["issue", "comment", "add", "LUM-1", "--content", text]);
   await page.getByText(filler.at(-1), { exact: true }).first().waitFor({ state: "attached", timeout: 30_000 });
-  const thread = page.getByText("Only timeouts please", { exact: false }).first();
+  const thread = page.getByText("Only timeouts please", { exact: false }).filter({ visible: true }).first();
   await thread.evaluate((el) => el.scrollIntoView({ block: "start" }));
   await scroller.evaluate((el) => (el.scrollTop -= 40));
   await settle(page, 600);
   const seen = async () => Math.round((await thread.boundingBox()).y);
   const at = await seen();
-  const above = (await page.getByText("First pass is done", { exact: false }).first().boundingBox()).y + 40 < (await scroller.boundingBox()).y;
+  const above = (await page.getByText("First pass is done", { exact: false }).filter({ visible: true }).first().boundingBox()).y + 40 < (await scroller.boundingBox()).y;
   if (!above) failures.push("content above the view: could not scroll the first thread out of view");
   const added = `Scroll check: a reply above the view (${label})`;
   fakeMultica(["issue", "comment", "add", "LUM-1", "--parent", "71000000-0000-4000-8000-000000000001", "--content", added]);
