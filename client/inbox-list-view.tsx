@@ -33,7 +33,7 @@ import { duration } from "./motion";
 import { Arrive, Collapse, Fade, useArrivals, useLeaving, useWebHover } from "./motion-views";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
-import { HeaderChatButton } from "./chat-panel";
+import { HeaderChatButton, ToolbarChatButton } from "./chat-panel";
 import { useFabInset } from "./chat-panel";
 import { HostUpdateHint } from "./plugin-update-view";
 
@@ -331,6 +331,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
         </Pressable>
       )}
       {chatButton && <View style={{ marginRight: space[3] }}><HeaderChatButton theme={theme} /></View>}
+      {sidebar && compact && <ToolbarChatButton theme={theme} />}
     </View>
   );
   const tabItems = tabs.map((value) => {
@@ -390,6 +391,8 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
           {!(sidebar && active) && <Pressable accessibilityRole="button" accessibilityLabel="Refresh Inbox" accessibilityState={{ busy: pull.refreshing }} onPress={pull.onRefresh} style={{ width: heights.tap, height: heights.tap, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
             <Icon name="RefreshCw" size={iconSize.md} color={colors.textMuted} />
           </Pressable>}
+          {/* Priority hides the tab row's actions; Chat stays one tap away there too (SWE-2696). */}
+          {sidebar && active && compact && <ToolbarChatButton theme={theme} />}
           {!sidebar && listActions}
         </View>
       )}
