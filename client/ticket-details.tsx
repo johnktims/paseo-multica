@@ -14,10 +14,13 @@ import {
   PRIORITY_LABELS,
   PriorityEditor,
   ProjectEditor,
+  useTicketPickerKey,
   type EditableField,
 } from "./field-editors";
 import { font, heights, panels, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { useStoredState } from "./use-stored";
+import { clearDrafts } from "./drafts";
 
 type Issue = (typeof issueRpc)["output"]["_output"];
 
@@ -58,11 +61,17 @@ const DETAIL_FIELDS = new Set<string>(["priority", "labels", "dueDate", "project
 export function TicketDetails({ theme, issue, wide, panel = false, request }: { theme: PluginTheme; issue: Issue; wide: boolean; panel?: boolean; request?: FieldRequest | null }) {
   const colors = paletteOf(theme);
   const [width, setWidth] = useState(0);
-  const [editing, setEditing] = useState<EditableField | null>(null);
+  // Which editor is open, kept across a layout flip with the search typed in it (issue #187).
+  const pickerKey = useTicketPickerKey(issue.id);
+  const [editing, setEditingStored] = useStoredState<EditableField | null>(`${pickerKey}:editing`, null, { afterFlip: true });
+  const setEditing = (field: EditableField | null) => {
+    clearDrafts(`${pickerKey}:query:`);
+    setEditingStored(field);
+  };
   // A local ticket can't move between projects, and has no parents or blockers.
   const local = useIsLocal();
   useEffect(() => {
-    if (request && DETAIL_FIELDS.has(request.field) && !(local && request.field === "project")) setEditing(request.field as EditableField);
+    if (request && DETAIL_FIELDS.has(request.field) && !(local && request.field === "project") && editing !== request.field) setEditing(request.field as EditableField);
   }, [request?.at]);
   const { details } = issue;
   const twoColumns = wide && !panel && width > 520;

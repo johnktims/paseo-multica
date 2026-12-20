@@ -12,6 +12,8 @@ import { buttonBox, buttonLabel, font, heights, iconSize, radii, space } from ".
 import { useCompactKeys } from "./shortcut-runtime";
 import { useChoiceFocus } from "./choice-focus";
 import { paletteOf } from "./palette";
+import { useStoredState } from "./use-stored";
+import { sourceKey, useSource } from "./source";
 
 type Issue = (typeof issueRpc)["output"]["_output"];
 
@@ -27,6 +29,21 @@ interface EditorProps {
   theme: PluginTheme;
   issue: Issue;
   onDone(): void;
+}
+
+// Where a ticket's field pickers keep what is open and the search typed in it (issue #187): a phone
+// turned to landscape draws the other layout and every component mounts afresh, so a half-typed
+// search would otherwise be lost. Kept only for the mount that follows a flip (`afterFlip`); the
+// owner clears it when the picker closes (clearDrafts).
+export function useTicketPickerKey(issueId: string): string {
+  return `ticket-picker:${sourceKey(useSource())}:${issueId}`;
+}
+
+// A picker's typed search: in the session store under `key` when there is one, else the component's.
+function usePickerQuery(key: string | undefined): [string, (next: string) => void] {
+  const local = useState("");
+  const stored = useStoredState(key ?? "ticket-picker:unkeyed", "", { afterFlip: true });
+  return key ? stored : local;
 }
 
 function useIssueChange(issueId: string, onSuccess?: () => void) {
@@ -168,7 +185,7 @@ export function LabelsEditor({ theme, issue }: EditorProps) {
   const listLabels = useRpc(labelsRpc);
   const labels = useQuery({ queryKey: qk("labels"), queryFn: () => listLabels({}), staleTime: 5 * 60_000 });
   const change = useIssueChange(issue.id);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = usePickerQuery(`${useTicketPickerKey(issue.id)}:query:labels`);
   const applied = new Set(issue.details.labels.map((label) => label.id));
   const matches = rankByName(labels.data ?? [], query, (label) => label.name).slice(0, MAX_SUGGESTIONS * 2);
   return (
@@ -212,14 +229,17 @@ export function ProjectOptions({
   selectedId,
   disabled,
   onPick,
+  storeKey,
 }: {
   theme: PluginTheme;
   selectedId: string | null;
   disabled?: boolean;
   onPick(projectId: string | null): void;
+  // Keeps the typed search across a layout flip (usePickerQuery).
+  storeKey?: string;
 }) {
   const projects = useProjects();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = usePickerQuery(storeKey);
   const matches = rankByName(projects, query, (project) => project.title).slice(0, MAX_SUGGESTIONS);
   const local = useIsLocal();
   if (projects.length === 0) {
@@ -257,15 +277,17 @@ export function ProjectEditor({ theme, issue, onDone }: EditorProps) {
       selectedId={issue.projectId}
       disabled={change.isPending}
       onPick={(projectId) => change.mutate({ kind: "project", projectId })}
+      storeKey={`${useTicketPickerKey(issue.id)}:query:project`}
     />
   );
 }
 
-function useIssueSearch(excludeIds: string[]) {
+function useIssueSearch(excludeIds: string[], storeKey: string) {
   const qk = useKey();
   const search = useRpc(searchRpc);
-  const [text, setText] = useState("");
-  const [term, setTerm] = useState("");
+  const [text, setText] = usePickerQuery(storeKey);
+  // A search kept across a flip runs again at once.
+  const [term, setTerm] = useState(() => text.trim());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const results = useQuery({
     queryKey: qk("search", term),
@@ -317,7 +339,7 @@ function IssueResults({
 
 export function ParentEditor({ theme, issue, onDone }: EditorProps) {
   const change = useIssueChange(issue.id, onDone);
-  const search = useIssueSearch([issue.id, issue.details.parent?.id ?? ""]);
+  const search = useIssueSearch([issue.id, issue.details.parent?.id ?? ""], `${useTicketPickerKey(issue.id)}:query:parent`);
   return (
     <View style={{ gap: space[2] }}>
       <FilterInput theme={theme} value={search.text} onChange={search.change} placeholder="Search tickets by title or ID" />
@@ -334,7 +356,7 @@ export function ParentEditor({ theme, issue, onDone }: EditorProps) {
 export function BlockedByEditor({ theme, issue }: EditorProps) {
   const colors = paletteOf(theme);
   const change = useIssueChange(issue.id);
-  const search = useIssueSearch([issue.id, ...issue.details.blockedBy.map((blocker) => blocker.id)]);
+  const search = useIssueSearch([issue.id, ...issue.details.blockedBy.map((blocker) => blocker.id)], `${useTicketPickerKey(issue.id)}:query:blockedBy`);
   return (
     <View style={{ gap: space[2] }}>
       {issue.details.blockedBy.length > 0 && (
@@ -377,7 +399,10 @@ export function DateEditor({ theme, issue, onDone, field }: EditorProps & { fiel
   const colors = paletteOf(theme);
   const current = field === "dueDate" ? issue.details.dueDate : issue.details.startDate;
   const change = useIssueChange(issue.id, onDone);
-  const [text, setText] = useState(current ?? "");
+  // The date typed, kept across a flip; until something is typed, the current date.
+  const [typed, setTyped] = useStoredState<{ text: string } | null>(`${useTicketPickerKey(issue.id)}:query:${field}`, null, { afterFlip: true });
+  const text = typed ? typed.text : (current ?? "");
+  const setText = (next: string) => setTyped({ text: next });
   const valid = /^\d{4}-\d{2}-\d{2}$/.test(text.trim()) && !Number.isNaN(Date.parse(text.trim()));
   const save = (value: string | null) => change.mutate({ kind: field, value });
   return (
