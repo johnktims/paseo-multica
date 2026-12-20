@@ -4227,20 +4227,29 @@ async function shootDown(context, label, compact) {
   if (readFileSync(join(secondHome, "port"), "utf8").trim() !== port) throw new Error("the second daemon came back on another port");
   // Paseo's web client sometimes forgets Build box's saved approval when it comes back (its plugin
   // list, read during the restart, doesn't name multica yet) and asks again; the plugin waits behind
-  // that sheet. Allow it, as the user would, and say so. Only Build box may ask, within the same 60 s.
+  // that sheet. Beside the 60 s wait for the banner to go (which alone decides the outcome), allow
+  // that sheet as the user would and say so. Only Build box may ask.
   const allow = page.getByTestId("plugin-execution-approval-allow").filter({ visible: true }).first();
   const asked = page.getByTestId("plugin-execution-approval-host").filter({ visible: true }).first();
-  const back = Date.now() + 60_000;
-  while (await banner.isVisible().catch(() => false)) {
-    if (Date.now() > back) throw new Error(`${label}: "${await banner.innerText().catch(() => "")}" still shows 60 s after Build box came back`);
-    if (await allow.isVisible().catch(() => false)) {
-      const host = await asked.innerText().catch(() => "");
-      if (!host.includes("Build box")) throw new Error(`${label}: Paseo asked to allow the plugin on "${host}" after Build box came back`);
-      await allow.click({ timeout: 2000 }).catch(() => {});
-      console.log(`${label}: Paseo asked again to allow the plugin on Build box after its restart; allowed`);
+  let answering = true;
+  const answer = (async () => {
+    while (answering) {
+      if (await allow.isVisible().catch(() => false)) {
+        const host = await asked.innerText({ timeout: 1000 }).catch(() => "");
+        if (!answering) break;
+        if (!host.includes("Build box")) throw new Error(`${label}: Paseo asked to allow the plugin on "${host || "an unnamed host"}" after Build box came back`);
+        if (await allow.click({ timeout: 2000 }).then(() => true, () => false)) console.log(`${label}: Paseo asked again to allow the plugin on Build box after its restart; allowed`);
+      }
+      await page.waitForTimeout(250).catch(() => {});
     }
-    await page.waitForTimeout(250);
+  })();
+  answer.catch(() => {});
+  try {
+    await Promise.race([banner.waitFor({ state: "hidden", timeout: 60_000 }), answer]);
+  } finally {
+    answering = false;
   }
+  await answer;
   await buildBoxRows.first().waitFor({ timeout: 30_000 });
   await settle(page, 1500);
   await shoot(page, `${label}-host-back`);
