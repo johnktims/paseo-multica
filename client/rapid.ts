@@ -130,6 +130,7 @@ export function bannerReducer<T>(state: BannerState<T> | null, event: BannerEven
 // The one previous / next pair a ticket shows. With Jump to next on it walks the tickets needing
 // you; off, the list the ticket was opened from (the inbox or the board), or nothing (search, a
 // link). `next.accent` draws › in the accent colour; `caughtUp` means Jump to next has nowhere to go.
+// `jump` marks the pair Jump to next chose, which a phone's header keeps over its Active tickets pair.
 export interface NavStep {
   label: string;
   go(): void;
@@ -138,6 +139,7 @@ export interface TicketNav {
   previous: NavStep | null;
   next: (NavStep & { accent: boolean }) | null;
   caughtUp: boolean;
+  jump?: boolean;
 }
 export function pickNavigation(
   jump: { on: boolean; next: { identifier: string } | null; goNext(): void; hasPrevious: boolean; goPrevious(): void },
@@ -148,6 +150,7 @@ export function pickNavigation(
       previous: jump.hasPrevious ? { label: "Previous ticket needing you", go: jump.goPrevious } : null,
       next: jump.next ? { label: `Next: ${jump.next.identifier}`, go: jump.goNext, accent: true } : null,
       caughtUp: !jump.next,
+      jump: true,
     };
   }
   return {
@@ -155,6 +158,12 @@ export function pickNavigation(
     next: list?.next ? { label: "Next ticket", go: list.next, accent: false } : null,
     caughtUp: false,
   };
+}
+
+// The pair a ticket's header draws: a phone's Active tickets pair (`active`, null elsewhere) unless
+// Jump to next is on, which keeps the tickets needing you (SWE-1667).
+export function headerNavigation(usual: TicketNav | undefined, active: TicketNav | null): TicketNav | undefined {
+  return active && !usual?.jump ? active : usual;
 }
 
 // What handing a ticket back shows. The ticket is marked handled either way (so "next" skips it).
