@@ -1,11 +1,11 @@
 import type { PluginOpenScreenInput, PluginScreenParams, PluginSidebarViewProps } from "@getpaseo/plugin/client";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { InboxView } from "./inbox-view";
 import { Pressable, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { paletteOf } from "./palette";
 import { font, heights, iconSize, space, weight } from "./tokens";
-import { useOwnHostId } from "./host-links";
+import { useOwnBuild, useOwnHostId } from "./host-links";
 import { ConnectionSwitcher, HostButtons } from "./nav";
 import { ScreenRoot } from "./screen-root";
 import { useRegisterInboxSidebar, useSidebarViewPresence, workspaceShowsTicket } from "./sidebar-presence";
@@ -14,6 +14,8 @@ import { paramsIdentity, readerAfterOpen, readerAfterShown, readerTicket, type R
 import { SidebarTicket, usePanelSwipe } from "./sidebar-ticket";
 import { useShownHosts } from "./hosts";
 import { sidebarSearchSession } from "./search-session";
+import { useChatHost } from "./chat-panel";
+import { sourceParams } from "./source";
 
 // The Inbox as a Paseo sidebar view (Settings → Sidebar → Sidebar view). Paseo renders it once for
 // all hosts, from one host's installation. The sidebar is the Inbox alone: Issues, Projects and Pull
@@ -25,7 +27,10 @@ export function MulticaSidebarView(props: PluginSidebarViewProps & { openScreen(
   if (!host) return null;
   return (
     <View style={{ flex: 1 }} onLayout={(event) => present(props.layout.compact ? 0 : event.nativeEvent.layout.width)}>
-      <ScreenRoot screenHost={host} paseo={{ kind: "sidebar", hostId: host, navigation: props.navigation, active: props.active }}>
+      {/* On a phone the chat opens as a sheet over the sidebar from Chat among the Inbox actions
+          (SWE-2696); the Inbox stays mounted under it. Wide layouts keep the chat beside the workspace. */}
+      <ScreenRoot screenHost={host} paseo={{ kind: "sidebar", hostId: host, navigation: props.navigation, active: props.active }}
+        chat={props.layout.compact ? { theme: props.theme, compact: true, openScreen: props.openScreen, fab: false } : undefined} linkChips={false}>
         <SidebarInbox {...props} />
       </ScreenRoot>
     </View>
@@ -61,6 +66,12 @@ function SidebarInbox({ theme, layout, dismiss, openScreen, navigation, active }
     dismiss();
   }
   const swipeOn = usePanelSwipe(-1, resume);
+  // A ticket made from the chat sheet opens in the sidebar's reader, as an Inbox row's does.
+  const { setTicketOpener } = useChatHost();
+  useEffect(() => {
+    setTicketOpener((source, issueId) => setStack([{ screenId: "issue", params: { issueId, scope: "all", ...sourceParams(source), host: source.hostId } }]));
+    return () => setTicketOpener(null);
+  }, [setTicketOpener]);
   function openFromTicket(target: string, input: PluginOpenScreenInput, inPlace: boolean) {
     const next = readerAfterOpen(latest.current, target, input, inPlace);
     if (next) {
@@ -98,6 +109,7 @@ function SidebarInbox({ theme, layout, dismiss, openScreen, navigation, active }
       {/* Source switching stays in the Inbox; each row shows only when there is a choice to make. */}
       <HostButtons theme={theme} compact />
       <ConnectionSwitcher theme={theme} compact />
+      <SidebarBuild theme={theme} />
       {layout.compact && last.current ? <ResumeRow theme={theme} ticket={last.current} onResume={resume} /> : null}
       <InboxView theme={theme} compact keyboard={!layout.compact} openScreen={openScreen} beforeOpen={() => {
         inWorkspace.current = null;
@@ -126,6 +138,19 @@ function SidebarInbox({ theme, layout, dismiss, openScreen, navigation, active }
         </SidebarTicketNavigation.Provider>
       )}
     </View>
+  );
+}
+
+function SidebarBuild({ theme }: Pick<PluginSidebarViewProps, "theme">) {
+  const { revision, clientCode } = useOwnBuild();
+  const details = [revision, clientCode].filter(Boolean).join(" · ");
+  const label = details || (clientCode === undefined ? "Loading…" : "Unavailable");
+  return (
+    <Text selectable testID="multica-sidebar-build" style={{
+      ...font.caption, color: paletteOf(theme).textMuted, paddingHorizontal: space[3], paddingVertical: space[1],
+    }}>
+      {`Build ${label}`}
+    </Text>
   );
 }
 

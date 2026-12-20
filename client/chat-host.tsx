@@ -39,6 +39,9 @@ export interface ChatHostProps {
   openScreen(input: PluginOpenScreenInput): void;
   // The host of the record the screen shows (a ticket, a pull request, a pinned inbox), else null.
   viewHost: string | null;
+  // Phone: the floating button. The plugin's sidebar view leaves it out and shows Chat among its
+  // Inbox actions instead (SWE-2696), so it covers no rows and no Paseo control.
+  fab?: boolean;
 }
 
 function updatePanel(action: PanelAction) {
@@ -49,7 +52,7 @@ function updatePanel(action: PanelAction) {
   });
 }
 
-export function ChatHost({ theme, compact, params, openScreen, viewHost: recordHost, children }: ChatHostProps & { children: ReactNode }) {
+export function ChatHost({ theme, compact, params, openScreen, viewHost: recordHost, fab: withFab = true, children }: ChatHostProps & { children: ReactNode }) {
   const colors = paletteOf(theme);
   const hosts = useShownHosts();
   const lists = useChatLists(hosts.shown);
@@ -158,7 +161,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
 
   // A phone's own Chat screen (the navigation's Chat) needs no button to itself.
   const chatScreen = compact && params?.section === "chat";
-  const fab = fabBottom(Object.values(clearances), open || keyboard.top !== null || chatScreen || fabHidden);
+  const fab = withFab ? fabBottom(Object.values(clearances), open || keyboard.top !== null || chatScreen || fabHidden) : null;
   // The phone's sheet is a layer over the screen: Escape there closes the sheet, not what is beneath.
   useLayer(compact && open);
 
