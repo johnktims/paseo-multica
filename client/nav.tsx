@@ -24,7 +24,7 @@ import {
 } from "../shared/contracts";
 import { HostPip, HostTag } from "./host-tag";
 import type { HostButton } from "./host-selection";
-import { useHostWaves, waveOrder } from "./host-waves";
+import { railGroups, useHostWaves, waveOrder, type RailGroup } from "./host-waves";
 import { useShownHosts, type ShownHosts } from "./hosts";
 import { blurAfterPointerPress } from "./pointer-focus";
 import { useUnreadCounts, type TicketRef } from "./inbox-data";
@@ -470,9 +470,23 @@ export function Nav({
   const trees = useTrees(hosts.shown);
   const pins = usePins(hosts.shown);
   // Hosts' project lists and pins go in the order the hosts answered, so a slow host's lands below
-  // the rows already shown instead of above them (issue #155).
-  const treeOrder = waveOrder(useHostWaves(hosts.shown.map(sourceKey), trees.map((query) => query.data !== undefined || Boolean(query.error))));
-  const pinOrder = waveOrder(useHostWaves(hosts.shown.map(sourceKey), pins.map((query) => query.data !== undefined || Boolean(query.error))));
+  // the rows already shown instead of above them (issue #155). Pull requests, Agents, Pinned and the
+  // Paseo section sit under them, so a host answering after the first one fills a row held for it, as
+  // a collapsed group, instead of growing the column (`railGroups`).
+  const treeWaves = useHostWaves(hosts.shown.map(sourceKey), trees.map((query) => query.data !== undefined || Boolean(query.error)));
+  const pinWaves = useHostWaves(hosts.shown.map(sourceKey), pins.map((query) => query.data !== undefined || Boolean(query.error)));
+  const treeOrder = waveOrder(treeWaves);
+  const pinOrder = waveOrder(pinWaves);
+  const treeGroups: RailGroup[] = hosts.multi ? railGroups(treeWaves) : treeWaves.map(() => "open");
+  const pinGroups: RailGroup[] = hosts.multi ? railGroups(pinWaves) : pinWaves.map(() => "open");
+  // Late groups the reader opened, by "projects:" or "pinned:" and the host.
+  const [openedGroups, setOpenedGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleGroup = (key: string) =>
+    setOpenedGroups((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
   const { settings } = useViewSettings();
   const projectsOpen = settings.projectsOpen;
   // Multica's sidebar rows: 32 high, 12 in from an 8 px gutter. A phone keeps the type and grows
@@ -564,6 +578,45 @@ export function Nav({
       <HostTag theme={theme} label={hosts.label(hostId)} hostId={hostId} />
     ) : null;
 
+  // The row a late host's group lives in: held (loading) until the host answers, then a toggle with
+  // its count. Same height either way, so filling it moves nothing.
+  const groupRow = (
+    kind: "projects" | "pinned",
+    hostId: string,
+    group: "reserved" | "late",
+    open: boolean,
+    size: number | null,
+    indent: number,
+  ) => {
+    const name = hosts.label(hostId);
+    const what = kind === "projects" ? "projects" : "pinned";
+    const a11y =
+      group === "reserved"
+        ? `Loading ${what} on ${name}`
+        : size === null
+          ? `${kind === "projects" ? "Projects" : "Pinned"} on ${name} didn't load`
+          : `${open ? "Hide" : "Show"} ${size} ${what} on ${name}`;
+    return row(
+      `${kind}-group-${hostId}`,
+      name,
+      open ? "ChevronDown" : "ChevronRight",
+      false,
+      () => {
+        if (group === "late" && size !== null) toggleGroup(`${kind}:${hostId}`);
+      },
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5] }}>
+        <HostPip color={hosts.tint(hostId, theme)} size={6} />
+        {group === "late" ? (
+          <Text style={{ color: colors.textMuted, ...font.caption }}>
+            {size === null ? "!" : size}
+          </Text>
+        ) : null}
+      </View>,
+      indent,
+      a11y,
+    );
+  };
+
   const issuesRows = hosts.multi
     ? hosts.shown.map((source) => (
         <StaleRow
@@ -598,13 +651,24 @@ export function Nav({
         ),
       ];
 
+  const projectIndent = space[4] + space[0.5];
   const projectRows = projectsOpen
     ? treeOrder.flatMap((index) => {
         const source = hosts.shown[index]!;
         const tree = trees[index]?.data;
         const pinned = pins[index]?.data?.projectIds ?? [];
+        const group = treeGroups[index]!;
+        if (group === "hidden") return [];
+        if (group === "reserved") return [groupRow("projects", source.hostId, "reserved", false, null, projectIndent)];
+        const opened = group === "late" && Boolean(tree) && openedGroups.has(`projects:${source.hostId}`);
+        if (group === "late" && !opened) {
+          const toggle = groupRow("projects", source.hostId, "late", false, tree ? allProjects(tree).length : null, projectIndent);
+          return hosts.isStale(source.hostId) ? [<StaleRow key={`ps-${source.hostId}`} stale>{toggle}</StaleRow>] : [toggle];
+        }
         if (!tree) return [];
-        const header = hosts.multi
+        const header = group === "late"
+          ? [groupRow("projects", source.hostId, "late", true, allProjects(tree).length, projectIndent)]
+          : hosts.multi
           ? [
               <View
                 key={`ph-${source.hostId}`}
@@ -643,7 +707,7 @@ export function Nav({
               ) : (
                 count(project.issueCount)
               ),
-              space[4] + space[0.5],
+              projectIndent,
               `Project ${project.title}`,
             ),
           ),
@@ -662,9 +726,17 @@ export function Nav({
     const source = hosts.shown[index]!;
     const data: Pins | undefined = pins[index]?.data;
     const tree = trees[index]?.data;
-    if (!data) return [];
+    const group = pinGroups[index]!;
+    if (group === "hidden") return [];
+    if (group === "reserved") return [groupRow("pinned", source.hostId, "reserved", false, null, 0)];
     const projects = tree ? allProjects(tree) : [];
+    // What a late group counts: the rows it would show (a pinned project needs the host's tree).
+    const size = data ? data.projectIds.filter((id) => projects.some((item) => item.id === id)).length + (data.issues ?? []).length : null;
+    const opened = group === "late" && size !== null && openedGroups.has(`pinned:${source.hostId}`);
+    if (group === "late" && !opened) return [groupRow("pinned", source.hostId, "late", false, size, 0)];
+    if (!data) return [];
     return [
+      ...(group === "late" ? [groupRow("pinned", source.hostId, "late", true, size, 0)] : []),
       ...data.projectIds.flatMap((id) => {
         const project = projects.find((item) => item.id === id);
         if (!project) return [];

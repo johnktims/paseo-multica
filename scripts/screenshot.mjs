@@ -4242,9 +4242,8 @@ const SLOW_MS = 3500;
 async function installMoveSampler(page) {
   await page.evaluate(() => {
     // By DOM node, so two rows with the same text are told apart and a row that is re-rendered in place
-    // (a skeleton filled in) isn't a move. The navigation rail (the 320 px column at x 320-560 on a wide
-    // layout) is left out: rows under its Projects list shift by the section a host adds, which is
-    // counted separately ("rail").
+    // (a skeleton filled in) isn't a move. Elements in the navigation rail (the 320 px column at x 320-560
+    // on a wide layout) are marked "rail" so the log can name them; they fail the check like the rest.
     const seen = new Map();
     window.__moves = { seen, frames: 0 };
     const tick = () => {
@@ -4315,12 +4314,34 @@ async function checkSlowHost(context, label, compact) {
         await shoot(page, `${label}-slow-host-${list.name}-${slow === "Laptop" ? "first" : "second"}-early`);
         await page.waitForTimeout(SLOW_MS + 2500);
         const all = await readMoves(page);
-        const moved = all.filter((entry) => !entry.rail);
+        const moved = all.filter((entry) => entry.max > 2);
         const railWorst = all.filter((entry) => entry.rail).reduce((max, entry) => Math.max(max, entry.max), 0);
-        const worst = moved.reduce((max, entry) => Math.max(max, entry.max), 0);
-        console.log(`${label}: ${list.name}, ${slow} slow: largest move of anything on screen ${worst.toFixed(1)} px (rail ${railWorst.toFixed(1)} px)${moved.length ? ` (${moved.slice(0, 12).map((entry) => `${entry.key.slice(0, 40)} ${entry.first.toFixed(0)}->${entry.last.toFixed(0)}`).join("; ")})` : ""}`);
+        const worst = all.reduce((max, entry) => Math.max(max, entry.max), 0);
+        console.log(`${label}: ${list.name}, ${slow} slow: largest move of anything on screen ${worst.toFixed(1)} px (rail ${railWorst.toFixed(1)} px)${moved.length ? ` (${moved.slice(0, 12).map((entry) => `${entry.rail ? "rail: " : ""}${entry.key.slice(0, 40)} ${entry.first.toFixed(0)}->${entry.last.toFixed(0)}`).join("; ")})` : ""}`);
         if (worst > 2) failures.push(`${list.name} with ${slow} slow moved ${worst.toFixed(1)} px`);
+        // The slow host's projects and pins came in as collapsed groups in rows held for them; they open.
+        if (!compact && list.name === "agents") await expectLateGroups(page, label, slow).catch((error) => failures.push(error.message));
         await shoot(page, `${label}-slow-host-${list.name}-${slow === "Laptop" ? "first" : "second"}-late`);
+      }
+      // A phone's navigation is a screen of its own: open it on a cold start and watch it while the slow
+      // host lands (its rows under Projects must stay put, as in the wide rail), then open the late groups.
+      if (compact) {
+        for (const dir of Object.values(dirs)) setReadDelay(dir, 0);
+        setReadDelay(dirs[slow], SLOW_MS);
+        await page.goto(url);
+        await passOnboarding(page, compact);
+        await openMultica(page, compact);
+        await phoneNavigation(page);
+        await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
+        await installMoveSampler(page);
+        await page.waitForTimeout(SLOW_MS + 2500);
+        const all = await readMoves(page);
+        const moved = all.filter((entry) => entry.max > 2);
+        const worst = all.reduce((max, entry) => Math.max(max, entry.max), 0);
+        console.log(`${label}: navigation, ${slow} slow: largest move ${worst.toFixed(1)} px${moved.length ? ` (${moved.slice(0, 12).map((entry) => `${entry.key.slice(0, 40)} ${entry.first.toFixed(0)}->${entry.last.toFixed(0)}`).join("; ")})` : ""}`);
+        if (worst > 2) failures.push(`the navigation with ${slow} slow moved ${worst.toFixed(1)} px`);
+        await shoot(page, `${label}-slow-host-navigation-${slow === "Laptop" ? "first" : "second"}-late`);
+        await expectLateGroups(page, label, slow).catch((error) => failures.push(error.message));
       }
     }
   } finally {
@@ -4328,6 +4349,28 @@ async function checkSlowHost(context, label, compact) {
     setReadDelay(dirs["Build box"], 0);
   }
   if (failures.length) throw new Error(`${label}: something on screen moved when a slow host landed: ${failures.join("; ")}`);
+}
+
+// A host answering after the first lands in the navigation as "Show N projects on <host>" (and pinned),
+// in the row held for it while it loaded. Opening it shows its rows; closing it puts the column back.
+async function expectLateGroups(page, label, host) {
+  const nav = page.getByTestId("multica-workspace-navigation").filter({ visible: true }).first();
+  const scope = (await nav.count()) ? nav : page;
+  for (const [what, row] of [["projects", /^Project /], ["pinned", /^Pinned (project|issue) /]]) {
+    const toggle = scope.getByRole("button", { name: new RegExp(`^Show \\d+ ${what} on ${host}$`) }).first();
+    await toggle.waitFor({ timeout: 5_000 }).catch(() => {
+      throw new Error(`${label}: no collapsed ${what} group for ${host} in the navigation`);
+    });
+    const before = await scope.getByRole("button", { name: row }).count();
+    await toggle.click();
+    const hide = scope.getByRole("button", { name: new RegExp(`^Hide \\d+ ${what} on ${host}$`) }).first();
+    await hide.waitFor({ timeout: 5_000 });
+    const after = await scope.getByRole("button", { name: row }).count();
+    if (after <= before) throw new Error(`${label}: opening ${host}'s ${what} showed no rows (${before} -> ${after})`);
+    await hide.click();
+    await toggle.waitFor({ timeout: 5_000 });
+    console.log(`${label}: ${host}'s late ${what} open and close (${after - before} rows)`);
+  }
 }
 
 // Paseo's header host picker (it shows once the plugin is on two hosts): the host it names.

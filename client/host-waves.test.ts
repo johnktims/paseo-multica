@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mergeNewestFirst } from "./host-selection.ts";
-import { assignWaves, newWaveState, NO_WAVE, waveOrder } from "./host-waves.ts";
+import { assignWaves, newWaveState, NO_WAVE, railGroups, waveOrder } from "./host-waves.ts";
 
 test("hosts that answer together share a wave; a later host comes after", () => {
   const state = newWaveState();
@@ -38,4 +38,29 @@ test("merging: a later wave's rows go below the earlier ones, however new they a
   assert.deepEqual(mergeNewestFirst(lists([0, 0]), at).map((row) => row.item.id), ["a1", "b1", "a2"]);
   assert.deepEqual(mergeNewestFirst(lists([1, 0]), at).map((row) => row.item.id), ["b1", "a1", "a2"]);
   assert.deepEqual(mergeNewestFirst(lists([0, 1]), at).map((row) => row.item.id), ["a1", "a2", "b1"]);
+});
+
+test("rail groups: nothing held before the first answer, then a row held for each host still waiting", () => {
+  const state = newWaveState();
+  const keys = ["laptop", "build"];
+  assert.deepEqual(railGroups(assignWaves(state, keys, [false, false])), ["hidden", "hidden"]);
+  // Build box answers first: it opens and Laptop holds one row's place.
+  assert.deepEqual(railGroups(assignWaves(state, keys, [false, true])), ["reserved", "open"]);
+  // Laptop answers later: it fills the held row as a collapsed group, whatever Build box does next.
+  assert.deepEqual(railGroups(assignWaves(state, keys, [true, true])), ["late", "open"]);
+  assert.deepEqual(railGroups(assignWaves(state, keys, [true, true])), ["late", "open"]);
+});
+
+test("rail groups: hosts that answer together, or were cached, all open", () => {
+  const state = newWaveState();
+  assert.deepEqual(railGroups(assignWaves(state, ["a", "b", "c"], [true, true, true])), ["open", "open", "open"]);
+  assert.deepEqual(railGroups([]), []);
+});
+
+test("rail groups: a host turned on again comes back late, below the rows shown", () => {
+  const state = newWaveState();
+  assignWaves(state, ["a", "b"], [true, true]);
+  assignWaves(state, ["a"], [true]);
+  assert.deepEqual(railGroups(assignWaves(state, ["a", "b"], [true, false])), ["open", "reserved"]);
+  assert.deepEqual(railGroups(assignWaves(state, ["a", "b"], [true, true])), ["open", "late"]);
 });

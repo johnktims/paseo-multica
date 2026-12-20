@@ -44,3 +44,17 @@ export function useHostWaves(keys: readonly string[], landed: readonly boolean[]
 export function waveOrder(waves: readonly number[]): number[] {
   return waves.map((wave, index) => ({ wave, index })).sort((a, b) => (a.wave === b.wave ? a.index - b.index : a.wave < b.wave ? -1 : 1)).map((entry) => entry.index);
 }
+
+// A section in a fixed column (the navigation's Projects and Pinned) has rows under it that the reader
+// is already looking at, so a host answering later can't grow it without pushing those down. Once the
+// first host has answered, each host still waiting holds one row's place ("reserved"); when it answers
+// later it fills that row as a collapsed group ("late") the reader can open, so nothing below moves.
+// Hosts of the first wave show their rows as usual ("open"). Before any host answers nothing is held:
+// the first answer fills the column the way a skeleton fills in.
+export type RailGroup = "open" | "reserved" | "late" | "hidden";
+
+export function railGroups(waves: readonly number[]): RailGroup[] {
+  const first = Math.min(...waves);
+  const anyLanded = first !== NO_WAVE;
+  return waves.map((wave) => (wave === NO_WAVE ? (anyLanded ? "reserved" : "hidden") : wave === first ? "open" : "late"));
+}
