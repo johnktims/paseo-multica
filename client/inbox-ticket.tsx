@@ -222,7 +222,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
 // "Archived LUM-6." with Undo, above the composer, for ten seconds after leaving a ticket.
 // It slides up into place and back down as it goes, as Multica's toasts do (400 ms).
 // Undo shows the ticket it brought back in place of this one (`onReopen`).
-export function UndoToastRow({ theme, compact, onReopen }: { theme: PluginTheme; compact: boolean; onReopen?(ticket: TicketRef): void }) {
+export function UndoToastRow({ theme, compact, onReopen, sidebar = false }: { theme: PluginTheme; compact: boolean; sidebar?: boolean; onReopen?(ticket: TicketRef): void }) {
   const fabInset = useFabInset();
   const current = useUndoToast();
   const last = useRef(current);
@@ -230,12 +230,16 @@ export function UndoToastRow({ theme, compact, onReopen }: { theme: PluginTheme;
   const toast = current ?? last.current;
   const hover = useWebHover();
   const colors = paletteOf(theme);
-  if (!toast) return null;
   return (
-    <SlideIn testID="undo-row" show={Boolean(current)} appear from="bottom" by={distance.toast} enterMs={duration.toast} exitMs={duration.fast}>
+    <>
+    {sidebar && <View accessibilityLiveRegion="polite" aria-live="polite" aria-atomic
+      style={{ position: "absolute", width: 1, height: 1, overflow: "hidden" }}>
+      {current && <Text style={{ ...font.label }}>{current.text}</Text>}
+    </View>}
+    {toast && <SlideIn testID="undo-row" show={Boolean(current)} appear from="bottom" by={distance.toast} enterMs={duration.toast} exitMs={duration.fast}>
     <View
       accessibilityLabel={toast.text}
-      accessibilityLiveRegion="polite"
+      accessibilityLiveRegion={sidebar ? undefined : "polite"}
       style={{ flexDirection: "row", alignItems: "center", gap: space[2], marginHorizontal: compact ? space[2] : space[6], marginRight: compact && !onReopen ? Math.max(space[2], fabInset) : undefined, marginBottom: space[1.5], paddingLeft: space[3], paddingRight: space[1], paddingVertical: space[1], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.control }}
     >
       <Text numberOfLines={1} style={{ flex: 1, color: colors.text, ...font.label }}>
@@ -255,6 +259,7 @@ export function UndoToastRow({ theme, compact, onReopen }: { theme: PluginTheme;
         <Text style={{ color: colors.link, ...font.label, fontWeight: weight.semibold }}>Undo</Text>
       </Pressable>
     </View>
-    </SlideIn>
+    </SlideIn>}
+    </>
   );
 }
