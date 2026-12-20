@@ -105,3 +105,33 @@ export function setViewed(all: Record<string, string[]>, key: string, path: stri
   for (const stale of keys.slice(0, Math.max(0, keys.length - limit))) delete next[stale];
   return next;
 }
+
+// Where in a diff a row sits, the same for its split and unified rows (layout-flip.ts rememberAnchor).
+export interface RowAnchor {
+  path: string;
+  // The new file's line (the old one for a removed line), null for a file's header or a note.
+  line: number | null;
+}
+
+export function anchorOf(row: Row): RowAnchor {
+  if (row.type === "line") return { path: row.path, line: row.line.new ?? row.line.old ?? null };
+  if (row.type === "split") return { path: row.path, line: row.right?.new ?? row.left?.old ?? null };
+  return { path: row.path, line: null };
+}
+
+// The index of the row `anchor` names: the line itself, else the nearest line after it in that file
+// (a removed line's partner), else the file's header; -1 when the file is gone.
+export function anchorIndex(rows: readonly Row[], anchor: RowAnchor): number {
+  let header = -1;
+  let after = -1;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    if (row.path !== anchor.path) continue;
+    if (header < 0) header = i;
+    if (anchor.line === null) return header;
+    const at = anchorOf(row).line;
+    if (at === anchor.line && (row.type === "line" || row.type === "split")) return i;
+    if (after < 0 && at !== null && at > anchor.line && (row.type === "line" || row.type === "split")) after = i;
+  }
+  return after >= 0 ? after : header;
+}

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { ReviewThread } from "../shared/contracts.ts";
 import { parsePatch } from "../shared/pr-diff.ts";
 import { INITIAL_REVIEW, composerLabel, pendingCount, reviewReducer, savingReview, type ReviewState } from "./pr-review-state.ts";
-import { buildRows, fileIndex, longestLine, setViewed, viewedKey } from "./pr-rows.ts";
+import { anchorIndex, anchorOf, buildRows, fileIndex, longestLine, setViewed, viewedKey } from "./pr-rows.ts";
 
 const [file, other] = parsePatch(
   [
@@ -119,4 +119,25 @@ test("review session: while a queued comment saves, Finish and a second Start wa
   state = reviewReducer(state, { type: "sent", id: 1 });
   assert.equal(savingReview(state.drafts), false);
   assert.equal(reviewReducer(state, { type: "send", pending: true }).drafts.length, 1);
+});
+
+test("the row at a diff's top is found again in the other layout's rows (issue #187)", () => {
+  const options = { collapsed: new Set<string>(), viewed: new Set<string>() };
+  const unified = buildRows([file, other], [], { ...options, split: false });
+  const split = buildRows([file, other], [], { ...options, split: true });
+  // "+2.5", new line 3: the same line in both.
+  const added = unified.findIndex((row) => row.type === "line" && row.line.new === 3);
+  const anchor = anchorOf(unified[added]!);
+  assert.deepEqual(anchor, { path: "src/a.ts", line: 3 });
+  const there = split[anchorIndex(split, anchor)]!;
+  assert.equal(there.type === "split" && there.right?.new, 3);
+  assert.equal(anchorIndex(unified, anchor), added);
+  // A removed line names its old number; the other layout lands on it or the next line after it.
+  const removed = unified.findIndex((row) => row.type === "line" && row.line.kind === "del");
+  const back = anchorIndex(split, anchorOf(unified[removed]!));
+  assert.equal(split[back]!.path, "src/a.ts");
+  assert.notEqual(split[back]!.type, "file");
+  // A header names the file; a file that is gone is -1.
+  assert.equal(anchorIndex(split, { path: "b.md", line: null }), split.findIndex((row) => row.type === "file" && row.path === "b.md"));
+  assert.equal(anchorIndex(split, { path: "gone.ts", line: 4 }), -1);
 });

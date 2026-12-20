@@ -108,10 +108,13 @@ export function MergeBox({ theme, page, issueId, onMerged, focusWhen = false }: 
   const { pr, repo } = page;
   const verdicts = availability(page);
   const modes = mergeModes(verdicts);
-  const [method, setMethod] = useState<MergeMethod>(defaultMergeMethod(repo));
-  const [mode, setMode] = useState<MergeMode | null>(modes.preferred);
-  const [deleteBranch, setDeleteBranch] = useState(repo.deleteBranchOnMerge);
-  const [rebase, setRebase] = useState(false);
+  // The merge choices, per pull request in the session store, so a rotation (issue #187) or the
+  // Manage sheet's copy of this box doesn't put them back to the defaults.
+  const kept = `${prDraftKey(sourceKey(useSource()), pr.repo, pr.number)}:merge`;
+  const [method, setMethod] = useStoredState<MergeMethod>(`${kept}:method`, defaultMergeMethod(repo));
+  const [mode, setMode] = useStoredState<MergeMode | null>(`${kept}:mode`, modes.preferred);
+  const [deleteBranch, setDeleteBranch] = useStoredState(`${kept}:delete-branch`, repo.deleteBranchOnMerge);
+  const [rebase, setRebase] = useStoredState(`${kept}:rebase`, false);
   const activeMode = mode && modes.choices.find((c) => c.mode === mode)?.verdict.ok ? mode : modes.preferred;
   const box = { padding: space[3], gap: space[2], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface } as const;
 

@@ -6384,7 +6384,7 @@ async function checkBoardColumns(page, label) {
   await shoot(page, `${label}-board-columns`);
   // Its end draws more cards (paging per column, idle fill).
   const drawn = after.columns.Todo.cards;
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 30; i++) {
     await page.mouse.wheel(0, 3000);
     await page.waitForTimeout(200);
   }
@@ -9270,6 +9270,26 @@ async function rotatePr(page, label, compact) {
   await openTicket(page, TICKET, "Understood, timeouts only");
   await page.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 101" }).click();
   await v(page.getByLabel("Pull request overview")).waitFor({ timeout: 30_000 });
+  // The merge choices at the end of the conversation: a method and a way to merge other than the
+  // defaults, the update by rebase and deleting the branch. react-native-web leaves aria-checked off
+  // these radios, so they are read from the buttons they name and the checkbox's tick.
+  const mergeBox = v(page.getByLabel("Merge status", { exact: true }));
+  await mergeBox.scrollIntoViewIfNeeded();
+  const radio = (name) => v(page.getByRole("radio", { name, exact: true }));
+  await radio("Rebase and merge").click();
+  await radio("Merge as admin, bypassing the branch rules").click();
+  await radio("Update with a rebase").click();
+  const deleteBox = () => v(page.getByRole("checkbox", { name: /^Delete .* after merging$/ }));
+  const ticked = () => deleteBox().evaluate((el) => el.querySelector("svg") !== null);
+  if (!(await ticked())) await deleteBox().click();
+  await settle(page, 300);
+  const merge = async () => {
+    await v(page.getByText("Rebase and merge as admin", { exact: false })).waitFor({ timeout: 1500 });
+    await v(page.getByText("Rebase branch", { exact: false })).waitFor({ timeout: 1500 });
+    if (!(await ticked())) throw new Error("Delete the branch after merging isn't ticked");
+  };
+  await merge();
+  await rotateThrough(page, label, "a pull request's merge choices", merge);
   await v(page.getByRole("tab", { name: /^Show Files/ })).click();
   if (compact) await button("Show the file list").click();
   await button("Jump to src/payments/retry.ts").click();
@@ -9294,6 +9314,58 @@ async function rotatePr(page, label, compact) {
   await page.keyboard.press("Escape");
   await settle(page, 400);
   await page.goBack().catch(() => {});
+}
+
+// A long diff scrolled to its middle (checkout-web#102's 3,000-line file) comes back at the same
+// line after every size: the row at the top then is still in view, unified or split.
+async function rotatePrPlace(page, label, compact) {
+  const v = (locator) => visibleOf(page, locator);
+  const button = (name) => v(page.getByRole("button", { name, exact: true }));
+  const path = "src/checkout/test-cards.ts";
+  await navTo(page, compact, /^Pull requests, \d+ need your review$/);
+  await v(page.getByRole("button", { name: /^Open pull request lumen-demo\/checkout-web number 102: / })).click();
+  await v(page.getByLabel("Pull request overview")).waitFor({ timeout: 30_000 });
+  await v(page.getByRole("tab", { name: /^Show Files/ })).click();
+  if (compact) await button("Show the file list").click();
+  await button(`Jump to ${path}`).click();
+  await settle(page, 800);
+  const { width, height } = page.viewportSize();
+  for (let i = 0; i < 30; i++) {
+    await page.mouse.move(width / 2, height / 2);
+    await page.mouse.wheel(0, 400);
+    await page.waitForTimeout(60);
+  }
+  await settle(page, 800);
+  // The line nearest the top of the view, fully on screen.
+  const topLine = () => page.evaluate((file) => {
+    const pattern = new RegExp(`^(Added|New line|Line) (\\d+) of ${file.replace(/[.]/g, "\\.")}$`);
+    let best = null;
+    for (const el of document.querySelectorAll("[aria-label]")) {
+      const match = pattern.exec(el.getAttribute("aria-label") ?? "");
+      if (!match) continue;
+      const box = el.getBoundingClientRect();
+      if (box.height === 0 || box.top < 0 || box.bottom > innerHeight) continue;
+      if (!best || box.top < best.top) best = { line: Number(match[2]), top: box.top };
+    }
+    return best?.line ?? null;
+  }, path);
+  const line = await topLine();
+  if (line === null || line < 200) throw new Error(`${label}: the diff didn't scroll into ${path} (top line ${line})`);
+  const same = async () => {
+    const shown = await page.evaluate(({ file, n }) => {
+      for (const el of document.querySelectorAll("[aria-label]")) {
+        const label = el.getAttribute("aria-label") ?? "";
+        if (label !== `Added ${n} of ${file}` && label !== `New line ${n} of ${file}` && label !== `Line ${n} of ${file}`) continue;
+        const box = el.getBoundingClientRect();
+        if (box.height > 0 && box.bottom > 0 && box.top < innerHeight) return true;
+      }
+      return false;
+    }, { file: path, n: line });
+    if (!shown) throw new Error(`line ${line} of ${path} isn't in view (the top line is ${await topLine()})`);
+  };
+  await rotateThrough(page, label, `a long diff scrolled to line ${line}`, same, { shots: "pr-place" });
+  await page.goBack().catch(() => {});
+  await settle(page, 400);
 }
 
 // The section shown (the inbox) and the ticket open in its pane stay after every size.
@@ -9501,6 +9573,7 @@ async function shootRotateSteps(context, page, label, compact) {
   await rotateTicket(page, label, compact);
   await rotateSection(page, label, compact);
   await rotatePr(page, label, compact);
+  await rotatePrPlace(page, label, compact);
   await rotateFilterName(page, label, compact);
   await rotateChat(page, label, compact);
 }
