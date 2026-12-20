@@ -217,6 +217,7 @@ export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNaviga
       onSearch={compact ? () => setSearch(true) : undefined}
       searchRef={searchButton}
       sidebar={Boolean(beforeOpen)}
+      sidebarKeys={keyboard && !search && !noticeKey}
       priorityDrop={beforeOpen ? drop : undefined}
       prioritySeparated={Boolean(excluded?.size)}
       activeLabel={beforeOpen ? "Running" : undefined}

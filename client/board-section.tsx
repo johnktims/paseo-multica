@@ -10,7 +10,7 @@ import { Pressable, RefreshControl, Switch, Text, View, type ScrollView } from "
 import { isOfflineError } from "./host-error";
 import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
-import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
+import { ListEmpty, ListError, StaleRow } from "./list-state";
 import { useIsLocal } from "./local";
 import { type BoardViewName, type IssueCard, setStatusRpc as setIssueStatusRpc, statusesRpc, pinsRpc, setPinRpc, treeRpc } from "../shared/contracts";
 import { AssigneeFilterButton, useAssigneeFilter, useMe } from "./assignee-chips";
@@ -431,14 +431,6 @@ export function BoardSection({ theme, layout, onInbox, onShowTicket, pickerReque
         </View>
       ) : null}
 
-      <HostDownBanner
-        theme={theme}
-        hostIds={[source.hostId]}
-        onRetry={() => {
-          void tree.refetch();
-          void active.refetch();
-        }}
-      />
       {error && hosts.isStale(source.hostId) ? null : error ? (
         <ListError
           theme={theme}
