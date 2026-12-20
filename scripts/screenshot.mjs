@@ -7762,14 +7762,16 @@ async function themeContext(label, scheme, multicaTheme) {
   await page.evaluate((on) => localStorage.setItem("@paseo:plugin-device-settings:multica/appearance", JSON.stringify({ version: 1, values: { multicaTheme: on } })), multicaTheme);
   await page.reload();
   await passOnboarding(page, compact);
-  await openMultica(page, compact);
-  if (compact) {
-    await page.getByRole("button", { name: "New issue", exact: true }).waitFor({ timeout: 30_000 });
-    await navTo(page, compact, /^Issues/);
-  }
-  await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
-  await settle(page, 1000);
+  await themeBoard(page, compact);
   return { context, page, compact };
+}
+
+// Multica opens on the Inbox (SWE-1661), so go to Issues before shooting or opening the board.
+async function themeBoard(page, compact) {
+  await openMultica(page, compact);
+  await navTo(page, compact, /^Issues/);
+  await boardReady(page);
+  await settle(page, 1000);
 }
 
 async function themeTicket(page, compact, name) {
@@ -7841,13 +7843,7 @@ async function shootTheme(label) {
     await shoot(page, `${label}-theme-paseo-themes`);
     await page.goto(url);
     await passOnboarding(page, compact);
-    await openMultica(page, compact);
-    if (compact) {
-      await page.getByRole("button", { name: "New issue", exact: true }).waitFor({ timeout: 30_000 });
-      await navTo(page, compact, /^Issues/);
-    }
-    await page.getByText("Updated ", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
-    await settle(page, 1000);
+    await themeBoard(page, compact);
     await shoot(page, `${label}-theme-paseo-dark-board`);
     await context.close();
   }
