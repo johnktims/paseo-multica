@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mergeNewestFirst } from "./host-selection.ts";
-import { assignWaves, newWaveState, NO_WAVE, pinsLanded, railGroups, waveOrder } from "./host-waves.ts";
+import { assignWaves, newRailState, newWaveState, NO_WAVE, RAIL_FILL_MS, railGroups, railOrder, waveOrder } from "./host-waves.ts";
 
 test("hosts that answer together share a wave; a later host comes after", () => {
   const state = newWaveState();
@@ -40,40 +40,68 @@ test("merging: a later wave's rows go below the earlier ones, however new they a
   assert.deepEqual(mergeNewestFirst(lists([0, 1]), at).map((row) => row.item.id), ["a1", "a2", "b1"]);
 });
 
-test("rail groups: nothing held before the first answer, then a row held for each host still waiting", () => {
-  const state = newWaveState();
+// The navigation's Projects and Pinned (SWE-1468): t is milliseconds since the first answer.
+const both = { tree: true, pins: true };
+const none = { tree: false, pins: false };
+const treeOnly = { tree: true, pins: false };
+const pinsOnly = { tree: false, pins: true };
+
+test("rail groups: nothing held before any answer, then a row held for each host still waiting", () => {
+  const state = newRailState();
   const keys = ["laptop", "build"];
-  assert.deepEqual(railGroups(assignWaves(state, keys, [false, false])), ["hidden", "hidden"]);
-  // Build box answers first: it opens and Laptop holds one row's place.
-  assert.deepEqual(railGroups(assignWaves(state, keys, [false, true])), ["reserved", "open"]);
-  // Laptop answers later: it fills the held row as a collapsed group, whatever Build box does next.
-  assert.deepEqual(railGroups(assignWaves(state, keys, [true, true])), ["late", "open"]);
-  assert.deepEqual(railGroups(assignWaves(state, keys, [true, true])), ["late", "open"]);
+  assert.deepEqual(railGroups(state, keys, [none, none], 0), ["hidden", "hidden"]);
+  // Build box answers at once: it opens, Laptop holds one row.
+  assert.deepEqual(railGroups(state, keys, [none, both], 100), ["reserved", "open"]);
+  // Laptop answers 3.5 s later: it fills the held row collapsed, whatever happens next.
+  assert.deepEqual(railGroups(state, keys, [both, both], 3600), ["late", "open"]);
+  assert.deepEqual(railGroups(state, keys, [both, both], 9000), ["late", "open"]);
+  assert.deepEqual(railOrder(["late", "open"]), [1, 0]);
 });
 
-test("rail groups: hosts that answer together, or were cached, all open", () => {
-  const state = newWaveState();
-  assert.deepEqual(railGroups(assignWaves(state, ["a", "b", "c"], [true, true, true])), ["open", "open", "open"]);
-  assert.deepEqual(railGroups([]), []);
+test("rail groups: hosts complete within the first moment all open, in host order", () => {
+  const state = newRailState();
+  const keys = ["a", "b", "c"];
+  assert.deepEqual(railGroups(state, keys, [treeOnly, none, both], 1000), ["reserved", "reserved", "open"]);
+  assert.deepEqual(railGroups(state, keys, [both, both, both], 1000 + RAIL_FILL_MS), ["open", "open", "open"]);
+  assert.deepEqual(railOrder(["open", "open", "open"]), [0, 1, 2]);
+  assert.deepEqual(railGroups(newRailState(), [], [], 0), []);
+});
+
+test("rail groups: a host shows only with both its tree and its pins (pins first: held)", () => {
+  const state = newRailState();
+  const keys = ["laptop", "build"];
+  // Both hosts' pins answer, Laptop's tree is slow: Laptop holds its rows, its pinned project unnamed.
+  assert.deepEqual(railGroups(state, keys, [pinsOnly, both], 0), ["reserved", "open"]);
+  assert.deepEqual(railGroups(state, keys, [both, both], 3500), ["late", "open"]);
+});
+
+test("rail groups: crossed answers (each host missing a different one) both fill held rows", () => {
+  // Laptop's tree is quick and its pins slow, Build box the other way round: neither is complete in
+  // the first moment, so both hold rows from the first answer and fill them collapsed.
+  const state = newRailState();
+  const keys = ["laptop", "build"];
+  assert.deepEqual(railGroups(state, keys, [treeOnly, pinsOnly], 0), ["reserved", "reserved"]);
+  assert.deepEqual(railGroups(state, keys, [treeOnly, both], 3500), ["reserved", "late"]);
+  assert.deepEqual(railGroups(state, keys, [both, both], 5000), ["late", "late"]);
+  // Held rows keep the hosts' order whichever filled first.
+  assert.deepEqual(railOrder(["reserved", "late"]), [0, 1]);
+  assert.deepEqual(railOrder(["late", "late"]), [0, 1]);
+});
+
+test("rail groups: a tree before its pins never draws (no re-sort when the pins land)", () => {
+  // Laptop's pins are slow and Build box's tree takes 600 ms: Laptop's projects, which the pins
+  // re-sort, stay held until the pins answer.
+  const state = newRailState();
+  const keys = ["laptop", "build"];
+  assert.deepEqual(railGroups(state, keys, [treeOnly, pinsOnly], 0), ["reserved", "reserved"]);
+  assert.deepEqual(railGroups(state, keys, [treeOnly, both], 600), ["reserved", "late"]);
+  assert.deepEqual(railGroups(state, keys, [both, both], 3500), ["late", "late"]);
 });
 
 test("rail groups: a host turned on again comes back late, below the rows shown", () => {
-  const state = newWaveState();
-  assignWaves(state, ["a", "b"], [true, true]);
-  assignWaves(state, ["a"], [true]);
-  assert.deepEqual(railGroups(assignWaves(state, ["a", "b"], [true, false])), ["open", "reserved"]);
-  assert.deepEqual(railGroups(assignWaves(state, ["a", "b"], [true, true])), ["open", "late"]);
-});
-
-test("rail groups: a host's pins that answer before its project tree wait for the tree", () => {
-  const pins = newWaveState();
-  const keys = ["laptop", "build"];
-  // Both hosts' pins answer at once, but Laptop's tree is slow: Laptop's pins hold a row instead of
-  // opening, so its pinned project can't grow the Pinned section when the tree lands.
-  assert.deepEqual(pinsLanded([true, true], [false, true]), [false, true]);
-  assert.deepEqual(railGroups(assignWaves(pins, keys, pinsLanded([true, true], [false, true]))), ["reserved", "open"]);
-  assert.deepEqual(railGroups(assignWaves(pins, keys, pinsLanded([true, true], [true, true]))), ["late", "open"]);
-  // A tree that failed still lets the pins land (its pinned projects can't be named either way).
-  assert.deepEqual(pinsLanded([true], [true]), [true]);
-  assert.deepEqual(pinsLanded([false], [true]), [false]);
+  const state = newRailState();
+  railGroups(state, ["a", "b"], [both, both], 0);
+  railGroups(state, ["a"], [both], 10_000);
+  assert.deepEqual(railGroups(state, ["a", "b"], [both, none], 10_000), ["open", "reserved"]);
+  assert.deepEqual(railGroups(state, ["a", "b"], [both, both], 10_200), ["open", "late"]);
 });

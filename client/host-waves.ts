@@ -45,23 +45,67 @@ export function waveOrder(waves: readonly number[]): number[] {
   return waves.map((wave, index) => ({ wave, index })).sort((a, b) => (a.wave === b.wave ? a.index - b.index : a.wave < b.wave ? -1 : 1)).map((entry) => entry.index);
 }
 
-// A section in a fixed column (the navigation's Projects and Pinned) has rows under it that the reader
-// is already looking at, so a host answering later can't grow it without pushing those down. Once the
-// first host has answered, each host still waiting holds one row's place ("reserved"); when it answers
-// later it fills that row as a collapsed group ("late") the reader can open, so nothing below moves.
-// Hosts of the first wave show their rows as usual ("open"). Before any host answers nothing is held:
-// the first answer fills the column the way a skeleton fills in.
-// Pinned rows name projects from the host's project tree, so a host's pins have answered only once its
-// tree has too: pins that win the first wave while the tree still loads would otherwise grow the
-// Pinned section when the tree lands.
-export function pinsLanded(pins: readonly boolean[], trees: readonly boolean[]): boolean[] {
-  return pins.map((landed, index) => landed && Boolean(trees[index]));
-}
+// The navigation's Projects and Pinned (SWE-1468) have rows under them that the reader is already
+// looking at (Pull requests, Agents, the Paseo section), so a host can't grow them once they are on
+// screen. Each host needs two answers there, its project tree and its pins: projects are listed pinned
+// first, and a pinned project is named from the tree, so a host is "complete" only with both, and
+// nothing of it shows before (its projects never draw in one order and then re-sort).
+//
+// The first answer of any host starts a short window (RAIL_FILL_MS). From then on every host holds one
+// row under Projects and one under Pinned ("reserved"). A host complete within the window shows its
+// rows as usual ("open"): that is the column filling in, like a skeleton. A host complete after it
+// fills its held row as a collapsed group ("late") the reader can open, so nothing below moves,
+// whichever of a host's two answers was the slow one. Before any answer nothing is held ("hidden").
+export const RAIL_FILL_MS = 400;
 
 export type RailGroup = "open" | "reserved" | "late" | "hidden";
 
-export function railGroups(waves: readonly number[]): RailGroup[] {
-  const first = Math.min(...waves);
-  const anyLanded = first !== NO_WAVE;
-  return waves.map((wave) => (wave === NO_WAVE ? (anyLanded ? "reserved" : "hidden") : wave === first ? "open" : "late"));
+export interface RailState {
+  firstAnswerAt: number | null;
+  complete: Map<string, "open" | "late">;
+}
+
+export function newRailState(): RailState {
+  return { firstAnswerAt: null, complete: new Map() };
+}
+
+// `answered[i]`: host i's tree and pins have each answered (with data or an error). Idempotent for the
+// same input, so it is safe to call while rendering. A host no longer shown, or whose answers are gone,
+// forgets its group: turned on again, it comes in like a new answer.
+export function railGroups(
+  state: RailState,
+  keys: readonly string[],
+  answered: readonly { tree: boolean; pins: boolean }[],
+  now: number,
+): RailGroup[] {
+  if (state.firstAnswerAt === null && answered.some((host) => host.tree || host.pins)) state.firstAnswerAt = now;
+  const present = new Set(keys);
+  for (const key of [...state.complete.keys()]) if (!present.has(key)) state.complete.delete(key);
+  return keys.map((key, index) => {
+    const host = answered[index]!;
+    if (!(host.tree && host.pins)) {
+      state.complete.delete(key);
+      return state.firstAnswerAt === null ? "hidden" : "reserved";
+    }
+    let group = state.complete.get(key);
+    if (!group) {
+      group = now - state.firstAnswerAt! <= RAIL_FILL_MS ? "open" : "late";
+      state.complete.set(key, group);
+    }
+    return group;
+  });
+}
+
+// Display order: open hosts first, then the held rows, each in the hosts' own order. A held row keeps
+// its place when it fills, so two late hosts never swap.
+export function railOrder(groups: readonly RailGroup[]): number[] {
+  const open = groups.flatMap((group, index) => (group === "open" ? [index] : []));
+  const held = groups.flatMap((group, index) => (group === "reserved" || group === "late" ? [index] : []));
+  return [...open, ...held];
+}
+
+export function useRailGroups(keys: readonly string[], answered: readonly { tree: boolean; pins: boolean }[]): RailGroup[] {
+  const state = useRef<RailState | null>(null);
+  state.current ??= newRailState();
+  return railGroups(state.current, keys, answered, Date.now());
 }

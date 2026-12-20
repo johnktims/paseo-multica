@@ -24,7 +24,7 @@ import {
 } from "../shared/contracts";
 import { HostPip, HostTag } from "./host-tag";
 import type { HostButton } from "./host-selection";
-import { pinsLanded, railGroups, useHostWaves, waveOrder, type RailGroup } from "./host-waves";
+import { railOrder, useRailGroups, type RailGroup } from "./host-waves";
 import { useShownHosts, type ShownHosts } from "./hosts";
 import { blurAfterPointerPress } from "./pointer-focus";
 import { useUnreadCounts, type TicketRef } from "./inbox-data";
@@ -469,17 +469,19 @@ export function Nav({
   const chatState = chatButtonState(chatLists.rows);
   const trees = useTrees(hosts.shown);
   const pins = usePins(hosts.shown);
-  // Hosts' project lists and pins go in the order the hosts answered, so a slow host's lands below
-  // the rows already shown instead of above them (issue #155). Pull requests, Agents, Pinned and the
-  // Paseo section sit under them, so a host answering after the first one fills a row held for it, as
-  // a collapsed group, instead of growing the column (`railGroups`).
-  const treesLanded = trees.map((query) => query.data !== undefined || Boolean(query.error));
-  const treeWaves = useHostWaves(hosts.shown.map(sourceKey), treesLanded);
-  const pinWaves = useHostWaves(hosts.shown.map(sourceKey), pinsLanded(pins.map((query) => query.data !== undefined || Boolean(query.error)), treesLanded));
-  const treeOrder = waveOrder(treeWaves);
-  const pinOrder = waveOrder(pinWaves);
-  const treeGroups: RailGroup[] = hosts.multi ? railGroups(treeWaves) : treeWaves.map(() => "open");
-  const pinGroups: RailGroup[] = hosts.multi ? railGroups(pinWaves) : pinWaves.map(() => "open");
+  // Projects and Pinned hold still when a host answers late (SWE-1468, `useRailGroups`): a host shows
+  // once its tree and pins have both answered, as usual if that was within a moment of the first
+  // answer, else in a collapsed group filling the row held for it. One host shows as before.
+  const answered = hosts.shown.map((_, index) => ({
+    tree: trees[index]?.data !== undefined || Boolean(trees[index]?.error),
+    pins: pins[index]?.data !== undefined || Boolean(pins[index]?.error),
+  }));
+  const railGroups = useRailGroups(hosts.shown.map(sourceKey), answered);
+  const groups: RailGroup[] = hosts.multi ? railGroups : answered.map(() => "open");
+  const treeOrder = hosts.multi ? railOrder(groups) : groups.map((_, index) => index);
+  const pinOrder = treeOrder;
+  const treeGroups = groups;
+  const pinGroups = groups;
   // Late groups the reader opened, by "projects:" or "pinned:" and the host.
   const [openedGroups, setOpenedGroups] = useState<ReadonlySet<string>>(() => new Set());
   const toggleGroup = (key: string) =>

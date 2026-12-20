@@ -82,7 +82,12 @@ async function route(request) {
     for (const task of newestFirst) if (!active.has(task.status) && !latestFinished.has(task.agent_id)) latestFinished.set(task.agent_id, task);
     return [200, newestFirst.filter((task) => active.has(task.status) || latestFinished.get(task.agent_id) === task)];
   }
-  if (method === "GET" && url.pathname === "/api/pins") return [200, load().pins];
+  if (method === "GET" && url.pathname === "/api/pins") {
+    // comment-control.json's pinsDelayMs slows the pins alone (SWE-1468's navigation timings).
+    const { pinsDelayMs } = readCommentControl();
+    if (pinsDelayMs) await sleep(pinsDelayMs);
+    return [200, load().pins];
+  }
   if (method === "POST" && url.pathname === "/api/pins") {
     const { item_type: itemType, item_id: itemId } = body;
     return [201, mutate((state) => {
