@@ -127,3 +127,18 @@ test("a run whose agent waits on you is still and says so", () => {
   assert.deepEqual([...waitingRunIds(runs, { agentName: "Someone" })], ["r1", "r2"]);
   assert.equal(waitingRunIds(runs, null).size, 0);
 });
+
+test("an item's weight counts the lines of its code blocks", async () => {
+  const { commentWeight, CODE_LINE_WEIGHT } = await import("./ticket-timeline.ts");
+  assert.equal(commentWeight("Plain words, `inline code` and a list:\n\n- one\n- two"), 1);
+  assert.equal(commentWeight("Before\n\n```ts\nconst a = 1;\nconst b = 2;\n```\n\nAfter"), 1 + 2 * CODE_LINE_WEIGHT);
+  assert.equal(commentWeight("~~~\nx\ny\nz\n~~~"), 1 + 3 * CODE_LINE_WEIGHT);
+  // An unclosed fence counts to the end, as Markdown draws it.
+  assert.equal(commentWeight("```\nx\ny"), 1 + 2 * CODE_LINE_WEIGHT);
+  // A thread weighs its root and replies; anything else weighs one.
+  const { itemWeight } = await import("./ticket-timeline.ts");
+  const long = thread("t1", 1);
+  const coded = { ...long, root: { ...long.root, content: "```\nx\n```" }, replies: [{ ...long.root, id: "r1", content: "ok" }] };
+  assert.equal(itemWeight({ kind: "thread", id: "t1", at: at(1), thread: coded, live: [] }), 2 + CODE_LINE_WEIGHT);
+  assert.equal(itemWeight({ kind: "lines", id: "l1", lines: [], collapsed: true }), 1);
+});

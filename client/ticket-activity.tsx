@@ -10,7 +10,7 @@ import { Platform, Pressable, Text, View } from "react-native";
 import { cancelRunRpc, commentRepliesRpc, runTranscriptRpc, type Comment, type CommentCursor, type RunEntry, type Thread } from "../shared/contracts";
 import { Composer } from "./ticket-composer";
 import { useIsLocal } from "./local";
-import { commentRunHint, runDuration, runOutcome, runRowModel, WAITING_HINT, type TimelineItem, type TimelineLine } from "./ticket-timeline";
+import { commentRunHint, itemWeight, runDuration, runOutcome, runRowModel, WAITING_HINT, type TimelineItem, type TimelineLine } from "./ticket-timeline";
 import { Arrive, Collapse, Fade, Spinner, useArrivals, useWebHover } from "./motion-views";
 import { duration } from "./motion";
 import type { Settled } from "./run-settle";
@@ -148,11 +148,15 @@ export function TicketActivity({ theme, compact, issueId, identifier, items, tar
   const latestPending = loose.at(-1);
   const latest = latestPending ? null : latestItem;
   // A long timeline draws the end the page opens on first and the rest while idle (performance
-  // round 3); a link to one comment draws it all.
+  // round 3); a link to one comment draws it all. Opened at the top, the first draw is sized by what
+  // the items cost (code blocks), so a ticket opened again paints its title quickly; opened at the
+  // latest update it keeps the plain count, which measured faster to the newest comment on a phone.
   const shown = useProgressiveWindow(
     items.map((item) => item.id),
     highlightCommentId ? "all" : windowFrom,
     `${issueId}:${windowFrom}`,
+    true,
+    windowFrom === "start" ? (index) => itemWeight(items[index]!) : undefined,
   );
   const agentsKey = agents.map((agent) => `${agent.id}:${agent.name}`).join(",");
   return (
