@@ -1976,6 +1976,7 @@ async function shootLocalUploads(context, label, compact) {
   await openMultica(page, compact);
   await openChatSection(page, compact);
   await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().click();
+  await showChatAgent(page, /^Chat with Fake agent/);
   await page.getByRole("button", { name: /^Chat with Fake agent/ }).first().click();
   const message = page.getByRole("textbox", { name: "Message", exact: true }).filter({ visible: true }).first();
   await message.waitFor({ timeout: 15_000 });
@@ -2285,6 +2286,7 @@ async function shootUploads(context, page, label, compact) {
   chatControl({ replyMs: 1500 });
   await openChatSection(page, compact);
   await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().click();
+  await showChatAgent(page, /^Chat with Builder/);
   await page.getByRole("button", { name: /^Chat with Builder/ }).first().click();
   const message = page.getByRole("textbox", { name: "Message", exact: true }).filter({ visible: true }).first();
   await message.waitFor({ timeout: 15_000 });
@@ -2415,6 +2417,15 @@ async function shootChatHosts(page, label, compact) {
   console.log(`${label}: both hosts' chats in one list; a Build box chat opened from it`);
 }
 
+// The phone's agent choices start closed. Wide dialogs show them as soon as they load.
+async function showChatAgent(page, name) {
+  const agent = page.getByRole("button", { name }).filter({ visible: true }).first();
+  const dropdown = page.getByRole("button", { name: "Choose chat agent", exact: true }).filter({ visible: true }).first();
+  await dropdown.or(agent).first().waitFor({ timeout: 15_000 });
+  if (await dropdown.isVisible() && !await agent.isVisible()) await dropdown.click();
+  await agent.waitFor({ timeout: 15_000 });
+}
+
 async function shootChat(page, label, compact) {
   if (secondHome) return shootChatHosts(page, label, compact);
   const box = page.getByRole("textbox", { name: "Message", exact: true }).filter({ visible: true }).first();
@@ -2446,7 +2457,18 @@ async function shootChat(page, label, compact) {
 
     // New chat with the agent picker.
     await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().click();
-    await page.getByRole("button", { name: /^Chat with Builder/ }).first().waitFor({ timeout: 15_000 });
+    if (compact) {
+      const dropdown = page.getByRole("button", { name: "Choose chat agent", exact: true });
+      await dropdown.waitFor({ timeout: 15_000 });
+      if (await dropdown.getAttribute("aria-expanded") === "true" || await page.getByRole("button", { name: /^Chat with Builder/ }).isVisible()) {
+        throw new Error("New chat showed agent choices before expanding the picker");
+      }
+      await shoot(page, `${label}-chat-agent-collapsed`);
+      await dropdown.click();
+      await dropdown.click();
+      if (await page.getByRole("button", { name: /^Chat with Builder/ }).isVisible()) throw new Error("The chat agent picker didn't collapse");
+    }
+    await showChatAgent(page, /^Chat with Builder/);
     await settle(page, 400);
     await shoot(page, `${label}-chat-new`);
     await page.getByRole("button", { name: /^Chat with Builder/ }).first().click();
@@ -2676,7 +2698,7 @@ async function chatContextChecks(page, label, compact) {
   // New chat creates nothing until a message is sent; the box is focused on both sizes.
   const before = sessions();
   await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).last().click();
-  await page.getByRole("button", { name: /^Chat with Builder/ }).first().waitFor({ timeout: 15_000 });
+  await showChatAgent(page, /^Chat with Builder/);
   await settle(page, 300);
   await shoot(page, `${label}-chat-new-about`);
   await page.getByRole("button", { name: /^Chat with Builder/ }).first().click();
@@ -2695,6 +2717,7 @@ async function chatContextChecks(page, label, compact) {
   console.log(`${label}: New chat made nothing until a message went out; the box was focused`);
   // Send the first message from a new chat: it is made then, named from the text, with the mention.
   await page.getByRole("button", { name: "New chat about LUM-1", exact: true }).filter({ visible: true }).first().click();
+  await showChatAgent(page, /^Chat with Builder/);
   await page.getByRole("button", { name: /^Chat with Builder/ }).first().click();
   await box.waitFor({ timeout: 15_000 });
   const fresh = `Fresh chat about the retries (${label})`;
@@ -3350,6 +3373,7 @@ async function shootEnter(page, label, compact) {
   const newChat = page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first();
   if (await newChat.isVisible().catch(() => false)) {
     await newChat.click();
+    await showChatAgent(page, /^Chat with Builder/);
     await page.getByRole("button", { name: /^Chat with Builder/ }).first().click();
   }
   await chatBox.waitFor({ timeout: 15_000 });
@@ -6899,7 +6923,7 @@ async function shootLocalChat(context, label, compact) {
     await page.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().click();
     await page.getByRole("button", { name: "Work in a scratch folder", exact: true }).first().waitFor({ timeout: 15_000 });
     await page.getByRole("button", { name: "Work in lumen-web", exact: true }).first().click();
-    await page.getByRole("button", { name: "Chat with Fake agent · Echo 1", exact: true }).first().waitFor({ timeout: 15_000 });
+    await showChatAgent(page, "Chat with Fake agent · Echo 1");
     await settle(page, 400);
     await shoot(page, `${label}-local-chat-new`);
     await page.getByRole("button", { name: "Chat with Fake agent · Echo 1", exact: true }).first().click();
@@ -8815,7 +8839,15 @@ async function rotateNewIssue(page, label, compact) {
   };
   // Agent writes it: the agent, the project and the prompt.
   await open();
-  await radio("Docs Bot").click();
+  if (compact) {
+    const dropdown = button("Choose agent");
+    if (await button("Docs Bot").isVisible()) throw new Error("The ticket agent picker opened by default");
+    await dropdown.click();
+    await shoot(page, `${label}-ticket-agent-expanded`);
+    await button("Docs Bot").click();
+  } else {
+    await radio("Docs Bot").click();
+  }
   await box("What the ticket is about").fill("Half a request for the agent to write up");
   await button("Choose project").click();
   await button("Checkout revamp").click();
@@ -8823,7 +8855,13 @@ async function rotateNewIssue(page, label, compact) {
   const agentFields = async () => {
     await box("What the ticket is about").waitFor({ timeout: 1000 });
     await expectValue(box("What the ticket is about"), "Half a request for the agent to write up", "the prompt");
-    if ((await radio("Docs Bot").getAttribute("aria-checked")) !== "true") throw new Error("Docs Bot isn't the picked agent");
+    const dropdown = button("Choose agent");
+    if (await dropdown.isVisible()) {
+      await expectText(dropdown, "Docs Bot", "the agent");
+      if (await button("Docs Bot").isVisible()) throw new Error("The ticket agent picker stayed open");
+    } else if (await radio("Docs Bot").getAttribute("aria-checked") !== "true") {
+      throw new Error("Docs Bot isn't the picked agent");
+    }
     await expectText(button("Choose project"), "Checkout revamp", "the project");
     if (await box("Title").isVisible().catch(() => false)) throw new Error("the Title box shows in Agent writes it");
     const focused = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
@@ -8939,6 +8977,7 @@ async function rotateChat(page, label, compact) {
   await v(page.getByRole("button", { name: "All chats", exact: true })).click();
   // New chat: the agent picked, a message typed, nothing sent yet (the chat is made on the first send).
   await v(page.getByRole("button", { name: "New chat", exact: true })).click();
+  await showChatAgent(page, /^Chat with Builder/);
   await v(page.getByRole("button", { name: /^Chat with Builder/ })).click();
   await message().fill("A first message not sent yet");
   const draft = async () => {
@@ -9267,6 +9306,7 @@ async function shootSidebarChat(context, label, compact) {
   await chat.click();
   await sheet.waitFor({ timeout: 10_000 });
   await sheet.getByRole("button", { name: "New chat", exact: true }).filter({ visible: true }).first().click();
+  await showChatAgent(page, /^Chat with Builder/);
   await page.getByRole("button", { name: /^Chat with Builder/ }).first().click();
   await box.waitFor({ timeout: 15_000 });
   await sheet.getByText("with Builder", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 5_000 });
