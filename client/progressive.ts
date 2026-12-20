@@ -11,7 +11,7 @@
 // (client/auto-scroll.ts) on phones.
 import { useEffect, useRef, useState } from "react";
 
-// Lists this long or shorter draw at once.
+// Lists this long or shorter draw at once (unless their weight says otherwise, firstEdge).
 export const PROGRESSIVE_MIN = 30;
 // What the first draw holds: a screen and more of comments or messages.
 export const PROGRESSIVE_FIRST = 12;
@@ -30,19 +30,40 @@ export interface ListWindow {
 }
 
 // The indices drawn for `ids` with its edge item `edge` (the first drawn from the end, the last drawn
-// from the start); null edge or a short list: everything.
+// from the start); null edge (firstEdge's answer for a short list): everything.
 export function windowOf(ids: readonly string[], from: WindowFrom, edge: string | null): ListWindow {
   const all = { first: 0, last: ids.length - 1, complete: true };
-  if (from === "all" || edge === null || ids.length <= PROGRESSIVE_MIN) return all;
+  if (from === "all" || edge === null) return all;
   const at = ids.indexOf(edge);
   if (at < 0) return all;
   return from === "end" ? { first: at, last: ids.length - 1, complete: at === 0 } : { first: 0, last: at, complete: at === ids.length - 1 };
 }
 
-// The edge to start from, or null to draw everything.
-export function firstEdge(ids: readonly string[], from: WindowFrom): string | null {
-  if (from === "all" || ids.length <= PROGRESSIVE_MIN) return null;
-  return from === "end" ? ids[Math.max(0, ids.length - PROGRESSIVE_FIRST)]! : ids[Math.min(ids.length, PROGRESSIVE_FIRST) - 1]!;
+// The edge to start from, or null to draw everything. The first draw holds PROGRESSIVE_FIRST items,
+// or fewer when `weightOf` (the item at an index, in plain comments' worth) says they cost more: a
+// comment with a long code block draws many times the nodes of a plain one, and a ticket opened again
+// draws its first window in the same frame as its title. It always holds at least one item. With
+// weights, a short list draws at once only when it weighs no more than PROGRESSIVE_MIN plain items
+// (a first page of 18 comments full of code blocks is a long list).
+export function firstEdge(ids: readonly string[], from: WindowFrom, weightOf?: (index: number) => number): string | null {
+  if (from === "all") return null;
+  const weight = (index: number) => (weightOf ? weightOf(index) : 1);
+  if (ids.length <= PROGRESSIVE_MIN) {
+    if (!weightOf) return null;
+    let all = 0;
+    for (let index = 0; index < ids.length && all <= PROGRESSIVE_MIN; index++) all += weight(index);
+    if (all <= PROGRESSIVE_MIN) return null;
+  }
+  // Items join while they fit; the first always does.
+  let total = 0;
+  if (from === "end") {
+    let at = ids.length;
+    while (at > Math.max(0, ids.length - PROGRESSIVE_FIRST) && (at === ids.length || total + weight(at - 1) <= PROGRESSIVE_FIRST)) total += weight(--at);
+    return at === 0 ? null : ids[at]!;
+  }
+  let at = -1;
+  while (at < Math.min(ids.length, PROGRESSIVE_FIRST) - 1 && (at === -1 || total + weight(at + 1) <= PROGRESSIVE_FIRST)) total += weight(++at);
+  return at === ids.length - 1 ? null : ids[at]!;
 }
 
 // The edge after one more step of `step` items, or null once that reaches the end of the list.
@@ -74,13 +95,13 @@ const clock = () => (globalThis as { performance?: { now(): number } }).performa
 
 // The window to draw of `ids`, growing while idle. `listKey` starts it again (another ticket or chat);
 // `from` "all" draws everything at once (a link to one comment needs it drawn); while `active` is
-// false the window keeps what it has and waits.
-export function useProgressiveWindow(ids: readonly string[], from: WindowFrom, listKey: string, active = true): ListWindow {
+// false the window keeps what it has and waits. `weightOf` sizes the first draw (firstEdge).
+export function useProgressiveWindow(ids: readonly string[], from: WindowFrom, listKey: string, active = true, weightOf?: (index: number) => number): ListWindow {
   const [state, setState] = useState<{ key: string; from: WindowFrom; edge: string | null; started: boolean }>(() => ({ key: listKey, from, edge: null, started: false }));
   let current = state;
   if (current.key !== listKey || (from === "all" && current.from !== "all")) current = { key: listKey, from, edge: null, started: false };
   // The first draw that has items picks the edge.
-  if (!current.started && ids.length > 0) current = { ...current, edge: firstEdge(ids, current.from), started: true };
+  if (!current.started && ids.length > 0) current = { ...current, edge: firstEdge(ids, current.from, weightOf), started: true };
   if (current !== state) setState(current);
   const step = useRef(PROGRESSIVE_FIRST);
   const latestIds = useRef(ids);

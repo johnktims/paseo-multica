@@ -20,6 +20,26 @@ export type TimelineItem =
   | { kind: "live"; id: string; at: string; run: RunEntry }
   | { kind: "lines"; id: string; lines: TimelineLine[]; collapsed: boolean };
 
+// What drawing an item costs, in plain comments' worth, for the size of the page's first draw
+// (client/progressive.ts). Paseo's Markdown draws each line of a code block as dozens of nodes, so a
+// comment with a 20-line block costs as much as a screen of plain ones; everything else costs one.
+export const CODE_LINE_WEIGHT = 0.75;
+
+export function commentWeight(content: string): number {
+  let code = 0;
+  let inFence = false;
+  for (const line of content.split("\n")) {
+    if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
+    else if (inFence) code++;
+  }
+  return 1 + code * CODE_LINE_WEIGHT;
+}
+
+export function itemWeight(item: TimelineItem): number {
+  if (item.kind !== "thread") return 1;
+  return [item.thread.root, ...item.thread.replies].reduce((sum, comment) => sum + commentWeight(comment.content), 0);
+}
+
 // Groups of at least this many lines start collapsed into "N activities", except the newest group.
 export const COLLAPSE_MIN = 2;
 

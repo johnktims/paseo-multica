@@ -54,3 +54,26 @@ test("a step fits the idle time it lands in", () => {
   assert.equal(stepFor(20, STEP_TARGET_MS / 2), 10);
   assert.equal(stepFor(20, 0), 1);
 });
+
+test("weights: the first draw stops before an item that would not fit, but always holds one", () => {
+  const list = ids(100);
+  const heavy = (index: number) => (index === 2 ? 16 : 1);
+  assert.equal(firstEdge(list, "start", heavy), "c1");
+  assert.equal(firstEdge(list, "start", () => 1), firstEdge(list, "start"));
+  assert.equal(firstEdge(list, "start", () => 40), "c0");
+  assert.equal(firstEdge(list, "end", (index) => (index === 97 ? 16 : 1)), "c98");
+  assert.equal(firstEdge(list, "end", () => 1), firstEdge(list, "end"));
+});
+
+test("weights: a short list draws at once only when it is light", () => {
+  const list = ids(18);
+  assert.equal(firstEdge(list, "start", () => 1), null);
+  const code = (index: number) => (index % 4 === 1 ? 14 : 1);
+  const edge = firstEdge(list, "start", code);
+  assert.equal(edge, "c0");
+  assert.deepEqual(windowOf(list, "start", edge), { first: 0, last: 0, complete: false });
+  assert.equal(firstEdge(list, "end", code), "c17");
+  assert.equal(firstEdge(list, "all", code), null);
+  // The fill reaches the end of a short list as of a long one.
+  assert.equal(nextEdge(list, "start", edge, 40), null);
+});
