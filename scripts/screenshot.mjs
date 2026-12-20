@@ -8423,6 +8423,20 @@ async function shootNotices(context, label, compact) {
   await visible(page.getByRole("button", { name: "Archive this notification", exact: true })).click();
   await until("Archive didn't reach Multica", async () => calls().includes(`inbox archive ${noticeId}`));
   await row().waitFor({ state: "hidden", timeout: 5000 });
+  if (!compact) {
+    // Z right after archiving it from its pane brings the notice back, once and by its id.
+    const unarchives = () => calls().split("\n").filter((line) => line.includes(`inbox unarchive ${noticeId}`)).length;
+    await settle(page, 400);
+    await page.keyboard.press("z");
+    await until("Z didn't unarchive the notice by its id", async () => unarchives() > 0);
+    await row().waitFor({ timeout: 5000 });
+    await settle(page, 800);
+    if (unarchives() !== 1) throw new Error(`${label}: Z unarchived the notice ${unarchives()} times`);
+    console.log(`${label}: Z after archiving the notice brought it back once`);
+    await visible(page.getByRole("button", { name: "Archive this notification", exact: true })).click();
+    await until("Archive didn't reach Multica again", async () => calls().split("\n").filter((line) => line.includes(`inbox archive ${noticeId}`)).length > 1);
+    await row().waitFor({ state: "hidden", timeout: 5000 });
+  }
   if (/inbox (read|archive) --all|mark-all/.test(calls())) throw new Error(`${label}: a notice action touched every row`);
   console.log(`${label}: the notice opened, read, unread and archived by its id`);
 
