@@ -33,6 +33,7 @@ import { CreateTicketDialog } from "./create-ticket";
 import { useStored } from "./use-stored";
 import { closeNewIssue, useNewIssueOpen } from "./new-issue-draft";
 import { Option, Options, useProjects } from "./field-editors";
+import { ValueDropdown } from "./value-dropdown";
 import { useIsLocal } from "./local";
 import { timeAgo } from "./format";
 import { HostTag } from "./host-tag";
@@ -180,6 +181,7 @@ export function ChatHome({ theme, compact, mode, newRequest, focusRequest, viewH
       {body}
       <NewChatDialog
         theme={theme}
+        compact={compact}
         open={creating}
         page={page}
         onClose={() => setCreating(false)}
@@ -361,7 +363,7 @@ function ChatRowBody({ theme, compact, row, hostLabel, onOpen }: ChatRowProps) {
 
 // --- New chat ------------------------------------------------------------------------------------
 
-function NewChatDialog({ theme, open, page, onClose, onPicked }: { theme: PluginTheme; open: boolean; page: ChatPage | null; onClose(): void; onPicked(source: Source, picked: PickedAgent): void }) {
+function NewChatDialog({ theme, compact, open, page, onClose, onPicked }: { theme: PluginTheme; compact: boolean; open: boolean; page: ChatPage | null; onClose(): void; onPicked(source: Source, picked: PickedAgent): void }) {
   const hosts = useShownHosts();
   const lists = useChatLists(hosts.shown);
   const choices = lists.supported;
@@ -376,7 +378,7 @@ function NewChatDialog({ theme, open, page, onClose, onPicked }: { theme: Plugin
       <Modal.Content style={{ backgroundColor: colors.dialog }}>
         {!open ? null : source ? (
           <SourceProvider source={source}>
-            <AgentChoices theme={theme} onPicked={(picked) => onPicked(source, picked)} />
+            <AgentChoices key={sourceKey(source)} theme={theme} compact={compact} onPicked={(picked) => onPicked(source, picked)} />
           </SourceProvider>
         ) : choices.length === 0 ? (
           <Text style={{ ...font.body, color: colors.textMuted }}>{lists.loading ? "Loading…" : (lists.reasons[0] ?? "None of the hosts on show has chats.")}</Text>
@@ -405,7 +407,7 @@ function NewChatDialog({ theme, open, page, onClose, onPicked }: { theme: Plugin
 // connection each provider's models under its name). On a local connection (issue #106) the agent
 // works in a scratch folder of the plugin's unless you pick a project, where it works in the
 // project's own folder.
-function AgentChoices({ theme, onPicked }: { theme: PluginTheme; onPicked(picked: PickedAgent): void }) {
+function AgentChoices({ theme, compact, onPicked }: { theme: PluginTheme; compact: boolean; onPicked(picked: PickedAgent): void }) {
   const source = useSource();
   const colors = paletteOf(theme);
   const listAgents = useRpc(usableAgentsRpc);
@@ -413,6 +415,7 @@ function AgentChoices({ theme, onPicked }: { theme: PluginTheme; onPicked(picked
   const local = useIsLocal();
   const projects = useProjects();
   const [projectId, setProjectId] = useState<string | null>(null);
+  const [choosingAgent, setChoosingAgent] = useState(false);
   if (agents.error) return <Text style={{ ...font.body, color: colors.danger }}>{`Couldn't load the agents: ${agents.error.message}`}</Text>;
   if (!agents.data) return <Spinner size={iconSize.md} color={colors.textMuted} />;
   return (
@@ -431,16 +434,21 @@ function AgentChoices({ theme, onPicked }: { theme: PluginTheme; onPicked(picked
           </Text>
         </View>
       ) : null}
-      <Text style={{ color: colors.textMuted, ...font.label }}>Chat with which agent? It answers each message you send, one after another.</Text>
+      {!compact && <Text style={{ color: colors.textMuted, ...font.label }}>Chat with which agent? It answers each message you send, one after another.</Text>}
       {agents.data.length === 0 ? (
         <Text style={{ ...font.body, color: colors.textMuted }}>{local ? "No agent providers are on for this host. Turn one on in Paseo's Settings → Providers." : "No agents you can invoke here."}</Text>
       ) : null}
-      {groupChoices(agents.data).map(({ group, items }) => (
+      {compact && agents.data.length > 0 && (
+        <View style={{ flexDirection: "row" }}>
+          <ValueDropdown theme={theme} icon="Bot" accessibilityLabel="Choose chat agent" value="Choose an agent" open={choosingAgent} compact onPress={() => setChoosingAgent(!choosingAgent)} />
+        </View>
+      )}
+      {(!compact || choosingAgent) && groupChoices(agents.data).map(({ group, items }) => (
         <View key={group ?? ""} style={{ gap: space[1] }}>
           {group ? <Text style={{ color: colors.textMuted, ...font.caption, fontWeight: weight.semibold }}>{group}</Text> : null}
           <Options>
             {items.map((agent) => (
-              <Option key={agent.id} theme={theme} label={agent.name} selected={false} accessibilityLabel={`Chat with ${choiceLabel(agent)}`} onPress={() => onPicked({ agentId: agent.id, agentName: agent.name, projectId: local ? projectId : null, projectName: local ? (projects.find((project) => project.id === projectId)?.title ?? null) : null })} />
+              <Option key={agent.id} theme={theme} label={agent.name} selected={false} compact={compact} accessibilityLabel={`Chat with ${choiceLabel(agent)}`} onPress={() => onPicked({ agentId: agent.id, agentName: agent.name, projectId: local ? projectId : null, projectName: local ? (projects.find((project) => project.id === projectId)?.title ?? null) : null })} />
             ))}
           </Options>
         </View>
