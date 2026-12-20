@@ -217,7 +217,8 @@ async function shootLoading(page, label, compact) {
     await page.getByRole("button", { name: TICKET }).first().click();
     await page.getByRole("button", { name: "Loading ticket" }).or(page.getByLabel("Loading ticket")).first().waitFor({ timeout: 10_000 });
     await shoot(page, `${label}-loading-ticket`);
-    await page.getByText("Understood, timeouts only", { exact: false }).first().waitFor({ timeout: 30_000 });
+    // A phone keeps the board mounted behind the ticket, and its card previews this comment hidden.
+    await page.getByText("Understood, timeouts only", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
     await closeTicket(page, compact);
     // A reload empties the client's cache, so the inbox has to be asked for again.
     await page.reload();
@@ -1128,7 +1129,8 @@ async function sampleFrames(page, selector, ms) {
         const samples = [];
         const start = performance.now();
         const tick = () => {
-          const el = document.querySelector(selector);
+          // A phone keeps earlier screens mounted but hidden, so the first match can be one of theirs.
+          const el = [...document.querySelectorAll(selector)].find((node) => node.checkVisibility());
           if (el) {
             const style = getComputedStyle(el);
             samples.push({ t: Math.round(performance.now() - start), opacity: Number(style.opacity), transform: style.transform, height: Math.round(el.getBoundingClientRect().height) });
@@ -1254,7 +1256,8 @@ async function shootMotion(context, page, label, compact) {
 
   // The ticket: the header chip's beam, then the live run row's spinner.
   await page.getByRole("button", { name: /^LUM-1: / }).first().click();
-  await page.getByText("Understood, timeouts only", { exact: false }).first().waitFor({ timeout: 30_000 });
+  // A phone keeps the board mounted behind the ticket, and its card previews this comment hidden.
+  await page.getByText("Understood, timeouts only", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await scrollAllToTop(page);
   const beam = page.getByTestId("beam").filter({ visible: true }).first();
   await beam.waitFor({ timeout: 15_000 });
@@ -6515,7 +6518,8 @@ async function shootLocalWrite(context, label, compact) {
   await page.goto(url);
   await passOnboarding(page, compact);
   await openMultica(page, compact);
-  if (compact) await navTo(page, compact, /^Issues/);
+  // Multica opens on the Inbox (SWE-1661): the board is under Issues.
+  await navTo(page, compact, /^Issues/);
   await page.getByText("LW-", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page, 1000);
 
@@ -6569,7 +6573,7 @@ async function shootLocalWrite(context, label, compact) {
   await page.getByRole("button", { name: "Stop run", exact: true }).first().click();
   await page.getByRole("button", { name: "Confirm stop run" }).click();
   await page.getByText("Stopped Fake agent's run.", { exact: false }).first().waitFor({ timeout: 20_000 });
-  await page.getByText("Done: Also check the image sizes", { exact: false }).first().waitFor({ timeout: 40_000 });
+  await page.getByText("Done: Also check the image sizes", { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 40_000 });
   await settle(page, 1500);
   await page.getByText(/run stopped|stopped/i).first().evaluate((el) => el.scrollIntoView({ block: "center" })).catch(() => {});
   await settle(page, 500);
