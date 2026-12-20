@@ -8,7 +8,7 @@ import { Pressable, Text, View } from "react-native";
 import { TextInput } from "./keyboard";
 import { labelsRpc, PRIORITIES, searchRpc, treeRpc, updateIssueRpc, type IssueChange, type issueRpc } from "../shared/contracts";
 import { fuzzyScore } from "./fuzzy";
-import { buttonBox, buttonLabel, font, iconSize, radii, space } from "./tokens";
+import { buttonBox, buttonLabel, font, heights, iconSize, radii, space } from "./tokens";
 import { useCompactKeys } from "./shortcut-runtime";
 import { useChoiceFocus } from "./choice-focus";
 import { paletteOf } from "./palette";
@@ -63,6 +63,7 @@ export function Option({
   accessibilityLabel,
   focus,
   focused = false,
+  compact,
 }: {
   theme: PluginTheme;
   label: string;
@@ -75,6 +76,7 @@ export function Option({
   // Keyboard focus from useChoiceFocus (issue #153): its ref and focus handlers, and whether it has it.
   focus?: { ref(node: unknown): void; onFocus(): void; onBlur(): void };
   focused?: boolean;
+  compact?: boolean;
 }) {
   const colors = paletteOf(theme);
   return (
@@ -88,6 +90,7 @@ export function Option({
       style={{
         flexDirection: "row",
         alignItems: "center",
+        minHeight: compact ? heights.tap : undefined,
         gap: space[1.5],
         paddingHorizontal: space[2.5],
         paddingVertical: space[1.5],

@@ -20,7 +20,7 @@
 // - search: the Search screen, while its input doesn't have focus
 // - chat: the chat sheet open over a phone's screen
 // - global: on any Paseo screen (issue #105: the chat's keys open it from outside Multica too)
-export type ShortcutScope = "nav" | "inbox" | "board" | "ticket" | "pr" | "composer" | "search" | "chat" | "global";
+export type ShortcutScope = "nav" | "inbox" | "sidebar-inbox" | "board" | "ticket" | "pr" | "composer" | "search" | "chat" | "global";
 
 export const SHORTCUT_GROUPS = ["General", "Go to", "Search", "Inbox", "Board", "Issue", "Pull request", "Writing"] as const;
 export type ShortcutGroup = (typeof SHORTCUT_GROUPS)[number];
@@ -97,6 +97,11 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: "inbox.next", title: "Next notification", group: "Inbox", combo: "J", scope: "inbox" },
   { id: "inbox.previous", title: "Previous notification", group: "Inbox", combo: "K", scope: "inbox" },
   { id: "inbox.archive", title: "Archive", group: "Inbox", combo: "E", scope: "inbox" },
+  { id: "sidebar-inbox.next", title: "Next sidebar notification", group: "Inbox", combo: "J", scope: "sidebar-inbox" },
+  { id: "sidebar-inbox.previous", title: "Previous sidebar notification", group: "Inbox", combo: "K", scope: "sidebar-inbox" },
+  { id: "sidebar-inbox.archive", title: "Archive sidebar notification", group: "Inbox", combo: "E", scope: "sidebar-inbox" },
+  { id: "sidebar-inbox.unread", title: "Mark sidebar notification read or unread", group: "Inbox", combo: "U", scope: "sidebar-inbox" },
+  { id: "sidebar-inbox.undo", title: "Undo sidebar notification action", group: "Inbox", combo: "Z", scope: "sidebar-inbox" },
   { id: "inbox.snooze", title: "Snooze", group: "Inbox", combo: "H", scope: "inbox" },
   { id: "inbox.unread", title: "Mark read or unread", group: "Inbox", combo: "U", scope: "inbox" },
   { id: "inbox.undo", title: "Undo", group: "Inbox", combo: "Z", scope: "inbox" },
