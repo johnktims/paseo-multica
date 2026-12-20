@@ -23,8 +23,9 @@ import { noteLayout } from "./layout-flip";
 // the sidebar view) passes `keys`, its theme and layout, for the keyboard shortcuts it takes, and
 // `paseo`, Paseo's navigation, for opening Paseo's workspaces, agents and terminals (paseo-nav.tsx).
 // A screen passes `chat` too: the chat button and panel every screen has (chat-host.tsx, issue #105),
-// opened on the host of the screen's record.
-export function ScreenRoot({ screenHost, source, pin, keys, paseo, chat, children }: { screenHost: string; source?: Source; pin?: Source; keys?: { theme: PluginTheme; compact: boolean }; paseo?: PaseoNavInput; chat?: Omit<ChatHostProps, "viewHost">; children: ReactNode }) {
+// opened on the host of the screen's record. `linkChips: false` keeps the chat without the chips (the
+// phone's sidebar view, whose reader has never opened them).
+export function ScreenRoot({ screenHost, source, pin, keys, paseo, chat, linkChips = true, children }: { screenHost: string; source?: Source; pin?: Source; keys?: { theme: PluginTheme; compact: boolean }; paseo?: PaseoNavInput; chat?: Omit<ChatHostProps, "viewHost">; linkChips?: boolean; children: ReactNode }) {
   // Before the children render, so their first calls reach this host (host-links.ts).
   noteOwnHost(screenHost);
   if (keys) noteLayout(keys.compact);
@@ -36,7 +37,7 @@ export function ScreenRoot({ screenHost, source, pin, keys, paseo, chat, childre
   usePriorityTickets();
   useOutboxRuntime(cache);
   // Chips under text bodies open pull requests and tickets with the screen's openScreen (issue #126).
-  const links = useMemo(() => (chat ? { openScreen: chat.openScreen, screenHost, compact: chat.compact } : null), [chat?.openScreen, screenHost, chat?.compact]);
+  const links = useMemo(() => (chat && linkChips ? { openScreen: chat.openScreen, screenHost, compact: chat.compact } : null), [chat?.openScreen, screenHost, chat?.compact, linkChips]);
   const body = (
     <LinkOpenProvider value={links}>
     <PaseoNavProvider input={paseo}>
