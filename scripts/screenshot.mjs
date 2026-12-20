@@ -3107,11 +3107,16 @@ async function shootChatEverywhere(page, label, compact) {
   // Paseo's sidebar has no Chat item (issue #120): the Chat button beside New issue in the Multica
   // navigation (the rail, or the phone's home) opens it, and Paseo's sidebar lists only Multica.
   await openMultica(page, compact);
-  // An older build reopened the last ticket from the sidebar: step back to the board if so.
+  // An older build reopened the last ticket from the sidebar: step back to the board if so. A phone
+  // reopens the section it showed last (the inbox here), where Back would leave Multica: open its
+  // navigation instead, the home with New issue.
   const newIssueButton = page.getByRole("button", { name: "New issue", exact: true }).first();
   if (!(await newIssueButton.waitFor({ timeout: 8000 }).then(() => true, () => false))) {
-    if (!compact) await page.getByRole("button", { name: "Back to board" }).first().waitFor({ timeout: 8000 }).catch(() => {});
-    await closeTicket(page, compact);
+    if (compact) await phoneNavigation(page);
+    else {
+      await page.getByRole("button", { name: "Back to board" }).first().waitFor({ timeout: 8000 }).catch(() => {});
+      await closeTicket(page, compact);
+    }
   }
   await page.getByRole("button", { name: "New issue", exact: true }).first().waitFor({ timeout: 30_000 });
   if (!compact) {
