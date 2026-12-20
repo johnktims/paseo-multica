@@ -9329,6 +9329,157 @@ async function rotateFilterName(page, label, compact) {
   await name().waitFor({ state: "hidden" });
 }
 
+// A ticket's field pickers with a search typed (issue #187): the labels filter, then a blocker search
+// with its results, still open with the same text (and the properties shown) after every size.
+async function rotatePickers(page, label, compact) {
+  const v = (locator) => visibleOf(page, locator);
+  const button = (name) => v(page.getByRole("button", { name, exact: true }));
+  const box = (name) => v(page.getByRole("textbox", { name, exact: true }));
+  await navTo(page, compact, /^Issues/);
+  await boardReady(page);
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  const showProperties = async () => {
+    const show = page.getByRole("button", { name: "Show properties", exact: true }).filter({ visible: true });
+    if (await show.count()) await show.first().click();
+  };
+  await showProperties();
+  await button("Change labels").click();
+  await box("Filter labels").fill("secu");
+  await button("security").waitFor({ timeout: 5000 });
+  const labels = async () => {
+    await expectValue(box("Filter labels"), "secu", "the labels filter");
+    if (!(await button("security").isVisible())) throw new Error("the labels filter's match isn't shown");
+    if (await button("feature").isVisible()) throw new Error("the labels filter shows labels it doesn't match");
+  };
+  await rotateThrough(page, label, "the labels picker's search", labels, { shots: "labels" });
+  await button("Close labels editor").click();
+  await box("Filter labels").waitFor({ state: "hidden", timeout: 5000 });
+  await button("Change blocked by").click();
+  await box("Add a blocker: search tickets").fill("glossary");
+  const result = () => v(page.getByRole("button", { name: /^LUM-18 / }));
+  await result().waitFor({ timeout: 10_000 });
+  const blockers = async () => {
+    await expectValue(box("Add a blocker: search tickets"), "glossary", "the blocker search");
+    await result().waitFor({ timeout: 1000 });
+  };
+  await rotateThrough(page, label, "the blocker picker's search and results", blockers);
+  await button("Close blocked by editor").click();
+  await box("Add a blocker: search tickets").waitFor({ state: "hidden", timeout: 5000 });
+  // Hidden by hand on the wide layout (the panel's Hide properties), a picker and its search are
+  // gone: not back after the flip to the phone, nor on the next visit.
+  await button("Change labels").click();
+  await box("Filter labels").fill("secu");
+  await page.setViewportSize({ width: 844, height: 390 });
+  await settle(page, 1000);
+  await expectValue(box("Filter labels"), "secu", "the labels filter in landscape");
+  await button("Hide properties").click();
+  await box("Filter labels").waitFor({ state: "hidden", timeout: 5000 });
+  await page.setViewportSize(SIZES[label]);
+  await settle(page, 1000);
+  const noFilter = async (where) => {
+    await showProperties();
+    await settle(page, 300);
+    if (await page.getByRole("textbox", { name: "Filter labels", exact: true }).filter({ visible: true }).count()) throw new Error(`${label}: the labels picker hidden in landscape came back ${where}`);
+  };
+  await noFilter("after the flip");
+  await closeTicket(page, compact);
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  await noFilter("on the next visit");
+  // Closed, it stays closed: a later visit starts without the search.
+  await page.setViewportSize(label === "phone" ? { width: 844, height: 390 } : { width: 390, height: 844 });
+  await settle(page, 1000);
+  if (await page.getByRole("textbox", { name: "Filter labels", exact: true }).filter({ visible: true }).count()) throw new Error(`${label}: a closed labels picker came back after a flip`);
+  await page.setViewportSize(SIZES[label]);
+  await settle(page, 1000);
+  await closeTicket(page, compact);
+}
+
+// Snooze's Pick a time with a later day and a time typed, from an inbox ticket's Snooze and from a
+// row's actions menu, still there after every size; nothing is snoozed.
+async function rotateSnooze(page, label, compact) {
+  const v = (locator) => visibleOf(page, locator);
+  const button = (name) => v(page.getByRole("button", { name, exact: true }));
+  const time = () => v(page.getByRole("textbox", { name: "Time of day", exact: true }));
+  const dayOf = async () => (await v(page.getByLabel(/^Day: /)).getAttribute("aria-label", { timeout: 2000 })) ?? "";
+  const fillPicker = async () => {
+    await v(page.getByRole("menuitem", { name: "Pick a time to snooze until", exact: true })).click();
+    await time().waitFor({ timeout: 5000 });
+    await button("Later day").click();
+    await time().fill("4:15 PM");
+    await settle(page, 300);
+    return dayOf();
+  };
+  const sameFor = (day) => async () => {
+    await expectValue(time(), "4:15 PM", "the time typed");
+    const now = await dayOf();
+    if (now !== day) throw new Error(`the day is ${JSON.stringify(now)}, not ${JSON.stringify(day)}`);
+  };
+  await navTo(page, compact, /^Inbox, \d+ unread$/);
+  const target = "Push notifications arrive twice";
+  await v(page.getByRole("button", { name: new RegExp(`^${target}.*, (un)?read$`) })).click();
+  await v(page.getByText(target, { exact: false })).waitFor({ timeout: 15_000 });
+  await settle(page, 600);
+  await button("Snooze this ticket").click();
+  const day = await fillPicker();
+  await rotateThrough(page, label, "an inbox ticket's Pick a time", async () => {
+    await v(page.getByText(target, { exact: false })).waitFor({ timeout: 1500 });
+    await sameFor(day)();
+  }, { shots: "snooze" });
+  await button("Back to snooze times").click();
+  await page.keyboard.press("Escape").catch(() => {});
+  await button("Snooze this ticket").click().catch(() => {});
+  await settle(page, 400);
+  if (await page.getByRole("textbox", { name: "Time of day", exact: true }).filter({ visible: true }).count()) throw new Error(`${label}: Pick a time reopened by itself`);
+  if (compact) await page.goBack();
+  await rotateSnoozeRow(page, label, compact, target);
+}
+
+// A row's actions menu: Snooze ▸, then Pick a time, from the inbox list itself (no ticket opened), so
+// the desktop pass checks it too.
+async function rotateSnoozeRow(page, label, compact, skip = null) {
+  const v = (locator) => visibleOf(page, locator);
+  const button = (name) => v(page.getByRole("button", { name, exact: true }));
+  const time = () => v(page.getByRole("textbox", { name: "Time of day", exact: true }));
+  const dayOf = async () => (await v(page.getByLabel(/^Day: /)).getAttribute("aria-label", { timeout: 2000 })) ?? "";
+  if (!(await page.getByRole("tab", { name: "Show Archived", exact: true }).filter({ visible: true }).count())) await navTo(page, compact, /^Inbox, \d+ unread$/);
+  await v(page.getByRole("tab", { name: "Show Archived", exact: true })).waitFor({ timeout: 10_000 });
+  // Wide rows have an actions button; a phone's row opens the same menu on a long press.
+  const rows = page.getByRole("button", { name: /, (un)?read$/ });
+  const opener = compact
+    ? v(skip ? rows.filter({ hasNotText: skip }) : rows)
+    : v(page.getByRole("button", { name: /^Actions for / }));
+  await opener.waitFor({ timeout: 10_000 });
+  await opener.click(compact ? { delay: 900 } : {});
+  await button("Snooze").click();
+  await v(page.getByRole("menuitem", { name: "Pick a time to snooze until", exact: true })).click();
+  await time().waitFor({ timeout: 5000 });
+  await button("Later day").click();
+  await time().fill("4:15 PM");
+  await settle(page, 300);
+  const day = await dayOf();
+  await rotateThrough(page, label, "a row menu's Pick a time", async () => {
+    await expectValue(time(), "4:15 PM", "the time typed");
+    const now = await dayOf();
+    if (now !== day) throw new Error(`the day is ${JSON.stringify(now)}, not ${JSON.stringify(day)}`);
+    // One sheet, not one per mounted copy of the list.
+    const sheets = await page.getByRole("textbox", { name: "Time of day", exact: true }).count();
+    if (sheets !== 1) throw new Error(`${sheets} Pick a time boxes are drawn`);
+  }, { shots: compact ? null : "snooze-row" });
+  await button("Back to snooze times").click();
+  await button("Back to actions").click();
+  await page.keyboard.press("Escape").catch(() => {});
+  await settle(page, 400);
+  if (snoozeCallCount() > 0) throw new Error(`${label}: the rotation snoozed something`);
+}
+
+function snoozeCallCount() {
+  try {
+    return (readFileSync(join(home, "fake-multica", "calls.log"), "utf8").match(/inbox snooze/g) ?? []).length;
+  } catch {
+    return 0;
+  }
+}
+
 async function shootRotate(context, page, label, compact) {
   try {
     await shootRotateSteps(context, page, label, compact);
@@ -9340,9 +9491,13 @@ async function shootRotate(context, page, label, compact) {
 
 async function shootRotateSteps(context, page, label, compact) {
   await rotateNewIssue(page, label, compact);
+  if (!compact) await rotateSnoozeRow(page, label, compact);
   // A ticket opened in place on a wide layout has no phone equivalent to come back to (the phone shows
-  // screens), so the screens below start from a phone.
+  // screens), so the screens below start from a phone. The phone pass crosses into the wide layout
+  // (844, 932 and 678 wide) and back, so each is checked on both layouts there.
   if (!compact) return;
+  await rotatePickers(page, label, compact);
+  await rotateSnooze(page, label, compact);
   await rotateTicket(page, label, compact);
   await rotateSection(page, label, compact);
   await rotatePr(page, label, compact);

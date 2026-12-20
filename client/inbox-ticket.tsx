@@ -4,6 +4,8 @@ import { activeTicketInput } from "./active-tickets";
 import { parseSourceKey } from "./source-key";
 import { useRef, useState } from "react";
 import { SnoozeMenu } from "./snooze-menu";
+import { useStoredState } from "./use-stored";
+import { clearDrafts } from "./drafts";
 import { isNoticeId } from "../shared/contracts";
 import { Pressable, Text, View } from "react-native";
 import { activeInboxPage, useFilteredInboxRows, useInboxActions, type TicketRef, type Until } from "./inbox-data";
@@ -52,7 +54,6 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
   const source = sourceOf(ticket);
   const { issueId } = ticket;
   const colors = paletteOf(theme);
-  const [panel, setPanel] = useState<"snooze" | null>(null);
   const hosts = useShownHosts();
   const opener = useOpener(openScreen);
   // The next row after archive or snooze, and ‹ ›, walk the rows the filters show (issue #138).
@@ -61,6 +62,13 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
   const rows = compact ? inboxRows.filter((candidate) => !isNoticeId(candidate.issueId)) : inboxRows;
   const { act, undo, restore } = useInboxActions();
   const key = rowKey(source.hostId, issueId, source.connection);
+  // The snooze times shown, and the time being picked, kept across a layout flip (issue #187).
+  const snoozeKey = `inbox-ticket:snooze:${key}`;
+  const [panel, setPanelStored] = useStoredState<"snooze" | null>(`${snoozeKey}:panel`, null, { afterFlip: true });
+  const setPanel = (next: "snooze" | null) => {
+    if (next === null) clearDrafts(`${snoozeKey}:menu`);
+    setPanelStored(next);
+  };
   const triageInDrawer = useInboxSidebar();
   const row = triageInDrawer ? undefined : rows.find((candidate) => candidate.key === key);
   const rapid = useRapid({
@@ -180,7 +188,7 @@ function InboxTicketBody({ theme, compact, ticket, onSelect, openScreen, hostKey
     ...(compact ? [{ label: "Jump to next", checked: rapid.on, onPress: () => rapid.setOn(!rapid.on) }] : []),
   ];
   // The snooze times (issue #151): each with when it ends, then Pick a time; keyboard on wide layouts.
-  const actionsPanel = row && panel ? <SnoozeMenu theme={theme} compact={compact} onPick={(until) => leave("snooze", until)} onClose={closeSnooze} /> : null;
+  const actionsPanel = row && panel ? <SnoozeMenu theme={theme} compact={compact} onPick={(until) => leave("snooze", until)} onClose={closeSnooze} storeKey={`${snoozeKey}:menu`} /> : null;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.page }}>

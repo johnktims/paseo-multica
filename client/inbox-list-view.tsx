@@ -18,7 +18,7 @@ import { inboxListId, resetKept, type BulkOutcome, type FilteredInboxRows, useIn
 import { isPlacedBack, resetOrder } from "./inbox-order";
 import { bulkConfirmText, bulkLabel, bulkResultText, bulkRows, bulkScope, countText, markReadLabel, markReadText, quietNotes, type OptionContext } from "./inbox-filter";
 import { FILTER_BAR_HEIGHT, InboxFilterBar, type FilterPage } from "./inbox-filter-view";
-import { readDraft } from "./drafts";
+import { clearDrafts, readDraft, writeDraft } from "./drafts";
 import { justFlipped } from "./layout-flip";
 import { useStored } from "./use-stored";
 import { usePresets } from "./inbox-preset-data";
@@ -68,6 +68,7 @@ interface InboxListProps {
 const ROW_SHORTCUTS: Partial<Record<string, string>> = { archive: "inbox.archive", read: "inbox.unread", unread: "inbox.unread" };
 
 type Menu = { kind: "row"; row: HostRow; stage: "main" | "snooze" } | { kind: "header"; stage: "main" | "confirm" } | null;
+type StoredMenu = { kind: "row"; rowKey: string; stage: "main" | "snooze" } | { kind: "header"; stage: "main" | "confirm" } | null;
 
 // What the last scoped bulk action did (SWE-1677): said under the filter line, with Retry for the
 // sources that failed (only their rows).
@@ -75,7 +76,6 @@ type BulkResult = { view: string; text: string; action: "read" | "archive"; fail
 
 export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue, onOpenNavigation, onSearch, searchRef, onActive, active, sidebar, sidebarKeys, priorityDrop, prioritySeparated = false, activeLabel = "Active", selectedKey, onOpen, chatButton = false }: InboxListProps) {
   const colors = paletteOf(theme);
-  const [menu, setMenu] = useState<Menu>(null);
   const [swiped, setSwiped] = useState<string | null>(null);
   const hosts = useShownHosts();
   const tab = page === "updates" ? "inbox" : page;
@@ -115,6 +115,37 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   const pull = usePullRefresh(list.refetch);
   const fabInset = useFabInset();
   const { rows } = list;
+  // The row's or header's menu, kept across a layout flip with the snooze time being picked in it
+  // (issue #187).
+  const menuKey = `inbox-list:menu:${sidebar ? "sidebar" : "screen"}:${hosts.screenHost}`;
+  // Every copy mounted after a flip restores it, but only the copy that owns it draws the sheet: the
+  // last to mount (the top screen, drawn after the covered ones) or to open a menu by hand. Otherwise
+  // a covered copy of the list (the phone home's) would open the same sheet over it.
+  const [savedMenu, setSavedMenu] = useStored<StoredMenu>(menuKey);
+  const [storedMenu, setStoredMenuState] = useState<StoredMenu>(() => (justFlipped() ? readDraft<StoredMenu>(menuKey) ?? null : null));
+  const ownerKey = `${menuKey}#owner`;
+  const [owner] = useStored<string>(ownerKey);
+  const [token] = useState(() => `menu-${Math.random().toString(36).slice(2)}`);
+  useEffect(() => {
+    if (storedMenu) writeDraft(ownerKey, token);
+    return () => {
+      if (readDraft(ownerKey) === token) writeDraft(ownerKey, null);
+    };
+  }, []);
+  useEffect(() => {
+    if (savedMenu === null) setStoredMenuState(null);
+  }, [savedMenu]);
+  const setStoredMenu = (next: StoredMenu) => {
+    setStoredMenuState(next);
+    writeDraft(ownerKey, next ? token : null);
+    setSavedMenu(next);
+  };
+  const menuRow = storedMenu?.kind === "row" ? rows.find((candidate) => candidate.key === storedMenu.rowKey) : undefined;
+  const menu: Menu = storedMenu?.kind === "row" ? (menuRow ? { kind: "row", row: menuRow, stage: storedMenu.stage } : null) : storedMenu;
+  function setMenu(next: Menu) {
+    if (next?.kind !== "row" || next.stage !== "snooze") clearDrafts(`${menuKey}:snooze`);
+    setStoredMenu(next?.kind === "row" ? { kind: "row", rowKey: next.row.key, stage: next.stage } : next);
+  }
   const counts = useUnreadCounts(hosts.shown);
   // The whole inbox's, filters or not.
   const unread = !split && tab === "inbox" ? unreadCount(list.all) : counts.total;
@@ -323,6 +354,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
             header={choice("‹ Back", () => setMenu({ ...menu, stage: "main" }), "Back to actions")}
             onPick={(until) => runRowAction(row, "snooze", until)}
             onClose={() => setMenu({ ...menu, stage: "main" })}
+            storeKey={`${menuKey}:snooze`}
           />
         );
       }
@@ -669,7 +701,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
           </Modal.Content>
         </Modal>
       )}
-      <Modal title={menu?.kind === "row" ? menu.row.title : "Inbox"} open={menu !== null} onOpenChange={(isOpen) => !isOpen && setMenu(null)}>
+      <Modal title={menu?.kind === "row" ? menu.row.title : "Inbox"} open={menu !== null && owner === token} onOpenChange={(isOpen) => !isOpen && setMenu(null)}>
         <Modal.Content>{menuBody()}</Modal.Content>
       </Modal>
     </View>

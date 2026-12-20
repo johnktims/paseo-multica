@@ -13,6 +13,8 @@ import { nearestPreset } from "./snooze-times";
 import { paletteOf } from "./palette";
 import { choiceKey } from "./choice-keys";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
+import { useStoredState } from "./use-stored";
+import { writeDraft } from "./drafts";
 
 // What the host is told: the time (`at`), and the nearest preset for a host whose plugin predates it.
 export interface SnoozeUntil {
@@ -40,9 +42,12 @@ interface SnoozeMenuProps {
   variant?: "panel" | "list";
   // Shown above the choices in the "list" variant ("‹ Back").
   header?: ReactNode;
+  // Where Pick a time and what is typed in it are kept, so they survive a layout flip (issue #187);
+  // the owner clears it (clearDrafts) when the menu closes.
+  storeKey: string;
 }
 
-export function SnoozeMenu({ theme, compact, onPick, onClose, variant = "panel", header }: SnoozeMenuProps) {
+export function SnoozeMenu({ theme, compact, onPick, onClose, variant = "panel", header, storeKey }: SnoozeMenuProps) {
   const colors = paletteOf(theme);
   // The times are taken when the menu opens (and again each minute it stays open).
   const [now, setNow] = useState(() => new Date());
@@ -51,7 +56,7 @@ export function SnoozeMenu({ theme, compact, onPick, onClose, variant = "panel",
     return () => clearInterval(timer);
   }, []);
   const choices = useMemo(() => snoozeChoices(now, SNOOZE_FORMAT), [now]);
-  const [picking, setPicking] = useState(false);
+  const [picking, setPicking] = useStoredState(`${storeKey}:picking`, false, { afterFlip: true });
   const [active, setActive] = useState(0);
   const items = useRef<unknown[]>([]);
   const keyboard = !compact && Platform.OS === "web";
@@ -87,7 +92,10 @@ export function SnoozeMenu({ theme, compact, onPick, onClose, variant = "panel",
   };
 
   if (picking) {
-    return <TimePicker theme={theme} compact={compact} variant={variant} onPick={onPick} onBack={() => setPicking(false)} />;
+    return <TimePicker theme={theme} compact={compact} variant={variant} onPick={onPick} onBack={() => {
+      writeDraft(`${storeKey}:time`, null);
+      setPicking(false);
+    }} storeKey={`${storeKey}:time`} />;
   }
 
   const row = (label: string, when: string | null, index: number, accessibilityLabel: string, icon?: ReactNode) => {
@@ -171,11 +179,15 @@ export function SnoozeMenu({ theme, compact, onPick, onClose, variant = "panel",
 
 // Pick a time: a day (‹ Tomorrow, Fri, Dec 12 ›) and a time of day typed in ("9:00", "5:30 PM"),
 // with when that is, or why it can't be. Enter snoozes, Esc goes back to the choices.
-function TimePicker({ theme, compact, variant, onPick, onBack }: { theme: PluginTheme; compact: boolean; variant: "panel" | "list"; onPick(until: SnoozeUntil): void; onBack(): void }) {
+function TimePicker({ theme, compact, variant, onPick, onBack, storeKey }: { theme: PluginTheme; compact: boolean; variant: "panel" | "list"; onPick(until: SnoozeUntil): void; onBack(): void; storeKey: string }) {
   const colors = paletteOf(theme);
   const [now] = useState(() => new Date());
-  const [day, setDay] = useState(1);
-  const [clock, setClock] = useState(() => SNOOZE_FORMAT.time(pickedTime(now, 1, { hours: MORNING_HOUR, minutes: 0 })));
+  // The day and the time typed, kept across a layout flip; Back starts the next visit afresh.
+  const [picked, setPicked] = useStoredState<{ day: number; clock: string } | null>(storeKey, null, { afterFlip: true });
+  const day = picked?.day ?? 1;
+  const clock = picked?.clock ?? SNOOZE_FORMAT.time(pickedTime(now, 1, { hours: MORNING_HOUR, minutes: 0 }));
+  const setDay = (next: (current: number) => number) => setPicked({ day: next(day), clock });
+  const setClock = (next: string) => setPicked({ day, clock: next });
   const input = useRef<TextInput>(null);
   const parsed = parseClock(clock);
   const at = parsed ? pickedTime(now, day, parsed) : null;

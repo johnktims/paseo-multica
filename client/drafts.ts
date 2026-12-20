@@ -76,6 +76,11 @@ export function hasDraft(prefix: string): boolean {
   return false;
 }
 
+// Clears every draft under a key prefix (a picker's typed searches when it closes).
+export function clearDrafts(prefix: string) {
+  for (const key of [...drafts().keys()]) if (key.startsWith(prefix)) writeDraft(key, null);
+}
+
 export function ticketDraftPrefix(sourceKey: string, issueId: string): string {
   return `ticket:${sourceKey}:${issueId}:`;
 }

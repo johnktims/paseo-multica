@@ -35,6 +35,9 @@ import { TicketPermissions } from "./ticket-permissions";
 import { TicketHeading } from "./ticket-heading";
 import { Composer } from "./ticket-composer";
 import { TicketProperties } from "./ticket-properties";
+import { useTicketPickerKey } from "./field-editors";
+import { useStored } from "./use-stored";
+import { clearDrafts, writeDraft } from "./drafts";
 import { TicketWorkspaces } from "./ticket-workspaces";
 import { TicketCommand } from "./ticket-command";
 import { useQueuedAction } from "./queued-comment";
@@ -209,9 +212,34 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   // The side panel starts open when the page is wide enough to keep a readable column beside it
   // (the inbox shows a ticket next to the rail and the list); the header button overrides that.
   const [pageWidth, setPageWidth] = useState(0);
-  const [panelChoice, setPanelOpen] = useState<boolean | null>(null);
-  const panelOpen = panelChoice ?? (pageWidth === 0 || pageWidth >= PANEL_WIDTH + PANEL_MIN_COLUMN);
-  const [propertiesOpen, setPropertiesOpen] = useState(false);
+  const [panelChoice, setPanelChoice] = useState<boolean | null>(null);
+  // A field picker left open (with its search) by a layout flip (issue #187) keeps the properties
+  // shown on the other layout too; hiding them on a phone closes it.
+  const pickerKey = useTicketPickerKey(issueId);
+  const [pickerOpen] = useStored<string>(`${pickerKey}:editing`);
+  const panelOpen = panelChoice ?? (pickerOpen !== null || pageWidth === 0 || pageWidth >= PANEL_WIDTH + PANEL_MIN_COLUMN);
+  const [propertiesChoice, setPropertiesChoice] = useState(false);
+  const propertiesOpen = propertiesChoice || pickerOpen !== null;
+  // Shown for a picker kept by a flip, they stay shown once it closes, as if opened by hand.
+  useEffect(() => {
+    if (pickerOpen === null) return;
+    if (compact) setPropertiesChoice(true);
+    else if (panelChoice === null) setPanelChoice(true);
+  }, [pickerOpen !== null]);
+  // Hiding the properties by hand (a phone's section, the wide panel's button or Mod+I) closes the
+  // picker in them, so neither a flip nor the next visit brings its search back.
+  const closePicker = () => {
+    clearDrafts(`${pickerKey}:query:`);
+    writeDraft(`${pickerKey}:editing`, null);
+  };
+  const setPropertiesOpen = (open: boolean) => {
+    if (!open) closePicker();
+    setPropertiesChoice(open);
+  };
+  const setPanelOpen = (open: boolean) => {
+    if (!open) closePicker();
+    setPanelChoice(open);
+  };
   const [menuOpen, setMenuOpen] = useState(false);
   // Keyboard: S, A, P, L, Shift+D and Shift+P open that property's editor (showing the properties
   // first), R focuses the comment box, J / K go to the next and previous ticket where the page has

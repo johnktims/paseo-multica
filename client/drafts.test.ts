@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hasDraft, prDraftKey, readDraft, requestDraftFocus, ticketDraftPrefix, watchDraftFocus, writeDraft } from "./drafts.ts";
+import { clearDrafts, hasDraft, prDraftKey, readDraft, requestDraftFocus, ticketDraftPrefix, watchDraft, watchDraftFocus, writeDraft } from "./drafts.ts";
 
 test("an unsent comment is kept per ticket until it is cleared, and another copy can see it waits", () => {
   const prefix = ticketDraftPrefix("host-b", "i1");
@@ -32,4 +32,19 @@ test("a focus request reaches the box of that draft only, until it stops watchin
   requestDraftFocus("ticket:host-a::i1:");
   stopB();
   assert.deepEqual(heard, ["a"]);
+});
+
+test("clearing a prefix drops only the drafts under it, telling their watchers", () => {
+  writeDraft("ticket-picker:h:1:query:labels", "secu");
+  writeDraft("ticket-picker:h:1:query:parent", "glossary");
+  writeDraft("ticket-picker:h:1:editing", "labels");
+  const told: unknown[] = [];
+  const stop = watchDraft("ticket-picker:h:1:query:labels", (value) => told.push(value));
+  clearDrafts("ticket-picker:h:1:query:");
+  stop();
+  assert.equal(readDraft("ticket-picker:h:1:query:labels"), undefined);
+  assert.equal(readDraft("ticket-picker:h:1:query:parent"), undefined);
+  assert.equal(readDraft("ticket-picker:h:1:editing"), "labels");
+  assert.deepEqual(told, [null]);
+  writeDraft("ticket-picker:h:1:editing", null);
 });
