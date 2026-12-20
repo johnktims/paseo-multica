@@ -2,16 +2,24 @@
 // included) is the server's copy (issue-store.ts), then only tickets that changed since the last
 // look are asked for their linked PRs and comments (two HTTP requests each). GitHub is asked once
 // per 50 PRs, with aliases in one query.
+//
+// The first build in a process has to ask every open ticket (SWE-1465: about 800 tickets, 1,600
+// requests at 2,000 tickets). It waits for that scan at most `scanBudgetMs` (3 s), newest tickets first,
+// then answers with what it has (a ticket not read yet counts the PRs its description names) while
+// the scan carries on; when it ends, the list is dropped from the cache and the `prs` topic tells
+// the clients to ask again.
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PrListRow, prListRpc } from "../shared/contracts.ts";
 import { connectionKey } from "./connection.ts";
 import { issueRows } from "./issue-store.ts";
 import { extractPrRefs, summarizeChecks, type PrRef, type RawCheck } from "./pr-refs.ts";
 import { fetchPrs, ticketPrRefs } from "./prs.ts";
+import { send } from "./watch/hub.ts";
 
 const CACHE_MS = 60_000;
 const BATCH = 50;
 const PARALLEL = 8;
+let scanBudgetMs = 3_000;
 // Statuses where an agent may have opened a PR. Backlog and closed tickets are left out.
 const LOOK_CLOSER = new Set(["in_progress", "in_review", "blocked", "todo"]);
 
@@ -51,15 +59,64 @@ export interface RawListPr {
 // Each build keeps only its connection's tickets that can still have PRs, so the map can't grow.
 const refsByTicket = new Map<string, { updatedAt: string; refs: PrRef[] }>();
 const cached = new Map<string, { at: number; generation: number; value: RpcOutput<typeof prListRpc> }>();
-const inflight = new Map<string, { generation: number; promise: Promise<RpcOutput<typeof prListRpc>> }>();
+type Built = { value: RpcOutput<typeof prListRpc>; complete: boolean };
+const inflight = new Map<string, { generation: number; promise: Promise<Built> }>();
+// The per-ticket scan running on each connection. `answered`: a build returned before it ended.
+interface Scan {
+  done: boolean;
+  answered: boolean;
+  // Ticket id to the reason its refs couldn't be read.
+  errors: Map<string, string>;
+  promise: Promise<void>;
+}
+const scans = new Map<string, Scan>();
 // Bumped by every change made through the plugin. A build started before the change still answers
 // the calls that wait for it, but isn't cached, so the stale list isn't served for a minute.
 let generation = 0;
 
-async function inBatches<T, R>(items: T[], size: number, work: (item: T) => Promise<R>): Promise<R[]> {
-  const out: R[] = [];
-  for (let i = 0; i < items.length; i += size) out.push(...(await Promise.all(items.slice(i, i + size).map(work))));
-  return out;
+// At most `limit` at once; a slow item holds up only its own slot.
+async function pool<T>(items: T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) await work(items[next++]!);
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
+
+// Whether `promise` settled before `deadline` (a time from Date.now()).
+async function beforeDeadline(promise: Promise<unknown>, deadline: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((done) => (timer = setTimeout(() => done(false), Math.max(0, deadline - Date.now()))));
+  try {
+    return await Promise.race([promise.then(() => true), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Reads the refs of `stale` (newest first) on the current connection, reusing a scan already
+// running there; tickets that change meanwhile are left to the build that its end triggers.
+function scanTickets(key: string, prefix: string, stale: ListTicket[]): Scan {
+  const running = scans.get(key);
+  if (running && !running.done) return running;
+  const ordered = [...stale].sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0));
+  const scan: Scan = { done: false, answered: false, errors: new Map(), promise: Promise.resolve() };
+  scan.promise = pool(ordered, PARALLEL, async (ticket) => {
+    try {
+      refsByTicket.set(prefix + ticket.id, { updatedAt: ticket.updated_at, refs: await ticketPrRefs(ticket.id, ticket.description ?? null) });
+    } catch (error) {
+      scan.errors.set(ticket.id, (error as Error).message);
+    }
+  }).finally(() => {
+    scan.done = true;
+    if (scans.get(key) === scan) scans.delete(key);
+    if (scan.answered) {
+      cached.delete(key);
+      send(key, { topics: ["prs"] });
+    }
+  });
+  scans.set(key, scan);
+  return scan;
 }
 
 export function refKey(ref: PrRef): string {
@@ -92,7 +149,7 @@ export function toRow(ticket: Pick<ListTicket, "id" | "identifier" | "title">, p
   };
 }
 
-async function build(): Promise<RpcOutput<typeof prListRpc>> {
+async function build(): Promise<Built> {
   const errors: string[] = [];
   const tickets = ((await issueRows()) as unknown as ListTicket[]).filter(
     (ticket) => ticket.status_category !== "done" && ticket.status_category !== "cancelled",
@@ -105,20 +162,31 @@ async function build(): Promise<RpcOutput<typeof prListRpc>> {
     refs.set(key, entry);
   };
   const closer = tickets.filter((ticket) => LOOK_CLOSER.has(ticket.status_category));
-  const prefix = `${connectionKey()}:`;
+  const key = connectionKey();
+  const prefix = `${key}:`;
   const keep = new Set(closer.map((ticket) => prefix + ticket.id));
-  for (const key of refsByTicket.keys()) if (key.startsWith(prefix) && !keep.has(key)) refsByTicket.delete(key);
-  await inBatches(closer, PARALLEL, async (ticket) => {
-    const known = refsByTicket.get(prefix + ticket.id);
-    if (known && known.updatedAt === ticket.updated_at) return;
-    try {
-      refsByTicket.set(prefix + ticket.id, { updatedAt: ticket.updated_at, refs: await ticketPrRefs(ticket.id, ticket.description ?? null) });
-    } catch (error) {
-      errors.push(`${ticket.identifier}: ${(error as Error).message}`);
+  for (const ref of refsByTicket.keys()) if (ref.startsWith(prefix) && !keep.has(ref)) refsByTicket.delete(ref);
+  // Until every open ticket's refs are current, or the budget runs out. A scan already running may
+  // have missed tickets changed since it started, so whatever is still stale gets another.
+  const deadline = Date.now() + scanBudgetMs;
+  const failed = new Map<string, string>();
+  let complete = true;
+  for (;;) {
+    const stale = closer.filter((ticket) => !failed.has(ticket.id) && refsByTicket.get(prefix + ticket.id)?.updatedAt !== ticket.updated_at);
+    if (stale.length === 0) break;
+    const scan = scanTickets(key, prefix, stale);
+    const ended = await beforeDeadline(scan.promise, deadline);
+    for (const [id, message] of scan.errors) failed.set(id, message);
+    if (!ended) {
+      scan.answered = true;
+      complete = false;
+      break;
     }
-  });
+  }
+  const byId = new Map(closer.map((ticket) => [ticket.id, ticket]));
+  for (const [id, message] of failed) if (byId.has(id)) errors.push(`${byId.get(id)!.identifier}: ${message}`);
   for (const ticket of tickets) {
-    const found = LOOK_CLOSER.has(ticket.status_category) ? (refsByTicket.get(`${connectionKey()}:${ticket.id}`)?.refs ?? extractPrRefs([ticket.description])) : extractPrRefs([ticket.description]);
+    const found = LOOK_CLOSER.has(ticket.status_category) ? (refsByTicket.get(prefix + ticket.id)?.refs ?? extractPrRefs([ticket.description])) : extractPrRefs([ticket.description]);
     for (const ref of found) add(ticket, ref);
   }
   const entries = [...refs.values()];
@@ -135,7 +203,7 @@ async function build(): Promise<RpcOutput<typeof prListRpc>> {
       errors.push((error as Error).message);
     }
   }
-  return { rows, errors, fetchedAt: new Date().toISOString() };
+  return { value: { rows, errors, fetchedAt: new Date().toISOString() }, complete };
 }
 
 export async function getPrList({ refresh }: RpcInput<typeof prListRpc>): Promise<RpcOutput<typeof prListRpc>> {
@@ -151,8 +219,9 @@ export async function getPrList({ refresh }: RpcInput<typeof prListRpc>): Promis
     running = { generation: started, promise };
     inflight.set(key, running);
   }
-  const value = await running.promise;
-  if (running.generation === generation) cached.set(key, { at: Date.now(), generation: running.generation, value });
+  const { value, complete } = await running.promise;
+  // A list answered before the scan ended isn't cached: the scan's end asks the clients again.
+  if (complete && running.generation === generation) cached.set(key, { at: Date.now(), generation: running.generation, value });
   return value;
 }
 
@@ -161,6 +230,16 @@ export async function getPrList({ refresh }: RpcInput<typeof prListRpc>): Promis
 export function forgetPrList() {
   generation += 1;
   cached.clear();
+}
+
+// For tests: how long a build waits for the per-ticket scan.
+export function setScanBudget(ms: number): void {
+  scanBudgetMs = ms;
+}
+
+// For tests: whether the current connection has a scan running, and a promise for its end.
+export function scanRunning(): Promise<void> | null {
+  return scans.get(connectionKey())?.promise ?? null;
 }
 
 // For tests: how many tickets' refs are remembered.

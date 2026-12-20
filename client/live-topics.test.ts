@@ -52,3 +52,7 @@ test("chat topics refresh the chat lists and the one chat", () => {
   assert.deepEqual(keysForTopics(["chat:"], "srv_a"), []);
   assert.ok(resyncKeys("srv_a").some((key) => key[2] === "chat"));
 });
+
+test("the prs topic refreshes that source's Pull requests list (SWE-1465)", () => {
+  assert.deepEqual(keysForTopics(["prs"], "a"), [["multica", "a", "pr-list"]]);
+});

@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { PROFILES } from "./fixtures.mjs";
 import { createServer } from "node:http";
 import { parseArgs } from "node:util";
-import { createIssue, issueView, load, mutate, nextId, notify, selectWorkspace } from "./store.mjs";
+import { createIssue, issueView, load, loadForRead, mutate, nextId, notify, selectWorkspace } from "./store.mjs";
 import { attachStream } from "./stream.mjs";
 import { advance, allPending, chatTaskRows, DEFAULT_REPLY_MS, bareSession, listSessions, pendingTask, readChatControl, sendMessage, takeSendControl, visibleMessages } from "./chat.mjs";
 
@@ -106,7 +106,7 @@ async function route(request) {
     const { readDelayMs } = readCommentControl();
     if (readDelayMs) await sleep(readDelayMs);
     selectWorkspace({ workspaceId: request.headers["x-workspace-id"] || null });
-    const state = load();
+    const state = loadForRead();
     if (url.pathname === "/api/issues") return [200, listIssues(state, url.searchParams)];
     const [, ref, what] = url.pathname.match(/^\/api\/issues\/([^/]+)\/([a-z-]+)$/).map(decodeURIComponent);
     const issue = state.issues.find((item) => item.id === ref || item.identifier.toLowerCase() === ref.toLowerCase());

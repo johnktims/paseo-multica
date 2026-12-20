@@ -20,6 +20,9 @@ export function keysForTopics(topics: readonly string[], source: string): QueryK
       add("workdir");
     } else if (topic === "issues") {
       add("issues");
+    } else if (topic === "prs") {
+      // The Pull requests list (SWE-1465): sent when a first build answered before its scan ended.
+      add("pr-list");
     } else if (topic === "chats") {
       // Chat (issue #100): every list of chats and the navigation's unread count read it.
       add("chats");
