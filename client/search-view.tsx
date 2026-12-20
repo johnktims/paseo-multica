@@ -16,7 +16,7 @@ import { useShownHosts } from "./hosts";
 import { KeyboardAwareView, TextInput } from "./keyboard";
 import { isOfflineError } from "./host-error";
 import { rememberTicketHint } from "./ticket-hint";
-import { HostDownBanner, ListError } from "./list-state";
+import { ListError } from "./list-state";
 import { timeAgo } from "./format";
 import { DEBOUNCE_MS, FIRST_PAGE, isFresh, matchAgents, matchLabel, matchProjects, matchPrs, MAX_PAGE, mergeHits, MORE_PAGE, narrowAnswer, moveHighlight, searchTerm, splitHits, type HostAnswer, type MergedHit } from "./search-model";
 import { ActiveTicketsView } from "./active-tickets-view";
@@ -418,25 +418,22 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
     }
     return [];
   });
-  const unusable = hosts.showButtons
-    ? hosts.buttons
-        .filter((button) => !button.usable && hosts.isOn(button.id))
-        .map((button) => (
-          <View key={`u-${button.id}`} accessibilityLabel={`Not searched: ${button.label}`} style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: pad, paddingVertical: space[2] }}>
-            <Icon name="CloudOff" size={iconSize.sm} color={colors.textMuted} />
-            <Text style={{ flex: 1, color: colors.textMuted, ...font.caption }}>
-              {button.reason?.includes(button.label) ? `Not searched: ${button.reason}` : `Not searched: ${button.label}${button.reason ? ` (${button.reason})` : ""}`}
-            </Text>
-          </View>
-        ))
-    : [];
+  const unavailable = hosts.showButtons ? hosts.buttons.filter((button) => !button.usable && hosts.isOn(button.id)) : [];
+  const unusable = unavailable.filter((button) => button.dot === "unavailable").map((button) => (
+    <View key={`u-${button.id}`} accessibilityLabel={`Not searched: ${button.label}`} style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: pad, paddingVertical: space[2] }}>
+      <Icon name="CloudOff" size={iconSize.sm} color={colors.textMuted} />
+      <Text style={{ flex: 1, color: colors.textMuted, ...font.caption }}>
+        {button.reason?.includes(button.label) ? `Not searched: ${button.reason}` : `Not searched: ${button.label}${button.reason ? ` (${button.reason})` : ""}`}
+      </Text>
+    </View>
+  ));
 
   const anyFetching = answers.some((query) => query.isFetching);
   const anyAnswered = answers.some((query) => isFresh(query.data, term));
   // Not while the typed text waits for its own answer (the narrowed list may be empty for now).
   const nothing = term !== null && typed === term && rows.length === 0 && !anyFetching && anyAnswered;
   // No results is not the same as a source that failed, isn't reachable or was left out.
-  const incomplete = missing.length > 0 || unusable.length > 0 || answers.some((query) => Boolean(query.error)) || sources.some((source) => hosts.isStale(source.hostId));
+  const incomplete = missing.length > 0 || unavailable.length > 0 || answers.some((query) => Boolean(query.error)) || sources.some((source) => hosts.isStale(source.hostId));
 
   let body: ReactNode;
   // Sources, in place above the results, which keep their rows and place under it: every source on,
@@ -596,7 +593,7 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
           <View style={{ alignItems: "center", gap: space[1.5], paddingVertical: space[8], paddingHorizontal: space[6] }}>
             <Text style={{ color: colors.text, ...font.body, fontWeight: weight.semibold, textAlign: "center" }}>{incomplete ? `Nothing matches “${term}” where Search could look` : `Nothing matches “${term}”`}</Text>
             <Text style={{ color: colors.textMuted, ...font.label, textAlign: "center" }}>
-              {incomplete ? "Some sources couldn't be searched; see above." : scoped ? "Check the ticket key and the sources above." : "Done and cancelled tickets were searched too."}
+              {incomplete ? "Some sources couldn't be searched." : scoped ? "Check the ticket key and the sources above." : "Done and cancelled tickets were searched too."}
             </Text>
           </View>
         )}
@@ -733,7 +730,6 @@ export function SearchView({ theme, compact, open, focusRequest, onClose, onOpen
           }
         }}
       >
-        <HostDownBanner theme={theme} onRetry={() => answers.forEach((query) => void query.refetch())} />
         {body}
       </ScrollView>
     </KeyboardAwareView>
