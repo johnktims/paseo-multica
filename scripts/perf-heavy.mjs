@@ -622,7 +622,10 @@ export function heavySteps(ctx) {
       await nav(/^Issues/);
       await waitCard(page);
       await untilQuiet(page, 300);
-      const seen = await timed([workingRow], () => nav(/^Working/));
+      // From the navigation already shown: the watch starts at the first tap or Back, and a phone gets
+      // to the navigation by Back, which would time that and its wait too.
+      await toHome();
+      const seen = await timed([workingRow], () => navTo(page, /^Working/));
       out.openMs.push(seen.row);
       out.openLongestMs.push(seen.longest);
       out.rows.push(await page.getByRole("button", { name: CARD }).filter({ visible: true }).count());
@@ -659,7 +662,8 @@ export function heavySteps(ctx) {
       await nav(/^Issues/);
       await waitCard(page);
       await untilQuiet(page, 300);
-      const seen = await timed([{ name: "agent", kind: "contains", text: "Worker 0" }], () => nav(/^Agents/)).catch(() => ({ agent: null, longest: null }));
+      await toHome();
+      const seen = await timed([{ name: "agent", kind: "contains", text: "Worker 0" }], () => navTo(page, /^Agents/)).catch(() => ({ agent: null, longest: null }));
       out.agentsOpenMs.push(seen.agent);
       out.agentsOpenLongestMs.push(seen.longest);
     }
