@@ -47,7 +47,7 @@ import { StatusIcon } from "./status-icon";
 import { TicketPrs } from "./ticket-prs";
 import { buildTimeline, isActive, waitingRunIds, workingLabel } from "./ticket-timeline";
 import { settleMemory, settleRuns } from "./run-settle";
-import type { TicketNav } from "./rapid";
+import { headerNavigation, type TicketNav } from "./rapid";
 import { useNow } from "./use-now";
 import { hostErrorMessage } from "./host-error";
 import { TicketSkeleton } from "./skeleton";
@@ -275,11 +275,12 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     const next = adjacentActive(activeTickets, currentActive, step);
     return next && onOpenActive ? { label, accent: false, go: () => { selectActive(next); onOpenActive(next); } } : null;
   }
-  const navigation: TicketNav | undefined = compact && onOpenActive ? {
+  // A phone walks its Active tickets, unless Jump to next is on: then ‹ › walk the tickets needing you.
+  const navigation = headerNavigation(usualNavigation, compact && onOpenActive ? {
     caughtUp: false,
     previous: activeStep(-1, "Previous active ticket"),
     next: activeStep(1, "Next active ticket"),
-  } : usualNavigation;
+  } : null);
   const activeItems: TicketMenuItem[] = compact && onOpenActive && ticketKey && ticketTitle
     ? [{ label: inActive ? "Remove from Active" : "Keep in Active", onPress: () => {
         if (inActive) removeActive(currentActive);
