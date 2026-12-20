@@ -67,3 +67,26 @@ export function groupByCategory(issues: IssueCard[], showDone: boolean): { categ
     issues: issues.filter((issue) => issue.statusCategory === category),
   }));
 }
+
+// A burst of live changes (a bulk move of 50 tickets) brings many cards into a column that is already
+// drawn, and mounting them all in one commit holds the page for over 50 ms. A drawn column mounts
+// the new cards it shows (down to `y` plus a screen) at once and the ones below it BURST_STEP a frame,
+// starting the frame after (a frame that mounts new cards on screen mounts none below it).
+export const BURST_STEP = 6;
+
+// How many cards per column (most `limit`) to draw now. `drawn`: the cards this column drew last
+// time, null on its first draw, which draws them all. `focusedAt`: the index J / K rest on, or -1.
+export function settledCount(ids: readonly string[], limit: number, drawn: ReadonlySet<string> | null, y: number, screen: number, focusedAt = -1): number {
+  const wanted = Math.min(limit, ids.length);
+  if (!drawn) return wanted;
+  const shown = Math.max(Math.ceil((Math.max(0, y) + Math.max(screen, SHORTEST_CARD)) / SHORTEST_CARD) + 1, focusedAt + 1);
+  let onScreen = 0;
+  let below = 0;
+  for (let at = 0; at < wanted; at++) {
+    if (drawn.has(ids[at]!)) continue;
+    if (at < shown) onScreen += 1;
+    else if (onScreen > 0 || below >= BURST_STEP) return at;
+    else below += 1;
+  }
+  return wanted;
+}

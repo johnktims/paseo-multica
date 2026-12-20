@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { IssueCard } from "../shared/contracts.ts";
-import { BOARD_PAGE, columnsToRight, columnWidthFor, groupByCategory, restoreLimit, shortCardAge } from "./board.ts";
+import { BOARD_PAGE, BURST_STEP, columnsToRight, columnWidthFor, groupByCategory, restoreLimit, settledCount, shortCardAge } from "./board.ts";
 
 const card = (id: string, statusCategory: string, statusName = statusCategory): IssueCard => ({
   id,
@@ -63,4 +63,28 @@ test("coming back to a scrolled board draws enough cards to reach the scroll, no
   assert.equal(restoreLimit(4500, 100), 73);
   assert.equal(restoreLimit(4500, 40), 40);
   assert.equal(restoreLimit(50_000, 400), 400);
+});
+
+test("a drawn column mounts the new cards it shows at once and BURST_STEP a frame below them", () => {
+  const ids = Array.from({ length: 60 }, (_, at) => `t${at}`);
+  // The first draw draws every card up to the limit.
+  assert.equal(settledCount(ids, 40, null, 0, 900), 40);
+  // Nothing new: everything up to the limit.
+  assert.equal(settledCount(ids, 40, new Set(ids), 0, 900), 40);
+  // All new (a bulk move into the column): a screen of them (900 / 90 + 1 = 11) and none below.
+  assert.equal(settledCount(ids, 40, new Set(), 0, 900), 11);
+  // The next frames: BURST_STEP more each.
+  assert.equal(settledCount(ids, 40, new Set(ids.slice(0, 11)), 0, 900), 11 + BURST_STEP);
+  assert.equal(settledCount(ids, 40, new Set(ids.slice(0, 11 + BURST_STEP)), 0, 900), 11 + 2 * BURST_STEP);
+  // Already drawn cards below the screen don't count against the step.
+  const drawn = new Set(ids.slice(0, 30));
+  assert.equal(settledCount(ids, 40, drawn, 0, 900), 30 + BURST_STEP);
+  // Cards that left only shift the drawn ones up: nothing new, nothing held back.
+  assert.equal(settledCount(ids.slice(5), 40, new Set(ids.slice(0, 45)), 0, 900), 40);
+  // Scrolled down: the cards down to that point and a screen more come at once.
+  assert.equal(settledCount(ids, 60, new Set(), 1800, 900), 31);
+  // The card J / K rest on is always drawn.
+  assert.equal(settledCount(ids, 60, new Set(), 0, 900, 45), 46);
+  // Fewer cards than the limit.
+  assert.equal(settledCount(ids.slice(0, 5), 40, new Set(), 0, 900), 5);
 });
