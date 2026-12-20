@@ -1802,7 +1802,7 @@ async function shootSteer(page, label, compact) {
 
   // Cancel on the newest comment: gone with its run, an Undo row; Undo sends it again, once.
   await visible("Cancel queued comment").last().click();
-  await page.getByText("Comment withdrawn.", { exact: true }).first().waitFor({ timeout: 15_000 });
+  await page.getByText("Comment withdrawn.", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
   await waitForSteer(() => {
     const facts = steerFacts("LUM-1", edited);
     return facts.comments.length === 0 && facts.runs.every((run) => run.status === "cancelled") ? true : `${facts.comments.length} comments, runs ${facts.runs.map((run) => run.status)}`;
