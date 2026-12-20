@@ -150,7 +150,11 @@ function CreateTicketForm({ theme, compact, slot, restored, project, statusCateg
   const [values, patch] = useFields(slot, { ...EMPTY_FIELDS, title: prefill?.title ?? "", description: prefill?.description ?? "" });
   const { prompt, title, description, priority, another } = values;
   const pickedMode: Mode = values.mode ?? (statusCategory || prefill ? "manual" : "agent");
-  const setMode = (value: Mode) => patch({ mode: value });
+  const [choosingAgent, setChoosingAgent] = useState(false);
+  const setMode = (value: Mode) => {
+    setChoosingAgent(false);
+    patch({ mode: value });
+  };
   const mode: Mode = local ? "manual" : pickedMode;
   const pickedAgentId = values.agentId ?? null;
   const setPickedAgentId = (value: string | null) => patch({ agentId: value });
@@ -199,6 +203,7 @@ function CreateTicketForm({ theme, compact, slot, restored, project, statusCateg
   function pickTarget(next: TargetOption) {
     setChoosingHost(false);
     if (next.key === targetKey || next.disabled) return;
+    setChoosingAgent(false);
     // The text, mode and priority stay; what belongs to the workspace is looked up by name in the new one.
     patch({
       target: next.key,
@@ -412,11 +417,29 @@ function CreateTicketForm({ theme, compact, slot, restored, project, statusCateg
       )}
       {mode === "agent" ? (
         <>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>
-            {agents.map((candidate) => (
-              <Chip key={candidate.id} label={candidate.name} selected={candidate.id === agent?.id} onPress={() => setPickedAgentId(candidate.id)} />
-            ))}
-          </View>
+          {phone && agent ? (
+            <>
+              <View style={{ flexDirection: "row" }}>
+                <ValueDropdown theme={theme} icon="Bot" accessibilityLabel="Choose agent" value={choiceLabel(agent)} open={choosingAgent} compact onPress={() => setChoosingAgent(!choosingAgent)} />
+              </View>
+              {choosingAgent && (
+                <Options>
+                  {agents.map((candidate) => (
+                    <Option key={candidate.id} theme={theme} label={choiceLabel(candidate)} selected={candidate.id === agent.id} compact onPress={() => {
+                      setPickedAgentId(candidate.id);
+                      setChoosingAgent(false);
+                    }} />
+                  ))}
+                </Options>
+              )}
+            </>
+          ) : (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1.5] }}>
+              {agents.map((candidate) => (
+                <Chip key={candidate.id} label={candidate.name} selected={candidate.id === agent?.id} onPress={() => setPickedAgentId(candidate.id)} />
+              ))}
+            </View>
+          )}
           <TextInput
             accessibilityLabel="What the ticket is about"
             placeholder="What should the ticket cover?"
