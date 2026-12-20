@@ -128,16 +128,56 @@ test("the row at a diff's top is found again in the other layout's rows (issue #
   // "+2.5", new line 3: the same line in both.
   const added = unified.findIndex((row) => row.type === "line" && row.line.new === 3);
   const anchor = anchorOf(unified[added]!);
-  assert.deepEqual(anchor, { path: "src/a.ts", line: 3 });
+  assert.deepEqual(anchor, { path: "src/a.ts", at: "line", side: "RIGHT", line: 3 });
   const there = split[anchorIndex(split, anchor)]!;
   assert.equal(there.type === "split" && there.right?.new, 3);
   assert.equal(anchorIndex(unified, anchor), added);
-  // A removed line names its old number; the other layout lands on it or the next line after it.
-  const removed = unified.findIndex((row) => row.type === "line" && row.line.kind === "del");
-  const back = anchorIndex(split, anchorOf(unified[removed]!));
-  assert.equal(split[back]!.path, "src/a.ts");
-  assert.notEqual(split[back]!.type, "file");
   // A header names the file; a file that is gone is -1.
-  assert.equal(anchorIndex(split, { path: "b.md", line: null }), split.findIndex((row) => row.type === "file" && row.path === "b.md"));
-  assert.equal(anchorIndex(split, { path: "gone.ts", line: 4 }), -1);
+  assert.equal(anchorIndex(split, { path: "b.md", at: "file" }), split.findIndex((row) => row.type === "file" && row.path === "b.md"));
+  assert.equal(anchorIndex(split, { path: "gone.ts", at: "line", side: "RIGHT", line: 4 }), -1);
+});
+
+test("a replacement's added and removed lines of the same number stay apart, and hunks and threads keep their place (issue #187)", () => {
+  // 400 old lines replaced by 400 new ones, then a second hunk far down the file.
+  const removed = Array.from({ length: 400 }, (_, i) => `-old${i + 1}`);
+  const addedLines = Array.from({ length: 400 }, (_, i) => `+new${i + 1}`);
+  const [replaced] = parsePatch(
+    ["diff --git a/cards.ts b/cards.ts", "--- a/cards.ts", "+++ b/cards.ts", "@@ -1,400 +1,400 @@", ...removed, ...addedLines, "@@ -900,2 +900,2 @@", " keep", "-was", "+now", ""].join("\n"),
+  );
+  const onLine = thread("t", { path: "cards.ts", side: "RIGHT", line: 221 });
+  const options = { collapsed: new Set<string>(), viewed: new Set<string>() };
+  const unified = buildRows([replaced!], [onLine], { ...options, split: false });
+  const split = buildRows([replaced!], [onLine], { ...options, split: true });
+  // Added line 221 sits after all 400 removed lines in the unified diff, not on removed line 221.
+  const added221 = unified.findIndex((row) => row.type === "line" && row.line.kind === "add" && row.line.new === 221);
+  const removed221 = unified.findIndex((row) => row.type === "line" && row.line.kind === "del" && row.line.old === 221);
+  assert.ok(added221 > 400);
+  assert.equal(anchorIndex(unified, anchorOf(unified[added221]!)), added221);
+  assert.equal(anchorIndex(unified, anchorOf(unified[removed221]!)), removed221);
+  // Across layouts: unified added 221 is the split row whose right side is 221, and back.
+  const splitAt = anchorIndex(split, anchorOf(unified[added221]!));
+  const splitRow = split[splitAt]!;
+  assert.equal(splitRow.type === "split" && splitRow.right?.new, 221);
+  assert.equal(anchorIndex(unified, anchorOf(splitRow)), added221);
+  // A split row with only an old side names it, and finds the removed line.
+  assert.equal(anchorIndex(unified, { path: "cards.ts", at: "line", side: "LEFT", line: 221 }), removed221);
+  // The second hunk's header, not the file's.
+  const hunk = unified.findIndex((row) => row.type === "hunk" && row.hunkIndex === 1);
+  assert.deepEqual(anchorOf(unified[hunk]!), { path: "cards.ts", at: "hunk", hunk: 1 });
+  const splitHunk = anchorIndex(split, anchorOf(unified[hunk]!));
+  assert.equal(split[splitHunk]!.type === "hunk" && (split[splitHunk] as { hunkIndex: number }).hunkIndex, 1);
+  // A line in the second hunk.
+  const now = unified.findIndex((row) => row.type === "line" && row.line.new === 901 && row.line.kind === "add");
+  const splitNow = split[anchorIndex(split, anchorOf(unified[now]!))]!;
+  assert.equal(splitNow.type === "split" && splitNow.right?.new, 901);
+  // The thread under added line 221, in both layouts.
+  const threads = unified.findIndex((row) => row.type === "threads");
+  assert.equal(threads, added221 + 1);
+  assert.equal(anchorIndex(unified, anchorOf(unified[threads]!)), threads);
+  const splitThreads = anchorIndex(split, anchorOf(unified[threads]!));
+  assert.equal(split[splitThreads]!.type, "threads");
+  // A line no longer there: the next one after it on that side.
+  const next = unified.findIndex((row) => row.type === "line" && row.line.kind !== "del" && (row.line.new ?? 0) > 450);
+  assert.ok(next > 0);
+  assert.equal(anchorIndex(unified, { path: "cards.ts", at: "line", side: "RIGHT", line: 450 }), next);
 });

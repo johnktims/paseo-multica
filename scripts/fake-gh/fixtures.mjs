@@ -175,6 +175,16 @@ const DOCS_HEAD = lines(
 );
 
 // A long generated file, so the diff view has something to scroll.
+// With FAKE_GH_REPLACED_CARDS=1 (the rotate set, issue #187), #102's file was already there: its first
+// 60 cards are replaced (added and removed lines with the same numbers) and card 900 changes, a second
+// hunk far down the file.
+function replacedCards(count) {
+  const rows = testCards(count).split("\n");
+  for (let i = 2; i < 62; i++) rows[i] = `  { id: "old-${String(i - 1).padStart(4, "0")}", brand: "visa", last4: "0000", expires: "01/29", outcome: "approved" },`;
+  rows[901] = rows[901].replace("approved", "declined").replace("timeout", "approved");
+  return rows.join("\n");
+}
+
 function testCards(count) {
   const rows = ["// Generated test card numbers for the checkout steps. Not real cards.", "export const TEST_CARDS = ["];
   for (let i = 0; i < count; i++) {
@@ -353,7 +363,7 @@ export function seedGh(now = Date.now()) {
       reviewRequests: [],
       files: [
         { path: "src/checkout/checkout-form.tsx", base: STEPS_BASE, head: STEPS_HEAD },
-        { path: "src/checkout/test-cards.ts", base: null, head: testCards(3000) },
+        { path: "src/checkout/test-cards.ts", base: process.env.FAKE_GH_REPLACED_CARDS === "1" ? replacedCards(3000) : null, head: testCards(3000) },
       ],
       reviews: [],
       comments: [],

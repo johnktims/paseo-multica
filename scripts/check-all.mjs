@@ -129,6 +129,7 @@ async function attempt(set, size) {
   const startAt = (dir, home, port, env = {}) => {
     const script = join(dir, "scripts/dev-daemon.sh");
     if (set === "attachments") env.FAKE_MULTICA_ATTACHMENTS = "1";
+    if (set === "rotate") env.FAKE_GH_REPLACED_CARDS = "1";
     const result = spawnSync(script, ["start"], { cwd: dir, env: { ...process.env, PASEO_DEV_HOME: home, PASEO_DEV_PORT: String(port), ...env }, encoding: "utf8", timeout: 300_000 });
     started.push([dir, home, port]);
     if (result.status !== 0) throw new Error(`dev-daemon start failed: ${(result.stderr || result.stdout || "").trim().split("\n").slice(-2).join(" ")}`);

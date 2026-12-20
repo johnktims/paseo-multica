@@ -6384,7 +6384,7 @@ async function checkBoardColumns(page, label) {
   await shoot(page, `${label}-board-columns`);
   // Its end draws more cards (paging per column, idle fill).
   const drawn = after.columns.Todo.cards;
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 12; i++) {
     await page.mouse.wheel(0, 3000);
     await page.waitForTimeout(200);
   }
@@ -9329,28 +9329,35 @@ async function rotatePrPlace(page, label, compact) {
   if (compact) await button("Show the file list").click();
   await button(`Jump to ${path}`).click();
   await settle(page, 800);
-  const { width, height } = page.viewportSize();
-  for (let i = 0; i < 30; i++) {
-    await page.mouse.move(width / 2, height / 2);
-    await page.mouse.wheel(0, 400);
-    await page.waitForTimeout(60);
-  }
-  await settle(page, 800);
-  // The line nearest the top of the view, fully on screen.
-  const topLine = () => page.evaluate((file) => {
-    const pattern = new RegExp(`^(Added|New line|Line) (\\d+) of ${file.replace(/[.]/g, "\\.")}$`);
+  // The rotate set's fake replaces the file's first 60 cards (FAKE_GH_REPLACED_CARDS): 60 removed lines,
+  // then 60 added ones with the same numbers. Scroll until an added line among those is the row at the
+  // top, the case where a place kept without its side lands on the removed line instead.
+  const topRow = () => page.evaluate((file) => {
+    const pattern = new RegExp(`^(Added|Removed|Line|New line|Old line) (\\d+) of ${file.replace(/[.]/g, "\\.")}$`);
     let best = null;
     for (const el of document.querySelectorAll("[aria-label]")) {
       const match = pattern.exec(el.getAttribute("aria-label") ?? "");
       if (!match) continue;
       const box = el.getBoundingClientRect();
       if (box.height === 0 || box.top < 0 || box.bottom > innerHeight) continue;
-      if (!best || box.top < best.top) best = { line: Number(match[2]), top: box.top };
+      if (!best || box.top < best.top) best = { kind: match[1], line: Number(match[2]), top: box.top };
     }
-    return best?.line ?? null;
+    return best;
   }, path);
-  const line = await topLine();
-  if (line === null || line < 200) throw new Error(`${label}: the diff didn't scroll into ${path} (top line ${line})`);
+  const { width, height } = page.viewportSize();
+  let top = null;
+  for (let i = 0; i < 200; i++) {
+    top = await topRow();
+    if (top?.kind === "Added" && top.line >= 20) break;
+    await page.mouse.move(width / 2, height / 2);
+    await page.mouse.wheel(0, 150);
+    await page.waitForTimeout(40);
+  }
+  await settle(page, 800);
+  top = await topRow();
+  if (top?.kind !== "Added" || top.line < 20 || top.line > 60) throw new Error(`${label}: the diff's top row isn't an added line of the replaced block in ${path} (${JSON.stringify(top)}); is FAKE_GH_REPLACED_CARDS on?`);
+  const line = top.line;
+  const topLine = async () => JSON.stringify(await topRow());
   const same = async () => {
     const shown = await page.evaluate(({ file, n }) => {
       for (const el of document.querySelectorAll("[aria-label]")) {
