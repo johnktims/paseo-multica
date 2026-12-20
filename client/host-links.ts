@@ -23,7 +23,7 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { useSyncExternalStore } from "react";
 import { MIN_LINK_PROTOCOL } from "./host-selection.ts";
-import { pluginVersionRpc } from "../shared/plugin-update.ts";
+import { pluginVersionRpc, type PluginVersion } from "../shared/plugin-update.ts";
 
 // 1: the first registry. 2: RPC inputs carry `connection` (a host's several Multica instances).
 export const LINK_PROTOCOL = 2;
@@ -36,6 +36,7 @@ export interface HostLink extends Transport {
   serverId: string;
   openScreen?: OpenScreen;
   clientCode?: string | null;
+  build?: PluginVersion["installed"];
 }
 
 interface Registry {
@@ -92,13 +93,21 @@ function noteClientCode(link: HostLink, attempt: number) {
   link
     .rpc(pluginVersionRpc, {})
     .then((answer) => {
-      if (ownLink !== link) return;
-      const code = answer && typeof answer === "object" ? answer.clientCode : null;
-      link.clientCode = code ?? null;
-      if (code) changed();
+      if (ownLink !== link || !answer || typeof answer !== "object") return;
+      link.clientCode = answer.clientCode ?? null;
+      link.build = answer.installed ?? null;
+      changed();
     })
     .catch(() => {
-      if (attempt < 2 && ownLink === link) setTimeout(() => noteClientCode(link, attempt + 1), 3000 * (attempt + 1));
+      if (ownLink !== link) return;
+      if (attempt < 2) {
+        setTimeout(() => {
+          if (ownLink === link) noteClientCode(link, attempt + 1);
+        }, 3000 * (attempt + 1));
+      } else {
+        link.clientCode = null;
+        changed();
+      }
     });
 }
 
@@ -156,4 +165,10 @@ export function openerFor(serverId: string): OpenScreen | null {
 // This installation's host id, once known; re-renders when it becomes known.
 export function useOwnHostId(): string | null {
   return useSyncExternalStore(subscribeLinks, ownHostId);
+}
+
+// Read the installation that contributed this UI, even when the Inbox shows another host.
+export function useOwnBuild() {
+  useSyncExternalStore(subscribeLinks, linksVersion);
+  return { revision: ownLink?.build?.revision, clientCode: ownLink?.clientCode };
 }

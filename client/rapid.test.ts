@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bannerText, handBackOutcome, nextTicket, pickNavigation, previousTicket, rapidKey, rapidOrder, reviewTickets, splitRapidKey, stableOrder, visit, bannerReducer } from "./rapid.ts";
+import { bannerText, headerNavigation, handBackOutcome, nextTicket, pickNavigation, previousTicket, rapidKey, rapidOrder, reviewTickets, splitRapidKey, stableOrder, visit, bannerReducer } from "./rapid.ts";
 
 const item = (issueId: string, running = false) => ({ issueId, identifier: issueId.toUpperCase(), running });
 
@@ -179,6 +179,22 @@ test("one previous / next pair: Jump to next walks the tickets needing you, off 
   const fromSearch = pickNavigation(jump(false, null), null);
   assert.equal(fromSearch.next, null);
   assert.equal(fromSearch.previous, null);
+});
+
+test("a phone's header keeps the Jump to next pair over its Active tickets pair (SWE-1667)", () => {
+  const go = () => {};
+  const active = { caughtUp: false, previous: null, next: { label: "Next active ticket", go, accent: false } };
+  const jump = (on: boolean, next: { identifier: string } | null) => ({ on, next, goNext: go, hasPrevious: true, goPrevious: go });
+  const on = pickNavigation(jump(true, { identifier: "LUM-3" }), null);
+  assert.equal(on.jump, true);
+  assert.equal(headerNavigation(on, active), on);
+  const caughtUp = pickNavigation(jump(true, null), null);
+  assert.equal(headerNavigation(caughtUp, active), caughtUp);
+  const off = pickNavigation(jump(false, null), { previous: go, next: go });
+  assert.equal(off.jump, undefined);
+  assert.equal(headerNavigation(off, active), active);
+  assert.equal(headerNavigation(undefined, active), active);
+  assert.equal(headerNavigation(off, null), off);
 });
 
 test("handing back: banner only with Jump to next on and a next ticket; a sent comment is quiet otherwise", () => {

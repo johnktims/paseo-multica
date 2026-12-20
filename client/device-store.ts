@@ -9,7 +9,7 @@ import type { SettingsDefinition } from "@getpaseo/plugin";
 import { useSettings } from "@getpaseo/plugin/client";
 import { useMemo, useSyncExternalStore } from "react";
 import type { output as ZodOutput, ZodType } from "zod";
-import { ChangeQueue, type SettingsPort } from "./settings-queue";
+import { ChangeQueue, enqueueChange, type SettingsPort } from "./settings-queue";
 
 const SAVE_DELAY_MS = 400;
 
@@ -71,7 +71,7 @@ export function createDeviceStore<Schema extends ZodType>(definition: SettingsDe
 
   return {
     update(change) {
-      queue.push(change);
+      if (!enqueueChange(queue, change, port.read())) return;
       emit();
       scheduleSave();
     },

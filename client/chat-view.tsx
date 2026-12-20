@@ -33,12 +33,13 @@ import { CreateTicketDialog } from "./create-ticket";
 import { useStored } from "./use-stored";
 import { closeNewIssue, useNewIssueOpen } from "./new-issue-draft";
 import { Option, Options, useProjects } from "./field-editors";
+import { ValueDropdown } from "./value-dropdown";
 import { useIsLocal } from "./local";
 import { timeAgo } from "./format";
 import { HostTag } from "./host-tag";
 import { useShownHosts } from "./hosts";
 import { KeyboardAwareView } from "./keyboard";
-import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
+import { ListEmpty, ListError, StaleRow } from "./list-state";
 import { Modal } from "./modal";
 import { chatLane, type OutboxContext } from "./outbox";
 import type { StagedFile } from "../shared/contracts";
@@ -180,6 +181,7 @@ export function ChatHome({ theme, compact, mode, newRequest, focusRequest, viewH
       {body}
       <NewChatDialog
         theme={theme}
+        compact={compact}
         open={creating}
         page={page}
         onClose={() => setCreating(false)}
@@ -220,6 +222,7 @@ function HeadButton({ theme, icon, label, onPress, active = false, hint }: { the
 function ChatList({ theme, compact, page, onOpen, onNew }: { theme: PluginTheme; compact: boolean; page: ChatPage | null; onOpen(row: ChatRow): void; onNew(): void }) {
   const hosts = useShownHosts();
   const lists = useChatLists(hosts.shown, false, true);
+  const errors = lists.errors.filter((error) => !hosts.isStale(error.hostId));
   const supportedKeys = new Set(lists.supported.map(sourceKey));
   const fabInset = useFabInset();
   // Rows are memoised (performance round 3): one stable open callback reads the latest onOpen.
@@ -234,7 +237,6 @@ function ChatList({ theme, compact, page, onOpen, onNew }: { theme: PluginTheme;
   );
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: space[1.5], paddingBottom: Math.max(space[1.5], fabInset) }}>
-      <HostDownBanner theme={theme} onRetry={() => void lists.refetch()} />
       {page && lists.supported.length > 0 ? (
         <Pressable
           accessibilityRole="button"
@@ -246,11 +248,11 @@ function ChatList({ theme, compact, page, onOpen, onNew }: { theme: PluginTheme;
           <Text numberOfLines={1} style={{ flex: 1, color: paletteOf(theme).text, ...font.body, fontWeight: weight.medium }}>{`New chat about ${page.label}`}</Text>
         </Pressable>
       ) : null}
-      {lists.errors.map((error) => (
+      {errors.map((error) => (
         <ListError key={error.hostId} theme={theme} message={error.message} where={hosts.multi ? hosts.label(error.hostId) : null} host={hosts.label(error.hostId)} onRetry={() => void lists.refetch()} />
       ))}
       {lists.rows.length === 0 && lists.loading ? <ListSkeleton theme={theme} rows={3} /> : null}
-      {lists.rows.length === 0 && !lists.loading && lists.errors.length === 0 ? (
+      {lists.rows.length === 0 && !lists.loading && errors.length === 0 ? (
         lists.supported.length === 0 ? (
           <ListEmpty theme={theme} title="Chat isn't available on the hosts on show" hint={lists.reasons[0] ?? "None of their connections has chats."} />
         ) : (
@@ -361,7 +363,7 @@ function ChatRowBody({ theme, compact, row, hostLabel, onOpen }: ChatRowProps) {
 
 // --- New chat ------------------------------------------------------------------------------------
 
-function NewChatDialog({ theme, open, page, onClose, onPicked }: { theme: PluginTheme; open: boolean; page: ChatPage | null; onClose(): void; onPicked(source: Source, picked: PickedAgent): void }) {
+function NewChatDialog({ theme, compact, open, page, onClose, onPicked }: { theme: PluginTheme; compact: boolean; open: boolean; page: ChatPage | null; onClose(): void; onPicked(source: Source, picked: PickedAgent): void }) {
   const hosts = useShownHosts();
   const lists = useChatLists(hosts.shown);
   const choices = lists.supported;
@@ -376,7 +378,7 @@ function NewChatDialog({ theme, open, page, onClose, onPicked }: { theme: Plugin
       <Modal.Content style={{ backgroundColor: colors.dialog }}>
         {!open ? null : source ? (
           <SourceProvider source={source}>
-            <AgentChoices theme={theme} onPicked={(picked) => onPicked(source, picked)} />
+            <AgentChoices key={sourceKey(source)} theme={theme} compact={compact} onPicked={(picked) => onPicked(source, picked)} />
           </SourceProvider>
         ) : choices.length === 0 ? (
           <Text style={{ ...font.body, color: colors.textMuted }}>{lists.loading ? "Loading…" : (lists.reasons[0] ?? "None of the hosts on show has chats.")}</Text>
@@ -405,7 +407,7 @@ function NewChatDialog({ theme, open, page, onClose, onPicked }: { theme: Plugin
 // connection each provider's models under its name). On a local connection (issue #106) the agent
 // works in a scratch folder of the plugin's unless you pick a project, where it works in the
 // project's own folder.
-function AgentChoices({ theme, onPicked }: { theme: PluginTheme; onPicked(picked: PickedAgent): void }) {
+function AgentChoices({ theme, compact, onPicked }: { theme: PluginTheme; compact: boolean; onPicked(picked: PickedAgent): void }) {
   const source = useSource();
   const colors = paletteOf(theme);
   const listAgents = useRpc(usableAgentsRpc);
@@ -413,6 +415,7 @@ function AgentChoices({ theme, onPicked }: { theme: PluginTheme; onPicked(picked
   const local = useIsLocal();
   const projects = useProjects();
   const [projectId, setProjectId] = useState<string | null>(null);
+  const [choosingAgent, setChoosingAgent] = useState(false);
   if (agents.error) return <Text style={{ ...font.body, color: colors.danger }}>{`Couldn't load the agents: ${agents.error.message}`}</Text>;
   if (!agents.data) return <Spinner size={iconSize.md} color={colors.textMuted} />;
   return (
@@ -431,16 +434,21 @@ function AgentChoices({ theme, onPicked }: { theme: PluginTheme; onPicked(picked
           </Text>
         </View>
       ) : null}
-      <Text style={{ color: colors.textMuted, ...font.label }}>Chat with which agent? It answers each message you send, one after another.</Text>
+      {!compact && <Text style={{ color: colors.textMuted, ...font.label }}>Chat with which agent? It answers each message you send, one after another.</Text>}
       {agents.data.length === 0 ? (
         <Text style={{ ...font.body, color: colors.textMuted }}>{local ? "No agent providers are on for this host. Turn one on in Paseo's Settings → Providers." : "No agents you can invoke here."}</Text>
       ) : null}
-      {groupChoices(agents.data).map(({ group, items }) => (
+      {compact && agents.data.length > 0 && (
+        <View style={{ flexDirection: "row" }}>
+          <ValueDropdown theme={theme} icon="Bot" accessibilityLabel="Choose chat agent" value="Choose an agent" open={choosingAgent} compact onPress={() => setChoosingAgent(!choosingAgent)} />
+        </View>
+      )}
+      {(!compact || choosingAgent) && groupChoices(agents.data).map(({ group, items }) => (
         <View key={group ?? ""} style={{ gap: space[1] }}>
           {group ? <Text style={{ color: colors.textMuted, ...font.caption, fontWeight: weight.semibold }}>{group}</Text> : null}
           <Options>
             {items.map((agent) => (
-              <Option key={agent.id} theme={theme} label={agent.name} selected={false} accessibilityLabel={`Chat with ${choiceLabel(agent)}`} onPress={() => onPicked({ agentId: agent.id, agentName: agent.name, projectId: local ? projectId : null, projectName: local ? (projects.find((project) => project.id === projectId)?.title ?? null) : null })} />
+              <Option key={agent.id} theme={theme} label={agent.name} selected={false} compact={compact} accessibilityLabel={`Chat with ${choiceLabel(agent)}`} onPress={() => onPicked({ agentId: agent.id, agentName: agent.name, projectId: local ? projectId : null, projectName: local ? (projects.find((project) => project.id === projectId)?.title ?? null) : null })} />
             ))}
           </Options>
         </View>
