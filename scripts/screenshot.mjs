@@ -4298,15 +4298,20 @@ async function shootDown(context, label, compact) {
 // screen has moved more than 2 px by the time both hosts have answered. Run for each host as the slow one.
 const SLOW_MS = 3500;
 
-async function installMoveSampler(page) {
-  await page.evaluate(() => {
+async function installMoveSampler(page, { startAt = null } = {}) {
+  await page.evaluate((startAt) => {
     // By DOM node, so two rows with the same text are told apart and a row that is re-rendered in place
-    // (a skeleton filled in) isn't a move. The navigation rail (the 320 px column at x 320-560 on a wide
-    // layout) is left out: rows under its Projects list shift by the section a host adds, which is
-    // counted separately ("rail").
+    // (a skeleton filled in) isn't a move. Elements in the navigation rail (the 320 px column at x 320-560
+    // on a wide layout) are marked "rail" so the log can name them; they fail the check like the rest.
     const seen = new Map();
-    window.__moves = { seen, frames: 0 };
+    window.__moves = { seen, frames: 0, started: !startAt };
     const tick = () => {
+      // With `startAt`, recording starts on the first frame that draws that selector (first content).
+      if (!window.__moves.started && document.querySelector(startAt)) window.__moves.started = true;
+      if (!window.__moves.started) {
+        requestAnimationFrame(tick);
+        return;
+      }
       for (const el of document.querySelectorAll("[aria-label], [role=heading], [dir=auto]")) {
         const box = el.getBoundingClientRect();
         if (box.width === 0 || box.height === 0 || box.bottom < 0 || box.top > innerHeight) continue;
@@ -4329,7 +4334,7 @@ async function installMoveSampler(page) {
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-  });
+  }, startAt);
 }
 
 async function readMoves(page) {
@@ -4376,12 +4381,102 @@ async function checkSlowHost(context, label, compact) {
         await shoot(page, `${label}-slow-host-${list.name}-${slow === "Laptop" ? "first" : "second"}-early`);
         await page.waitForTimeout(SLOW_MS + 2500);
         const all = await readMoves(page);
-        const moved = all.filter((entry) => !entry.rail);
+        const moved = all.filter((entry) => entry.max > 2);
         const railWorst = all.filter((entry) => entry.rail).reduce((max, entry) => Math.max(max, entry.max), 0);
-        const worst = moved.reduce((max, entry) => Math.max(max, entry.max), 0);
-        console.log(`${label}: ${list.name}, ${slow} slow: largest move of anything on screen ${worst.toFixed(1)} px (rail ${railWorst.toFixed(1)} px)${moved.length ? ` (${moved.slice(0, 12).map((entry) => `${entry.key.slice(0, 40)} ${entry.first.toFixed(0)}->${entry.last.toFixed(0)}`).join("; ")})` : ""}`);
+        const worst = all.reduce((max, entry) => Math.max(max, entry.max), 0);
+        console.log(`${label}: ${list.name}, ${slow} slow: largest move of anything on screen ${worst.toFixed(1)} px (rail ${railWorst.toFixed(1)} px)${moved.length ? ` (${moved.slice(0, 12).map((entry) => `${entry.rail ? "rail: " : ""}${entry.key.slice(0, 40)} ${entry.first.toFixed(0)}->${entry.last.toFixed(0)}`).join("; ")})` : ""}`);
         if (worst > 2) failures.push(`${list.name} with ${slow} slow moved ${worst.toFixed(1)} px`);
+        // The slow host's projects and pins came in as collapsed groups in rows held for them; they open.
+        if (!compact && list.name === "agents") await expectLateGroups(page, label, slow).catch((error) => failures.push(error.message));
         await shoot(page, `${label}-slow-host-${list.name}-${slow === "Laptop" ? "first" : "second"}-late`);
+      }
+      // A phone's navigation is a screen of its own: open it on a cold start and watch it while the slow
+      // host lands (its rows under Projects must stay put, as in the wide rail), then open the late groups.
+      if (compact) {
+        for (const dir of Object.values(dirs)) setReadDelay(dir, 0);
+        setReadDelay(dirs[slow], SLOW_MS);
+        await page.goto(url);
+        await passOnboarding(page, compact);
+        await openMultica(page, compact);
+        await phoneNavigation(page);
+        await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
+        // From the first project row drawn: the column filling in for the first time isn't a move.
+        await installMoveSampler(page, { startAt: '[aria-label^="Project "]' });
+        await page.waitForFunction(() => window.__moves?.started, null, { timeout: 30_000 });
+        await page.waitForTimeout(SLOW_MS + 2500);
+        const all = await readMoves(page);
+        const moved = all.filter((entry) => entry.max > 2);
+        const worst = all.reduce((max, entry) => Math.max(max, entry.max), 0);
+        console.log(`${label}: navigation, ${slow} slow: largest move ${worst.toFixed(1)} px${moved.length ? ` (${moved.slice(0, 12).map((entry) => `${entry.key.slice(0, 40)} ${entry.first.toFixed(0)}->${entry.last.toFixed(0)}`).join("; ")})` : ""}`);
+        if (worst > 2) failures.push(`the navigation with ${slow} slow moved ${worst.toFixed(1)} px`);
+        await shoot(page, `${label}-slow-host-navigation-${slow === "Laptop" ? "first" : "second"}-late`);
+        await expectLateGroups(page, label, slow).catch((error) => failures.push(error.message));
+      }
+    }
+    // After every list case, so those keep the timing they always had.
+    for (const slow of Object.keys(dirs)) {
+      // Close calls (desktop): the slow host's tree only 150 or 325 ms behind. Sampled on a cold Inbox
+      // from the first project row drawn (no navigation click or reset to hide a move) for 1.5 s: the
+      // projects of both hosts show together or the later one fills its held row.
+      if (!compact) {
+        for (const ms of [150, 325]) {
+          for (const dir of Object.values(dirs)) setReadDelay(dir, 0);
+          writeFileSync(join(dirs[slow], "fake-multica", "comment-control.json"), JSON.stringify({ projectListDelayMs: ms }));
+          await page.goto(url);
+          await passOnboarding(page, compact);
+          await installMoveSampler(page, { startAt: '[aria-label^="Project "]' });
+          await openMultica(page, compact);
+          await page.waitForFunction(() => window.__moves?.started, null, { timeout: 30_000 });
+          await page.waitForTimeout(1500);
+          const all = await readMoves(page);
+          const moved = all.filter((entry) => entry.max > 2);
+          const worst = all.reduce((max, entry) => Math.max(max, entry.max), 0);
+          console.log(`${label}: ${slow}'s projects ${ms} ms behind, from first content: largest move ${worst.toFixed(1)} px${moved.length ? ` (${moved.slice(0, 12).map((entry) => `${entry.key.slice(0, 40)} ${entry.first.toFixed(0)}->${entry.last.toFixed(0)}`).join("; ")})` : ""}`);
+          if (worst > 2) failures.push(`with ${slow}'s projects ${ms} ms behind, something moved ${worst.toFixed(1)} px after the first project showed`);
+          await shoot(page, `${label}-slow-host-close-${ms}-${slow === "Laptop" ? "first" : "second"}`);
+        }
+        for (const dir of Object.values(dirs)) setReadDelay(dir, 0);
+      }
+      // Timings of a host's two navigation reads (desktop; SWE-1468): its project tree and its pins.
+      // "split": only the slow host's tree is slow, so its pins answer first. "crossed": the slow host's
+      // tree is slow and the other host's pins slower still, so neither host is complete at first.
+      // "reverse": the slow host's pins are slow (and pin its least active project, which they move to
+      // the top) while the other host's tree takes 600 ms. Nothing may move, and each late group opens
+      // with its pinned rows first.
+      if (!compact) {
+        const other = slow === "Laptop" ? "Build box" : "Laptop";
+        const timings = [
+          { name: "split", wait: SLOW_MS, controls: { [slow]: { projectListDelayMs: SLOW_MS } }, late: [slow] },
+          { name: "crossed", wait: SLOW_MS + 1500, controls: { [slow]: { projectListDelayMs: SLOW_MS }, [other]: { pinsDelayMs: SLOW_MS + 1500 } }, late: [slow, other] },
+          { name: "reverse", wait: SLOW_MS, controls: { [slow]: { pinsDelayMs: SLOW_MS }, [other]: { projectListDelayMs: 600 } }, late: [slow], pinLeast: true },
+        ];
+        for (const timing of timings) {
+          for (const dir of Object.values(dirs)) setReadDelay(dir, 0);
+          for (const [host, control] of Object.entries(timing.controls)) writeFileSync(join(dirs[host], "fake-multica", "comment-control.json"), JSON.stringify(control));
+          const restorePins = timing.pinLeast ? pinLeastActiveProject(dirs[slow]) : null;
+          try {
+            await page.goto(url);
+            await passOnboarding(page, compact);
+            await openMultica(page, compact);
+            await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
+            await installMoveSampler(page);
+            await navTo(page, compact, /^Agents/, { track: true });
+            await page.waitForTimeout(timing.wait + 2500);
+            const all = await readMoves(page);
+            const moved = all.filter((entry) => entry.max > 2);
+            const worst = all.reduce((max, entry) => Math.max(max, entry.max), 0);
+            console.log(`${label}: ${timing.name} arrival, ${slow} slow: largest move ${worst.toFixed(1)} px${moved.length ? ` (${moved.slice(0, 12).map((entry) => `${entry.key.slice(0, 40)} ${entry.first.toFixed(0)}->${entry.last.toFixed(0)}`).join("; ")})` : ""}`);
+            if (worst > 2) failures.push(`the navigation with ${timing.name} arrival (${slow} slow) moved ${worst.toFixed(1)} px`);
+            await shoot(page, `${label}-slow-host-${timing.name}-${slow === "Laptop" ? "first" : "second"}-late`);
+            for (const host of timing.late) {
+              await expectLateGroups(page, label, host).catch((error) => failures.push(`${timing.name}: ${error.message}`));
+              await expectPinnedFirst(page, host, restorePins?.pinnedTitle ?? null).catch((error) => failures.push(`${label}: ${timing.name}: ${error.message}`));
+            }
+          } finally {
+            restorePins?.();
+          }
+        }
+        for (const dir of Object.values(dirs)) setReadDelay(dir, 0);
       }
     }
   } finally {
@@ -4389,6 +4484,74 @@ async function checkSlowHost(context, label, compact) {
     setReadDelay(dirs["Build box"], 0);
   }
   if (failures.length) throw new Error(`${label}: something on screen moved when a slow host landed: ${failures.join("; ")}`);
+}
+
+// A host answering after the first lands in the navigation as "Show N projects on <host>" (and pinned),
+// in the row held for it while it loaded. Opening it shows its rows; closing it puts the column back.
+async function expectLateGroups(page, label, host) {
+  const nav = page.getByTestId("multica-workspace-navigation").filter({ visible: true }).first();
+  const scope = (await nav.count()) ? nav : page;
+  for (const [what, row] of [["projects", /^Project /], ["pinned", /^Pinned (project|issue) /]]) {
+    const toggle = scope.getByRole("button", { name: new RegExp(`^Show \\d+ ${what} on ${host}$`) }).first();
+    await toggle.waitFor({ timeout: 5_000 }).catch(() => {
+      throw new Error(`${label}: no collapsed ${what} group for ${host} in the navigation`);
+    });
+    const before = await scope.getByRole("button", { name: row }).count();
+    await toggle.click();
+    const hide = scope.getByRole("button", { name: new RegExp(`^Hide \\d+ ${what} on ${host}$`) }).first();
+    await hide.waitFor({ timeout: 5_000 });
+    const after = await scope.getByRole("button", { name: row }).count();
+    if (after <= before) throw new Error(`${label}: opening ${host}'s ${what} showed no rows (${before} -> ${after})`);
+    await hide.click();
+    await toggle.waitFor({ timeout: 5_000 });
+    console.log(`${label}: ${host}'s late ${what} open and close (${after - before} rows)`);
+  }
+}
+
+// A late host's groups, opened: its pinned project (the fixtures' own, or `pinnedTitle`) leads its
+// projects and leads its pinned rows, ahead of its pinned issue.
+async function expectPinnedFirst(page, host, pinnedTitle) {
+  const nav = page.getByTestId("multica-workspace-navigation").filter({ visible: true }).first();
+  const scope = (await nav.count()) ? nav : page;
+  const title = pinnedTitle ?? (host === "Laptop" ? "Checkout revamp" : "Billing service");
+  const issue = host === "Laptop" ? "LUM-3" : "OPS-3";
+  const labels = async (pattern) => scope.getByRole("button", { name: pattern }).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
+  for (const [what, check] of [
+    ["projects", async (before) => {
+      const rows = (await labels(/^Project /)).filter((name) => !before.includes(name));
+      if (rows[0] !== `Project ${title}`) throw new Error(`${host}'s projects open with ${JSON.stringify(rows.slice(0, 3))}, not ${title} first`);
+    }],
+    ["pinned", async (before) => {
+      const rows = (await labels(/^Pinned (project|issue) /)).filter((name) => !before.includes(name));
+      if (rows.join("|") !== `Pinned project ${title}|Pinned issue ${issue}`) throw new Error(`${host}'s pins open as ${JSON.stringify(rows)}`);
+    }],
+  ]) {
+    const show = scope.getByRole("button", { name: new RegExp(`^Show \\d+ ${what} on ${host}$`) }).first();
+    if (!(await show.count())) throw new Error(`no collapsed ${what} group for ${host}`);
+    const before = await labels(what === "projects" ? /^Project / : /^Pinned (project|issue) /);
+    await show.click();
+    await scope.getByRole("button", { name: new RegExp(`^Hide \\d+ ${what} on ${host}$`) }).first().waitFor({ timeout: 5_000 });
+    try {
+      await check(before);
+    } finally {
+      await scope.getByRole("button", { name: new RegExp(`^Hide \\d+ ${what} on ${host}$`) }).first().click();
+    }
+  }
+  console.log(`${host}'s late groups lead with ${title}`);
+}
+
+// Pins a host's least recently active project in place of its pinned one (in the fake's state file),
+// so pins answering after the tree would move it from last to first. Returns the undo.
+function pinLeastActiveProject(dir) {
+  const path = join(dir, "fake-multica", "state.json");
+  const original = readFileSync(path, "utf8");
+  const state = JSON.parse(original);
+  const least = [...state.projects].sort((x, y) => x.last_activity_at.localeCompare(y.last_activity_at))[0];
+  state.pins = state.pins.map((pin) => (pin.item_type === "project" ? { ...pin, item_id: least.id } : pin));
+  writeFileSync(path, JSON.stringify(state));
+  const undo = () => writeFileSync(path, original);
+  undo.pinnedTitle = least.title;
+  return undo;
 }
 
 // Paseo's header host picker (it shows once the plugin is on two hosts): the host it names.
@@ -4479,8 +4642,16 @@ async function shootHeaderHost(page, label, compact) {
   await expectPicker(page, screenHost, "the merged inbox's ticket pane");
   await settle(page, 1200);
   await shoot(page, `${label}-hosts-pane-tag`);
-  // A pinned ticket of the other host: that host's Multica screen shows it.
-  await page.getByRole("button", { name: other === "Laptop" ? "Pinned issue LUM-3" : "Pinned issue OPS-3" }).first().click();
+  // A pinned ticket of the other host: that host's Multica screen shows it. A host whose navigation
+  // answers came after the first host's shows its pins as a collapsed group (SWE-1468): open it first.
+  const pinnedIssue = page.getByRole("button", { name: other === "Laptop" ? "Pinned issue LUM-3" : "Pinned issue OPS-3" }).filter({ visible: true }).first();
+  const pinnedGroup = page.getByRole("button", { name: new RegExp(`^Show \\d+ pinned on ${other}$`) }).filter({ visible: true }).first();
+  await pinnedIssue.or(pinnedGroup).first().waitFor({ timeout: 30_000 });
+  if (await pinnedGroup.count()) {
+    await pinnedGroup.click();
+    console.log(`${label}: opened ${other}'s collapsed pinned group`);
+  }
+  await pinnedIssue.click();
   await page.getByRole("textbox", { name: "Comment", exact: true }).waitFor({ timeout: 30_000 });
   await expectPicker(page, other, "a pinned ticket of the other host");
   await settle(page, 1200);
