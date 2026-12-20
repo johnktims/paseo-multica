@@ -4581,8 +4581,16 @@ async function shootHeaderHost(page, label, compact) {
   await expectPicker(page, screenHost, "the merged inbox's ticket pane");
   await settle(page, 1200);
   await shoot(page, `${label}-hosts-pane-tag`);
-  // A pinned ticket of the other host: that host's Multica screen shows it.
-  await page.getByRole("button", { name: other === "Laptop" ? "Pinned issue LUM-3" : "Pinned issue OPS-3" }).first().click();
+  // A pinned ticket of the other host: that host's Multica screen shows it. A host whose navigation
+  // answers came after the first host's shows its pins as a collapsed group (SWE-1468): open it first.
+  const pinnedIssue = page.getByRole("button", { name: other === "Laptop" ? "Pinned issue LUM-3" : "Pinned issue OPS-3" }).filter({ visible: true }).first();
+  const pinnedGroup = page.getByRole("button", { name: new RegExp(`^Show \\d+ pinned on ${other}$`) }).filter({ visible: true }).first();
+  await pinnedIssue.or(pinnedGroup).first().waitFor({ timeout: 30_000 });
+  if (await pinnedGroup.count()) {
+    await pinnedGroup.click();
+    console.log(`${label}: opened ${other}'s collapsed pinned group`);
+  }
+  await pinnedIssue.click();
   await page.getByRole("textbox", { name: "Comment", exact: true }).waitFor({ timeout: 30_000 });
   await expectPicker(page, other, "a pinned ticket of the other host");
   await settle(page, 1200);
