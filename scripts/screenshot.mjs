@@ -5444,10 +5444,12 @@ async function shootPhoneInboxPoc(context, page) {
   if (!issuesBox || !searchBox || !refreshBox || issuesBox.x < 0 || refreshBox.x + refreshBox.width > 320 || issuesBox.x >= searchBox.x || Math.abs(issuesBox.y - searchBox.y) > 4 || Math.abs(refreshBox.y - searchBox.y) > 4) {
     throw new Error(`The drawer toolbar did not fit one row on a narrow phone: ${JSON.stringify({ issuesBox, searchBox, refreshBox })}`);
   }
-  for (const name of ["Show Needs me", "Show Updates", "Show Snoozed", "Show Archived"]) {
+  for (const name of ["Show Needs me", "Show Updates"]) {
     const box = await drawer.getByRole("tab", { name, exact: true }).boundingBox();
     if (!box || box.x < 0 || box.x + box.width > 320) throw new Error(`${name} was cut off on a narrow phone: ${JSON.stringify(box)}`);
   }
+  const otherTabsBox = await drawer.getByRole("button", { name: "Other Inbox tabs", exact: true }).boundingBox();
+  if (!otherTabsBox || otherTabsBox.x + otherTabsBox.width > 320) throw new Error("The Inbox tab picker was cut off");
   await shoot(page, "phone-inbox-poc-sidebar-narrow");
   await page.setViewportSize(viewport);
   const drawerOffset = await position(drawerRow, 50);
@@ -9262,7 +9264,8 @@ async function shootSidebarChat(context, label, compact) {
   await chat.waitFor({ timeout: 15_000 });
 
   // The tab line fits with Chat at every phone width.
-  const tabs = ["Needs me", "Updates", "Snoozed", "Archived"].map(tab);
+  const otherTabs = drawer.getByRole("button", { name: /^Other Inbox tabs/ });
+  const tabs = ["Needs me", "Updates"].map(tab).concat(otherTabs);
   for (const width of [320, 360, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await settle(page, 500);
@@ -9413,16 +9416,24 @@ async function shootInboxDensity(context, label, compact) {
   }
   const tabs = ["Needs me", "Updates", "Snoozed", "Archived"].map(tab);
   const filter = drawer.getByRole("button", { name: /^Inbox filter: / }).first();
-  // The toolbar on one line; Create and the list menu on the tab line, clear of the tabs. With two
-  // hosts the tabs may take two lines in a 320-wide sidebar (logged).
+  // The toolbar and the tab strip each fit on one line with both hosts enabled.
   async function fits(what) {
     await checkToolbarFits(page, [...(compact ? ["Issues"] : []), "Search Multica tickets", "Running", "Refresh Inbox"], [], `${label} sidebar toolbar ${what}`, drawer);
     await checkToolbarFits(page, ["Create ticket", "Inbox actions", ...(compact ? ["Chat"] : [])], [...tabs, mark, filter], `${label} sidebar tab line ${what}`, drawer);
     const tops = new Set(await Promise.all(tabs.map(async (locator) => Math.round((await locator.boundingBox()).y))));
-    console.log(`${label} ${what}: the tabs take ${tops.size} line(s)`);
+    if (tops.size !== 1) throw new Error(`${label} ${what}: tabs take ${tops.size} lines`);
+    console.log(`${label} ${what}: one tab line`);
+    for (const name of ["Snoozed", "Archived"]) {
+      await otherTabs.click();
+      await page.getByRole("button", { name: `Show ${name}`, exact: true }).filter({ visible: true }).click();
+      await untilAsync(async () => (await otherTabs.innerText()).trim() === name, `${name} selected in the Inbox tab picker`, 5000);
+    }
+    await tab("Updates").click();
+    await rows.first().waitFor();
+
   }
   const at = await measure(compact ? "390x844" : "1440x900");
-  await fits(compact ? "at 390" : "at 1440");
+  await fits(compact ? "at 390" : "in the 320 px desktop sidebar");
   if (at.first > (compact ? 438 : 325)) throw new Error(`${label}: the first Updates row starts at y ${Math.round(at.first)}, over ${compact ? 438 : 325}`);
   if (compact && at.whole < 6) throw new Error(`${label}: only ${at.whole} whole Updates rows at 390x844`);
   await shoot(page, `${label}-inbox-density`);
@@ -9491,14 +9502,55 @@ async function shootInboxDensity(context, label, compact) {
   await drawer.getByRole("button", { name: `Actions for ${title}`, exact: true }).waitFor({ state: "hidden", timeout: 5000 });
   await settle(page, 400);
   const next = await first();
+  const following = await rows.nth(1).getAttribute("aria-label");
+  const focusedLabel = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+  const expectFocus = (name) => untilAsync(async () => await focusedLabel() === name, `focus on ${name}`, 5000);
   await drawer.getByRole("button", { name: `Actions for ${next}`, exact: true }).first().click();
   await page.getByRole("button", { name: "Archive", exact: true }).filter({ visible: true }).first().click();
   await drawer.getByRole("button", { name: new RegExp(`^${next.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, (un)?read$`) }).first().waitFor({ state: "hidden", timeout: 5000 });
+  await expectFocus(following);
   const undo = page.getByRole("button", { name: "Undo", exact: true }).filter({ visible: true }).first();
   await undo.waitFor({ timeout: 5000 });
   await undo.click();
   await drawer.getByRole("button", { name: new RegExp(`^${next.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, (un)?read$`) }).first().waitFor({ timeout: 10_000 });
   console.log(`${label}: Actions added "${escaped}" to Priority, archived "${next}" and Undo brought it back`);
+
+  if (!compact) {
+    const row = rows.first();
+    const original = await row.getAttribute("aria-label");
+    const second = await rows.nth(1).getAttribute("aria-label");
+    const toggled = original.endsWith(", unread") ? original.replace(/unread$/, "read") : original.replace(/read$/, "unread");
+    await row.focus();
+    await page.keyboard.press("j");
+    await expectFocus(second);
+    await page.keyboard.press("k");
+    await expectFocus(original);
+    await page.keyboard.press("u");
+    await expectFocus(toggled);
+    await undo.waitFor();
+    await page.keyboard.press("z");
+    await expectFocus(original);
+    await undo.waitFor({ state: "hidden" });
+    await page.keyboard.press("e");
+    await expectFocus(second);
+    await undo.waitFor();
+    const archived = drawer.getByRole("button", { name: original, exact: true });
+    await archived.waitFor({ state: "hidden" });
+    await page.keyboard.press("z");
+    await archived.waitFor();
+    await undo.waitFor({ state: "hidden" });
+
+    await drawer.getByRole("button", { name: "Search Multica tickets", exact: true }).click();
+    const input = drawer.getByRole("textbox", { name: "Search Multica", exact: true }).filter({ visible: true }).first();
+    await input.waitFor();
+    await input.focus();
+    const writes = () => [home, secondHome].map((dir) => calls(dir).split("\n").filter((line) => / multica inbox (read|unread|done|unarchive) /.test(line)).length).join(",");
+    const beforeTyping = writes();
+    await input.pressSequentially("jkeuz");
+    if (await input.inputValue() !== "jkeuz" || beforeTyping !== writes()) throw new Error("Sidebar triage ran in Search");
+    await page.getByRole("button", { name: "Close search", exact: true }).filter({ visible: true }).first().click();
+    console.log("desktop: J/K moved focus, U toggled read, E advanced focus and Z restored the original row; typing left Inbox unchanged");
+  }
 
   // A source that fails: Build box's fake can't write. Laptop's rows are marked, the line names Build
   // box with its reason, and Retry sends only Build box's rows once it can write again.

@@ -11,12 +11,17 @@ import { buttonBox, buttonLabel, font, iconSize, radii, space, weight } from "./
 import { useCompactKeys } from "./shortcut-runtime";
 import { paletteOf } from "./palette";
 
-export function ListEmpty({ theme, title, hint, action }: { theme: PluginTheme; title: string; hint?: string; action?: { label: string; onPress(): void } }) {
+export function ListEmpty({ theme, title, hint, action, heading }: { theme: PluginTheme; title: string; hint?: string; heading?: Pick<React.ComponentPropsWithRef<typeof View>, "ref" | "onFocus" | "onBlur">; action?: { label: string; onPress(): void } }) {
   const compact = useCompactKeys();
   const colors = paletteOf(theme);
+  const titleText = <Text style={{ color: colors.text, ...font.body, fontWeight: weight.semibold, textAlign: "center" }}>{title}</Text>;
   return (
     <View accessibilityLabel={hint ? `${title} ${hint}` : title} style={{ alignItems: "center", gap: space[1.5], paddingVertical: space[8], paddingHorizontal: space[6] }}>
-      <Text style={{ color: colors.text, ...font.body, fontWeight: weight.semibold, textAlign: "center" }}>{title}</Text>
+      {heading ? (
+        <View {...heading} accessible accessibilityRole="header" accessibilityLabel={title} tabIndex={-1}>
+          {titleText}
+        </View>
+      ) : titleText}
       {hint ? <Text style={{ color: colors.textMuted, ...font.label, textAlign: "center", maxWidth: 460 }}>{hint}</Text> : null}
       {action ? (
         <Pressable
