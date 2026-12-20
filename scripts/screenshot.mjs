@@ -36,6 +36,7 @@ const { values } = parseArgs({ options: { url: { type: "string" }, out: { type: 
 // --only loading: the ticket and the inbox while a slow host is still answering (skeletons).
 // --only search: Search across two hosts (needs --second-home, like hosts).
 // --only sidebar-view: Inbox in Paseo's desktop sidebar, workspace ticket, collapse and fallback.
+// --only sidebar-build: build identity on the main sidebar at both sizes.
 // --only sidebar-search: the Inbox sidebar's Search session across ticket jumps (SWE-2523; needs
 // --second-home, like search): sources in place, All / Tickets, Back to the same results, Close.
 // --only issues-host: switch the Issues header between two hosts and back (needs --second-home).
@@ -131,7 +132,7 @@ async function openApp(page, compact) {
       changed = true;
     }
     return changed;
-  }, { atLatest: only === "latest" || only === "attachments", splitInbox: ["inbox-home", "sidebar-search", "phone-inbox-poc", "priority-inbox", "needs-me", "inbox-density", "inbox-filters", "inbox-usability", "sidebar-chat"].includes(only) });
+  }, { atLatest: only === "latest" || only === "attachments", splitInbox: ["inbox-home", "sidebar-search", "phone-inbox-poc", "priority-inbox", "needs-me", "inbox-density", "inbox-filters", "inbox-usability", "sidebar-chat", "sidebar-build"].includes(only) });
   if (relabelled) {
     await page.reload();
     await passOnboarding(page, compact);
@@ -9169,6 +9170,33 @@ async function shootNeedsMe(context, label, compact) {
   await shoot(page, `${label}-needs-me-off`);
 }
 
+async function openInboxSidebar(page, compact) {
+  await openApp(page, compact);
+  await page.goto(`${url}settings`);
+  await page.getByText("Sidebar", { exact: true }).first().click();
+  await page.getByText("Default view", { exact: true }).first().click();
+  await page.getByRole("menuitem", { name: "Multica", exact: true }).click();
+  await page.goto(url);
+  const drawer = page.getByTestId("multica-sidebar-inbox").filter({ visible: true }).first();
+  if (compact) {
+    const openMenu = page.getByRole("button", { name: "Open menu", exact: true }).filter({ visible: true }).first();
+    await openMenu.or(drawer).first().waitFor({ timeout: 30_000 });
+    if (await openMenu.isVisible()) await openMenu.click();
+  }
+  await drawer.waitFor();
+  return drawer;
+}
+
+async function shootSidebarBuild(context, label, compact) {
+  const page = await context.newPage();
+  const drawer = await openInboxSidebar(page, compact);
+  const build = drawer.getByTestId("multica-sidebar-build").filter({ hasText: /^Build (?:[0-9a-f]{7} · )?[0-9a-f]{16}$/ });
+  await build.waitFor({ timeout: 30_000 });
+  await drawer.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).first().waitFor();
+  console.log(`${label}: ${await build.textContent()}`);
+  await shoot(page, `${label}-sidebar-build`);
+}
+
 // --only sidebar-chat (SWE-2696; a fresh plain daemon per size): Multica as Paseo's sidebar view.
 // Phone: Chat sits among the Inbox actions (44x44, one line, clear of the tabs at 320/360/390, and in
 // the toolbar while Running is shown), opens the chat as a sheet over the sidebar, New chat picks
@@ -9179,19 +9207,8 @@ async function shootNeedsMe(context, label, compact) {
 // Desktop: the wide sidebar has no Chat of its own (the workspace's top row keeps it).
 async function shootSidebarChat(context, label, compact) {
   const page = await context.newPage();
-  await openApp(page, compact);
-  await page.goto(`${url}settings`);
-  await page.getByText("Sidebar", { exact: true }).first().click();
-  await page.getByText("Default view", { exact: true }).first().click();
-  await page.getByRole("menuitem", { name: "Multica", exact: true }).click();
-  await page.goto(url);
-  const drawer = page.getByTestId("multica-sidebar-inbox").filter({ visible: true }).first();
+  const drawer = await openInboxSidebar(page, compact);
   const tab = (name) => drawer.getByRole("tab", { name: `Show ${name}`, exact: true }).filter({ visible: true }).first();
-  if (compact) {
-    const openMenu = page.getByRole("button", { name: "Open menu", exact: true }).filter({ visible: true }).first();
-    await openMenu.or(drawer).first().waitFor({ timeout: 30_000 });
-    if (await openMenu.isVisible()) await openMenu.click();
-  }
   await tab("Updates").waitFor({ timeout: 30_000 });
   const rows = drawer.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true });
   await rows.first().waitFor({ timeout: 30_000 });
@@ -9627,12 +9644,13 @@ try {
       await context.close();
     }
   }
-  if (only === "sidebar-chat") {
+  if (only === "sidebar-chat" || only === "sidebar-build") {
     for (const label of sizes) {
       const compact = label === "phone";
       const context = await browser.newContext({ viewport: SIZES[label], deviceScaleFactor: compact ? 2 : 1, locale: "en-US", timezoneId: "UTC", colorScheme: SCHEME, hasTouch: compact });
-      await shootSidebarChat(context, label, compact).catch(async (error) => {
-        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `sidebar-chat-failed-${label}.png`) }).catch(() => {});
+      const run = only === "sidebar-build" ? shootSidebarBuild : shootSidebarChat;
+      await run(context, label, compact).catch(async (error) => {
+        for (const page of context.pages()) await page.screenshot({ path: join(tmpdir(), `${only}-failed-${label}.png`) }).catch(() => {});
         throw error;
       });
       await context.close();
@@ -9715,7 +9733,7 @@ try {
     }
   }
   if (only === "latest") seedLatestTargets();
-  for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local-help" || only === "local-help-local" || only === "local" || only === "local-write" || only === "local-uploads" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "sidebar-search" || only === "sidebar-chat" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" || only === "needs-me" || only === "inbox-density" || only === "notices" || only === "update" ? [] : sizes) {
+  for (const label of only === "board" || only === "hosts" || only === "slow-host" || only === "down" || only === "hop" || only === "connections" || only === "local-help" || only === "local-help-local" || only === "local" || only === "local-write" || only === "local-uploads" || only === "local-inbox" || only === "local-empty" || only === "local-check" || only === "local-waiting" || only === "local-chat" || only === "search" || only === "sidebar-search" || only === "sidebar-chat" || only === "sidebar-build" || only === "paseo" || only === "command" || only === "inbox-filters" || only === "inbox-filters-old" || only === "inbox-usability" || only === "needs-me" || only === "inbox-density" || only === "notices" || only === "update" ? [] : sizes) {
     if (only === "theme") {
       await shootTheme(label);
       continue;

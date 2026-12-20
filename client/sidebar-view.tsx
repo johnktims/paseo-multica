@@ -5,7 +5,7 @@ import { Pressable, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { paletteOf } from "./palette";
 import { font, heights, iconSize, space, weight } from "./tokens";
-import { useOwnHostId } from "./host-links";
+import { useOwnBuild, useOwnHostId } from "./host-links";
 import { ConnectionSwitcher, HostButtons } from "./nav";
 import { ScreenRoot } from "./screen-root";
 import { useRegisterInboxSidebar, useSidebarViewPresence, workspaceShowsTicket } from "./sidebar-presence";
@@ -109,6 +109,7 @@ function SidebarInbox({ theme, layout, dismiss, openScreen, navigation, active }
       {/* Source switching stays in the Inbox; each row shows only when there is a choice to make. */}
       <HostButtons theme={theme} compact />
       <ConnectionSwitcher theme={theme} compact />
+      <SidebarBuild theme={theme} />
       {layout.compact && last.current ? <ResumeRow theme={theme} ticket={last.current} onResume={resume} /> : null}
       <InboxView theme={theme} compact keyboard={!layout.compact} openScreen={openScreen} beforeOpen={() => {
         inWorkspace.current = null;
@@ -137,6 +138,19 @@ function SidebarInbox({ theme, layout, dismiss, openScreen, navigation, active }
         </SidebarTicketNavigation.Provider>
       )}
     </View>
+  );
+}
+
+function SidebarBuild({ theme }: Pick<PluginSidebarViewProps, "theme">) {
+  const { revision, clientCode } = useOwnBuild();
+  const details = [revision, clientCode].filter(Boolean).join(" · ");
+  const label = details || (clientCode === undefined ? "Loading…" : "Unavailable");
+  return (
+    <Text selectable testID="multica-sidebar-build" style={{
+      ...font.caption, color: paletteOf(theme).textMuted, paddingHorizontal: space[3], paddingVertical: space[1],
+    }}>
+      {`Build ${label}`}
+    </Text>
   );
 }
 
