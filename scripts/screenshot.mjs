@@ -4208,8 +4208,7 @@ async function shootUpdate(context, label, compact) {
 }
 
 // A host that goes away: with the inbox open on both hosts, stop the second daemon. Its rows stay,
-// dimmed and without "Working" badges, under "Can't reach Build box. Showing what it last sent.";
-// after a reload the banner still says so; once it is back the banner goes. Needs --second-home;
+// dimmed and without "Working" badges. The host chip shows the outage through a reload. Needs --second-home;
 // stops and restarts that daemon itself (keeping its state).
 function secondDaemon(command) {
   const port = readFileSync(join(secondHome, "port"), "utf8").trim();
@@ -4223,38 +4222,63 @@ async function openInbox(page, compact) {
   await navTo(page, compact, /^Inbox, \d+ unread$/);
 }
 
+async function waitForBuildBoxStatus(page, compact, offline) {
+  if (compact) await phoneNavigation(page);
+  const chip = page.getByRole("button", { name: "Host Build box", exact: true }).filter({ visible: true });
+  const offlineChip = page.getByTitle("Build box is offline.", { exact: true });
+  if (offline) {
+    await chip.and(offlineChip).first().waitFor({ timeout: 30_000 });
+  } else {
+    const enabled = page.getByRole("button", { name: "Host Build box", exact: true, disabled: false });
+    await chip.and(enabled).first().waitFor({ timeout: 30_000 });
+    await chip.and(offlineChip).first().waitFor({ state: "hidden", timeout: 30_000 });
+  }
+  if (compact) await navTo(page, compact, /^Inbox, \d+ unread$/);
+}
+
+async function assertNoBuildBoxWarning(page) {
+  const warning = page.getByText(/^Can't reach Build box/).filter({ visible: true });
+  if (await warning.count()) throw new Error("An offline warning appeared alongside the host selector");
+}
+
 async function shootDown(context, label, compact) {
   const page = await context.newPage();
   await openApp(page, compact);
   await addSecondHost(page, compact);
   await openInbox(page, compact);
-  const buildBoxRows = page.getByLabel("On Build box", { exact: true }).filter({ visible: true });
+  const buildBoxRows = page.getByRole("button", { name: /, (un)?read$/ }).filter({
+    visible: true,
+    has: page.getByLabel("On Build box", { exact: true }),
+  });
   await buildBoxRows.first().waitFor({ timeout: 30_000 });
   await settle(page, 1500);
-  const banner = page.getByText(/^Can't reach Build box/).filter({ visible: true }).first();
   const port = readFileSync(join(secondHome, "port"), "utf8").trim();
   const stopped = Date.now();
   secondDaemon("stop");
-  await banner.waitFor({ timeout: 8_000 });
-  console.log(`${label}: banner after ${Date.now() - stopped} ms: ${await banner.innerText()}`);
+  await waitForBuildBoxStatus(page, compact, true);
+  console.log(`${label}: host selector showed Build box offline after ${Date.now() - stopped} ms`);
   if ((await buildBoxRows.count()) === 0) throw new Error("Build box's rows went away");
   await settle(page, 800);
+  await assertNoBuildBoxWarning(page);
   await shoot(page, `${label}-host-down`);
   // A fresh load (from the start page: a Build box screen can't load while Build box is away).
   await page.goto(url);
   await passOnboarding(page, compact);
   await openInbox(page, compact);
-  await banner.waitFor({ timeout: 15_000 });
-  console.log(`${label}: after a reload: ${await banner.innerText()}`);
-  await settle(page, 800);
+  await page.getByRole("button", { name: /, (un)?read$/ }).filter({
+    visible: true,
+    has: page.getByLabel("On Laptop", { exact: true }),
+  }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 3500);
+  await assertNoBuildBoxWarning(page);
   await shoot(page, `${label}-host-down-reload`);
   secondDaemon("start");
   if (readFileSync(join(secondHome, "port"), "utf8").trim() !== port) throw new Error("the second daemon came back on another port");
-  await banner.waitFor({ state: "hidden", timeout: 60_000 });
+  await waitForBuildBoxStatus(page, compact, false);
   await buildBoxRows.first().waitFor({ timeout: 30_000 });
   await settle(page, 1500);
   await shoot(page, `${label}-host-back`);
-  console.log(`${label}: Build box back, banner gone`);
+  console.log(`${label}: Build box reconnected and its rows returned`);
 }
 
 // Issue #155 item 1: when a host answers slowly, nothing already on screen may move when it lands.
@@ -5444,10 +5468,12 @@ async function shootPhoneInboxPoc(context, page) {
   if (!issuesBox || !searchBox || !refreshBox || issuesBox.x < 0 || refreshBox.x + refreshBox.width > 320 || issuesBox.x >= searchBox.x || Math.abs(issuesBox.y - searchBox.y) > 4 || Math.abs(refreshBox.y - searchBox.y) > 4) {
     throw new Error(`The drawer toolbar did not fit one row on a narrow phone: ${JSON.stringify({ issuesBox, searchBox, refreshBox })}`);
   }
-  for (const name of ["Show Needs me", "Show Updates", "Show Snoozed", "Show Archived"]) {
+  for (const name of ["Show Needs me", "Show Updates"]) {
     const box = await drawer.getByRole("tab", { name, exact: true }).boundingBox();
     if (!box || box.x < 0 || box.x + box.width > 320) throw new Error(`${name} was cut off on a narrow phone: ${JSON.stringify(box)}`);
   }
+  const otherTabsBox = await drawer.getByRole("button", { name: "Other Inbox tabs", exact: true }).boundingBox();
+  if (!otherTabsBox || otherTabsBox.x + otherTabsBox.width > 320) throw new Error("The Inbox tab picker was cut off");
   await shoot(page, "phone-inbox-poc-sidebar-narrow");
   await page.setViewportSize(viewport);
   const drawerOffset = await position(drawerRow, 50);
@@ -7972,11 +7998,12 @@ async function shootInboxFiltersHosts(context, label, compact) {
   await anyRole("Saved filter: Laptop unread").click();
   await closeMenu();
 
-  // Build box stops while filtered: the filter stays, its rows stay dimmed under the banner.
+  // Build box stops while filtered: the filter stays, its rows stay dimmed.
   const before = await switcher().getAttribute("aria-label");
   secondDaemon("stop");
   try {
-    await page.getByText(/^Can't reach Build box/).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    await waitForBuildBoxStatus(page, compact, true);
+    await assertNoBuildBoxWarning(page);
     await settle(page, 800);
     if ((await switcher().getAttribute("aria-label")) !== before) throw new Error(`${label}: the filter changed when Build box stopped`);
     await openMenu();
@@ -9261,12 +9288,16 @@ async function shootSidebarChat(context, label, compact) {
   }
   await chat.waitFor({ timeout: 15_000 });
 
-  // The tab line fits with Chat at every phone width.
-  const tabs = ["Needs me", "Updates", "Snoozed", "Archived"].map(tab);
+  // Chat stays in the toolbar or beside the tabs as space allows.
+  const otherTabs = drawer.getByRole("button", { name: /^Other Inbox tabs/ });
+  const tabs = ["Needs me", "Updates"].map(tab).concat(otherTabs);
   for (const width of [320, 360, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await settle(page, 500);
-    await checkToolbarFits(page, ["Create ticket", "Inbox actions", "Chat"], tabs, `${label} sidebar tab line with Chat at ${width}`, drawer);
+    if (width === 320) {
+      await checkToolbarFits(page, ["Issues", "Search Multica tickets", "Running", "Refresh Inbox", "Chat"], [], `${label} sidebar toolbar at ${width}`, drawer);
+    }
+    await checkToolbarFits(page, ["Create ticket", "Inbox actions", ...(width === 320 ? [] : ["Chat"])], tabs, `${label} sidebar tab line at ${width}`, drawer);
     if (width === 320) await shoot(page, "phone-sidebar-chat-320");
   }
   await page.setViewportSize(SIZES.phone);
@@ -9411,18 +9442,27 @@ async function shootInboxDensity(context, label, compact) {
     console.log(`${label} ${what}: first row at y ${Math.round(boxes[0].y)} (${Math.round(boxes[0].y - edge.y)} below the sidebar's top), ${whole} whole rows above y ${Math.round(bottom)}`);
     return { first: boxes[0].y, whole };
   }
-  const tabs = ["Needs me", "Updates", "Snoozed", "Archived"].map(tab);
+  const otherTabs = drawer.getByRole("button", { name: /^Other Inbox tabs/ });
+  const tabs = ["Needs me", "Updates"].map(tab).concat(otherTabs);
   const filter = drawer.getByRole("button", { name: /^Inbox filter: / }).first();
-  // The toolbar on one line; Create and the list menu on the tab line, clear of the tabs. With two
-  // hosts the tabs may take two lines in a 320-wide sidebar (logged).
+  // The toolbar and the tab strip each fit on one line with both hosts enabled.
   async function fits(what) {
     await checkToolbarFits(page, [...(compact ? ["Issues"] : []), "Search Multica tickets", "Running", "Refresh Inbox"], [], `${label} sidebar toolbar ${what}`, drawer);
-    await checkToolbarFits(page, ["Create ticket", "Inbox actions", ...(compact ? ["Chat"] : [])], [...tabs, mark, filter], `${label} sidebar tab line ${what}`, drawer);
+    await checkToolbarFits(page, ["Create ticket", "Inbox actions", ...(compact && page.viewportSize().width > 340 ? ["Chat"] : [])], [...tabs, mark, filter], `${label} sidebar tab line ${what}`, drawer);
     const tops = new Set(await Promise.all(tabs.map(async (locator) => Math.round((await locator.boundingBox()).y))));
-    console.log(`${label} ${what}: the tabs take ${tops.size} line(s)`);
+    if (tops.size !== 1) throw new Error(`${label} ${what}: tabs take ${tops.size} lines`);
+    console.log(`${label} ${what}: one tab line`);
+    for (const name of ["Snoozed", "Archived"]) {
+      await otherTabs.click();
+      await page.getByRole("button", { name: `Show ${name}`, exact: true }).filter({ visible: true }).click();
+      await untilAsync(async () => (await otherTabs.innerText()).trim() === name, `${name} selected in the Inbox tab picker`, 5000);
+    }
+    await tab("Updates").click();
+    await rows.first().waitFor();
+
   }
   const at = await measure(compact ? "390x844" : "1440x900");
-  await fits(compact ? "at 390" : "at 1440");
+  await fits(compact ? "at 390" : "in the 320 px desktop sidebar");
   if (at.first > (compact ? 438 : 325)) throw new Error(`${label}: the first Updates row starts at y ${Math.round(at.first)}, over ${compact ? 438 : 325}`);
   if (compact && at.whole < 6) throw new Error(`${label}: only ${at.whole} whole Updates rows at 390x844`);
   await shoot(page, `${label}-inbox-density`);
@@ -9491,14 +9531,57 @@ async function shootInboxDensity(context, label, compact) {
   await drawer.getByRole("button", { name: `Actions for ${title}`, exact: true }).waitFor({ state: "hidden", timeout: 5000 });
   await settle(page, 400);
   const next = await first();
+  const following = await rows.nth(1).getAttribute("aria-label");
+  const focusedLabel = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+  const expectFocus = (name) => untilAsync(async () => await focusedLabel() === name, `focus on ${name}`, 5000);
   await drawer.getByRole("button", { name: `Actions for ${next}`, exact: true }).first().click();
   await page.getByRole("button", { name: "Archive", exact: true }).filter({ visible: true }).first().click();
   await drawer.getByRole("button", { name: new RegExp(`^${next.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, (un)?read$`) }).first().waitFor({ state: "hidden", timeout: 5000 });
+  await expectFocus(following);
   const undo = page.getByRole("button", { name: "Undo", exact: true }).filter({ visible: true }).first();
   await undo.waitFor({ timeout: 5000 });
+  const announcement = drawer.locator('[aria-live="polite"]').filter({ hasText: /^Archived .+\.$/ });
+  await announcement.waitFor({ timeout: 5000 });
   await undo.click();
   await drawer.getByRole("button", { name: new RegExp(`^${next.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, (un)?read$`) }).first().waitFor({ timeout: 10_000 });
   console.log(`${label}: Actions added "${escaped}" to Priority, archived "${next}" and Undo brought it back`);
+
+  if (!compact) {
+    const row = rows.first();
+    const original = await row.getAttribute("aria-label");
+    const second = await rows.nth(1).getAttribute("aria-label");
+    const toggled = original.endsWith(", unread") ? original.replace(/unread$/, "read") : original.replace(/read$/, "unread");
+    await row.focus();
+    await page.keyboard.press("j");
+    await expectFocus(second);
+    await page.keyboard.press("k");
+    await expectFocus(original);
+    await page.keyboard.press("u");
+    await expectFocus(toggled);
+    await undo.waitFor();
+    await page.keyboard.press("z");
+    await expectFocus(original);
+    await undo.waitFor({ state: "hidden" });
+    await page.keyboard.press("e");
+    await expectFocus(second);
+    await undo.waitFor();
+    const archived = drawer.getByRole("button", { name: original, exact: true });
+    await archived.waitFor({ state: "hidden" });
+    await page.keyboard.press("z");
+    await archived.waitFor();
+    await undo.waitFor({ state: "hidden" });
+
+    await drawer.getByRole("button", { name: "Search Multica tickets", exact: true }).click();
+    const input = drawer.getByRole("textbox", { name: "Search Multica", exact: true }).filter({ visible: true }).first();
+    await input.waitFor();
+    await input.focus();
+    const writes = () => [home, secondHome].map((dir) => calls(dir).split("\n").filter((line) => / multica inbox (read|unread|archive|unarchive) /.test(line)).length).join(",");
+    const beforeTyping = writes();
+    await input.pressSequentially("jkeuz");
+    if (await input.inputValue() !== "jkeuz" || beforeTyping !== writes()) throw new Error("Sidebar triage ran in Search");
+    await page.getByRole("button", { name: "Close search", exact: true }).filter({ visible: true }).first().click();
+    console.log("desktop: J/K moved focus, U toggled read, E advanced focus and Z restored the original row; typing left Inbox unchanged");
+  }
 
   // A source that fails: Build box's fake can't write. Laptop's rows are marked, the line names Build
   // box with its reason, and Retry sends only Build box's rows once it can write again.

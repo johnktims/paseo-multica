@@ -4,7 +4,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
-import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
+import { ListEmpty, ListError, StaleRow } from "./list-state";
 import { ActivityBadge } from "./activity-badge";
 import { offscreenSkip } from "./offscreen";
 import { useProgressiveWindow } from "./progressive";
@@ -54,7 +54,6 @@ export function WorkingView({ theme, compact, onOpen }: { theme: PluginTheme; co
       contentContainerStyle={{ paddingBottom: Math.max(space[6], fabInset) }}
       refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.textMuted} />}
     >
-      <HostDownBanner theme={theme} onRetry={() => void working.refetch()} />
       {working.errors.filter((error) => !hosts.isStale(error.hostId)).map((error) => (
         <ListError key={error.hostId} theme={theme} where={hosts.multi ? hosts.label(error.hostId) : null} host={hosts.label(error.hostId)} message={error.message} onRetry={working.refetch} />
       ))}
