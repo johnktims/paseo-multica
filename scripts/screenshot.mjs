@@ -4307,6 +4307,8 @@ async function checkSlowHost(context, label, compact) {
         await page.goto(url);
         await passOnboarding(page, compact);
         await openMultica(page, compact);
+        // A phone opens Multica on a list; the host chips are in its navigation menu.
+        if (compact) await phoneNavigation(page);
         await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
         await installMoveSampler(page);
         // Tracking starts once the screen has changed (the old screen's elements going away aren't moves).
