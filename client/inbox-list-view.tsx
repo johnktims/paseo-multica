@@ -1,17 +1,17 @@
 import { PriorityHandle, type PriorityDrop } from "./priority-drag";
 import { addPriority } from "./priority-tickets";
 import { UndoToastRow } from "./inbox-ticket";
-import { showUndoToast } from "./undo-toast";
+import { currentUndoToast, dismissUndoToast, showUndoToast } from "./undo-toast";
 import { usePullRefresh } from "./pull-refresh";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
 import { ConfirmButtons } from "./pr-ui";
 import { useDeferredValue, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Platform, Pressable, RefreshControl, ScrollView, Text, View, type ViewStyle } from "react-native";
+import { AccessibilityInfo, findNodeHandle, Platform, Pressable, RefreshControl, ScrollView, Text, View, type ViewStyle } from "react-native";
 import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
-import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
+import { ListEmpty, ListError, StaleRow } from "./list-state";
 import { INBOX_BULK_ACTIONS, INBOX_TABS, isNoticeId } from "../shared/contracts";
 import { SnoozeMenu } from "./snooze-menu";
 import { inboxListId, resetKept, type BulkOutcome, type FilteredInboxRows, useInboxActions, useUnreadCounts, type InboxPage, type Until } from "./inbox-data";
@@ -25,10 +25,10 @@ import { usePresets } from "./inbox-preset-data";
 import { EMPTY_FILTERS } from "../shared/inbox-presets";
 import { parseSourceKey, sourceKey } from "./source-key";
 import { useShownHosts } from "./hosts";
-import { bulkNeedsConfirm, EMPTY_TEXT, FILTERED_EMPTY, TAB_LABELS, menuActions, ROW_ACTION_LABELS, unreadCount, type BulkAction, type HostRow } from "./inbox-list";
+import { bulkNeedsConfirm, nextAfter, EMPTY_TEXT, FILTERED_EMPTY, TAB_LABELS, menuActions, ROW_ACTION_LABELS, unreadCount, type BulkAction, type HostRow } from "./inbox-list";
 import { InboxRowView } from "./inbox-row";
 import { SourceProvider, sourceOf } from "./source";
-import { KeyHint } from "./shortcut-runtime";
+import { KeyHint, useShortcut, useShortcutScope } from "./shortcut-runtime";
 import { duration } from "./motion";
 import { Arrive, Collapse, Fade, useArrivals, useLeaving, useWebHover } from "./motion-views";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
@@ -51,6 +51,7 @@ interface InboxListProps {
   onActive?(): void;
   active?: ReactNode;
   sidebar?: boolean;
+  sidebarKeys?: boolean;
   priorityDrop?: PriorityDrop;
   prioritySeparated?: boolean;
   activeLabel?: string;
@@ -72,7 +73,7 @@ type Menu = { kind: "row"; row: HostRow; stage: "main" | "snooze" } | { kind: "h
 // sources that failed (only their rows).
 type BulkResult = { view: string; text: string; action: "read" | "archive"; failed: HostRow[]; failedLabel: string } | null;
 
-export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue, onOpenNavigation, onSearch, searchRef, onActive, active, sidebar, priorityDrop, prioritySeparated = false, activeLabel = "Active", selectedKey, onOpen, chatButton = false }: InboxListProps) {
+export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue, onOpenNavigation, onSearch, searchRef, onActive, active, sidebar, sidebarKeys, priorityDrop, prioritySeparated = false, activeLabel = "Active", selectedKey, onOpen, chatButton = false }: InboxListProps) {
   const colors = paletteOf(theme);
   const [menu, setMenu] = useState<Menu>(null);
   const [swiped, setSwiped] = useState<string | null>(null);
@@ -80,6 +81,15 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   const tab = page === "updates" ? "inbox" : page;
   const listId = inboxListId(tab, hosts.shown);
   const tabs: readonly InboxPage[] = split ? ["inbox", "updates", "snoozed", "archived"] : INBOX_TABS;
+  const [tabWidth, setTabWidth] = useState(0);
+  const foldTabs = sidebar && (split || hosts.multi) && tabWidth < 450;
+  // At the narrowest phone width, Chat's tap target takes more space than the tabs can spare.
+  const chatInToolbar = Boolean(foldTabs && tabWidth <= 340 && onOpenNavigation);
+  const secondaryLabel = page === "snoozed" || page === "archived" ? TAB_LABELS[page] : undefined;
+  const secondarySelected = Boolean(secondaryLabel);
+  const [secondaryOpen, setSecondaryOpen] = useState(false);
+  const secondaryButton = useRef<View>(null);
+  useEffect(() => { if (!foldTabs) setSecondaryOpen(false); }, [foldTabs]);
   const strip = useRef<ScrollView>(null);
   const positions = useRef(new Map<string, number>());
   function reveal() {
@@ -134,6 +144,61 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
     },
   };
   const hover = useWebHover();
+  const rowNodes = useRef(new Map<string, View>());
+  const emptyHeading = useRef<View>(null);
+  const [focused, setFocused] = useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ view: string; key: string | null } | null>(null);
+  const focusedRow = rows.find((row) => row.key === focused);
+  const keysEnabled = Boolean(sidebarKeys && (focusedRow || (focused === "" && rows.length === 0)) && !active && !menu && !filterPage && !secondaryOpen);
+  const sidebarScope = useShortcutScope("sidebar-inbox", keysEnabled);
+  const keyOptions = { scope: sidebarScope, enabled: keysEnabled };
+
+  function focusRow(key: string | null, nativeAnnouncement = false) {
+    const node = (key ? rowNodes.current.get(key) : undefined) ?? emptyHeading.current;
+    if (node && Platform.OS !== "web" && nativeAnnouncement) {
+      const tag = findNodeHandle(node);
+      if (tag !== null) AccessibilityInfo.setAccessibilityFocus(tag);
+    } else node?.focus();
+  }
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    const frame = requestAnimationFrame(() => {
+      if (focusRequest.view === viewId && !active) focusRow(focusRequest.key, true);
+      setFocusRequest(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusRequest, viewId, active]);
+
+  function moveFocus(delta: number) {
+    if (!rows.length) return false;
+    const index = rows.findIndex((row) => row.key === focused);
+    const target = rows[index < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, index + delta))];
+    focusRow(target.key);
+  }
+
+  useShortcut("sidebar-inbox.next", () => moveFocus(1), keyOptions);
+  useShortcut("sidebar-inbox.previous", () => moveFocus(-1), keyOptions);
+  useShortcut("sidebar-inbox.archive", () => {
+    if (tab !== "inbox" || !focusedRow || hosts.isStale(focusedRow.hostId)) return false;
+    runRowAction(focusedRow, "archive");
+  }, keyOptions);
+  useShortcut("sidebar-inbox.unread", () => {
+    if (tab !== "inbox" || !focusedRow || hosts.isStale(focusedRow.hostId)) return false;
+    const row = focusedRow;
+    void act(row, row.unread ? "read" : "unread").then((ok) => {
+      if (ok) showUndoToast(
+        `Marked ${row.identifier || row.title} ${row.unread ? "read" : "unread"}.`,
+        () => { void act(row, row.unread ? "unread" : "read"); },
+      );
+    });
+  }, keyOptions);
+  useShortcut("sidebar-inbox.undo", () => {
+    const toast = currentUndoToast();
+    if (!toast) return false;
+    toast.undo();
+    dismissUndoToast();
+  }, keyOptions);
 
   function open(row: HostRow) {
     keep.save();
@@ -162,8 +227,15 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
     setSwiped(null);
     if (action === "snooze" && until) act(row, "snooze", until);
     else if (action === "archive") {
+      if (sidebar) {
+        const next = nextAfter(rows, row.key, (candidate) => candidate.key);
+        setFocusRequest({ view: viewId, key: next?.key ?? null });
+      }
       void act(row, "archive").then((ok) => {
-        if (ok && compact) showUndoToast(`Archived ${row.identifier || row.title}.`, () => restore(row, "archive"));
+        if (!ok || !compact) return;
+        const message = `Archived ${row.identifier || row.title}.`;
+        showUndoToast(message, () => restore(row, "archive"));
+        if (sidebar && Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(message);
       });
     } else act(row, action as "read" | "unread" | "unsnooze" | "unarchive");
   }
@@ -181,6 +253,14 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
         if (row) run(row);
       };
       found = {
+        ...(sidebar ? {
+          focusRef(node: View | null) {
+            if (node) rowNodes.current.set(key, node);
+            else rowNodes.current.delete(key);
+          },
+          onFocus: () => setFocused(key),
+          onBlur: () => setFocused((current) => current === key ? null : current),
+        } : {}),
         onOpen: withRow((row) => live.current.open(row)),
         onMenu: withRow((row) => live.current.setMenu({ kind: "row", row, stage: "main" })),
         onArchive: withRow((row) => live.current.runRowAction(row, "archive")),
@@ -331,10 +411,15 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
         </Pressable>
       )}
       {chatButton && <View style={{ marginRight: space[3] }}><HeaderChatButton theme={theme} /></View>}
-      {sidebar && compact && <ToolbarChatButton theme={theme} />}
+      {sidebar && compact && !chatInToolbar && <ToolbarChatButton theme={theme} />}
     </View>
   );
-  const tabItems = tabs.map((value) => {
+  const heading = sidebar ? {
+    ref: emptyHeading,
+    onFocus: () => setFocused(""),
+    onBlur: () => setFocused((current) => current === "" ? null : current),
+  } : undefined;
+  const tabItems = (foldTabs ? tabs.slice(0, -2) : tabs).map((value) => {
             const selected = !active && page === value;
             const label = value === "updates" ? "Updates" : value === "inbox" && split ? "Needs me" : TAB_LABELS[value];
             const count = value === "inbox" ? unread : value === "updates" ? counts.updates : 0;
@@ -355,11 +440,11 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
                 }}
                 onLongPress={compact && (value === "inbox" || value === "updates") ? () => setFilterPage("root") : undefined}
                 // Multica's inbox tabs: 28 high, 14/20 semibold; a phone taps a 44 pt band around them.
-                style={{ height: compact ? heights.tap : heights.button, justifyContent: "center" }}
+                style={{ height: compact ? heights.tap : heights.button, justifyContent: "center", flexShrink: foldTabs ? 1 : undefined }}
               >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], height: heights.button, paddingHorizontal: sidebar ? space[1] : split ? space[1.5] : space[2], borderRadius: radii.md, backgroundColor: selected ? colors.selected : "transparent", ...hover }}>
-                  <Text style={{ color: selected ? colors.text : colors.textMuted, ...font.body, fontWeight: weight.semibold }}>{label}</Text>
-                  {count > 0 && <Text style={{ color: colors.unread, ...font.body, fontWeight: weight.semibold }}>{count}</Text>}
+                <View style={{ flexDirection: "row", alignItems: "center", gap: foldTabs ? space[0.5] : space[1], height: heights.button, paddingHorizontal: foldTabs ? space[0.5] : sidebar ? space[1] : split ? space[1.5] : space[2], borderRadius: radii.md, backgroundColor: selected ? colors.selected : "transparent", ...hover }}>
+                  <Text numberOfLines={foldTabs ? 1 : undefined} style={{ flexShrink: foldTabs ? 1 : undefined, color: selected ? colors.text : colors.textMuted, ...(foldTabs ? font.label : font.body), fontWeight: weight.semibold }}>{label}</Text>
+                  {count > 0 && <Text style={{ color: colors.unread, ...(foldTabs ? font.label : font.body), fontWeight: weight.semibold }}>{count}</Text>}
                   {/* The sidebar leaves "n of m" to the filter line's chips: it would wrap the tabs. */}
                   {selected && list.filtered && !list.loading && !sidebar ? (
                     <Text accessibilityLabel={`${rows.length} of ${list.all.length} shown`} style={{ color: colors.textMuted, ...font.caption, fontVariant: ["tabular-nums"] }}>
@@ -385,19 +470,20 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
               {sidebar ? <Text style={{ ...font.label, color: colors.text, fontWeight: weight.semibold }}>Issues</Text> : <Icon name="Menu" size={iconSize.md} color={colors.text} />}
             </Pressable>
           )}
-          {compactAction(sidebar ? "Search tickets" : "Search", onSearch, undefined, sidebar ? "Search Multica tickets" : "Search", searchRef)}
+          {compactAction(sidebar && !chatInToolbar ? "Search tickets" : "Search", onSearch, undefined, sidebar ? "Search Multica tickets" : "Search", searchRef)}
           {onActive && compactAction(activeLabel, onActive, Boolean(active))}
           <View style={{ flex: 1, minWidth: 0 }} />
           {!(sidebar && active) && <Pressable accessibilityRole="button" accessibilityLabel="Refresh Inbox" accessibilityState={{ busy: pull.refreshing }} onPress={pull.onRefresh} style={{ width: heights.tap, height: heights.tap, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
             <Icon name="RefreshCw" size={iconSize.md} color={colors.textMuted} />
           </Pressable>}
           {/* Priority hides the tab row's actions; Chat stays one tap away there too (SWE-2696). */}
-          {sidebar && active && compact && <ToolbarChatButton theme={theme} />}
+          {sidebar && compact && (active || chatInToolbar) && <ToolbarChatButton theme={theme} />}
           {!sidebar && listActions}
         </View>
       )}
 
       <View
+        onLayout={sidebar ? (event) => setTabWidth(event.nativeEvent.layout.width) : undefined}
         style={{
           flexDirection: "row",
           alignItems: sidebar ? "flex-start" : "center",
@@ -411,8 +497,20 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
       >
         {sidebar ? (
           // A sidebar has no room for a sideways strip a mouse can't scroll: every tab stays in view.
-          <View style={{ flexDirection: "row", flexWrap: "wrap", flexShrink: 1, columnGap: space[0.5] }}>
+          <View style={{ flexDirection: "row", flexWrap: foldTabs ? "nowrap" : "wrap", flexShrink: 1, columnGap: space[0.5] }}>
             {tabItems}
+            {foldTabs && (
+              <Pressable ref={secondaryButton} accessibilityRole="button"
+                accessibilityLabel={secondaryLabel && !active ? `Other Inbox tabs, ${secondaryLabel} selected` : "Other Inbox tabs"}
+                accessibilityState={{ expanded: secondaryOpen, selected: secondarySelected && !active }}
+                onPress={() => setSecondaryOpen(true)}
+                style={{ minWidth: heights.tap, height: heights.tap, justifyContent: "center", flexShrink: 1 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[0.5], paddingHorizontal: space[0.5], height: heights.button, borderRadius: radii.md, backgroundColor: secondarySelected && !active ? colors.selected : "transparent", ...hover }}>
+                  <Text numberOfLines={1} style={{ flexShrink: 1, color: secondarySelected && !active ? colors.text : colors.textMuted, ...font.label, fontWeight: weight.semibold }}>{secondaryLabel ?? "Other"}</Text>
+                  <Icon name="ChevronDown" size={iconSize.sm} color={colors.textMuted} />
+                </View>
+              </Pressable>
+            )}
           </View>
         ) : (
           <ScrollView ref={strip} horizontal showsHorizontalScrollIndicator={false} style={{ flexShrink: 1, flexGrow: 0 }} onContentSizeChange={reveal} contentContainerStyle={{ gap: space[0.5] }}>
@@ -476,16 +574,15 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
         onLayout={keep.onViewport}
         onContentSizeChange={keep.onContent}
       >
-        <HostDownBanner theme={theme} onRetry={() => void list.refetch()} />
         {list.errors.filter((error) => !hosts.isStale(error.hostId)).map((error) => (
           <ListError key={error.hostId} theme={theme} where={hosts.multi ? hosts.label(error.hostId) : null} host={hosts.label(error.hostId)} message={error.message} onRetry={() => void list.refetch()} />
         ))}
         {list.loading && rows.length === 0 && <ListSkeleton theme={theme} />}
         {!list.loading && rows.length === 0 && list.errors.length < Math.max(1, hosts.shown.length) &&
           (filteredOut ? (
-            <ListEmpty theme={theme} title={FILTERED_EMPTY.title} action={{ label: FILTERED_EMPTY.action, onPress: () => list.prefs.choose(null, EMPTY_FILTERS) }} />
+            <ListEmpty theme={theme} title={FILTERED_EMPTY.title} heading={heading} action={{ label: FILTERED_EMPTY.action, onPress: () => list.prefs.choose(null, EMPTY_FILTERS) }} />
           ) : (
-            <ListEmpty theme={theme} title={empty.title} hint={empty.hint} />
+            <ListEmpty theme={theme} title={empty.title} hint={empty.hint} heading={heading} />
           ))}
         {notes.length && rows.length === 0 ? <QuietNotes theme={theme} notes={notes} /> : null}
         {oldHosts.length && rows.length === 0 ? <HostUpdateHint theme={theme} compact={compact} hostIds={oldHosts} /> : null}
@@ -552,7 +649,26 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
       </View>
       {active && <View style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: colors.page }}>{active}</View>}
       </View>
-      {compact && <UndoToastRow theme={theme} compact />}
+      {compact && <UndoToastRow theme={theme} compact sidebar={sidebar} />}
+      {foldTabs && (
+        <Modal title="Other Inbox tabs" open={secondaryOpen} onOpenChange={setSecondaryOpen}>
+          <Modal.Content>
+            {(["snoozed", "archived"] as const).map((value) => (
+              <Pressable key={value} accessibilityRole="button" accessibilityLabel={`Show ${TAB_LABELS[value]}`}
+                accessibilityState={{ selected: page === value && !active }}
+                onPress={() => {
+                  setSecondaryOpen(false);
+                  onTab(value);
+                  setSwiped(null);
+                  requestAnimationFrame(() => secondaryButton.current?.focus());
+                }}
+                style={{ minHeight: heights.tap, justifyContent: "center", paddingHorizontal: space[2], borderRadius: radii.md, backgroundColor: page === value && !active ? colors.selected : colors.page }}>
+                <Text style={{ ...font.body, color: colors.text }}>{TAB_LABELS[value]}</Text>
+              </Pressable>
+            ))}
+          </Modal.Content>
+        </Modal>
+      )}
       <Modal title={menu?.kind === "row" ? menu.row.title : "Inbox"} open={menu !== null} onOpenChange={(isOpen) => !isOpen && setMenu(null)}>
         <Modal.Content>{menuBody()}</Modal.Content>
       </Modal>
@@ -771,6 +887,9 @@ function QuietNotes({ theme, notes }: { theme: PluginTheme; notes: readonly stri
 }
 
 interface RowHandlers {
+  focusRef?(node: View | null): void;
+  onFocus?(): void;
+  onBlur?(): void;
   onOpen(): void;
   onMenu(): void;
   onArchive(): void;

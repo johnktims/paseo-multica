@@ -47,8 +47,6 @@ export interface ShownHosts {
   // Hosts on show that can't be reached now (client/host-down.ts): their last rows stay, dimmed.
   down: string[];
   isStale(hostId: string): boolean;
-  // Whether anything came from the host this session (it was usable at some point).
-  seen(hostId: string): boolean;
   // Paseo's host picker moved a screen to this host: turn it on (keeping the others) and show its
   // board.
   focus(hostId: string): void;
@@ -156,7 +154,6 @@ export function HostsProvider({ screenHost, pin, children }: { screenHost: strin
       },
       down,
       isStale: (hostId) => down.includes(hostId),
-      seen: (hostId) => seenHosts.has(hostId),
       setBoardHost: (hostId) => updateViewSettings((current) => ({ ...current, boardHost: hostId })),
       focus: (hostId) =>
         updateViewSettings((current) => {
