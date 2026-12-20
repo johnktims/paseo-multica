@@ -70,8 +70,8 @@ export function applyNavTarget(
   // View values live under the source: the host with the connection it shows.
   const source = sourceKey(hosts.sourceFor(hostId));
   updateViewSettings((current) => {
-    let next: ViewSettings = { ...current, boardHost: hostId };
-    if (target.view)
+    let next: ViewSettings = current.boardHost === hostId ? current : { ...current, boardHost: hostId };
+    if (target.view && current.boardView !== target.view)
       next = applyChange(next, source, { boardView: target.view });
     if (target.selection)
       next = applyChange(next, source, {
