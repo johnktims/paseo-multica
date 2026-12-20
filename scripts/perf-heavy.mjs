@@ -8,6 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { phoneNavigation } from "./board-inbox.mjs";
 
 export const HEAVY_STEPS = ["thread", "chat", "search-keys", "working", "pr", "create", "burst", "hidden", "memory", "server", "hosts"];
 
@@ -472,9 +473,23 @@ export function heavySteps(ctx) {
   }
 
   // ---- chat --------------------------------------------------------------------------------------
+  // A phone opens Chat from the navigation, which the caller has already brought up (toChatButton):
+  // the panel's time runs from the Chat tap, not from the Back before it.
   async function openChatList() {
-    if (compact) await nav(/^Chat/);
+    if (compact) await navTo(page, /^Chat/);
     else await button(/^Chat(, \d+ unread)?$/).click();
+  }
+  // Phone only: Issues back to the navigation, timed on its own (panelBackMs). Timing the whole way
+  // from Issues in one watch counted the driver's own steps between the two taps too (its pause after
+  // the Back, its checks for the drawer), about 400 ms that no user waits for. panelBackMs plus panelMs
+  // is what a user waits for, from Issues to the first chat row.
+  async function toChatButton() {
+    const navigation = { name: "navigation", kind: "label", pattern: "^Open Search$" };
+    const seen = await timed([navigation], async () => {
+      await toHome();
+      await phoneNavigation(page);
+    }).catch(() => ({ navigation: null }));
+    return seen.navigation;
   }
   async function closeChat() {
     if (compact) await page.goBack();
@@ -488,11 +503,12 @@ export function heavySteps(ctx) {
   async function chat() {
     const info = heavy();
     const row = { name: "row", kind: "label", pattern: "^Chat .+ with " };
-    const out = { panelMs: [], panelLongestMs: [], listRows: [], listScrollFps: [], openLongMs: [], openLongLongestMs: [], fillShiftPx: [], keyMs: [], keyP95Ms: [], keyLongestMs: [], typingMessageRenders: [], scrollFps: [], scrollFpsDropped: [], replyMs: [], replyRenders: [], replyConversationRenders: [] };
+    const out = { panelBackMs: [], panelMs: [], panelLongestMs: [], listRows: [], listScrollFps: [], openLongMs: [], openLongLongestMs: [], fillShiftPx: [], keyMs: [], keyP95Ms: [], keyLongestMs: [], typingMessageRenders: [], scrollFps: [], scrollFpsDropped: [], replyMs: [], replyRenders: [], replyConversationRenders: [] };
     for (let run = 0; run < RUNS; run++) {
       await nav(/^Issues/);
       await waitCard(page);
       await untilQuiet(page, 300);
+      if (compact) out.panelBackMs.push(await toChatButton());
       const seen = await timed([row], () => openChatList());
       out.panelMs.push(seen.row);
       out.panelLongestMs.push(seen.longest);
