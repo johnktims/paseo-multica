@@ -3,7 +3,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import type { RefObject } from "react";
 import type { RecentTicket } from "../shared/contracts";
-import { HostDownBanner, ListError } from "./list-state";
+import { ListError } from "./list-state";
 import { sameActiveTicket } from "./active-tickets-model";
 import { useShownHosts } from "./hosts";
 import { addPriority, removePriority, usePriorityTickets } from "./priority-tickets";
@@ -62,7 +62,6 @@ export function RunningDrawer({ theme, drop, onOpen }: { theme: PluginTheme; dro
   );
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.page }} keyboardShouldPersistTaps="handled">
-      <HostDownBanner theme={theme} onRetry={() => void working.refetch()} />
       {working.errors.filter(({ hostId }) => !hosts.isStale(hostId)).map(({ hostId, message }) =>
         <ListError key={hostId} theme={theme} where={hosts.multi ? hosts.label(hostId) : null} host={hosts.label(hostId)} message={message} onRetry={working.refetch} />
       )}
