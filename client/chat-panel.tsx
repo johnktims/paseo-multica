@@ -131,12 +131,14 @@ export function UnreadBadge({ theme, count, ring = false }: { theme: PluginTheme
 // at the bottom right on a phone. The unread count and the replying spinner sit on its corners, drawn
 // over it, so neither moves anything when it comes or goes.
 // The "rail" variant sits beside New issue at the top of the navigation (issue #120): a bordered
-// square as tall as that button.
-export function ChatButton({ theme, variant, open, state, onPress, size: railSize }: { theme: PluginTheme; variant: "header" | "fab" | "rail"; open: boolean; state: ChatButtonState; onPress(): void; size?: number }) {
+// square as tall as that button. The "toolbar" variant is a 44 pt icon target among the phone
+// sidebar's Inbox actions (SWE-2696).
+export function ChatButton({ theme, variant, open, state, onPress, size: railSize }: { theme: PluginTheme; variant: "header" | "fab" | "rail" | "toolbar"; open: boolean; state: ChatButtonState; onPress(): void; size?: number }) {
   const colors = paletteOf(theme);
   const fab = variant === "fab";
   const rail = variant === "rail";
-  const size = fab ? FAB_SIZE : rail ? (railSize ?? heights.row) : heights.button;
+  const toolbar = variant === "toolbar";
+  const size = fab ? FAB_SIZE : rail ? (railSize ?? heights.row) : toolbar ? heights.tap : heights.button;
   // The keys show under the button while the pointer is on it (a tooltip), so they cost no width.
   const [hover, setHover] = useState(false);
   return (
@@ -149,7 +151,7 @@ export function ChatButton({ theme, variant, open, state, onPress, size: railSiz
       onHoverIn={fab ? undefined : () => setHover(true)}
       onHoverOut={fab ? undefined : () => setHover(false)}
       // The header's 28 plus 8 of slop all round is 44; the floating one is 48 drawn.
-      hitSlop={fab || rail ? 0 : 8}
+      hitSlop={fab || rail || toolbar ? 0 : 8}
       style={({ pressed }) => ({
         width: size,
         height: size,
@@ -163,7 +165,7 @@ export function ChatButton({ theme, variant, open, state, onPress, size: railSiz
     >
       <Icon name="MessageCircle" size={fab ? 22 : iconSize.md} color={fab ? colors.primaryText : open ? colors.text : colors.textMuted} />
       {state.unread ? (
-        <View pointerEvents="none" style={{ position: "absolute", top: fab ? -4 : -7, right: fab ? -4 : -9 }}>
+        <View pointerEvents="none" style={{ position: "absolute", top: fab ? -4 : toolbar ? 2 : -7, right: fab ? -4 : toolbar ? 0 : -9 }}>
           <UnreadBadge theme={theme} count={state.unread} ring />
         </View>
       ) : null}
@@ -172,12 +174,12 @@ export function ChatButton({ theme, variant, open, state, onPress, size: railSiz
           pointerEvents="none"
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
-          style={{ position: "absolute", bottom: fab ? -3 : -6, right: fab ? -3 : -7, width: 18, height: 18, borderRadius: radii.full, alignItems: "center", justifyContent: "center", backgroundColor: colors.page, borderWidth: 1, borderColor: colors.border }}
+          style={{ position: "absolute", bottom: fab ? -3 : toolbar ? 2 : -6, right: fab ? -3 : toolbar ? 1 : -7, width: 18, height: 18, borderRadius: radii.full, alignItems: "center", justifyContent: "center", backgroundColor: colors.page, borderWidth: 1, borderColor: colors.border }}
         >
           <Spinner size={12} color={colors.textMuted} ms={period.spinChat} />
         </View>
       ) : null}
-      {hover ? (
+      {hover && !toolbar ? (
         <View pointerEvents="none" style={{ position: "absolute", top: size + space[1.5], right: 0, zIndex: 50 }}>
           <KeyHint action="chat.toggle" />
         </View>
@@ -199,4 +201,12 @@ export function HeaderChatButton({ theme }: { theme: PluginTheme }) {
       <ChatButton theme={theme} variant="header" open={chat.open} state={chat.state} onPress={chat.toggle} />
     </View>
   );
+}
+
+// Chat among the phone sidebar's Inbox actions (SWE-2696): opens the chat as a sheet over the sidebar,
+// which stays mounted under it (tab, filters, scroll). Nothing while no shown host has chats.
+export function ToolbarChatButton({ theme }: { theme: PluginTheme }) {
+  const chat = useChatHost();
+  if (chat.header || !chat.available) return null;
+  return <ChatButton theme={theme} variant="toolbar" open={chat.open} state={chat.state} onPress={() => chat.openChat()} />;
 }
