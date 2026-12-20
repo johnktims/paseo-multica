@@ -4226,8 +4226,13 @@ async function waitForBuildBoxStatus(page, compact, offline) {
   if (compact) await phoneNavigation(page);
   const chip = page.getByRole("button", { name: "Host Build box", exact: true }).filter({ visible: true });
   const offlineChip = page.getByTitle("Build box is offline.", { exact: true });
-  await (offline ? chip.and(offlineChip) : page.getByRole("button", { name: "Host Build box", exact: true, disabled: false }).filter({ visible: true })).first().waitFor({ timeout: 30_000 });
-  if (!offline) await chip.and(offlineChip).first().waitFor({ state: "hidden", timeout: 30_000 });
+  if (offline) {
+    await chip.and(offlineChip).first().waitFor({ timeout: 30_000 });
+  } else {
+    const enabled = page.getByRole("button", { name: "Host Build box", exact: true, disabled: false });
+    await chip.and(enabled).first().waitFor({ timeout: 30_000 });
+    await chip.and(offlineChip).first().waitFor({ state: "hidden", timeout: 30_000 });
+  }
   if (compact) await navTo(page, compact, /^Inbox, \d+ unread$/);
 }
 
@@ -4241,7 +4246,10 @@ async function shootDown(context, label, compact) {
   await openApp(page, compact);
   await addSecondHost(page, compact);
   await openInbox(page, compact);
-  const buildBoxRows = page.getByLabel("On Build box", { exact: true }).filter({ visible: true });
+  const buildBoxRows = page.getByRole("button", { name: /, (un)?read$/ }).filter({
+    visible: true,
+    has: page.getByLabel("On Build box", { exact: true }),
+  });
   await buildBoxRows.first().waitFor({ timeout: 30_000 });
   await settle(page, 1500);
   const port = readFileSync(join(secondHome, "port"), "utf8").trim();
@@ -4257,8 +4265,11 @@ async function shootDown(context, label, compact) {
   await page.goto(url);
   await passOnboarding(page, compact);
   await openInbox(page, compact);
-  await waitForBuildBoxStatus(page, compact, true);
-  await settle(page, 800);
+  await page.getByRole("button", { name: /, (un)?read$/ }).filter({
+    visible: true,
+    has: page.getByLabel("On Laptop", { exact: true }),
+  }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 3500);
   await assertNoBuildBoxWarning(page);
   await shoot(page, `${label}-host-down-reload`);
   secondDaemon("start");
