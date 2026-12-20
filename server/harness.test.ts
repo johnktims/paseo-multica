@@ -1948,11 +1948,14 @@ test("images: a chat message uploads its images once and carries them; image-onl
   // bound to it all the same.
   assert.deepEqual(bound(last.content), [["only.png"]]);
   // Its answer lost after it went through: the retry, with the same files, is the same message.
-  const posted = (await chat.getChat({ chatId: target!.id })).messages.length;
+  // Count only the member's messages: the scripted agent's replies land on the clock (chat.mjs), so
+  // one can arrive between these two reads on a slow run without anything being sent twice.
+  const sent = async () => (await chat.getChat({ chatId: target!.id })).messages.filter((message) => !message.fromAgent).length;
+  const posted = await sent();
   const again = await chat.sendChat({ chatId: target!.id, content: " ", clientId: "chat-image-0002", files: [only.id], retry: true });
   assert.equal(again.replayed, true);
   assert.equal(uploadCount(), start + 2);
-  assert.equal((await chat.getChat({ chatId: target!.id })).messages.length, posted);
+  assert.equal(await sent(), posted);
 });
 
 test("ticket comment windows reach recent and older comments without a complete read", async () => {
