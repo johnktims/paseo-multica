@@ -141,7 +141,7 @@ export function BoardSection({ theme, layout, onInbox, onShowTicket, pickerReque
   const memoryKey = `${sourceKey(source)}|${prefs.prefs.selection}|${prefs.prefs.boardView}`;
   const remembered = useRef(boardMemory.get(memoryKey));
   const pagerRef = useRef<Pager | null>(null);
-  pagerRef.current ??= createPager(remembered.current ? restoreLimit(deepest(remembered.current), remembered.current.limit) : firstPage(layout.compact));
+  pagerRef.current ??= createPager(remembered.current ? restoreLimit(deepest(remembered.current), remembered.current.limit, layout.compact) : firstPage(layout.compact));
   const pager = pagerRef.current;
   const scrollY = useRef(remembered.current?.y ?? 0);
   const scrollX = useRef(remembered.current?.x ?? 0);
@@ -157,7 +157,7 @@ export function BoardSection({ theme, layout, onInbox, onShowTicket, pickerReque
     const saved = boardMemory.get(memoryKey);
     if (saved === remembered.current) return;
     remembered.current = saved;
-    const start = saved ? restoreLimit(deepest(saved), saved.limit) : firstPage(layout.compact);
+    const start = saved ? restoreLimit(deepest(saved), saved.limit, layout.compact) : firstPage(layout.compact);
     pager.wanted = start;
     pager.set(start);
     restoreY.current = saved?.y ?? 0;

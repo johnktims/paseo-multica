@@ -57,7 +57,11 @@ const SHORTEST_CARD = 90;
 // How many cards per column to draw when coming back to a board scrolled to `y`: enough to reach
 // that far and a screen more, not everything it had drawn, so going back stays quick; the idle fill
 // draws the rest afterwards.
-export function restoreLimit(y: number, drawn: number, screen = 1000): number {
+export function restoreLimit(y: number, drawn: number, compact = false): number {
+  // The phone remounts the board on return. At the top, the first page can paint immediately
+  // and the usual idle fill brings back the rest.
+  if (compact && y <= 0) return BOARD_PAGE_COMPACT;
+  const screen = 1000;
   return Math.min(Math.max(drawn, BOARD_PAGE), Math.max(BOARD_PAGE, Math.ceil((y + 2 * screen) / SHORTEST_CARD)));
 }
 
