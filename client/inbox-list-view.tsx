@@ -11,7 +11,7 @@ import { useDeferredValue, useEffect, useRef, useState, type ReactNode, type Ref
 import { AccessibilityInfo, findNodeHandle, Platform, Pressable, RefreshControl, ScrollView, Text, View, type ViewStyle } from "react-native";
 import { ListSkeleton } from "./skeleton";
 import { rememberTicketHint } from "./ticket-hint";
-import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
+import { ListEmpty, ListError, StaleRow } from "./list-state";
 import { INBOX_BULK_ACTIONS, INBOX_TABS, isNoticeId } from "../shared/contracts";
 import { SnoozeMenu } from "./snooze-menu";
 import { inboxListId, resetKept, type BulkOutcome, type FilteredInboxRows, useInboxActions, useUnreadCounts, type InboxPage, type Until } from "./inbox-data";
@@ -574,7 +574,6 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
         onLayout={keep.onViewport}
         onContentSizeChange={keep.onContent}
       >
-        <HostDownBanner theme={theme} onRetry={() => void list.refetch()} />
         {list.errors.filter((error) => !hosts.isStale(error.hostId)).map((error) => (
           <ListError key={error.hostId} theme={theme} where={hosts.multi ? hosts.label(error.hostId) : null} host={hosts.label(error.hostId)} message={error.message} onRetry={() => void list.refetch()} />
         ))}

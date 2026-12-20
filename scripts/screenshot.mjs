@@ -4208,8 +4208,7 @@ async function shootUpdate(context, label, compact) {
 }
 
 // A host that goes away: with the inbox open on both hosts, stop the second daemon. Its rows stay,
-// dimmed and without "Working" badges, under "Can't reach Build box. Showing what it last sent.";
-// after a reload the banner still says so; once it is back the banner goes. Needs --second-home;
+// dimmed and without "Working" badges. The host chip shows the outage through a reload. Needs --second-home;
 // stops and restarts that daemon itself (keeping its state).
 function secondDaemon(command) {
   const port = readFileSync(join(secondHome, "port"), "utf8").trim();
@@ -4223,38 +4222,63 @@ async function openInbox(page, compact) {
   await navTo(page, compact, /^Inbox, \d+ unread$/);
 }
 
+async function waitForBuildBoxStatus(page, compact, offline) {
+  if (compact) await phoneNavigation(page);
+  const chip = page.getByRole("button", { name: "Host Build box", exact: true }).filter({ visible: true });
+  const offlineChip = page.getByTitle("Build box is offline.", { exact: true });
+  if (offline) {
+    await chip.and(offlineChip).first().waitFor({ timeout: 30_000 });
+  } else {
+    const enabled = page.getByRole("button", { name: "Host Build box", exact: true, disabled: false });
+    await chip.and(enabled).first().waitFor({ timeout: 30_000 });
+    await chip.and(offlineChip).first().waitFor({ state: "hidden", timeout: 30_000 });
+  }
+  if (compact) await navTo(page, compact, /^Inbox, \d+ unread$/);
+}
+
+async function assertNoBuildBoxWarning(page) {
+  const warning = page.getByText(/^Can't reach Build box/).filter({ visible: true });
+  if (await warning.count()) throw new Error("An offline warning appeared alongside the host selector");
+}
+
 async function shootDown(context, label, compact) {
   const page = await context.newPage();
   await openApp(page, compact);
   await addSecondHost(page, compact);
   await openInbox(page, compact);
-  const buildBoxRows = page.getByLabel("On Build box", { exact: true }).filter({ visible: true });
+  const buildBoxRows = page.getByRole("button", { name: /, (un)?read$/ }).filter({
+    visible: true,
+    has: page.getByLabel("On Build box", { exact: true }),
+  });
   await buildBoxRows.first().waitFor({ timeout: 30_000 });
   await settle(page, 1500);
-  const banner = page.getByText(/^Can't reach Build box/).filter({ visible: true }).first();
   const port = readFileSync(join(secondHome, "port"), "utf8").trim();
   const stopped = Date.now();
   secondDaemon("stop");
-  await banner.waitFor({ timeout: 8_000 });
-  console.log(`${label}: banner after ${Date.now() - stopped} ms: ${await banner.innerText()}`);
+  await waitForBuildBoxStatus(page, compact, true);
+  console.log(`${label}: host selector showed Build box offline after ${Date.now() - stopped} ms`);
   if ((await buildBoxRows.count()) === 0) throw new Error("Build box's rows went away");
   await settle(page, 800);
+  await assertNoBuildBoxWarning(page);
   await shoot(page, `${label}-host-down`);
   // A fresh load (from the start page: a Build box screen can't load while Build box is away).
   await page.goto(url);
   await passOnboarding(page, compact);
   await openInbox(page, compact);
-  await banner.waitFor({ timeout: 15_000 });
-  console.log(`${label}: after a reload: ${await banner.innerText()}`);
-  await settle(page, 800);
+  await page.getByRole("button", { name: /, (un)?read$/ }).filter({
+    visible: true,
+    has: page.getByLabel("On Laptop", { exact: true }),
+  }).first().waitFor({ timeout: 30_000 });
+  await settle(page, 3500);
+  await assertNoBuildBoxWarning(page);
   await shoot(page, `${label}-host-down-reload`);
   secondDaemon("start");
   if (readFileSync(join(secondHome, "port"), "utf8").trim() !== port) throw new Error("the second daemon came back on another port");
-  await banner.waitFor({ state: "hidden", timeout: 60_000 });
+  await waitForBuildBoxStatus(page, compact, false);
   await buildBoxRows.first().waitFor({ timeout: 30_000 });
   await settle(page, 1500);
   await shoot(page, `${label}-host-back`);
-  console.log(`${label}: Build box back, banner gone`);
+  console.log(`${label}: Build box reconnected and its rows returned`);
 }
 
 // Issue #155 item 1: when a host answers slowly, nothing already on screen may move when it lands.
@@ -7974,11 +7998,12 @@ async function shootInboxFiltersHosts(context, label, compact) {
   await anyRole("Saved filter: Laptop unread").click();
   await closeMenu();
 
-  // Build box stops while filtered: the filter stays, its rows stay dimmed under the banner.
+  // Build box stops while filtered: the filter stays, its rows stay dimmed.
   const before = await switcher().getAttribute("aria-label");
   secondDaemon("stop");
   try {
-    await page.getByText(/^Can't reach Build box/).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    await waitForBuildBoxStatus(page, compact, true);
+    await assertNoBuildBoxWarning(page);
     await settle(page, 800);
     if ((await switcher().getAttribute("aria-label")) !== before) throw new Error(`${label}: the filter changed when Build box stopped`);
     await openMenu();
