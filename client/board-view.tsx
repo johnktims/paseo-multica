@@ -14,7 +14,7 @@ import { StatusIcon } from "./status-icon";
 import { timeAgo } from "./format";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 
-import { BOARD_STEP, COLUMN_GAP, COLUMN_LABELS, columnsToRight, columnWidthFor, groupByCategory, shortCardAge } from "./board";
+import { BOARD_STEP, COLUMN_GAP, COLUMN_LABELS, columnsToRight, columnWidthFor, groupByCategory, settledCount, shortCardAge } from "./board";
 import { TapTarget } from "./tap-target";
 import { avatarSize, cardMetrics, font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
@@ -695,6 +695,26 @@ const BoardColumn = memo(function BoardColumn({
   }, [active]);
   const hidden = Math.max(0, issues.length - limit);
   const arrived = arrivedIds ? new Set(arrivedIds.split(",")) : null;
+  // A burst of new cards mounts what shows now and the rest a few a frame (board.ts settledCount).
+  const drawn = useRef<Set<string> | null>(null);
+  const [, nextFrame] = useState(0);
+  const count = settledCount(
+    issues.map((issue) => issue.id),
+    limit,
+    drawn.current,
+    ys.current[category] ?? 0,
+    viewport.current || height,
+    focusedId ? issues.findIndex((issue) => issue.id === focusedId) : -1,
+  );
+  const behind = count < Math.min(limit, issues.length);
+  useLayoutEffect(() => {
+    drawn.current = new Set(issues.slice(0, count).map((issue) => issue.id));
+  });
+  useEffect(() => {
+    if (!behind) return;
+    const frame = requestAnimationFrame(() => nextFrame((n) => n + 1));
+    return () => cancelAnimationFrame(frame);
+  });
   return (
     <View
       ref={(view) => setColumnRef(category, view)}
@@ -750,7 +770,7 @@ const BoardColumn = memo(function BoardColumn({
         }}
       >
         {issues.length === 0 && <EmptyColumn theme={theme} />}
-        {issues.slice(0, limit).map((issue) => (
+        {issues.slice(0, count).map((issue) => (
           <Arrive key={issue.id} animate={arrived?.has(issue.id) ?? false}>
             {draggable ? (
               <DraggableCard
