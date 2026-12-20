@@ -15,6 +15,17 @@ export interface SettingsPort<T> {
   reload(): Promise<void>;
 }
 
+export function enqueueChange<T>(queue: ChangeQueue<T>, change: Change<T>, settings: Loaded<T>): boolean {
+  // While loading, the defaults cannot tell us what the saved values will need.
+  if (settings.status === "ready") {
+    const current = queue.view(settings);
+    if (change(current) === current) return false;
+  }
+  // Another host may have created this shared queue with an older plugin version.
+  queue.push(change);
+  return true;
+}
+
 export class ChangeQueue<T> {
   private changes: Change<T>[] = [];
   private saving = false;
