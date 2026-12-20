@@ -24,7 +24,7 @@ import {
 } from "../shared/contracts";
 import { HostPip, HostTag } from "./host-tag";
 import type { HostButton } from "./host-selection";
-import { railGroups, useHostWaves, waveOrder, type RailGroup } from "./host-waves";
+import { pinsLanded, railGroups, useHostWaves, waveOrder, type RailGroup } from "./host-waves";
 import { useShownHosts, type ShownHosts } from "./hosts";
 import { blurAfterPointerPress } from "./pointer-focus";
 import { useUnreadCounts, type TicketRef } from "./inbox-data";
@@ -473,8 +473,9 @@ export function Nav({
   // the rows already shown instead of above them (issue #155). Pull requests, Agents, Pinned and the
   // Paseo section sit under them, so a host answering after the first one fills a row held for it, as
   // a collapsed group, instead of growing the column (`railGroups`).
-  const treeWaves = useHostWaves(hosts.shown.map(sourceKey), trees.map((query) => query.data !== undefined || Boolean(query.error)));
-  const pinWaves = useHostWaves(hosts.shown.map(sourceKey), pins.map((query) => query.data !== undefined || Boolean(query.error)));
+  const treesLanded = trees.map((query) => query.data !== undefined || Boolean(query.error));
+  const treeWaves = useHostWaves(hosts.shown.map(sourceKey), treesLanded);
+  const pinWaves = useHostWaves(hosts.shown.map(sourceKey), pinsLanded(pins.map((query) => query.data !== undefined || Boolean(query.error)), treesLanded));
   const treeOrder = waveOrder(treeWaves);
   const pinOrder = waveOrder(pinWaves);
   const treeGroups: RailGroup[] = hosts.multi ? railGroups(treeWaves) : treeWaves.map(() => "open");

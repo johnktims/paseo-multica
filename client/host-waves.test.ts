@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mergeNewestFirst } from "./host-selection.ts";
-import { assignWaves, newWaveState, NO_WAVE, railGroups, waveOrder } from "./host-waves.ts";
+import { assignWaves, newWaveState, NO_WAVE, pinsLanded, railGroups, waveOrder } from "./host-waves.ts";
 
 test("hosts that answer together share a wave; a later host comes after", () => {
   const state = newWaveState();
@@ -63,4 +63,17 @@ test("rail groups: a host turned on again comes back late, below the rows shown"
   assignWaves(state, ["a"], [true]);
   assert.deepEqual(railGroups(assignWaves(state, ["a", "b"], [true, false])), ["open", "reserved"]);
   assert.deepEqual(railGroups(assignWaves(state, ["a", "b"], [true, true])), ["open", "late"]);
+});
+
+test("rail groups: a host's pins that answer before its project tree wait for the tree", () => {
+  const pins = newWaveState();
+  const keys = ["laptop", "build"];
+  // Both hosts' pins answer at once, but Laptop's tree is slow: Laptop's pins hold a row instead of
+  // opening, so its pinned project can't grow the Pinned section when the tree lands.
+  assert.deepEqual(pinsLanded([true, true], [false, true]), [false, true]);
+  assert.deepEqual(railGroups(assignWaves(pins, keys, pinsLanded([true, true], [false, true]))), ["reserved", "open"]);
+  assert.deepEqual(railGroups(assignWaves(pins, keys, pinsLanded([true, true], [true, true]))), ["late", "open"]);
+  // A tree that failed still lets the pins land (its pinned projects can't be named either way).
+  assert.deepEqual(pinsLanded([true], [true]), [true]);
+  assert.deepEqual(pinsLanded([false], [true]), [false]);
 });

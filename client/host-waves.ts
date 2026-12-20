@@ -51,6 +51,13 @@ export function waveOrder(waves: readonly number[]): number[] {
 // later it fills that row as a collapsed group ("late") the reader can open, so nothing below moves.
 // Hosts of the first wave show their rows as usual ("open"). Before any host answers nothing is held:
 // the first answer fills the column the way a skeleton fills in.
+// Pinned rows name projects from the host's project tree, so a host's pins have answered only once its
+// tree has too: pins that win the first wave while the tree still loads would otherwise grow the
+// Pinned section when the tree lands.
+export function pinsLanded(pins: readonly boolean[], trees: readonly boolean[]): boolean[] {
+  return pins.map((landed, index) => landed && Boolean(trees[index]));
+}
+
 export type RailGroup = "open" | "reserved" | "late" | "hidden";
 
 export function railGroups(waves: readonly number[]): RailGroup[] {
