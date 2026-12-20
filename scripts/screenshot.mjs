@@ -1643,7 +1643,9 @@ async function shootOutbox(page, label, compact) {
     await passOnboarding(page, compact);
     await openMultica(page, compact).catch(() => {});
     if (!(await box.isVisible().catch(() => false))) {
-      if (compact) await navTo(page, compact, /^Issues/);
+      // Multica opens on the Inbox (SWE-1661), so go to Issues before looking for the ticket.
+      await navTo(page, compact, /^Issues/);
+      await boardReady(page);
       await openTicket(page, TICKET, "Understood, timeouts only");
     }
     await waitForComments("LUM-1", [reload], 40_000);
@@ -2540,6 +2542,8 @@ async function shootChat(page, label, compact) {
       const comment = page.getByRole("textbox", { name: "Comment", exact: true });
       if (!(await comment.isVisible().catch(() => false))) {
         await openMultica(page, compact).catch(() => {});
+        // Multica opens on the Inbox (SWE-1661): the board is under Issues.
+        await navTo(page, compact, /^Issues/);
         await boardReady(page);
         await openTicket(page, TICKET, "Understood, timeouts only");
       }
@@ -3246,11 +3250,13 @@ async function chooseSendKey(page, option, current) {
   await settle(page, 800);
 }
 
-// Back on the board after a reload: the sidebar reopens whatever was open last, so step out of it.
+// Back on the board after a reload: Multica opens on the Inbox (SWE-1661), so go to Issues, and if
+// that reopens a ticket, step out of it.
 async function enterBoard(page, compact) {
   await page.goto(url);
   await passOnboarding(page, compact);
-  await page.getByTestId("plugin-sidebar-multica-board").click();
+  await openMultica(page, compact);
+  await navTo(page, compact, /^Issues/);
   const back = page.getByRole("button", { name: "Back to board" }).filter({ visible: true }).first();
   const card = page.getByRole("button", { name: /^[A-Z]+-\d+: / }).filter({ visible: true }).first();
   for (let i = 0; i < 4; i++) {
