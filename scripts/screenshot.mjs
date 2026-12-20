@@ -7277,7 +7277,8 @@ async function shootLocalEmpty(context, label, compact) {
   await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
   await page.getByRole("button", { name: "Close", exact: true }).filter({ visible: true }).last().click();
   await caughtUp.waitFor();
-  if (compact) await page.goBack();
+  // The phone opens Multica at the Inbox (SWE-1661): navTo reaches Issues through its menu, where the
+  // browser's Back would leave Multica.
   await navTo(page, compact, /^Issues/);
   await page.getByText("No projects yet", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page, 800);
@@ -7456,16 +7457,11 @@ async function shootLocalCheck(context, label, compact) {
 // workspace / Open terminal here.
 // Types `pwd` into the terminals it opens (check them with `paseo terminal capture`).
 async function backToMultica(page, compact) {
-  // Paseo's sidebar (the menu on a phone) leads back to Multica; Back on a phone goes to Paseo's home.
+  // Paseo's sidebar (the menu on a phone) leads back to Multica.
   await openMultica(page, compact);
-  if (compact) {
-    // The phone reopens the Multica screen it showed last; its back arrow leads to the home.
-    const home = page.getByRole("button", { name: "Open Search", exact: true }).filter({ visible: true }).first();
-    for (let i = 0; i < 3 && !(await home.isVisible().catch(() => false)); i++) {
-      await page.goBack();
-      await settle(page, 800);
-    }
-  }
+  // The phone opens Multica at the Inbox (SWE-1661), whose More menu holds the navigation. The
+  // browser's Back would step through the terminal to Paseo's own screens instead.
+  if (compact) await phoneNavigation(page);
   await page.getByRole("button", { name: "Open Search", exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
   await settle(page, 600);
 }
@@ -7522,6 +7518,7 @@ async function shootPaseo(context, label, compact) {
   // A ticket whose agent works inside the "Agent runs" workspace.
   await navTo(page, compact, /^Issues on Laptop/);
   await boardReady(page);
+  const board = page.url();
   // LUM-1: its run directory is inside "Agent runs", and its PR's branch is the "Retry timeouts" checkout.
   await openTicket(page, TICKET, "Understood, timeouts only");
   const here = page.getByRole("button", { name: "Open terminal in LUM-1's run directory" }).filter({ visible: true }).first();
@@ -7533,25 +7530,39 @@ async function shootPaseo(context, label, compact) {
   await typeInTerminal(page, "pwd", compact);
   await shoot(page, `${label}-paseo-ticket-terminal`);
   if (!compact) {
-    // The Multica sidebar view (Settings → Sidebar) in place of Paseo's own: the section is there
-    // too, with the workspace on screen highlighted.
+    // The Multica sidebar view (Settings → Sidebar) in place of Paseo's own holds the Inbox alone
+    // (SWE-1662), so Paseo's workspaces are reached from Multica's navigation beside the board: its
+    // Paseo section still lists them and a row opens that workspace, the sidebar's Inbox beside it.
     await page.getByTestId("sidebar-settings").click();
     await page.getByText("Sidebar", { exact: true }).first().click();
     await page.getByText("Default view", { exact: true }).first().click();
     await page.getByRole("menuitem", { name: "Multica" }).click();
-    await page.getByText("Back", { exact: true }).first().click();
-    await settle(page, 800);
-    await page.getByRole("button", { name: /^Workspace Agent runs/ }).filter({ visible: true }).first().click();
-    await settle(page, 1200);
+    await page.getByTestId("settings-back-to-workspace").click();
+    const inbox = page.getByTestId("plugin-sidebar-view").getByTestId("multica-sidebar-inbox");
+    await inbox.getByRole("tab", { name: "Show Archived" }).waitFor({ timeout: 30_000 });
+    await page.goto(board);
+    await boardReady(page);
     const view = page.getByRole("button", { name: "Hide Paseo workspaces" }).filter({ visible: true }).first();
+    await view.waitFor({ timeout: 30_000 });
+    const workspace = page.getByRole("button", { name: /^Workspace Agent runs/ }).filter({ visible: true }).first();
+    await workspace.waitFor({ timeout: 30_000 });
+    // The navigation scrolls on its own: wheel over it until the section's heading is near the top.
     const box = await view.boundingBox();
     await page.mouse.move(box.x + 40, 300);
-    for (let i = 0; i < 20 && ((await view.boundingBox())?.y ?? 0) > 200; i++) {
+    for (let i = 0; i < 20 && ((await view.boundingBox())?.y ?? 0) > 220; i++) {
       await page.mouse.wheel(0, 300);
       await page.waitForTimeout(150);
     }
-    await settle(page, 800);
+    await settle(page, 600);
+    await workspace.click();
+    // The workspace's own screen, not the board (whose cards say LUM-1 too).
+    await page.waitForFunction(() => !location.pathname.includes("/plugin/multica/"), null, { timeout: 30_000 });
+    if (await page.getByTestId("plugin-surface-body").filter({ visible: true }).count()) throw new Error("the Paseo section's workspace row left the board on screen");
+    await page.getByText("LUM-1", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await inbox.getByRole("tab", { name: "Show Archived" }).waitFor({ timeout: 30_000 });
+    await settle(page, 1200);
     await shoot(page, `${label}-paseo-sidebar-view`);
+    console.log(`${label}: with the Multica sidebar view, the board's navigation listed Paseo's workspaces and opened Agent runs beside the sidebar's Inbox`);
   }
   await page.close();
 }
