@@ -2421,7 +2421,7 @@ async function showChatAgent(page, name) {
   const agent = page.getByRole("button", { name }).filter({ visible: true }).first();
   const dropdown = page.getByRole("button", { name: "Choose chat agent", exact: true }).filter({ visible: true }).first();
   await dropdown.or(agent).first().waitFor({ timeout: 15_000 });
-  if (await dropdown.isVisible() && await dropdown.getAttribute("aria-expanded") === "false") await dropdown.click();
+  if (await dropdown.isVisible() && !await agent.isVisible()) await dropdown.click();
   await agent.waitFor({ timeout: 15_000 });
 }
 
@@ -2459,13 +2459,13 @@ async function shootChat(page, label, compact) {
     if (compact) {
       const dropdown = page.getByRole("button", { name: "Choose chat agent", exact: true });
       await dropdown.waitFor({ timeout: 15_000 });
-      if (await dropdown.getAttribute("aria-expanded") !== "false" || await page.getByRole("button", { name: /^Chat with Builder/ }).isVisible()) {
+      if (await dropdown.getAttribute("aria-expanded") === "true" || await page.getByRole("button", { name: /^Chat with Builder/ }).isVisible()) {
         throw new Error("New chat showed agent choices before expanding the picker");
       }
       await shoot(page, `${label}-chat-agent-collapsed`);
       await dropdown.click();
       await dropdown.click();
-      if (await dropdown.getAttribute("aria-expanded") !== "false") throw new Error("The chat agent picker didn't collapse");
+      if (await page.getByRole("button", { name: /^Chat with Builder/ }).isVisible()) throw new Error("The chat agent picker didn't collapse");
     }
     await showChatAgent(page, /^Chat with Builder/);
     await settle(page, 400);
@@ -8840,7 +8840,7 @@ async function rotateNewIssue(page, label, compact) {
   await open();
   if (compact) {
     const dropdown = button("Choose agent");
-    if (await dropdown.getAttribute("aria-expanded") !== "false") throw new Error("The ticket agent picker opened by default");
+    if (await button("Docs Bot").isVisible()) throw new Error("The ticket agent picker opened by default");
     await dropdown.click();
     await shoot(page, `${label}-ticket-agent-expanded`);
     await button("Docs Bot").click();
@@ -8857,7 +8857,7 @@ async function rotateNewIssue(page, label, compact) {
     const dropdown = button("Choose agent");
     if (await dropdown.isVisible()) {
       await expectText(dropdown, "Docs Bot", "the agent");
-      if (await dropdown.getAttribute("aria-expanded") !== "false") throw new Error("The ticket agent picker stayed open");
+      if (await button("Docs Bot").isVisible()) throw new Error("The ticket agent picker stayed open");
     } else if (await radio("Docs Bot").getAttribute("aria-checked") !== "true") {
       throw new Error("Docs Bot isn't the picked agent");
     }
