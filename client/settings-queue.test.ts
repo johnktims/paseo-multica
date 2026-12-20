@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ChangeQueue, type Loaded, type SettingsPort } from "./settings-queue.ts";
+import { ChangeQueue, enqueueChange, type Loaded, type SettingsPort } from "./settings-queue.ts";
 
 type S = { hosts: string; last: string | null; view: string };
 const DEFAULTS: S = { hosts: "all", last: null, view: "all" };
@@ -62,4 +62,28 @@ test("on a conflict the edits are replayed over the other installation's save", 
   assert.equal(await queue.flush(mine), "retry");
   assert.equal(await queue.flush(mine), "done");
   assert.deepEqual(shared.get().status === "ready" && shared.get(), { status: "ready", values: { hosts: "build-box", last: "LUM-2", view: "all" }, revision: "3" });
+});
+
+const setView = (view: string) => (current: S) => current.view === view ? current : { ...current, view };
+
+test("loaded no-op edits are skipped against both saved and pending settings", async () => {
+  const port = store({ status: "ready", values: DEFAULTS, revision: "1" }).port();
+  const queue = new ChangeQueue(DEFAULTS);
+  assert.equal(enqueueChange(queue, setView("all"), port.read()), false);
+  assert.equal(queue.pending, false);
+  assert.equal(enqueueChange(queue, setView("mine"), port.read()), true);
+  assert.equal(enqueueChange(queue, setView("mine"), port.read()), false);
+  assert.equal(await queue.flush(port), "done");
+  assert.deepEqual(port.read(), { status: "ready", values: { ...DEFAULTS, view: "mine" }, revision: "2" });
+});
+
+test("an edit matching the defaults can still change the settings once they load", async () => {
+  const shared = store({ status: "loading" });
+  const port = shared.port();
+  const queue = new ChangeQueue(DEFAULTS);
+  assert.equal(enqueueChange(queue, setView("all"), port.read()), true);
+  shared.set({ status: "ready", values: { ...DEFAULTS, view: "mine" }, revision: "1" });
+  await port.reload();
+  assert.equal(await queue.flush(port), "done");
+  assert.deepEqual(shared.get(), { status: "ready", values: DEFAULTS, revision: "2" });
 });
