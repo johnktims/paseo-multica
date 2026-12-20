@@ -9,7 +9,7 @@ import { useCallback, useMemo } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useShownHosts } from "./hosts";
 import { ListSkeleton } from "./skeleton";
-import { HostDownBanner, ListEmpty, ListError } from "./list-state";
+import { ListEmpty, ListError } from "./list-state";
 import { prListRpc, type PrListRow } from "../shared/contracts";
 import { groupPrs, needsReviewCount, reviewState, type ReviewTone } from "../shared/pr-rules";
 import { ChecksBadge } from "./ticket-prs";
@@ -166,7 +166,7 @@ export function PrListView({ theme, compact, onOpenPr, onOpenTicket }: { theme: 
   const fabInset = useFabInset();
   const hostId = source.hostId;
   if (!query.data) {
-    return <View style={{ flex: 1, paddingVertical: space[2] }}><HostDownBanner theme={theme} hostIds={[hostId]} onRetry={() => void query.refetch()} />{hosts.isStale(hostId) ? null : query.error ? <ListError theme={theme} host={hosts.label(hosts.screenHost)} message={query.error.message} onRetry={() => void query.refetch()} /> : <ListSkeleton theme={theme} />}</View>;
+    return <View style={{ flex: 1, paddingVertical: space[2] }}>{hosts.isStale(hostId) ? null : query.error ? <ListError theme={theme} host={hosts.label(hosts.screenHost)} message={query.error.message} onRetry={() => void query.refetch()} /> : <ListSkeleton theme={theme} />}</View>;
   }
   const groups = groupPrs(query.data.rows);
   return (
@@ -179,7 +179,7 @@ export function PrListView({ theme, compact, onOpenPr, onOpenTicket }: { theme: 
           <Icon name="RefreshCw" size={iconSize.sm} color={colors.textMuted} />
         </Pressable>
       </View>
-      <HostDownBanner theme={theme} hostIds={[hostId]} onRetry={() => void query.refetch()} />
+
       {query.data.errors.map((error, i) => (
         <ListError key={i} theme={theme} message={error} onRetry={() => void refresh()} />
       ))}

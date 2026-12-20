@@ -21,6 +21,9 @@ interface InboxRowViewProps {
   swipeable: boolean;
   swipeOpen: boolean;
   onSwipeOpen(open: boolean): void;
+  focusRef?(node: View | null): void;
+  onFocus?(): void;
+  onBlur?(): void;
   onOpen(): void;
   onMenu(): void;
   onArchive(): void;
@@ -33,7 +36,7 @@ interface InboxRowViewProps {
   compact?: boolean;
 }
 
-function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen, onOpen, onMenu, onArchive, hostTag, hostTagId, compact = false }: InboxRowViewProps) {
+function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen, onOpen, onMenu, onArchive, hostTag, hostTagId, focusRef, onFocus, onBlur, compact = false }: InboxRowViewProps) {
   countRender("InboxRow");
   const colors = paletteOf(theme);
   const x = useRef(new Animated.Value(0)).current;
@@ -115,6 +118,9 @@ function InboxRowBody({ theme, row, selected, swipeable, swipeOpen, onSwipeOpen,
       >
         <Pressable
           accessibilityRole="button"
+          ref={focusRef}
+          onFocus={onFocus}
+          onBlur={onBlur}
           accessibilityLabel={`${row.title}, ${row.unread ? "unread" : "read"}`}
           // The rest of what the row says, read after its name: key, reason, who, where (SWE-1677). A
           // phone reads the hint; the web build drops it, so there the row is described by a hidden
@@ -191,6 +197,9 @@ export const InboxRowView = memo(
     a.hostTag === b.hostTag &&
     a.hostTagId === b.hostTagId &&
     a.compact === b.compact &&
+    a.focusRef === b.focusRef &&
+    a.onFocus === b.onFocus &&
+    a.onBlur === b.onBlur &&
     a.onOpen === b.onOpen &&
     a.onMenu === b.onMenu &&
     a.onArchive === b.onArchive &&

@@ -1,6 +1,4 @@
-// Hosts that are on but can't be reached right now. A host that drops out keeps its last rows on
-// screen, dimmed and without live badges, under one banner per list ("Can't reach Build box.
-// Showing what it last sent."), instead of vanishing. The pure parts are tested in host-down.test.ts.
+// Hosts that drop out keep their last rows on screen, dimmed and without live badges.
 import { createContext, useContext } from "react";
 import type { HostButton } from "./host-selection";
 
@@ -38,17 +36,6 @@ export function unreachableHosts(input: DownInput): string[] {
       return false;
     })
     .map((button) => button.id);
-}
-
-// The banner's words: "Can't reach Build box. Showing what it last sent.", or without the second
-// sentence when nothing came from it this session. Several hosts share one line.
-export function unreachableMessage(hosts: readonly { label: string; seen: boolean }[]): string {
-  if (hosts.length === 0) return "";
-  const names = hosts.map((host) => host.label);
-  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-  const seen = hosts.filter((host) => host.seen).length;
-  if (seen === 0) return `Can't reach ${list}.`;
-  return `Can't reach ${list}. Showing what ${hosts.length === 1 ? "it" : "they"} last sent.`;
 }
 
 // Recent transport failures, by host. callOn (source.tsx) records every call's outcome.
