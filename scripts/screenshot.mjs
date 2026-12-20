@@ -4284,8 +4284,36 @@ async function shootDown(context, label, compact) {
   await shoot(page, `${label}-host-down-reload`);
   secondDaemon("start");
   if (readFileSync(join(secondHome, "port"), "utf8").trim() !== port) throw new Error("the second daemon came back on another port");
-  await waitForBuildBoxStatus(page, compact, false);
-  await buildBoxRows.first().waitFor({ timeout: 30_000 });
+  // Paseo's web client sometimes forgets Build box's saved approval when it comes back (its plugin
+  // list, read during the restart, doesn't name multica yet) and asks again; the plugin waits behind
+  // that sheet. Beside the recovery waits below (whose own timeouts alone decide the outcome), allow
+  // that sheet as the user would and say so. Only Build box may ask.
+  const allow = page.getByTestId("plugin-execution-approval-allow").filter({ visible: true }).first();
+  const asked = page.getByTestId("plugin-execution-approval-host").filter({ visible: true }).first();
+  let answering = true;
+  const answer = (async () => {
+    while (answering) {
+      if (await allow.isVisible().catch(() => false)) {
+        const host = await asked.innerText({ timeout: 1000 }).catch(() => "");
+        if (!answering) break;
+        if (!host.includes("Build box")) throw new Error(`${label}: Paseo asked to allow the plugin on "${host || "an unnamed host"}" after Build box came back`);
+        if (await allow.click({ timeout: 2000 }).then(() => true, () => false)) console.log(`${label}: Paseo asked again to allow the plugin on Build box after its restart; allowed`);
+      }
+      await page.waitForTimeout(250).catch(() => {});
+    }
+  })();
+  answer.catch(() => {});
+  const recovered = (async () => {
+    await waitForBuildBoxStatus(page, compact, false);
+    await buildBoxRows.first().waitFor({ timeout: 30_000 });
+  })();
+  recovered.catch(() => {});
+  try {
+    await Promise.race([recovered, answer]);
+  } finally {
+    answering = false;
+  }
+  await answer;
   await settle(page, 1500);
   await shoot(page, `${label}-host-back`);
   console.log(`${label}: Build box reconnected and its rows returned`);
