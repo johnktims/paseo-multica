@@ -7662,6 +7662,21 @@ async function shootCommand(context, label, compact) {
 // The workspace keeps Multica's navigation for Issues, Projects and Pull requests, without a second
 // Inbox or Search; asked for the Inbox, it shows Issues (SWE-2401). A ticket and its composer stay in the workspace. Selecting the default view
 // restores the full-screen fallback.
+// Archive all from the open Inbox, then the empty state (SWE-1666). Paseo keeps other screens
+// mounted under display:none, and one of them can hold its own "You're all caught up", so only a
+// visible copy counts.
+async function archiveAll(page, label) {
+  await page.getByRole("button", { name: "Inbox actions", exact: true }).filter({ visible: true }).first().click();
+  await page.getByRole("button", { name: "Archive all", exact: true }).filter({ visible: true }).first().click();
+  await shoot(page, `${label}-inbox-confirm-archive-all`);
+  await page.getByRole("button", { name: "Confirm archive all" }).filter({ visible: true }).first().click();
+  await page.getByText("You're all caught up", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  if (await page.getByRole("button", { name: /, (un)?read$/ }).filter({ visible: true }).count()) throw new Error("Archive all left rows in the Inbox");
+  await settle(page, 800);
+  await shoot(page, `${label}-inbox-empty`);
+  console.log(`${label}: Archive all emptied the Inbox and showed "You're all caught up"`);
+}
+
 async function shootSidebarView(page, label) {
   const workspace = new URL(page.url());
   workspace.search = "";
@@ -9872,21 +9887,22 @@ try {
     await shoot(page, `${label}-inbox-archived`);
     await page.getByRole("tab", { name: "Show Inbox" }).click();
     await settle(page, 800);
-    // Archive all empties the inbox for the rest of the run, so it only happens on the last size.
-    if (compact) {
-      await page.getByRole("button", { name: "Inbox actions", exact: true }).click();
-      await page.getByRole("button", { name: "Archive all", exact: true }).click();
-      await shoot(page, `${label}-inbox-confirm-archive-all`);
-      await page.getByRole("button", { name: "Confirm archive all" }).click();
-      await page.getByText("You're all caught up").first().waitFor({ timeout: 30_000 });
-      await settle(page, 800);
-      await shoot(page, `${label}-inbox-empty`);
-    }
+    // Archive all empties the inbox for the rest of the run, so it only happens on the last size; the
+    // wide pass still needs rows for the sidebar view, so it archives after that.
+    const lastSize = label === sizes.at(-1);
+    if (compact && lastSize) await archiveAll(page, label);
     await navTo(page, compact, /^Agents$/);
     await settle(page, 1500);
     await shoot(page, `${label}-agents`);
     if (!compact) await shootSidebarView(page, label);
     await shootPushSettings(page, label);
+    if (!compact && lastSize) {
+      // Push settings leave the page in Paseo's settings.
+      await page.goto(url);
+      await openMultica(page, compact);
+      await navTo(page, compact, /^Inbox, /);
+      await archiveAll(page, label);
+    }
     await context.close();
   }
 } finally {
