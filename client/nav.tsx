@@ -470,8 +470,9 @@ export function Nav({
   const trees = useTrees(hosts.shown);
   const pins = usePins(hosts.shown);
   // Projects and Pinned hold still when a host answers late (SWE-1468, `useRailGroups`): a host shows
-  // once its tree and pins have both answered, as usual if that was within a moment of the first
-  // answer, else in a collapsed group filling the row held for it. One host shows as before.
+  // once its tree and pins have both answered. The column fills once, with the hosts complete on the
+  // first such draw (soon after the first answer); any other fills the row held for it, collapsed. One
+  // host shows as before.
   const answered = hosts.shown.map((_, index) => ({
     tree: trees[index]?.data !== undefined || Boolean(trees[index]?.error),
     pins: pins[index]?.data !== undefined || Boolean(pins[index]?.error),

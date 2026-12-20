@@ -4239,14 +4239,20 @@ async function shootDown(context, label, compact) {
 // screen has moved more than 2 px by the time both hosts have answered. Run for each host as the slow one.
 const SLOW_MS = 3500;
 
-async function installMoveSampler(page) {
-  await page.evaluate(() => {
+async function installMoveSampler(page, { startAt = null } = {}) {
+  await page.evaluate((startAt) => {
     // By DOM node, so two rows with the same text are told apart and a row that is re-rendered in place
     // (a skeleton filled in) isn't a move. Elements in the navigation rail (the 320 px column at x 320-560
     // on a wide layout) are marked "rail" so the log can name them; they fail the check like the rest.
     const seen = new Map();
-    window.__moves = { seen, frames: 0 };
+    window.__moves = { seen, frames: 0, started: !startAt };
     const tick = () => {
+      // With `startAt`, recording starts on the first frame that draws that selector (first content).
+      if (!window.__moves.started && document.querySelector(startAt)) window.__moves.started = true;
+      if (!window.__moves.started) {
+        requestAnimationFrame(tick);
+        return;
+      }
       for (const el of document.querySelectorAll("[aria-label], [role=heading], [dir=auto]")) {
         const box = el.getBoundingClientRect();
         if (box.width === 0 || box.height === 0 || box.bottom < 0 || box.top > innerHeight) continue;
@@ -4269,7 +4275,7 @@ async function installMoveSampler(page) {
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-  });
+  }, startAt);
 }
 
 async function readMoves(page) {
@@ -4333,7 +4339,9 @@ async function checkSlowHost(context, label, compact) {
         await openMultica(page, compact);
         await phoneNavigation(page);
         await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
-        await installMoveSampler(page);
+        // From the first project row drawn: the column filling in for the first time isn't a move.
+        await installMoveSampler(page, { startAt: '[aria-label^="Project "]' });
+        await page.waitForFunction(() => window.__moves?.started, null, { timeout: 30_000 });
         await page.waitForTimeout(SLOW_MS + 2500);
         const all = await readMoves(page);
         const moved = all.filter((entry) => entry.max > 2);
@@ -4346,6 +4354,28 @@ async function checkSlowHost(context, label, compact) {
     }
     // After every list case, so those keep the timing they always had.
     for (const slow of Object.keys(dirs)) {
+      // Close calls (desktop): the slow host's tree only 150 or 325 ms behind. Sampled on a cold Inbox
+      // from the first project row drawn (no navigation click or reset to hide a move) for 1.5 s: the
+      // projects of both hosts show together or the later one fills its held row.
+      if (!compact) {
+        for (const ms of [150, 325]) {
+          for (const dir of Object.values(dirs)) setReadDelay(dir, 0);
+          writeFileSync(join(dirs[slow], "fake-multica", "comment-control.json"), JSON.stringify({ projectListDelayMs: ms }));
+          await page.goto(url);
+          await passOnboarding(page, compact);
+          await installMoveSampler(page, { startAt: '[aria-label^="Project "]' });
+          await openMultica(page, compact);
+          await page.waitForFunction(() => window.__moves?.started, null, { timeout: 30_000 });
+          await page.waitForTimeout(1500);
+          const all = await readMoves(page);
+          const moved = all.filter((entry) => entry.max > 2);
+          const worst = all.reduce((max, entry) => Math.max(max, entry.max), 0);
+          console.log(`${label}: ${slow}'s projects ${ms} ms behind, from first content: largest move ${worst.toFixed(1)} px${moved.length ? ` (${moved.slice(0, 12).map((entry) => `${entry.key.slice(0, 40)} ${entry.first.toFixed(0)}->${entry.last.toFixed(0)}`).join("; ")})` : ""}`);
+          if (worst > 2) failures.push(`with ${slow}'s projects ${ms} ms behind, something moved ${worst.toFixed(1)} px after the first project showed`);
+          await shoot(page, `${label}-slow-host-close-${ms}-${slow === "Laptop" ? "first" : "second"}`);
+        }
+        for (const dir of Object.values(dirs)) setReadDelay(dir, 0);
+      }
       // Timings of a host's two navigation reads (desktop; SWE-1468): its project tree and its pins.
       // "split": only the slow host's tree is slow, so its pins answer first. "crossed": the slow host's
       // tree is slow and the other host's pins slower still, so neither host is complete at first.

@@ -51,22 +51,26 @@ export function waveOrder(waves: readonly number[]): number[] {
 // first, and a pinned project is named from the tree, so a host is "complete" only with both, and
 // nothing of it shows before (its projects never draw in one order and then re-sort).
 //
-// The first answer of any host starts a short window (RAIL_FILL_MS). From then on every host holds one
-// row under Projects and one under Pinned ("reserved"). A host complete within the window shows its
-// rows as usual ("open"): that is the column filling in, like a skeleton. A host complete after it
-// fills its held row as a collapsed group ("late") the reader can open, so nothing below moves,
-// whichever of a host's two answers was the slow one. Before any answer nothing is held ("hidden").
+// The column fills in once. The first answer of any host holds one row per host under Projects and
+// under Pinned ("reserved"). The first draw with a host complete fills the column: the hosts complete
+// then show their rows ("open"), if that is within RAIL_FILL_MS of the first answer. Every host complete
+// after that draw, or after that moment, fills its held row as a collapsed group ("late") the reader can
+// open, so nothing below moves, whichever of its two answers was the slow one. Before any answer
+// nothing is held ("hidden"). A navigation drawn afresh (another screen, a rotation) opens the hosts
+// whose answers are cached on its first draw.
 export const RAIL_FILL_MS = 400;
 
 export type RailGroup = "open" | "reserved" | "late" | "hidden";
 
 export interface RailState {
   firstAnswerAt: number | null;
+  filled: boolean;
+  drawn: boolean;
   complete: Map<string, "open" | "late">;
 }
 
 export function newRailState(): RailState {
-  return { firstAnswerAt: null, complete: new Map() };
+  return { firstAnswerAt: null, filled: false, drawn: false, complete: new Map() };
 }
 
 // `answered[i]`: host i's tree and pins have each answered (with data or an error). Idempotent for the
@@ -78,18 +82,27 @@ export function railGroups(
   answered: readonly { tree: boolean; pins: boolean }[],
   now: number,
 ): RailGroup[] {
+  const cached = !state.drawn;
+  state.drawn = true;
   if (state.firstAnswerAt === null && answered.some((host) => host.tree || host.pins)) state.firstAnswerAt = now;
   const present = new Set(keys);
   for (const key of [...state.complete.keys()]) if (!present.has(key)) state.complete.delete(key);
+  const done = answered.map((host) => host.tree && host.pins);
+  if (!state.filled && done.some(Boolean)) {
+    state.filled = true;
+    const inTime = cached || now - state.firstAnswerAt! <= RAIL_FILL_MS;
+    keys.forEach((key, index) => {
+      if (done[index]) state.complete.set(key, inTime ? "open" : "late");
+    });
+  }
   return keys.map((key, index) => {
-    const host = answered[index]!;
-    if (!(host.tree && host.pins)) {
+    if (!done[index]) {
       state.complete.delete(key);
       return state.firstAnswerAt === null ? "hidden" : "reserved";
     }
     let group = state.complete.get(key);
     if (!group) {
-      group = now - state.firstAnswerAt! <= RAIL_FILL_MS ? "open" : "late";
+      group = "late";
       state.complete.set(key, group);
     }
     return group;
