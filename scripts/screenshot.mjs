@@ -514,8 +514,9 @@ async function shootMention(page, label, compact) {
   await expectValue("@Reviewer can you double-check the layout?", "after picking Reviewer");
   await settle(page, 400);
   await shoot(page, `${label}-ticket-mention`);
-  // Delete on its first character takes the whole mention.
-  await box.press("Home");
+  // Delete on its first character takes the whole mention. Control+Home, not Home: on a phone the
+  // text wraps and Home only goes to the start of the caret's visual line.
+  await box.press("Control+Home");
   await page.keyboard.press("Delete");
   await expectValue(" can you double-check the layout?", "Delete on the mention");
   // "@rev" and the first suggestion: Enter on desktop, a tap on a phone (Return types a new line).
@@ -527,7 +528,7 @@ async function shootMention(page, label, compact) {
   await page.keyboard.type("please check");
   await expectValue("@Reviewer please check", "after @rev");
   // Backspace into it from the end removes it whole too, and the text after it stays.
-  await box.press("End");
+  await box.press("Control+End");
   for (let i = 0; i < "please check".length + 1; i++) await page.keyboard.press("Backspace");
   await expectValue("@Reviewer", "Backspace up to the mention");
   await page.keyboard.press("Backspace");
