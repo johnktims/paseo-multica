@@ -1762,7 +1762,9 @@ test("chat: start one, send, the agent's reply arrives; a message sent meanwhile
     // A failed turn comes back as a reply: the runtime's words as its content, Multica's reason code
     // in words.
     await chat.sendChat({ chatId: started.id, content: "Break please [fail]", clientId: "chat-test-0003" });
-    const failed = await until(() => chat.getChat({ chatId: started.id }), (view) => view.turn === null);
+    // Wait for the reply itself: right after the send the turn may not have started yet, so "no turn"
+    // alone can hold before it has failed.
+    const failed = await until(() => chat.getChat({ chatId: started.id }), (view) => view.turn === null && view.messages.length === 6 && view.messages.at(-1)!.fromAgent);
     assert.equal(failed.messages.at(-1)!.failure, "the model provider's usage limit was reached");
     assert.match(failed.messages.at(-1)!.content, /usage limit/);
     // Archived: out of the list, in the archived one, and read only.

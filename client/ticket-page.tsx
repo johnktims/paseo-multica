@@ -212,7 +212,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   // The side panel starts open when the page is wide enough to keep a readable column beside it
   // (the inbox shows a ticket next to the rail and the list); the header button overrides that.
   const [pageWidth, setPageWidth] = useState(0);
-  const [panelChoice, setPanelOpen] = useState<boolean | null>(null);
+  const [panelChoice, setPanelChoice] = useState<boolean | null>(null);
   // A field picker left open (with its search) by a layout flip (issue #187) keeps the properties
   // shown on the other layout too; hiding them on a phone closes it.
   const pickerKey = useTicketPickerKey(issueId);
@@ -224,14 +224,21 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   useEffect(() => {
     if (pickerOpen === null) return;
     if (compact) setPropertiesChoice(true);
-    else if (panelChoice === null) setPanelOpen(true);
+    else if (panelChoice === null) setPanelChoice(true);
   }, [pickerOpen !== null]);
+  // Hiding the properties by hand (a phone's section, the wide panel's button or Mod+I) closes the
+  // picker in them, so neither a flip nor the next visit brings its search back.
+  const closePicker = () => {
+    clearDrafts(`${pickerKey}:query:`);
+    writeDraft(`${pickerKey}:editing`, null);
+  };
   const setPropertiesOpen = (open: boolean) => {
-    if (!open) {
-      clearDrafts(`${pickerKey}:query:`);
-      writeDraft(`${pickerKey}:editing`, null);
-    }
+    if (!open) closePicker();
     setPropertiesChoice(open);
+  };
+  const setPanelOpen = (open: boolean) => {
+    if (!open) closePicker();
+    setPanelChoice(open);
   };
   const [menuOpen, setMenuOpen] = useState(false);
   // Keyboard: S, A, P, L, Shift+D and Shift+P open that property's editor (showing the properties
