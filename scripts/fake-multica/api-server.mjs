@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { PROFILES } from "./fixtures.mjs";
 import { createServer } from "node:http";
 import { parseArgs } from "node:util";
-import { createIssue, issueView, load, mutate, nextId, notify, selectWorkspace } from "./store.mjs";
+import { createIssue, issueView, load, loadForRead, mutate, nextId, notify, selectWorkspace } from "./store.mjs";
 import { attachStream } from "./stream.mjs";
 import { advance, allPending, chatTaskRows, DEFAULT_REPLY_MS, bareSession, listSessions, pendingTask, readChatControl, sendMessage, takeSendControl, visibleMessages } from "./chat.mjs";
 
@@ -102,17 +102,30 @@ async function route(request) {
   }
   // The routes `multica issue list`, `issue comment list` and `issue pull-requests` call (issue #128),
   // with the same rows as the fake CLI. Slowed like the CLI's reads by comment-control.json's readDelayMs.
-  if (method === "GET" && (url.pathname === "/api/issues" || /^\/api\/issues\/[^/]+\/(comments|pull-requests)$/.test(url.pathname))) {
-    const { readDelayMs } = readCommentControl();
-    if (readDelayMs) await sleep(readDelayMs);
-    selectWorkspace({ workspaceId: request.headers["x-workspace-id"] || null });
-    const state = load();
-    if (url.pathname === "/api/issues") return [200, listIssues(state, url.searchParams)];
-    const [, ref, what] = url.pathname.match(/^\/api\/issues\/([^/]+)\/([a-z-]+)$/).map(decodeURIComponent);
-    const issue = state.issues.find((item) => item.id === ref || item.identifier.toLowerCase() === ref.toLowerCase());
-    if (!issue) return [404, { error: "issue not found" }];
-    if (what === "comments") return [200, state.comments.filter((comment) => comment.issue_id === issue.id)];
-    return [200, { pull_requests: state.pullRequests?.[issue.id] ?? [], auto_complete: { state: "off", issue_disabled: false, workspace_enabled: false, pull_request_ids: [], target_status: "" } }];
+  if (method === "GET" && url.pathname === "/api/issues") return readRoute(request, url);
+  if (method === "GET" && /^\/api\/issues\/[^/]+\/(comments|pull-requests)$/.test(url.pathname)) {
+    // For the PR list's scan (SWE-1465): the most per-ticket reads in flight at once goes to
+    // read-peak.json beside the control file (removing it starts a new count); `failCommentRoute` answers comments with a 503 after
+    // `failDelayMs`, and `linkedDelayMs` slows linked PRs.
+    // Removing the file starts a new count.
+    const peakFile = join(controlDir(), "read-peak.json");
+    activeTicketReads += 1;
+    if (!existsSync(peakFile)) peakTicketReads = 0;
+    if (activeTicketReads > peakTicketReads) {
+      peakTicketReads = activeTicketReads;
+      writeFileSync(peakFile, JSON.stringify({ peak: peakTicketReads }));
+    }
+    try {
+      const control = readCommentControl();
+      if (control.failCommentRoute && url.pathname.endsWith("/comments")) {
+        await sleep(Number(control.failDelayMs ?? 0));
+        return [503, { error: "comments unavailable" }];
+      }
+      if (control.linkedDelayMs && url.pathname.endsWith("/pull-requests")) await sleep(Number(control.linkedDelayMs));
+      return await readRoute(request, url);
+    } finally {
+      activeTicketReads -= 1;
+    }
   }
   if (method === "POST" && url.pathname === "/api/issues/quick-create") {
     const { agent_id: agentId, prompt, project_id: projectId } = body;
@@ -131,6 +144,26 @@ async function route(request) {
     })];
   }
   return [404, { error: `fake multica API has no ${method} ${url.pathname}` }];
+}
+
+let activeTicketReads = 0;
+let peakTicketReads = 0;
+
+function controlDir() {
+  return dirname(process.env.FAKE_MULTICA_STATE || join(tmpdir(), "fake-multica-state.json"));
+}
+
+async function readRoute(request, url) {
+  const { readDelayMs } = readCommentControl();
+  if (readDelayMs) await sleep(readDelayMs);
+  selectWorkspace({ workspaceId: request.headers["x-workspace-id"] || null });
+  const state = loadForRead();
+  if (url.pathname === "/api/issues") return [200, listIssues(state, url.searchParams)];
+  const [, ref, what] = url.pathname.match(/^\/api\/issues\/([^/]+)\/([a-z-]+)$/).map(decodeURIComponent);
+  const issue = state.issues.find((item) => item.id === ref || item.identifier.toLowerCase() === ref.toLowerCase());
+  if (!issue) return [404, { error: "issue not found" }];
+  if (what === "comments") return [200, state.comments.filter((comment) => comment.issue_id === issue.id)];
+  return [200, { pull_requests: state.pullRequests?.[issue.id] ?? [], auto_complete: { state: "off", issue_disabled: false, workspace_enabled: false, pull_request_ids: [], target_status: "" } }];
 }
 
 // GET /api/issues: limit (at most 100), offset, project_id, ids (comma-separated) and an updated_at

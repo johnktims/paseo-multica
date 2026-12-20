@@ -1,5 +1,5 @@
 // State shared by the fake CLI and the fake API server: one JSON file, seeded from fixtures.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PROFILES, seed, WORKSPACES } from "./fixtures.mjs";
@@ -48,6 +48,23 @@ export function load() {
     return fresh;
   }
   return JSON.parse(readFileSync(path, "utf8"));
+}
+
+// For read-only routes of the long-running API server: the parsed state, parsed again only when the
+// file changed (save() renames a new file into place). A real server reads from memory; parsing a
+// 2,000-ticket state on every request made the fake, not the plugin, the cost (SWE-1465). Callers
+// must not modify what it returns.
+const parsed = new Map();
+export function loadForRead() {
+  const path = statePath();
+  if (!existsSync(path)) return load();
+  const { ino, size, mtimeNs, ctimeNs } = statSync(path, { bigint: true });
+  const stamp = `${ino}:${size}:${mtimeNs}:${ctimeNs}`;
+  const hit = parsed.get(path);
+  if (hit?.stamp === stamp) return hit.state;
+  const state = JSON.parse(readFileSync(path, "utf8"));
+  parsed.set(path, { stamp, state });
+  return state;
 }
 
 export function save(state) {

@@ -119,11 +119,19 @@ async function readTicket<T>(path: string, cli: string[]): Promise<T> {
 // which saves asking for the ticket.
 export async function ticketPrRefs(issueId: string, description?: string | null): Promise<PrRef[]> {
   const id = encodeURIComponent(issueId);
-  const [text, comments, linked] = await Promise.all([
+  // allSettled, not all: a failed read must not return while its siblings are still in flight, or a
+  // caller that limits how many tickets it reads at once would start more (SWE-1465).
+  const settled = await Promise.allSettled([
     description !== undefined ? description : (runMultica(["issue", "get", issueId]) as Promise<{ description: string | null }>).then((issue) => issue.description),
     readTicket<{ content: string }[] | null>(`/api/issues/${id}/comments`, ["issue", "comment", "list", issueId]),
     readTicket<{ pull_requests?: { url?: string; html_url?: string }[] }>(`/api/issues/${id}/pull-requests`, ["issue", "pull-requests", issueId]).catch(() => ({ pull_requests: [] })),
-  ]);
+  ] as const);
+  for (const result of settled) if (result.status === "rejected") throw result.reason;
+  const [text, comments, linked] = settled.map((result) => (result as PromiseFulfilledResult<unknown>).value) as [
+    string | null,
+    { content: string }[] | null,
+    { pull_requests?: { url?: string; html_url?: string }[] },
+  ];
   rememberEnds(comments);
   const linkedUrls = (linked.pull_requests ?? []).map((pr) => pr.url ?? pr.html_url ?? null);
   return extractPrRefs([...linkedUrls, text, ...(comments ?? []).map((comment) => comment.content)]);

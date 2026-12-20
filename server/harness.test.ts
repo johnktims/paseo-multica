@@ -1176,6 +1176,131 @@ test("PR list: tickets from the server's copy, each ticket's comments and links 
   assert.ok(calls.some((call) => /^GET \/api\/issues\/[^/]+\/pull-requests/.test(call)));
 });
 
+test("PR list: a first build answers within its budget, finishes the scan in the background and tells the clients (SWE-1465)", async () => {
+  const { list } = await prs();
+  const { withConnection, connectionKey } = await import("./connection.ts");
+  const { listen } = await import("./watch/hub.ts");
+  const log = process.env.FAKE_MULTICA_LOG!;
+  const ticketReads = () => readFileSync(log, "utf8").split("\n").filter((line) => / api GET \/api\/issues\/[^/]+\/(comments|pull-requests)/.test(line)).length;
+  // The full list, from a process that has read every ticket.
+  const full = await withConnection({ id: "pr-scan-full", label: "Full", profile: null, workspaceId: null }, async () => (await list.getPrList({ refresh: true })).rows);
+  const keys = (rows: { identifier: string; repo: string; number: number }[]) => rows.map((row) => `${row.identifier} ${row.repo}#${row.number}`).sort();
+  assert.ok(full.some((row) => row.identifier === "LUM-3"), "LUM-3's PR is only linked, not named in its description");
+  const fresh = { id: "pr-scan-fresh", label: "Fresh", profile: null, workspaceId: null };
+  const other = { id: "pr-scan-other", label: "Other", profile: null, workspaceId: null };
+  const told: string[][] = [];
+  const toldOther: string[][] = [];
+  const stop = listen(connectionKey(fresh), (event) => void told.push(event.topics));
+  const stopOther = listen(connectionKey(other), (event) => void toldOther.push(event.topics));
+  commentControl({ readDelayMs: 150 });
+  list.setScanBudget(50);
+  try {
+    await withConnection(fresh, async () => {
+      const before = ticketReads();
+      const started = performance.now();
+      const first = await list.getPrList({ refresh: true });
+      assert.ok(performance.now() - started < 1500, `answered in ${Math.round(performance.now() - started)} ms`);
+      const scan = list.scanRunning();
+      assert.ok(scan, "the scan carries on after the answer");
+      // Eight tickets at a time, each with its two reads: at most 16 in flight.
+      assert.ok(ticketReads() - before <= 16, `${ticketReads() - before} ticket reads before any answered`);
+      // What it has: the PRs descriptions name, not yet one only linked to its ticket.
+      assert.ok(!first.rows.some((row) => row.identifier === "LUM-3"), JSON.stringify(keys(first.rows)));
+      assert.deepEqual(told, []);
+      // Not cached, and a second build joins the scan rather than starting another.
+      await list.getPrList({});
+      assert.equal(list.scanRunning(), scan);
+      await scan;
+      assert.deepEqual(told, [["prs"]]);
+      const open = (await handlers.getIssues({ projectIds: null })).filter((issue) => ["in_progress", "in_review", "blocked", "todo"].includes(issue.statusCategory)).length;
+      assert.equal(ticketReads() - before, 2 * open, "each open ticket read once");
+      const after = await list.getPrList({});
+      assert.deepEqual(keys(after.rows), keys(full));
+      assert.equal(list.scanRunning(), null);
+    });
+    assert.deepEqual(toldOther, [], "another connection is told nothing");
+    // Once the refs are current, the build waits for nothing.
+    list.setScanBudget(0);
+    const warm = await withConnection(fresh, () => list.getPrList({ refresh: true }));
+    assert.deepEqual(keys(warm.rows), keys(full));
+    assert.equal(withConnection(fresh, () => list.scanRunning()), null);
+  } finally {
+    stop();
+    stopOther();
+    commentControl(null);
+    list.setScanBudget(3_000);
+  }
+});
+
+test("PR list: a ticket whose reads fail holds its slot until both reads end and isn't read again by the build its scan's end triggers (SWE-1465)", async () => {
+  const { list } = await prs();
+  const { withConnection, connectionKey } = await import("./connection.ts");
+  const { listen } = await import("./watch/hub.ts");
+  const log = process.env.FAKE_MULTICA_LOG!;
+  const peakFile = join(dir, "read-peak.json");
+  const ticketReads = () => readFileSync(log, "utf8").split("\n").filter((line) => / api GET \/api\/issues\/[^/]+\/(comments|pull-requests)/.test(line)).length;
+  const peak = () => (JSON.parse(readFileSync(peakFile, "utf8")) as { peak: number }).peak;
+  const failing = { id: "pr-scan-failing", label: "Failing", profile: null, workspaceId: null };
+  const told: string[][] = [];
+  const stop = listen(connectionKey(failing), (event) => void told.push(event.topics));
+  // Comments fail fast; the linked PRs answer much later, so a worker freed by the failure would
+  // start more tickets while those reads are still in flight.
+  commentControl({ failCommentRoute: true, failDelayMs: 40, linkedDelayMs: 300 });
+  rmSync(peakFile, { force: true });
+  list.setScanBudget(50);
+  list.setRetryDelay(400);
+  try {
+    await withConnection(failing, async () => {
+      const open = (await handlers.getIssues({ projectIds: null })).filter((issue) => ["in_progress", "in_review", "blocked", "todo"].includes(issue.statusCategory)).length;
+      assert.ok(open > 8, `${open} open tickets: more than one round of eight`);
+      const before = ticketReads();
+      await list.getPrList({});
+      const scan = list.scanRunning();
+      assert.ok(scan);
+      await scan;
+      assert.deepEqual(told, [["prs"]]);
+      // At least: in the full suite another test's background reads can land in the shared log.
+      assert.ok(ticketReads() - before >= 2 * open, `${ticketReads() - before} reads for ${open} open tickets`);
+      assert.ok(peak() <= 16, `${peak()} ticket reads in flight at once`);
+      // What the client asks when told: the scan's results and errors, no new reads, no new scan.
+      let reads = ticketReads();
+      const after = await list.getPrList({});
+      assert.equal(ticketReads(), reads, "the failed tickets aren't read again at once");
+      assert.equal(list.scanRunning(), null);
+      assert.equal(after.errors.length, open, after.errors.join("\n"));
+      assert.ok(after.errors.every((error) => /^LUM-\d+: /.test(error)), after.errors[0]);
+      assert.deepEqual(told, [["prs"]], "no second scan, no second prs");
+      // A refresh (pull to refresh) reads them again without waiting for the delay.
+      list.setScanBudget(5_000);
+      const refreshed = await list.getPrList({ refresh: true });
+      assert.equal(ticketReads() - reads, 2 * open, "a refresh retries every failed ticket");
+      assert.equal(refreshed.errors.length, open);
+      list.setScanBudget(50);
+      reads = ticketReads();
+      // After the retry delay (doubled: this is each ticket's second failure), a build reads them
+      // again, and with the switch off they recover.
+      commentControl(null);
+      list.forgetPrList();
+      await list.getPrList({});
+      assert.equal(ticketReads(), reads, "still inside the doubled delay");
+      await new Promise((done) => setTimeout(done, 850));
+      list.forgetPrList();
+      const recovered = await list.getPrList({});
+      await list.scanRunning();
+      assert.ok(ticketReads() > reads, "read again after the delay");
+      const fresh = recovered.errors.length === 0 ? recovered : await list.getPrList({});
+      assert.deepEqual(fresh.errors, []);
+      assert.ok(fresh.rows.some((row) => row.identifier === "LUM-3"));
+    });
+  } finally {
+    stop();
+    commentControl(null);
+    rmSync(peakFile, { force: true });
+    list.setScanBudget(3_000);
+    list.setRetryDelay(30_000);
+  }
+});
+
 // The comment outbox's sends (issue #68), against the fake's latency and failure switches
 // (scripts/fake-multica/cli.mjs, comment-control.json).
 function commentControl(value: Record<string, unknown> | null) {
