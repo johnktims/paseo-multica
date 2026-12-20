@@ -7812,10 +7812,8 @@ async function shootTheme(label) {
   }
   {
     const { context, page } = await themeContext(label, "light", true);
-    await page.goto(`${url}settings`);
-    await page.getByText("Plugins", { exact: true }).first().click();
-    await page.getByText("multica", { exact: true }).first().click();
-    await page.getByText("Appearance", { exact: true }).filter({ visible: true }).last().click();
+    // The plugin's own Appearance tab, not Paseo's Appearance entry beside it.
+    await openSettingsTab(page, "appearance");
     const toggle = page.getByTestId("multica-theme").first();
     await toggle.waitFor({ timeout: 30_000 });
     await settle(page, 800);
