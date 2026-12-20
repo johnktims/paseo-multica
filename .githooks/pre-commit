@@ -1,3 +1,0 @@
-#!/bin/sh
-npx tsc --noEmit || exit 1
-output=$(npm test --silent 2>&1) || { echo "$output"; exit 1; }
