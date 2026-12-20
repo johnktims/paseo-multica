@@ -4224,8 +4224,10 @@ async function openInbox(page, compact) {
 
 async function waitForBuildBoxStatus(page, compact, offline) {
   if (compact) await phoneNavigation(page);
-  await page.getByRole("button", { name: "Host Build box", exact: true, disabled: offline })
-    .filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+  const chip = page.getByRole("button", { name: "Host Build box", exact: true }).filter({ visible: true });
+  const offlineChip = page.getByTitle("Build box is offline.", { exact: true });
+  await (offline ? chip.and(offlineChip) : page.getByRole("button", { name: "Host Build box", exact: true, disabled: false }).filter({ visible: true })).first().waitFor({ timeout: 30_000 });
+  if (!offline) await chip.and(offlineChip).first().waitFor({ state: "hidden", timeout: 30_000 });
   if (compact) await navTo(page, compact, /^Inbox, \d+ unread$/);
 }
 

@@ -204,6 +204,9 @@ export function HostButtons({
   const chip = (button: HostButton) => {
     const on = hosts.isOn(button.id);
     const last = on && button.usable && turnedOn.length === 1;
+    const dot = button.dot === "ok" && hosts.isStale(button.id) ? "offline" : button.dot;
+    const offline = dot === "offline";
+    const offlineHint = `${button.label} is offline.`;
     const tint = hosts.tint(button.id, theme);
     const state = on ? "on" : "off";
     return (
@@ -211,15 +214,17 @@ export function HostButtons({
         <ChipButton
           compact={compact}
           chipHeight={heights.row}
-          title={last ? LAST_ON_HINT : undefined}
+          title={offline ? offlineHint : last ? LAST_ON_HINT : undefined}
           accessibilityRole="button"
           accessibilityLabel={`Host ${button.label}`}
           accessibilityHint={
-            last
-              ? LAST_ON_HINT
-              : button.usable
-                ? `Turned ${state}. Tap to turn it ${on ? "off" : "on"}`
-                : (button.reason ?? undefined)
+            offline
+              ? offlineHint
+              : last
+                ? LAST_ON_HINT
+                : button.usable
+                  ? `Turned ${state}. Tap to turn it ${on ? "off" : "on"}`
+                  : (button.reason ?? undefined)
           }
           accessibilityState={{ selected: on, disabled: !button.usable }}
           onPress={() => {
@@ -251,7 +256,7 @@ export function HostButtons({
               width: 7,
               height: 7,
               borderRadius: radii.sm,
-              backgroundColor: DOT_COLOR(theme, button.dot),
+              backgroundColor: DOT_COLOR(theme, dot),
             }}
           />
           <Text
