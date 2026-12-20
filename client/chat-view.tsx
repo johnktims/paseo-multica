@@ -39,7 +39,7 @@ import { timeAgo } from "./format";
 import { HostTag } from "./host-tag";
 import { useShownHosts } from "./hosts";
 import { KeyboardAwareView } from "./keyboard";
-import { HostDownBanner, ListEmpty, ListError, StaleRow } from "./list-state";
+import { ListEmpty, ListError, StaleRow } from "./list-state";
 import { Modal } from "./modal";
 import { chatLane, type OutboxContext } from "./outbox";
 import type { StagedFile } from "../shared/contracts";
@@ -222,6 +222,7 @@ function HeadButton({ theme, icon, label, onPress, active = false, hint }: { the
 function ChatList({ theme, compact, page, onOpen, onNew }: { theme: PluginTheme; compact: boolean; page: ChatPage | null; onOpen(row: ChatRow): void; onNew(): void }) {
   const hosts = useShownHosts();
   const lists = useChatLists(hosts.shown, false, true);
+  const errors = lists.errors.filter((error) => !hosts.isStale(error.hostId));
   const supportedKeys = new Set(lists.supported.map(sourceKey));
   const fabInset = useFabInset();
   // Rows are memoised (performance round 3): one stable open callback reads the latest onOpen.
@@ -236,7 +237,6 @@ function ChatList({ theme, compact, page, onOpen, onNew }: { theme: PluginTheme;
   );
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: space[1.5], paddingBottom: Math.max(space[1.5], fabInset) }}>
-      <HostDownBanner theme={theme} onRetry={() => void lists.refetch()} />
       {page && lists.supported.length > 0 ? (
         <Pressable
           accessibilityRole="button"
@@ -248,11 +248,11 @@ function ChatList({ theme, compact, page, onOpen, onNew }: { theme: PluginTheme;
           <Text numberOfLines={1} style={{ flex: 1, color: paletteOf(theme).text, ...font.body, fontWeight: weight.medium }}>{`New chat about ${page.label}`}</Text>
         </Pressable>
       ) : null}
-      {lists.errors.map((error) => (
+      {errors.map((error) => (
         <ListError key={error.hostId} theme={theme} message={error.message} where={hosts.multi ? hosts.label(error.hostId) : null} host={hosts.label(error.hostId)} onRetry={() => void lists.refetch()} />
       ))}
       {lists.rows.length === 0 && lists.loading ? <ListSkeleton theme={theme} rows={3} /> : null}
-      {lists.rows.length === 0 && !lists.loading && lists.errors.length === 0 ? (
+      {lists.rows.length === 0 && !lists.loading && errors.length === 0 ? (
         lists.supported.length === 0 ? (
           <ListEmpty theme={theme} title="Chat isn't available on the hosts on show" hint={lists.reasons[0] ?? "None of their connections has chats."} />
         ) : (

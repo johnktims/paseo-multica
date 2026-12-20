@@ -1,6 +1,6 @@
 // The Multica navigation is shown as a rail on wide layouts, a screen opened from Inbox on phones,
 // and an optional Paseo sidebar view.
-import { HostDownBanner, StaleRow } from "./list-state";
+import { StaleRow } from "./list-state";
 import type { PluginTheme } from "@getpaseo/plugin";
 import {
   Icon,
@@ -728,7 +728,6 @@ export function Nav({
           paddingTop: space[0.5],
         }}
       >
-        <HostDownBanner theme={theme} onRetry={() => void working.refetch()} />
         <View
           style={{
             flexDirection: "row",
