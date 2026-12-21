@@ -1,6 +1,7 @@
 // The Conversation tab: description, reviews and comments in time order, and a comment box.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { sourceKey, useKey, useSource } from "./source";
+import { usePlaceRef } from "./kept-scroll";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, type ReactNode } from "react";
@@ -128,6 +129,8 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
   const toast = useToast();
   const verdict = availability(page).comment;
   const items = timeline(page);
+  // Each card can be the place a rotation keeps (kept-scroll.tsx).
+  const placeRef = usePlaceRef();
   const dismissable = dismissableReviewIds(page);
   const pill = (state: string) =>
     state === "APPROVED" ? colors.success : state === "CHANGES_REQUESTED" ? colors.danger : colors.textMuted;
@@ -155,14 +158,14 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
   };
   return (
     <View style={{ gap: space[3] }}>
-      <View style={{ padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, gap: space[1.5] }}>
+      <View ref={placeRef("description") as never} collapsable={false} style={{ padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, gap: space[1.5] }}>
         <Text style={{ color: colors.textMuted, ...font.caption }}>
           <Text style={{ color: colors.text, fontWeight: weight.semibold }}>{page.pr.author}</Text> opened {timeAgo(page.pr.createdAt, { ago: true })}
         </Text>
         {page.pr.body ? <LinkedMarkdown plain theme={theme}>{page.pr.body}</LinkedMarkdown> : <Text style={{ ...font.body, color: colors.textMuted }}>No description.</Text>}
       </View>
       {items.map((item) => (
-        <View key={item.id} style={{ padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, gap: space[1.5] }}>
+        <View key={item.id} ref={placeRef(`item:${item.id}`) as never} collapsable={false} style={{ padding: space[3], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, gap: space[1.5] }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], flexWrap: "wrap" }}>
             <Text style={{ ...font.body, color: colors.text, fontWeight: weight.semibold }}>{item.author}</Text>
             {item.review ? <Pill theme={theme} label={REVIEW_LABEL[item.review] ?? item.review.toLowerCase()} color={pill(item.review)} /> : null}
@@ -172,8 +175,8 @@ export function PrConversation({ theme, page, issueId, mergeBox, onQuickSent }: 
           {item.review && dismissable.has(item.id) && page.pr.state === "OPEN" ? <DismissReview theme={theme} page={page} reviewId={item.id} author={item.author} /> : null}
         </View>
       ))}
-      {mergeBox}
-      <View style={{ gap: space[2] }}>
+      {mergeBox ? <View ref={placeRef("merge") as never} collapsable={false}>{mergeBox}</View> : null}
+      <View ref={placeRef("comment") as never} collapsable={false} style={{ gap: space[2] }}>
         <TextInput
           accessibilityLabel="Comment on the pull request"
           placeholder={verdict.ok ? "Leave a comment" : (verdict.reason ?? "")}

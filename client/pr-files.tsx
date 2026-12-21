@@ -13,6 +13,7 @@ import { updatePrPrefs, usePrPrefs } from "./pr-prefs";
 import type { ReviewAction } from "./pr-review-state";
 import { anchorIndex, anchorOf, buildRows, fileIndex, longestLine, setViewed, viewedKey, type Row, type RowAnchor } from "./pr-rows";
 import { prDraftKey } from "./drafts";
+import { useKeptOffset } from "./kept-scroll";
 import { recallAnchor, rememberAnchor } from "./layout-flip";
 import { useStoredState } from "./use-stored";
 import { ThreadCard } from "./pr-thread";
@@ -67,7 +68,10 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
   const restoring = useRef(pendingPlace !== null);
   // Files grown by "show hidden lines", for this head commit only.
   const [expanded, setExpanded] = useState<{ sha: string; files: Record<string, PatchFile> }>({ sha: page.pr.headSha, files: {} });
-  const [fileListOpen, setFileListOpen] = useState(false);
+  // The phone's Files sheet stays open through a flip, and the file list (that sheet, or the wide
+  // layout's side list) stays scrolled where it was (kept-scroll.tsx).
+  const [fileListOpen, setFileListOpen] = useStoredState(`${kept}:files-list-open`, false, { afterFlip: true });
+  const { input: fileListInput, ...fileListScroll } = useKeptOffset(`${kept}:files-list`);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const vKey = viewedKey(page.pr.repo, page.pr.number, page.pr.headSha);
   const viewed = useMemo(() => new Set(prefs.viewed[vKey] ?? []), [prefs.viewed, vKey]);
@@ -313,7 +317,7 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
       </View>
       <View style={{ flex: 1, flexDirection: "row" }}>
         {!compact && (
-          <HostScrollView style={{ width: 260, flexGrow: 0, borderRightWidth: 1, borderRightColor: colors.divider }} contentContainerStyle={{ padding: space[2.5] }}>
+          <HostScrollView {...fileListScroll} {...fileListInput} style={{ width: 260, flexGrow: 0, borderRightWidth: 1, borderRightColor: colors.divider }} contentContainerStyle={{ padding: space[2.5] }}>
             {fileList}
           </HostScrollView>
         )}
@@ -329,7 +333,11 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
       </View>
       {compact && (
         <Modal title="Files" icon={<Icon name="ListTree" size={iconSize.lg} color={colors.text} />} open={fileListOpen} onOpenChange={setFileListOpen}>
-          <Modal.Content style={{ backgroundColor: colors.dialog }}>{fileList}</Modal.Content>
+          <Modal.Content scrollable={false} style={{ backgroundColor: colors.dialog }} contentContainerStyle={{ flex: 1, padding: 0 }}>
+            <HostScrollView {...fileListScroll} {...fileListInput} style={{ flex: 1 }} contentContainerStyle={{ padding: space[5] }}>
+              {fileList}
+            </HostScrollView>
+          </Modal.Content>
         </Modal>
       )}
     </View>

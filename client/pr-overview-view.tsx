@@ -1,5 +1,6 @@
 // The overview card at the top of a pull request's Conversation tab (issue #152): one row per fact
 // that needs the reader, worst first, each opening the tab that shows more.
+import { usePlaceRef } from "./kept-scroll";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text, View } from "react-native";
@@ -11,6 +12,7 @@ import { font, iconSize, radii, space, weight } from "./tokens";
 export function PrOverview({ theme, page, onTab }: { theme: PluginTheme; page: PrPage; onTab(tab: OverviewTab): void }) {
   const colors = paletteOf(theme);
   const items = overview(page);
+  const placeRef = usePlaceRef();
   if (items.length === 0) return null;
   const tint: Record<OverviewTone, string> = { problem: colors.danger, waiting: colors.warning, ok: colors.success };
   const row = (item: OverviewItem) => {
@@ -36,7 +38,7 @@ export function PrOverview({ theme, page, onTab }: { theme: PluginTheme; page: P
     );
   };
   return (
-    <View accessibilityLabel="Pull request overview" style={{ padding: space[3], gap: space[1], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
+    <View ref={placeRef("overview") as never} collapsable={false} accessibilityLabel="Pull request overview" style={{ padding: space[3], gap: space[1], borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
       {items.map(row)}
     </View>
   );
