@@ -85,6 +85,9 @@ const LINKED_PRS = {
   9: ["https://github.com/lumen-demo/status-page/pull/7"],
   // Text shaped like real GitHub PRs, which once crashed the Conversation tab (issue: PR conversation crash).
   22: ["https://github.com/lumen-demo/status-page/pull/9"],
+  // check-all's rotate set: the fake gh's 50-file checkout-web#103 (FAKE_GH_WIDE_PR), on a ticket no
+  // other rotate step opens.
+  ...(process.env.FAKE_GH_WIDE_PR === "1" ? { 16: ["https://github.com/lumen-demo/checkout-web/pull/103"] } : {}),
 };
 
 // [number, project, status, priority, assignee, title, description, minutesAgo, extras]

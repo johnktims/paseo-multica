@@ -9438,6 +9438,140 @@ async function rotatePrPlace(page, label, compact) {
   await settle(page, 400);
 }
 
+// A pull request's file list (the phone's Files sheet, the wide layout's side list), its conversation
+// and its checks stay scrolled where they were, and the sheet stays open, after every size. On
+// checkout-web#103 (FAKE_GH_WIDE_PR: 50 files, 30 comments, 24 checks).
+async function rotatePrScroll(page, label, compact) {
+  const v = (locator) => visibleOf(page, locator);
+  const button = (name) => v(page.getByRole("button", { name, exact: true }));
+  await navTo(page, compact, /^Pull requests, \d+ need your review$/);
+  await v(page.getByRole("button", { name: /^Open pull request lumen-demo\/checkout-web number 103: / })).click();
+  await v(page.getByLabel("Pull request overview")).waitFor({ timeout: 30_000 });
+  // What `pattern` matches (an aria-label, or a text's start) and is shown inside every scroll area
+  // around it, top first; each with its first number.
+  const inView = (pattern) => page.evaluate((source) => {
+    const re = new RegExp(source);
+    const clip = (el) => {
+      let top = 0;
+      let bottom = innerHeight;
+      for (let up = el.parentElement; up; up = up.parentElement) {
+        const overflow = getComputedStyle(up).overflowY;
+        if (overflow !== "auto" && overflow !== "scroll") continue;
+        const box = up.getBoundingClientRect();
+        top = Math.max(top, box.top);
+        bottom = Math.min(bottom, box.bottom);
+      }
+      return { top, bottom };
+    };
+    const out = [];
+    // An aria-label, or the innermost element whose text starts with it.
+    const textOf = (el) => el.getAttribute("aria-label") ?? ([...el.children].some((child) => re.test(child.textContent ?? "")) ? null : el.textContent);
+    for (const el of document.querySelectorAll("[aria-label], div, span, p")) {
+      const text = textOf(el);
+      const match = text ? re.exec(text) : null;
+      if (!match) continue;
+      const box = el.getBoundingClientRect();
+      const area = clip(el);
+      if (box.height === 0 || box.width === 0 || box.top < area.top - 1 || box.top >= area.bottom - 4) continue;
+      out.push({ n: Number(match[1]), top: box.top });
+    }
+    return out.sort((a, b) => a.top - b.top);
+  }, pattern.source);
+  const { width, height } = page.viewportSize();
+  // Scroll with the wheel over (x, y) until the first of `pattern` in view is at least `from`.
+  const scrollUntil = async (pattern, from, at) => {
+    let first = null;
+    for (let i = 0; i < 150; i++) {
+      first = (await inView(pattern))[0] ?? null;
+      if (first && first.n >= from) break;
+      // The scroll area around what matches (a sheet on a phone doesn't take the wheel), by 120 px.
+      const moved = await page.evaluate((source) => {
+        const re = new RegExp(source);
+        const textOf = (node) => node.getAttribute("aria-label") ?? ([...node.children].some((child) => re.test(child.textContent ?? "")) ? null : node.textContent);
+        const el = [...document.querySelectorAll("[aria-label], div, span, p")].find((node) => {
+          const text = textOf(node);
+          return text && re.test(text) && node.getBoundingClientRect().height > 0;
+        });
+        for (let up = el?.parentElement; up; up = up.parentElement) {
+          const overflow = getComputedStyle(up).overflowY;
+          if ((overflow === "auto" || overflow === "scroll") && up.scrollHeight > up.clientHeight + 1) {
+            up.scrollBy(0, 120);
+            return true;
+          }
+        }
+        return false;
+      }, pattern.source);
+      if (!moved) {
+        await page.mouse.move(at.x, at.y);
+        await page.mouse.wheel(0, 120);
+      }
+      await page.waitForTimeout(60);
+    }
+    await settle(page, 800);
+    first = (await inView(pattern))[0] ?? null;
+    if (!first || first.n < from) throw new Error(`${label}: couldn't scroll to ${pattern} ${from} (${JSON.stringify(first)}); is FAKE_GH_WIDE_PR on?`);
+    return first.n;
+  };
+  const kept = (what, pattern, n, { avoid } = {}) => async () => {
+    const shown = await inView(pattern);
+    if (!shown.some((row) => row.n === n)) throw new Error(`${what} ${n} isn't in view (it shows ${shown.slice(0, 3).map((row) => row.n).join(", ") || "none"})`);
+    if (avoid && (await inView(avoid)).length) throw new Error(`${what}: back at the top (${avoid} is in view)`);
+  };
+
+  // The file list, in the Files sheet: scrolled to module 25 or later.
+  await v(page.getByRole("tab", { name: /^Show Files/ })).click();
+  await button("Show the file list").click();
+  const jumpTo = /^Jump to src\/payments\/module-(\d+)\.ts$/;
+  await v(page.getByRole("button", { name: jumpTo })).waitFor({ timeout: 10_000 });
+  const box = await v(page.getByRole("button", { name: jumpTo })).boundingBox();
+  const file = await scrollUntil(jumpTo, 25, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+  await rotateThrough(page, label, `the file list scrolled to module ${file}`, kept("the file list's module", jumpTo, file, { avoid: /^Jump to src\/payments\/module-(01)\.ts$/ }), { shots: "pr-files-list" });
+  // Closed and opened again, the sheet starts at the top, and that is what a rotation keeps (not the
+  // place it had before it closed).
+  const top = (what, pattern, n) => async () => {
+    const shown = await inView(pattern);
+    if (shown[0]?.n !== n) throw new Error(`${what}: ${n} isn't at the top (it shows ${shown.slice(0, 3).map((row) => row.n).join(", ") || "none"})`);
+  };
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: jumpTo }).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+  await settle(page, 400);
+  await button("Show the file list").click();
+  await settle(page, 1500);
+  await top("the reopened file list", jumpTo, 1)();
+  await rotateThrough(page, label, "the file list opened again at the top", top("the file list", jumpTo, 1));
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: jumpTo }).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+  await settle(page, 400);
+
+  // The conversation: scrolled to note 15 or later.
+  await v(page.getByRole("tab", { name: /^Show Conversation/ })).click();
+  const note = /^Note (\d+) on the retry modules\./;
+  await v(page.getByText(/^Note 1 on the retry modules\./)).waitFor({ timeout: 10_000 });
+  const n = await scrollUntil(note, 15, { x: width / 2, y: height * 0.6 });
+  await rotateThrough(page, label, `the conversation scrolled to note ${n}`, kept("the conversation's note", note, n, { avoid: /^Note (1|2) on the retry modules\./ }), { shots: "pr-conversation" });
+  // Files and back: the conversation shows again at its top, and a rotation keeps that.
+  await v(page.getByRole("tab", { name: /^Show Files/ })).click();
+  await settle(page, 600);
+  await v(page.getByRole("tab", { name: /^Show Conversation/ })).click();
+  await settle(page, 1500);
+  const atTop = async () => {
+    // At its top a short layout may show no note yet; it must not show the later ones.
+    const shown = await inView(note);
+    if (shown.some((row) => row.n >= 5)) throw new Error(`the conversation shown again isn't at its top (it shows notes ${shown.slice(0, 3).map((row) => row.n).join(", ")})`);
+  };
+  await atTop();
+  await rotateThrough(page, label, "the conversation shown again at its top", atTop);
+
+  // The checks: scrolled to module 6 or later.
+  await v(page.getByRole("tab", { name: /^Show Checks/ })).click();
+  const checkRow = /^Show steps for payments module (\d+)$/;
+  await v(page.getByRole("button", { name: checkRow })).waitFor({ timeout: 10_000 });
+  const c = await scrollUntil(checkRow, 6, { x: width / 2, y: height * 0.6 });
+  await rotateThrough(page, label, `the checks scrolled to module ${c}`, kept("the checks' module", checkRow, c, { avoid: /^Show steps for payments module (01)$/ }));
+  await page.goBack().catch(() => {});
+  await settle(page, 400);
+}
+
 // The section shown (the inbox) and the ticket open in its pane stay after every size.
 async function rotateSection(page, label, compact) {
   const v = (locator) => visibleOf(page, locator);
@@ -9644,6 +9778,7 @@ async function shootRotateSteps(context, page, label, compact) {
   await rotateSection(page, label, compact);
   await rotatePr(page, label, compact);
   await rotatePrPlace(page, label, compact);
+  await rotatePrScroll(page, label, compact);
   await rotateFilterName(page, label, compact);
   await rotateChat(page, label, compact);
 }

@@ -474,13 +474,15 @@ export function seedGh(now = Date.now()) {
       checks: [check("build", "failed", { runId: 9301, jobId: 7301 })],
     },
   ];
-  if (process.env.FAKE_MULTICA_HEAVY === "1") prs.push(widePr(at));
+  if (process.env.FAKE_MULTICA_HEAVY === "1" || process.env.FAKE_GH_WIDE_PR === "1") prs.push(widePr(at, { talk: process.env.FAKE_GH_WIDE_PR === "1" }));
   return { viewer: VIEWER, users: USERS, labels: LABELS, repos: REPOS, prs, counter: 0 };
 }
 
 // FAKE_MULTICA_HEAVY=1 (performance round 3): lumen-demo/checkout-web#103, 50 changed files with
 // review threads on a third of them, linked to the long-thread ticket (fake-multica/heavy.mjs).
-function widePr(at) {
+// FAKE_GH_WIDE_PR=1 (check-all's rotate set) adds it alone, with `talk`: a long conversation (30
+// comments of different lengths) and 24 checks, so its file list, conversation and checks all scroll.
+function widePr(at, { talk = false } = {}) {
   const files = Array.from({ length: 50 }, (_, f) => {
     const name = `src/payments/module-${String(f + 1).padStart(2, "0")}.ts`;
     const body = (tag) => lines(...Array.from({ length: 40 + (f % 5) * 10 }, (_, i) => (i % 4 === 0 ? `export const ${tag}Value${i} = computeRetry(${i}, "${tag}");` : `// line ${i}: retry handling for case ${i} in module ${f + 1}`)));
@@ -508,9 +510,17 @@ function widePr(at) {
     reviewRequests: ["casey-dev"],
     files,
     reviews: [{ author: "riley-qa", state: "COMMENTED", body: "First pass over the modules.", minutesAgo: 95 }],
-    comments: [],
+    comments: talk
+      ? Array.from({ length: 30 }, (_, c) => ({
+          author: c % 2 ? "riley-qa" : "lumen-builder",
+          body: `Note ${c + 1} on the retry modules. ${`Module ${c + 1} keeps its own cap and backs off from the shared default. `.repeat(1 + (c % 4))}`.trim(),
+          minutesAgo: 400 - c * 10,
+        }))
+      : [],
     threads,
-    checks: [check("build", "passed", { runId: 9401, jobId: 7401 })],
+    checks: talk
+      ? Array.from({ length: 24 }, (_, c) => check(`payments module ${String(c + 1).padStart(2, "0")}`, "passed", { runId: 9401, jobId: 7410 + c }))
+      : [check("build", "passed", { runId: 9401, jobId: 7401 })],
   };
 }
 

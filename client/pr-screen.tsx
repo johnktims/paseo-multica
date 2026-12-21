@@ -31,6 +31,7 @@ import { DraftNotes, LineComposer, PendingBar } from "./pr-composer";
 import { PrConversation, PrOutbox, QuickSend } from "./pr-conversation";
 import { useDraft } from "./use-draft";
 import { useStoredState } from "./use-stored";
+import { KeptPlace, usePlaceRef, useKeptPlace } from "./kept-scroll";
 import { justFlipped } from "./layout-flip";
 import { PrOverview } from "./pr-overview-view";
 import { SafeSection } from "./safe-render";
@@ -210,6 +211,8 @@ export function PrBody({ theme, compact, params, openScreen, onBack, backLabel }
   // Kept outside the component with the sheets, so a rotation shows the same tab and sheet (issue #187).
   const draftKey = prDraftKey(sourceKey(useSource()), repo, number);
   const [tab, setTab] = useStoredState<Tab>(`${draftKey}:tab`, params.tab === "files" || params.tab === "checks" ? params.tab : "conversation", { afterFlip: true });
+  // Where the conversation or the checks were scrolled: the card at the top (kept-scroll.tsx).
+  const place = useKeptPlace(`${draftKey}:place:${tab}`);
   // An unsent line comment or reply survives leaving the pull request (drafts.ts).
   const [review, dispatch] = useReducer(reviewReducer, undefined, () => ({ ...INITIAL_REVIEW, ...readDraft<Pick<ReviewState, "selection" | "composer" | "body">>(draftKey), sheet: justFlipped() && readDraft<boolean>(`${draftKey}:sheet`) === true }));
   useEffect(() => writeDraft(`${draftKey}:sheet`, review.sheet ? true : null), [draftKey, review.sheet]);
@@ -419,15 +422,22 @@ export function PrBody({ theme, compact, params, openScreen, onBack, backLabel }
         </View>
         </SafeSection>
       ) : (
+        <KeptPlace value={place.registry}>
         <KeyboardAwareScrollView
+          ref={place.ref}
+          scrollEventThrottle={place.scrollEventThrottle}
+          onScroll={place.onScroll}
+          onScrollBeginDrag={place.onScrollBeginDrag}
+          onContentSizeChange={place.onContentSizeChange}
+          {...place.input}
           refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.textMuted} />}
           style={{ flex: 1 }}
           contentContainerStyle={{ padding: pad, paddingBottom: Math.max(pad, fabInset), gap: space[3] }}
         >
-          {compact ? title : null}
+          {compact ? <PlacePart id="title">{title}</PlacePart> : null}
           {tab === "conversation" ? (
             <>
-              {compact && <PrDetails theme={theme} page={data} />}
+              {compact && <PlacePart id="details"><PrDetails theme={theme} page={data} /></PlacePart>}
               <SafeSection theme={theme} what="overview" resetKey={String(data.pr.updatedAt)}>
                 <PrOverview theme={theme} page={data} onTab={setTab} />
               </SafeSection>
@@ -445,13 +455,16 @@ export function PrBody({ theme, compact, params, openScreen, onBack, backLabel }
             <>
               <RerunFailed theme={theme} page={data} />
               {data.checks.map((check, index) => (
-                <CheckRow key={`${check.name}-${index}`} theme={theme} repo={data.pr.repo} check={check} />
+                <PlacePart key={`${check.name}-${index}`} id={`check:${check.name}:${index}`}>
+                  <CheckRow theme={theme} repo={data.pr.repo} check={check} />
+                </PlacePart>
               ))}
             </>
           ) : (
             <Text style={{ ...font.body, color: colors.textMuted }}>No checks on the latest commit.</Text>
           )}
         </KeyboardAwareScrollView>
+        </KeptPlace>
       )}
       <SubmitReviewSheet theme={theme} page={data} pendingCount={pending} open={review.sheet} onOpenChange={(open) => dispatch({ type: "sheet", open })} onSubmitted={(event) => rapid.handedBack(event === "APPROVE" ? "Approved." : event === "REQUEST_CHANGES" ? "Requested changes." : "Review submitted.")} />
       <ManageSheet theme={theme} page={data} issueId={issueId} onMerged={() => rapid.handedBack("Merged.")} view={manage.view} onView={(view) => setManage({ open: true, view })} open={manage.open} onOpenChange={(open) => setManage((m) => ({ ...m, open }))} items={menuItems} />
@@ -486,6 +499,16 @@ function HeadChangedNotice({ theme, change, pad, compact, onFiles, onDismiss }: 
         <Button theme={theme} small label="Show files" accessibilityLabel="Show the changed files" onPress={onFiles} />
         <Button theme={theme} small tone="primary" label="Got it" accessibilityLabel="Dismiss the new commits notice" onPress={onDismiss} />
       </View>
+    </View>
+  );
+}
+
+// A part of the page that can be the place kept across a flip (kept-scroll.tsx).
+function PlacePart({ id, children }: { id: string; children: ReactNode }) {
+  const placeRef = usePlaceRef();
+  return (
+    <View ref={placeRef(id) as never} collapsable={false}>
+      {children}
     </View>
   );
 }
