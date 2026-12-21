@@ -7808,7 +7808,10 @@ async function shootPaseo(context, label, compact) {
     await page.getByRole("menuitem", { name: "Multica" }).click();
     await page.getByTestId("settings-back-to-workspace").click();
     const inbox = page.getByTestId("plugin-sidebar-view").getByTestId("multica-sidebar-inbox");
-    await inbox.getByRole("tab", { name: "Show Archived" }).waitFor({ timeout: 30_000 });
+    // With Build box beside Laptop, the 320 px sidebar folds Snoozed and Archived into "Other"
+    // (SWE-2548), so the Inbox's tab line shows either Archived or that menu, never both.
+    const inboxTabs = inbox.getByRole("tab", { name: "Show Archived" }).or(inbox.getByRole("button", { name: /^Other Inbox tabs/ }));
+    await inboxTabs.waitFor({ timeout: 30_000 });
     await page.goto(board);
     await boardReady(page);
     const view = page.getByRole("button", { name: "Hide Paseo workspaces" }).filter({ visible: true }).first();
@@ -7828,7 +7831,7 @@ async function shootPaseo(context, label, compact) {
     await page.waitForFunction(() => !location.pathname.includes("/plugin/multica/"), null, { timeout: 30_000 });
     if (await page.getByTestId("plugin-surface-body").filter({ visible: true }).count()) throw new Error("the Paseo section's workspace row left the board on screen");
     await page.getByText("LUM-1", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
-    await inbox.getByRole("tab", { name: "Show Archived" }).waitFor({ timeout: 30_000 });
+    await inboxTabs.waitFor({ timeout: 30_000 });
     await settle(page, 1200);
     await shoot(page, `${label}-paseo-sidebar-view`);
     console.log(`${label}: with the Multica sidebar view, the board's navigation listed Paseo's workspaces and opened Agent runs beside the sidebar's Inbox`);
