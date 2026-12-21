@@ -121,8 +121,23 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
     [getLines, page.pr.repo, page.pr.headSha, page.files, toast],
   );
 
+  // A restored place is kept as it came (its side included) until the top row changes.
+  const held = useRef<{ anchor: RowAnchor; index: number } | null>(null);
+  // Restoring the place after a flip runs for a few seconds. Anything you do to move the list (a jump
+  // to a file, a wheel, a drag) ends it at once, and with it any scroll still queued for it.
+  const restoreTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const scrollGen = useRef(0);
+  const stopRestore = useCallback(() => {
+    clearTimeout(restoreTimer.current);
+    scrollGen.current += 1;
+    if (!restoring.current && !held.current) return;
+    restoring.current = false;
+    held.current = null;
+  }, []);
+
   const jump = useCallback(
     (path: string) => {
+      stopRestore();
       setFileListOpen(false);
       setCollapsed((current) => {
         const next = new Set(current);
@@ -132,15 +147,13 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
       const at = index.get(path);
       if (at !== undefined) requestAnimationFrame(() => listRef.current?.scrollToIndex({ index: at, animated: true, viewPosition: 0 }));
     },
-    [index],
+    [index, stopRestore],
   );
 
   // The row at the top, as the list scrolls; at the very top, no row (rememberAnchor's null).
   const place = useRef({ key: placeKey });
   place.current.key = placeKey;
-  // A restored place is kept as it came (its side included) until the top row changes; the side a
-  // place names carries on to the rows after it, so a split row names the half the place was on.
-  const held = useRef<{ anchor: RowAnchor; index: number } | null>(null);
+  // The side a place names carries on to the rows after it, so a split row names the half the place was on.
   const side = useRef<Side>(pendingPlace && "side" in pendingPlace ? pendingPlace.side : "RIGHT");
   const onViewable = useRef(({ viewableItems }: { viewableItems: { index: number | null; item: Row }[] }) => {
     const first = viewableItems.filter((entry) => entry.index !== null).sort((a, b) => a.index! - b.index!)[0];
@@ -170,8 +183,9 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
     // (four checks in a row) before the restore ends.
     let tries = 0;
     let steady = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const gen = scrollGen.current;
     const go = () => {
+      if (gen !== scrollGen.current) return;
       const top = topIndex.current;
       steady = top === at ? steady + 1 : 0;
       if (steady >= 4 || tries++ >= 20) {
@@ -183,10 +197,10 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
       }
       if (top !== null && top > 0 && Math.abs(top - at) > 3) listRef.current?.scrollToOffset({ offset: (scrolledY.current * at) / top, animated: false });
       else if (top !== at) listRef.current?.scrollToIndex({ index: at, animated: false, viewPosition: 0 });
-      timer = setTimeout(go, 200);
+      restoreTimer.current = setTimeout(go, 200);
     };
     requestAnimationFrame(go);
-    return () => clearTimeout(timer);
+    return () => clearTimeout(restoreTimer.current);
   }, [rows.length > 0]);
 
   const renderItem = useCallback(
@@ -266,9 +280,14 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
       scrollEventThrottle={64}
       onViewableItemsChanged={onViewable}
       viewabilityConfig={VIEWABILITY}
+      // Your own scrolling (a drag on a phone, a wheel or touch on the web) ends a restore.
+      onScrollBeginDrag={stopRestore}
+      {...({ onWheel: stopRestore, onTouchMove: stopRestore } as object)}
       onScrollToIndexFailed={(info) => {
         listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
-        setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, animated: false }), 100);
+        // A retry left over from a restore or a jump that has since been superseded does nothing.
+        const gen = scrollGen.current;
+        setTimeout(() => gen === scrollGen.current && listRef.current?.scrollToIndex({ index: info.index, animated: false }), 100);
       }}
       style={wrap ? { flex: 1 } : { width: contentWidth, height: size.height }}
       ListHeaderComponent={header ? <>{header}</> : undefined}

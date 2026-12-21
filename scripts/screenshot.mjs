@@ -9369,8 +9369,8 @@ async function rotatePrPlace(page, label, compact) {
   const { width, height } = page.viewportSize();
   // Scroll the file until a line of `kind` (20 to 60, the replaced block) is the row at the top, then
   // check that line stays in view (as itself: removed stays removed) through every size.
-  const place = async (kind) => {
-    if (compact) await button("Show the file list").click();
+  const scrollTo = async (kind) => {
+    if (await page.getByRole("button", { name: "Show the file list", exact: true }).filter({ visible: true }).count()) await button("Show the file list").click();
     await button(`Jump to ${path}`).click();
     await settle(page, 800);
     let top = null;
@@ -9384,7 +9384,10 @@ async function rotatePrPlace(page, label, compact) {
     await settle(page, 800);
     top = await topRow();
     if (top?.kind !== kind || top.line < 20 || top.line > 60) throw new Error(`${label}: the diff's top row isn't a line of the replaced block ${kind.toLowerCase()} (${JSON.stringify(top)}); is FAKE_GH_REPLACED_CARDS on?`);
-    const line = top.line;
+    return top.line;
+  };
+  const place = async (kind) => {
+    const line = await scrollTo(kind);
     const names = kind === "Added" ? ["Added", "New line"] : ["Removed", "Old line"];
     await rotateThrough(page, label, `a long diff with ${kind.toLowerCase()} line ${line} at the top`, async () => {
       const rows = await rowsInView();
@@ -9393,6 +9396,38 @@ async function rotatePrPlace(page, label, compact) {
   };
   await place("Added");
   await place("Removed");
+  // What you do while the place is being restored wins over it: a jump to another file made right
+  // after a flip stays on that file once the restore's retries would have finished.
+  const other = "src/checkout/checkout-form.tsx";
+  const otherInView = () => page.evaluate((file) => {
+    const area = [...document.querySelectorAll("[aria-label]")].find((el) => el.getAttribute("aria-label") === `Collapse ${file}` || el.getAttribute("aria-label")?.endsWith(` of ${file}`));
+    if (!area) return false;
+    const box = area.getBoundingClientRect();
+    return box.height > 0 && box.bottom > 0 && box.top < innerHeight;
+  }, other);
+  const jumpWhileRestoring = async (size) => {
+    await page.setViewportSize(size);
+    // As soon as the file list can be reached, while the restore is still scrolling.
+    await page.getByRole("button", { name: /^(Show the file list|Jump to src\/checkout\/checkout-form\.tsx)$/ }).filter({ visible: true }).first().waitFor({ timeout: 5000 });
+    await page.waitForTimeout(150);
+    if (await page.getByRole("button", { name: "Show the file list", exact: true }).filter({ visible: true }).count()) await button("Show the file list").click();
+    await button(`Jump to ${other}`).click();
+    await page.waitForTimeout(5000);
+    if (!(await otherInView())) {
+      const rows = await rowsInView();
+      throw new Error(`${label}: after a jump to ${other} right after a flip to ${size.width}x${size.height}, the diff went back to ${path} (${rows.slice(0, 3).map((row) => `${row.kind} ${row.line}`).join(", ")}…)`);
+    }
+  };
+  // Both ways: from this size to the wide one, then back (scrolled into the block at this size, so
+  // the wide one restores it and the flip back restores it again).
+  await scrollTo("Removed");
+  await jumpWhileRestoring({ width: 844, height: 390 });
+  await page.setViewportSize(SIZES[label]);
+  await settle(page, 1500);
+  await scrollTo("Added");
+  await page.setViewportSize({ width: 844, height: 390 });
+  await settle(page, 3000);
+  await jumpWhileRestoring(SIZES[label]);
   // Back to the unified default for the steps after this one.
   await page.setViewportSize({ width: 844, height: 390 });
   await settle(page, 1000);
