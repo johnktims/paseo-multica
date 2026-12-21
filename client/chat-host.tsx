@@ -31,6 +31,7 @@ import { distance, duration } from "./motion";
 import { CHAT_PANEL_DEFAULTS } from "../shared/contracts";
 import { paletteOf } from "./palette";
 import { CreatedNoticeRow } from "./created-notice";
+import { useStoredState } from "./use-stored";
 
 export interface ChatHostProps {
   theme: PluginTheme;
@@ -63,7 +64,8 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
   const opener = useOpener(openScreen);
   const { available, reserve } = chatAvailability({ supportedHosts: lists.supported.map((source) => source.hostId), staleHosts: hosts.down, loading: lists.loading });
   const state = chatButtonState(lists.rows);
-  const [sheetOpen, setSheetOpen] = useState(false);
+  // Kept through a layout flip, so a home screen drawn again finds its sheet still open.
+  const [sheetOpen, setSheetOpen] = useStoredState(`chat-sheet:${homeId("", params ?? {})}`, false, { afterFlip: true });
   const [fabHidden, setFabHidden] = useState(false);
   const [shownHost, setShownHost] = useState<string | null>(null);
   const viewHost = recordHost ?? shownHost;
@@ -92,7 +94,14 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
     }, 600);
     return () => clearTimeout(timer);
   }, [compact]);
-  const open = available && (compact ? sheetOpen : prefs.open);
+  // The phone's sheet was open when the window widened (a rotation): the wide layout shows it as the
+  // panel, and the sheet is the panel's again (above) should it narrow once more.
+  useEffect(() => {
+    if (compact || !sheetOpen) return;
+    setSheetOpen(false);
+    if (!prefs.open) updatePanel({ kind: "open" });
+  }, [compact, sheetOpen]);
+  const open = available && (compact ? sheetOpen : prefs.open || sheetOpen);
   const expanded = open && !compact && prefs.expanded;
 
   const openChat = (options: { startNew?: boolean } = {}) => {
@@ -101,7 +110,13 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
     if (options.startNew) setNewRequest(Date.now());
     else if (!compact) setFocusRequest(Date.now());
   };
-  const close = () => (compact ? setSheetOpen(false) : updatePanel({ kind: "close" }));
+  // Closing the phone's sheet (its X, Esc, Android's Back) closes the wide panel too, so neither layout
+  // opens the chat again after a rotation.
+  const dismissSheet = () => {
+    setSheetOpen(false);
+    updatePanel({ kind: "close" });
+  };
+  const close = () => (compact ? dismissSheet() : updatePanel({ kind: "close" }));
   const toggle = () => (open ? close() : openChat());
 
   // From outside this screen: the Command Center, the plugin's sidebar view, the keys on another Paseo screen.
@@ -122,7 +137,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
   useEffect(() => {
     if (!compact || !open) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      setSheetOpen(false);
+      dismissSheet();
       return true;
     });
     return () => subscription.remove();

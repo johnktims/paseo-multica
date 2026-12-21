@@ -9277,6 +9277,60 @@ async function rotateChat(page, label, compact) {
   await message().fill("");
 }
 
+// The chat's page as context (issue #156): opened over LUM-1, the chip stays on the message with a
+// half-typed text through every size, and once taken off it stays off, offered back as Add LUM-1.
+async function rotateChatPage(page, label, compact) {
+  const v = (locator) => visibleOf(page, locator);
+  if (!compact) {
+    const serverId = readFileSync(join(home, "server-id"), "utf8").trim();
+    await page.goto(`${url}h/${encodeURIComponent(serverId)}/plugin/multica/surface/board?${new URLSearchParams({ "param.section": "inbox" })}`);
+    await settle(page, 1500);
+  }
+  await navTo(page, compact, /^Issues/);
+  await boardReady(page);
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  const message = () => v(page.getByRole("textbox", { name: "Message", exact: true }));
+  // The wide panel may still be open from the step before, on a new chat: to the list, then the chat.
+  const row = () => v(page.getByRole("button", { name: /^Chat What to check in a payments PR with Reviewer/ }));
+  const allChats = () => v(page.getByRole("button", { name: "All chats", exact: true }));
+  if (!(await message().isVisible().catch(() => false)) && !(await row().isVisible().catch(() => false))) await chatButtonOf(page, compact).click();
+  await row().or(allChats()).first().waitFor({ timeout: 15_000 });
+  if (await allChats().isVisible().catch(() => false)) await allChats().click();
+  await row().click();
+  await v(page.getByText("Amounts", { exact: false })).waitFor({ timeout: 15_000 });
+  await message().fill("Half a message about the ticket");
+  const chip = () => v(page.getByLabel(/^LUM-1 will go with your message/));
+  const add = () => v(page.getByRole("button", { name: "Add LUM-1 to this message", exact: true }));
+  await chip().waitFor({ timeout: 10_000 });
+  const attached = async () => {
+    await expectValue(message(), "Half a message about the ticket", "the chat message");
+    await chip().waitFor({ timeout: 1500 });
+    if (await add().isVisible().catch(() => false)) throw new Error("Add LUM-1 is offered beside the chip");
+  };
+  await rotateThrough(page, label, "the chat's page chip", attached, { shots: "chat-page" });
+  await v(page.getByRole("button", { name: "Remove LUM-1 from this message", exact: true })).click();
+  await add().waitFor({ timeout: 5_000 });
+  const removed = async () => {
+    await expectValue(message(), "Half a message about the ticket", "the chat message");
+    await add().waitFor({ timeout: 1500 });
+    if (await chip().isVisible().catch(() => false)) throw new Error("the page taken off is on the message again");
+  };
+  await rotateThrough(page, label, "the chat's page taken off", removed);
+  await add().click();
+  await chip().waitFor({ timeout: 5_000 });
+  await message().fill("");
+  // Closed (the phone by Esc, the wide panel by its X): no layout opens the chat again by itself.
+  if (compact) await page.keyboard.press("Escape");
+  else await v(page.getByRole("button", { name: "Close chat", exact: true })).click();
+  await message().waitFor({ state: "hidden", timeout: 5_000 });
+  const closed = async () => {
+    await v(page.getByText("Understood, timeouts only", { exact: false })).waitFor({ timeout: 1500 });
+    await page.waitForTimeout(1500);
+    if (await message().isVisible().catch(() => false)) throw new Error("the chat closed before the rotation is open again");
+  };
+  await rotateThrough(page, label, "the ticket with the chat closed", closed);
+}
+
 // A pull request's line comment, on the same pull request and file after every size.
 async function rotatePr(page, label, compact) {
   const v = (locator) => visibleOf(page, locator);
@@ -9911,6 +9965,7 @@ async function shootRotateSteps(context, page, label, compact) {
     await rotateChat(page, label, compact);
     await rotateBackNarrow(page, label);
     await rotateBackOrder(page, label);
+    await rotateChatPage(page, label, compact);
     return;
   }
   await rotatePickers(page, label, compact);
@@ -9922,6 +9977,7 @@ async function shootRotateSteps(context, page, label, compact) {
   await rotatePrScroll(page, label, compact);
   await rotateFilterName(page, label, compact);
   await rotateChat(page, label, compact);
+  await rotateChatPage(page, label, compact);
 }
 
 // The Updates read action: "Mark 2 updates as read on Laptop", or disabled with nothing to mark.
