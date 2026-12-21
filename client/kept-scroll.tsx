@@ -9,6 +9,7 @@
 //
 // Both remember as you scroll, give the place back only to the mount right after a flip (layout-flip.ts),
 // try for a few seconds while the page lays out, and stop the moment you scroll (a drag, a wheel, a touch).
+// A scroll view mounted again later (a sheet reopened, a tab shown again) starts its place over at the top.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent, ScrollView } from "react-native";
 import { recallAnchor, rememberAnchor } from "./layout-flip";
@@ -77,6 +78,23 @@ function useRestore(pending: unknown, step: () => Promise<boolean | null>, done:
   return { restoring, stop, start };
 }
 
+// A scroll view that mounts later than right after the flip (the Files sheet opened again, a tab
+// shown again) starts at its top: that is the place now, and an older one must not come back.
+const ATTACH_MS = 1500;
+function useAttach(key: string, node: { current: ScrollView | null }, restoring: { current: boolean }, stop: () => void) {
+  const mountedAt = useRef(Date.now());
+  const keyRef = useRef(key);
+  keyRef.current = key;
+  return useCallback((value: ScrollView | null) => {
+    const fresh = value !== null && value !== node.current;
+    node.current = value;
+    if (!fresh) return;
+    if (restoring.current && Date.now() - mountedAt.current <= ATTACH_MS) return;
+    stop();
+    rememberAnchor(keyRef.current, null);
+  }, []);
+}
+
 // Spread on the ScrollView too: on the web a wheel or a touch is the user's scroll.
 function userInput(stop: () => void) {
   return { onWheel: stop, onTouchMove: stop } as object;
@@ -96,8 +114,9 @@ export function useKeptOffset(key: string): KeptScrollProps & { input: object } 
     },
     () => rememberAnchor(key, pending),
   );
+  const ref = useAttach(key, node, restoring, stop);
   return {
-    ref: (value) => void (node.current = value),
+    ref,
     scrollEventThrottle: 32,
     onScroll: (event) => {
       y.current = event.nativeEvent.contentOffset.y;
@@ -183,8 +202,17 @@ export function useKeptPlace(key: string): KeptScrollProps & { input: object; re
     }, 120);
   }, [key]);
   useEffect(() => () => clearTimeout(timer.current), []);
+  const ref = useAttach(key, node, restoring, stop);
+  // Another tab in the same scroll view (Conversation to Checks): its place is wherever that leaves it.
+  const shownKey = useRef(key);
+  useEffect(() => {
+    if (shownKey.current === key) return;
+    shownKey.current = key;
+    stop();
+    note();
+  }, [key]);
   return {
-    ref: (value) => void (node.current = value),
+    ref,
     scrollEventThrottle: 32,
     onScroll: (event) => {
       y.current = event.nativeEvent.contentOffset.y;

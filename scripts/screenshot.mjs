@@ -9526,6 +9526,19 @@ async function rotatePrScroll(page, label, compact) {
   const box = await v(page.getByRole("button", { name: jumpTo })).boundingBox();
   const file = await scrollUntil(jumpTo, 25, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
   await rotateThrough(page, label, `the file list scrolled to module ${file}`, kept("the file list's module", jumpTo, file, { avoid: /^Jump to src\/payments\/module-(01)\.ts$/ }), { shots: "pr-files-list" });
+  // Closed and opened again, the sheet starts at the top, and that is what a rotation keeps (not the
+  // place it had before it closed).
+  const top = (what, pattern, n) => async () => {
+    const shown = await inView(pattern);
+    if (shown[0]?.n !== n) throw new Error(`${what}: ${n} isn't at the top (it shows ${shown.slice(0, 3).map((row) => row.n).join(", ") || "none"})`);
+  };
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: jumpTo }).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+  await settle(page, 400);
+  await button("Show the file list").click();
+  await settle(page, 1500);
+  await top("the reopened file list", jumpTo, 1)();
+  await rotateThrough(page, label, "the file list opened again at the top", top("the file list", jumpTo, 1));
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: jumpTo }).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
   await settle(page, 400);
@@ -9536,6 +9549,18 @@ async function rotatePrScroll(page, label, compact) {
   await v(page.getByText(/^Note 1 on the retry modules\./)).waitFor({ timeout: 10_000 });
   const n = await scrollUntil(note, 15, { x: width / 2, y: height * 0.6 });
   await rotateThrough(page, label, `the conversation scrolled to note ${n}`, kept("the conversation's note", note, n, { avoid: /^Note (1|2) on the retry modules\./ }), { shots: "pr-conversation" });
+  // Files and back: the conversation shows again at its top, and a rotation keeps that.
+  await v(page.getByRole("tab", { name: /^Show Files/ })).click();
+  await settle(page, 600);
+  await v(page.getByRole("tab", { name: /^Show Conversation/ })).click();
+  await settle(page, 1500);
+  const atTop = async () => {
+    // At its top a short layout may show no note yet; it must not show the later ones.
+    const shown = await inView(note);
+    if (shown.some((row) => row.n >= 5)) throw new Error(`the conversation shown again isn't at its top (it shows notes ${shown.slice(0, 3).map((row) => row.n).join(", ")})`);
+  };
+  await atTop();
+  await rotateThrough(page, label, "the conversation shown again at its top", atTop);
 
   // The checks: scrolled to module 6 or later.
   await v(page.getByRole("tab", { name: /^Show Checks/ })).click();
