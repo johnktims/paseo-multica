@@ -36,10 +36,14 @@ export function compareAgents(a: AgentLike, b: AgentLike): number {
   return AGENT_RANK[agentState(a)] - AGENT_RANK[agentState(b)] || b.lastActivityAt.localeCompare(a.lastActivityAt);
 }
 
-export type WorkspaceIndicator = "needs_input" | "failed" | "running" | "attention" | "done";
+// Paseo 0.22 added "waiting": no turn running, an agent waiting on background work it started or on
+// other agents. Older hosts report that as "running".
+export type WorkspaceIndicator = "needs_input" | "failed" | "running" | "waiting" | "attention" | "done";
 
 export interface WorkspaceLike {
-  projectDisplayName: string;
+  // Null (with `projectDisplayName`) for a workspace in no project, from Paseo 0.22.
+  project: { key: string } | null;
+  projectDisplayName: string | null;
   indicator: WorkspaceIndicator;
   pinnedAt: string | null;
   lastPromptAt: string | null;
@@ -48,17 +52,43 @@ export interface WorkspaceLike {
   title: string | null;
 }
 
-const WORKSPACE_RANK: Record<WorkspaceIndicator, number> = { needs_input: 0, failed: 1, attention: 2, running: 3, done: 4 };
+const WORKSPACE_RANK: Record<WorkspaceIndicator, number> = { needs_input: 0, failed: 1, attention: 2, running: 3, waiting: 3, done: 4 };
 
-// Projects by name; inside one, pinned first, then what needs you, then the latest prompt.
+// The group a workspace is listed under: its project, or one "No project" group after every project.
+export const NO_PROJECT_KEY = "multica:no-project";
+export const NO_PROJECT_TITLE = "No project";
+
+export function workspaceGroup(workspace: Pick<WorkspaceLike, "project" | "projectDisplayName">): { key: string; title: string } {
+  if (!workspace.project) return { key: NO_PROJECT_KEY, title: NO_PROJECT_TITLE };
+  return { key: workspace.project.key, title: workspace.projectDisplayName?.trim() || "Unnamed project" };
+}
+
+// Projects by name, the no-project group last; inside one, pinned first, then what needs you, then
+// the latest prompt.
 export function compareWorkspaces(a: WorkspaceLike, b: WorkspaceLike): number {
+  const groupA = workspaceGroup(a);
+  const groupB = workspaceGroup(b);
   return (
-    a.projectDisplayName.localeCompare(b.projectDisplayName, undefined, { sensitivity: "base" }) ||
+    Number(groupA.key === NO_PROJECT_KEY) - Number(groupB.key === NO_PROJECT_KEY) ||
+    groupA.title.localeCompare(groupB.title, undefined, { sensitivity: "base" }) ||
     Number(b.pinnedAt !== null) - Number(a.pinnedAt !== null) ||
     WORKSPACE_RANK[a.indicator] - WORKSPACE_RANK[b.indicator] ||
     (b.lastPromptAt ?? b.createdAt ?? "").localeCompare(a.lastPromptAt ?? a.createdAt ?? "") ||
     workspaceTitle(a).localeCompare(workspaceTitle(b))
   );
+}
+
+// The palette role of a workspace's or agent's dot and state text. "waiting" is still in flight but
+// not waiting on you, so it takes the quiet queued tone, apart from running's green and needs-input's amber.
+export type StateTone = "warning" | "danger" | "success" | "queued" | "unread" | "textMuted";
+
+export function stateTone(state: AgentState | WorkspaceIndicator): StateTone {
+  if (state === "needs_input") return "warning";
+  if (state === "error" || state === "failed") return "danger";
+  if (state === "running") return "success";
+  if (state === "waiting") return "queued";
+  if (state === "unread" || state === "attention") return "unread";
+  return "textMuted";
 }
 
 export function workspaceTitle(workspace: Pick<WorkspaceLike, "name" | "title">): string {

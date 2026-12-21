@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentState, capped, compareAgents, compareWorkspaces, isWithin, ticketsInWorkspace, workspaceForDir, workspacesOnBranches, type AgentLike, type WorkspaceLike } from "./paseo-model.ts";
+import { agentState, capped, compareAgents, compareWorkspaces, isWithin, NO_PROJECT_KEY, stateTone, workspaceGroup, ticketsInWorkspace, workspaceForDir, workspacesOnBranches, type AgentLike, type WorkspaceLike } from "./paseo-model.ts";
 
 const agent = (over: Partial<AgentLike>): AgentLike => ({ status: "idle", requiresAttention: false, attentionReason: null, lastActivityAt: "2026-01-01T10:00:00Z", ...over });
 
@@ -27,18 +27,51 @@ test("agents that need you come first, then the most recently active", () => {
   assert.deepEqual(sorted, ["needs_input@06", "unread@07", "running@08", "idle@11", "idle@09"]);
 });
 
-const ws = (name: string, over: Partial<WorkspaceLike> = {}): WorkspaceLike => ({ projectDisplayName: "app", indicator: "done", pinnedAt: null, lastPromptAt: null, createdAt: "2026-01-01T00:00:00Z", name, title: null, ...over });
+const ws = (name: string, over: Partial<WorkspaceLike> = {}): WorkspaceLike => {
+  const projectDisplayName = over.projectDisplayName === undefined ? "app" : over.projectDisplayName;
+  return { project: { key: `project:${projectDisplayName}` }, projectDisplayName, indicator: "done", pinnedAt: null, lastPromptAt: null, createdAt: "2026-01-01T00:00:00Z", name, title: null, ...over };
+};
+// A workspace in no project, as Paseo 0.22 reports it.
+const loose = (name: string, over: Partial<WorkspaceLike> = {}): WorkspaceLike => ws(name, { project: null, projectDisplayName: null, ...over });
 
 test("workspaces group by project name, pinned and attention first, then the latest prompt", () => {
   const list = [
-    ws("zeta", { projectDisplayName: "Zoo" }),
+    ws("zeta", { projectDisplayName: "Zoo", project: { key: "project:Zoo" } }),
     ws("old", { lastPromptAt: "2026-01-01T01:00:00Z" }),
     ws("new", { lastPromptAt: "2026-01-02T01:00:00Z" }),
     ws("asks", { indicator: "needs_input" }),
     ws("pinned", { pinnedAt: "2026-01-01T00:00:00Z" }),
-    ws("alpha", { projectDisplayName: "billing" }),
+    ws("alpha", { projectDisplayName: "billing", project: { key: "project:billing" } }),
   ];
   assert.deepEqual([...list].sort(compareWorkspaces).map((item) => item.name), ["pinned", "asks", "new", "old", "alpha", "zeta"]);
+});
+
+test("a workspace in no project joins one No project group after every project", () => {
+  assert.deepEqual(workspaceGroup(loose("scratch")), { key: NO_PROJECT_KEY, title: "No project" });
+  assert.deepEqual(workspaceGroup(ws("app")), { key: "project:app", title: "app" });
+  const list = [loose("scratch", { indicator: "needs_input" }), ws("zeta", { projectDisplayName: "Zoo", project: { key: "project:Zoo" } }), loose("notes", { pinnedAt: "2026-01-01T00:00:00Z" }), ws("alpha")];
+  assert.deepEqual([...list].sort(compareWorkspaces).map((item) => item.name), ["alpha", "zeta", "notes", "scratch"]);
+});
+
+test("a project without a display name still gets a group title", () => {
+  const nameless = ws("app", { project: { key: "project:x" }, projectDisplayName: null });
+  assert.deepEqual(workspaceGroup(nameless), { key: "project:x", title: "Unnamed project" });
+  assert.deepEqual(workspaceGroup(ws("app", { project: { key: "project:y" }, projectDisplayName: "  " })), { key: "project:y", title: "Unnamed project" });
+  assert.doesNotThrow(() => [nameless, ws("other"), loose("scratch")].sort(compareWorkspaces));
+});
+
+test("waiting ranks with running and has its own tone", () => {
+  const list = [ws("done"), ws("waits", { indicator: "waiting", lastPromptAt: "2026-01-02T00:00:00Z" }), ws("runs", { indicator: "running", lastPromptAt: "2026-01-01T12:00:00Z" }), ws("failed", { indicator: "failed" })];
+  assert.deepEqual([...list].sort(compareWorkspaces).map((item) => item.name), ["failed", "waits", "runs", "done"]);
+  assert.equal(stateTone("waiting"), "queued");
+  assert.equal(stateTone("running"), "success");
+  assert.equal(stateTone("needs_input"), "warning");
+  assert.equal(stateTone("failed"), "danger");
+  assert.equal(stateTone("error"), "danger");
+  assert.equal(stateTone("attention"), "unread");
+  assert.equal(stateTone("unread"), "unread");
+  assert.equal(stateTone("done"), "textMuted");
+  assert.equal(stateTone("idle"), "textMuted");
 });
 
 test("capped lists show the first few until expanded", () => {

@@ -7769,6 +7769,14 @@ async function shootPaseo(context, label, compact) {
   if (compact) await phoneNavigation(page);
   await (await hostChip(page, "Host Build box")).waitFor({ timeout: 30_000 });
   await scrollToPaseo(page);
+  if (existsSync(join(home, "paseo-no-project"))) {
+    // seed-paseo on Paseo 0.22 or later adds "Scratch pad", a managed workspace in no project: it sits
+    // under one "No project" group, which has no New workspace button.
+    await page.getByRole("button", { name: /^Workspace Scratch pad/ }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await page.getByText("No project", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    if (await page.getByRole("button", { name: "New workspace in No project" }).count()) throw new Error("the No project group offers New workspace");
+    console.log(`${label}: the Paseo section listed Scratch pad under No project, without New workspace`);
+  }
   await shoot(page, `${label}-paseo-nav`);
 
   // A terminal row opens Paseo's terminal on that host.

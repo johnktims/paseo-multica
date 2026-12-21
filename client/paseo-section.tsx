@@ -14,7 +14,7 @@ import { Pressable, Text, View } from "react-native";
 import { navSettings, runWorkDirsRpc } from "../shared/contracts";
 import { HostPip } from "./host-tag";
 import { useShownHosts } from "./hosts";
-import { AGENT_STATE_LABEL, agentState, capped, compareAgents, compareWorkspaces, ticketsInWorkspace, workspaceTitle, type AgentState, type RunDir, type WorkspaceDir } from "./paseo-model";
+import { AGENT_STATE_LABEL, agentState, capped, compareAgents, compareWorkspaces, stateTone, ticketsInWorkspace, workspaceGroup, workspaceTitle, type AgentState, type RunDir, type WorkspaceDir, type WorkspaceIndicator } from "./paseo-model";
 import { hasPaseoHooks, TerminalsBoundary, usePaseoNav } from "./paseo-nav";
 import { KeyHint } from "./shortcut-runtime";
 import { callOn, keyFor, type Source } from "./source";
@@ -47,13 +47,8 @@ function rowStyle({ compact }: Sizes, indent: number, active = false, colors?: P
   };
 }
 
-function stateColor(theme: PluginTheme, state: AgentState | "failed" | "attention" | "done"): string {
-  const colors = paletteOf(theme);
-  if (state === "needs_input") return colors.warning;
-  if (state === "error" || state === "failed") return colors.danger;
-  if (state === "running") return colors.success;
-  if (state === "unread" || state === "attention") return colors.unread;
-  return colors.textMuted;
+function stateColor(theme: PluginTheme, state: AgentState | WorkspaceIndicator): string {
+  return paletteOf(theme)[stateTone(state)];
 }
 
 // Visible in Paseo's own sidebar by default: not background, not being archived. Whether Paseo's
@@ -94,7 +89,7 @@ function HostBlock({ theme, compact, source }: Sizes & { source: Source }) {
   const colors = paletteOf(theme);
   const hosts = useShownHosts();
   const hostId = source.hostId;
-  const projects = useWorkspaces({ hosts: [hostId], where: visible, orderBy: compareWorkspaces, groupBy: (workspace) => ({ key: workspace.project.key, title: workspace.projectDisplayName }) });
+  const projects = useWorkspaces({ hosts: [hostId], where: visible, orderBy: compareWorkspaces, groupBy: workspaceGroup });
   // Collections hand out refs; grouping by workspace with its directory and branch in the group title
   // reads them for every workspace in one subscription, for matching run directories.
   const located = useWorkspaces({ hosts: [hostId], where: visible, groupBy: (workspace) => ({ key: workspace.ref.key, title: JSON.stringify([workspace.directory, workspace.branch]) }) });
@@ -207,7 +202,7 @@ function WorkspaceRow({ theme, compact, workspace, agents, terminals, tickets }:
           onPress={() => nav.openWorkspace?.(workspace)}
           style={{ ...rowStyle({ theme, compact }, 18), flex: 1, marginHorizontal: 0, paddingRight: space[1.5] }}
         >
-          <View style={{ width: 8, height: 8, borderRadius: radii.sm, backgroundColor: stateColor(theme, item.indicator === "needs_input" ? "needs_input" : item.indicator) }} />
+          <View style={{ width: 8, height: 8, borderRadius: radii.sm, backgroundColor: stateColor(theme, item.indicator) }} />
           <Text numberOfLines={1} style={{ flex: 1, color: colors.text, ...font.body, fontWeight: active ? weight.medium : weight.regular }}>
             {item.title}
           </Text>
