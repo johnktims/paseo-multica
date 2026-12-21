@@ -49,12 +49,16 @@ function TicketQueueBody({ theme, compact, scope, issueId, hostKey, openScreen, 
   const getIssues = useIssuesLoader();
 
   const prefs = useViewPrefs();
-  const tree = useQuery({ queryKey: qk("tree"), queryFn: () => getTree({}), });
+  // The board just loaded this data before pushing a phone ticket. Reuse it on mount
+  // while still fetching on a cold link and observing live invalidations.
+  const staleTime = compact && issueId ? 30_000 : undefined;
+  const tree = useQuery({ queryKey: qk("tree"), queryFn: () => getTree({}), staleTime });
   const projectIds = tree.data ? projectIdsFor(tree.data, selection) : undefined;
   const issues = useQuery({
     queryKey: qk("issues", selectionKey(selection)),
     queryFn: () => getIssues({ projectIds: projectIds ?? null }),
     enabled: projectIds !== undefined,
+    staleTime,
   });
   // An explicit ticket link opens the full ticket page.
   if (params.issueId) {

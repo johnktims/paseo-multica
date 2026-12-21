@@ -55,7 +55,14 @@ export function TicketScreen({ theme, compact, issueId, hostKey, highlightCommen
   // on its host.
   const jump = (target: RapidTarget) =>
     sourceKey(target.source) === sourceKey(source) ? open(target.issueId) : openInPlace(() => opener.open(target.source.hostId, { screenId: "issue", params: { issueId: target.issueId, scope: "all", ...sourceParams(target.source), ...(target.identifier ? { identifier: target.identifier } : {}), ...(compact ? { [LIST_PARAM]: ISSUES_LIST } : {}) } }));
-  const rapid = useRapid({ currentId: current, jump, openBoard: () => (onBack ? onBack() : opener.openBoard()) });
+  const rapid = useRapid({
+    currentId: current,
+    jump,
+    openBoard: () => (onBack ? onBack() : opener.openBoard()),
+    // Opening a phone ticket remounts the queue. Recent inbox data is enough to
+    // build its order immediately and live changes still invalidate the list.
+    inboxStaleTime: compact ? 30_000 : undefined,
+  });
 
   function move(delta: number) {
     const next = queue[wrapIndex(index + delta, queue.length)];

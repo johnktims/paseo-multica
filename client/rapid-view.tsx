@@ -73,7 +73,7 @@ function targetOf(key: string, fallback: Source): RapidTarget {
 // The tickets in rapid order, kept stable across refetches, and the unread inbox rows. The inbox
 // part is merged across the hosts on show (and the ticket's own host), newest first; the PR reviews
 // and the board come from the ticket's own host.
-function useRapidOrder(currentId: string | null): { order: RapidItem[]; unread: HostRow[] } {
+function useRapidOrder(currentId: string | null, inboxStaleTime?: number): { order: RapidItem[]; unread: HostRow[] } {
   const source = useSource();
   const hosts = useOptionalShownHosts();
   const here = sourceKey(source);
@@ -85,7 +85,7 @@ function useRapidOrder(currentId: string | null): { order: RapidItem[]; unread: 
   const me = useMe();
   const issues = useQuery({ queryKey: qk("issues", "all"), queryFn: () => getIssues({ projectIds: null }), staleTime: 30_000 });
   const assigned = useAssigneeFilter(issues.data, me, currentId ?? undefined);
-  const inboxRows = useInboxRows("inbox", inboxSources);
+  const inboxRows = useInboxRows("inbox", inboxSources, undefined, inboxStaleTime);
   const inbox = inboxRows.rows.filter((row) => row.reason !== null);
   const prs = usePrList().data?.rows ?? [];
   const running = (issue: { activity?: { state: string } }) => issue.activity?.state === "running";
@@ -146,12 +146,12 @@ export interface Rapid {
 
 // `jump` opens a ticket on its own host and connection: the screen decides whether that is a move
 // within itself (same source) or a new screen.
-export function useRapid({ currentId, jump, openBoard }: { currentId: string | null; jump(target: RapidTarget): void; openBoard(): void }): Rapid {
+export function useRapid({ currentId, jump, openBoard, inboxStaleTime }: { currentId: string | null; jump(target: RapidTarget): void; openBoard(): void; inboxStaleTime?: number }): Rapid {
   const source = useSource();
   const hosts = useOptionalShownHosts();
   const toast = useToast();
   const setting = useJumpToNext();
-  const { order, unread } = useRapidOrder(currentId);
+  const { order, unread } = useRapidOrder(currentId, inboxStaleTime);
   const { act } = useInboxActions();
   const [banner, setBanner] = useState<Banner | null>(null);
   const [, rerender] = useState(0);

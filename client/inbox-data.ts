@@ -70,13 +70,14 @@ function useMemoBy<T>(compute: () => T, deps: readonly unknown[]): T {
 
 // One `inbox list` per shown host, merged. The rows are worked out again when a list's data changes
 // (or the minute does, for "5m"), not on every render.
-export function useInboxRows(tab: InboxTab, sources: readonly Source[], catalogs?: Catalogs): InboxRows {
+export function useInboxRows(tab: InboxTab, sources: readonly Source[], catalogs?: Catalogs, staleTime?: number): InboxRows {
   useLiveSources(sources);
   const split = useSplitInbox() && tab === "inbox";
   const queries = useQueries({
     queries: sources.map((source) => ({
       queryKey: listKey(source, tab),
       queryFn: () => callOn(source, inboxListRpc, { filter: tab }),
+      staleTime,
       refetchInterval: liveStateOf(source).live ? (false as const) : 30_000,
     })),
   });

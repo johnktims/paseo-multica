@@ -389,7 +389,8 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     }
     return { ...first, threads: [...threads.values()] };
   }, [pages.data]);
-  const comments = highlightCommentId ? linkedComments : { ...pages, data: pagedComments };
+  const comments = highlightCommentId ? linkedComments : pages;
+  const commentData = highlightCommentId ? linkedComments.data : pagedComments;
   const now = useNow(working);
 
   const data = issue.data;
@@ -425,17 +426,17 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     const timer = setTimeout(() => resettle((n) => n + 1), Math.max(0, settledRuns.next - Date.now()));
     return () => clearTimeout(timer);
   }, [settledRuns.next]);
-  const items = comments.data && activity.data ? buildTimeline(comments.data.threads, activity.data.events, settledRuns.runs) : [];
+  const items = commentData && activity.data ? buildTimeline(commentData.threads, activity.data.events, settledRuns.runs) : [];
   // Your comments on this ticket still in the outbox (client/outbox.ts). One the comments already
   // include is drawn as itself and dropped from the outbox, so it never shows twice.
   const outbox = useOutboxEntries();
   const lane = laneOf({ source: sourceKey(source), issueId });
   useShownTicket(lane);
-  const knownIds = new Set((comments.data?.threads ?? []).flatMap((thread) => [thread.root.id, ...thread.replies.map((reply) => reply.id)]));
+  const knownIds = new Set((commentData?.threads ?? []).flatMap((thread) => [thread.root.id, ...thread.replies.map((reply) => reply.id)]));
   const pending = entriesFor(outbox, sourceKey(source), issueId).filter((entry) => !knownIds.has(entry.commentId ?? ""));
   // The shortcut can only send a comment that has an arrow on the card.
   const queuedAct = useQueuedAction();
-  const targets = queuedTargets(comments.data?.threads ?? [], runs, useIsLocal(), pending);
+  const targets = queuedTargets(commentData?.threads ?? [], runs, useIsLocal(), pending);
   useShortcut("ticket.steer", () => {
     const newest = [...targets.values()].filter((target) => target.actions.steer).sort((a, b) => a.comment.createdAt.localeCompare(b.comment.createdAt)).at(-1);
     if (!newest || !data) return false;
@@ -445,7 +446,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   useEffect(() => {
     if (shownSent) forgetShown(knownIds);
   }, [shownSent, comments.dataUpdatedAt]);
-  const latest = comments.data && activity.data ? latestItem(items) : null;
+  const latest = commentData && activity.data ? latestItem(items) : null;
   const newestPending = pending.filter((entry) => !entry.parentId).at(-1) ?? null;
   const latestKey = newestPending ? `pending:${newestPending.id}` : (latest?.key ?? null);
   // After a send the page scrolls once to your comment (or a thread's pending reply), once it is laid
@@ -466,7 +467,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     if (fraction !== null) restore.current = { fraction, until: Date.now() + 6000 };
   }
   // Wait for the opening fetch even when the previous timeline is already in cache.
-  const timelineReady = Boolean(comments.data && activity.data);
+  const timelineReady = Boolean(commentData && activity.data);
   const timelineRefetching = (comments.isFetching && !comments.isFetchedAfterMount) || (activity.isFetching && !activity.isFetchedAfterMount);
   const start = restore.current ? "top" : (!forceLatest && nav.status === "loading") || (order === "latest" && !highlightCommentId && (!timelineReady || timelineRefetching))
     ? null
@@ -642,7 +643,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
   const chip = waitingOn ? activityPhrase("waiting", waitingOn.agentName) : liveShown ? null : workingLabel(runs);
   const chipRun = runs.find((run) => isActive(run) && run.status !== "queued") ?? runs.find(isActive);
   const chipRingColor = waitingOn ? colors.warning : chipRun?.status === "queued" ? colors.queued : colors.working;
-  const agents = comments.data?.agents ?? data?.agents ?? [];
+  const agents = commentData?.agents ?? data?.agents ?? [];
 
   function moreComments(label: string) {
     return (
@@ -948,7 +949,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
       {comments.error && (highlightCommentId || !pages.isFetchNextPageError) && <Text style={{ ...font.body, color: colors.danger }}>{comments.error.message}</Text>}
       {activity.error && <Text style={{ ...font.body, color: colors.danger }}>{activity.error.message}</Text>}
       {!highlightCommentId && order === "latest" && pages.hasNextPage && moreComments("Load older comments")}
-      {comments.data && activity.data && (
+      {commentData && activity.data && (
         <StopUnavailable.Provider value={activity.data.stop && !activity.data.stop.available ? activity.data.stop.reason : null}>
         <WaitingRuns.Provider value={waitingRuns}>
         <TicketActivity
@@ -1001,7 +1002,7 @@ export function TicketPage({ theme, compact, issueId, hostKey, highlightCommentI
     <KeyboardAwareView style={{ flex: 1, backgroundColor: colors.page }}>
       {header}
       {rapid}
-      <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }} onLayout={(event) => setPageWidth(Math.round(event.nativeEvent.layout.width))}>
+      <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }} onLayout={compact ? undefined : (event) => setPageWidth(Math.round(event.nativeEvent.layout.width))}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={{ flex: 1, minHeight: 0 }}>
             <KeyboardAwareScrollView
