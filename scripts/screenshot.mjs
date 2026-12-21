@@ -9316,8 +9316,9 @@ async function rotatePr(page, label, compact) {
   await page.goBack().catch(() => {});
 }
 
-// A long diff scrolled to its middle (checkout-web#102's 3,000-line file) comes back at the same
-// line after every size: the row at the top then is still in view, unified or split.
+// A long diff scrolled into a replaced block (checkout-web#102 with FAKE_GH_REPLACED_CARDS) comes back
+// at the same line after every size, with an added and then a removed line at the top, through split
+// rows on the wide sizes and unified ones on the phone.
 async function rotatePrPlace(page, label, compact) {
   const v = (locator) => visibleOf(page, locator);
   const button = (name) => v(page.getByRole("button", { name, exact: true }));
@@ -9326,51 +9327,78 @@ async function rotatePrPlace(page, label, compact) {
   await v(page.getByRole("button", { name: /^Open pull request lumen-demo\/checkout-web number 102: / })).click();
   await v(page.getByLabel("Pull request overview")).waitFor({ timeout: 30_000 });
   await v(page.getByRole("tab", { name: /^Show Files/ })).click();
-  if (compact) await button("Show the file list").click();
-  await button(`Jump to ${path}`).click();
-  await settle(page, 800);
+  // The wide layouts show the split diff (a setting kept in the browser), so each flip goes from
+  // unified rows to split ones and back, where a removed and an added line share a row.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await settle(page, 1000);
+  if (await page.getByRole("button", { name: "Show split diff", exact: true }).filter({ visible: true }).count()) await button("Show split diff").click();
+  await button("Show unified diff").waitFor({ timeout: 5000 });
+  await page.setViewportSize(SIZES[label]);
+  await settle(page, 1000);
   // The rotate set's fake replaces the file's first 60 cards (FAKE_GH_REPLACED_CARDS): 60 removed lines,
-  // then 60 added ones with the same numbers. Scroll until an added line among those is the row at the
-  // top, the case where a place kept without its side lands on the removed line instead.
-  const topRow = () => page.evaluate((file) => {
+  // then 60 added ones with the same numbers. Rows count as shown only inside the diff's own scroll
+  // area (the header and tabs above it clip it).
+  const rowsInView = () => page.evaluate((file) => {
     const pattern = new RegExp(`^(Added|Removed|Line|New line|Old line) (\\d+) of ${file.replace(/[.]/g, "\\.")}$`);
-    let best = null;
+    const clip = (el) => {
+      let top = 0;
+      let bottom = innerHeight;
+      for (let up = el.parentElement; up; up = up.parentElement) {
+        const overflow = getComputedStyle(up).overflowY;
+        if (overflow !== "auto" && overflow !== "scroll") continue;
+        const box = up.getBoundingClientRect();
+        top = Math.max(top, box.top);
+        bottom = Math.min(bottom, box.bottom);
+      }
+      return { top, bottom };
+    };
+    const out = [];
     for (const el of document.querySelectorAll("[aria-label]")) {
       const match = pattern.exec(el.getAttribute("aria-label") ?? "");
       if (!match) continue;
       const box = el.getBoundingClientRect();
-      if (box.height === 0 || box.top < 0 || box.bottom > innerHeight) continue;
-      if (!best || box.top < best.top) best = { kind: match[1], line: Number(match[2]), top: box.top };
+      const area = clip(el);
+      if (box.height === 0 || box.bottom <= area.top || box.top >= area.bottom) continue;
+      const shown = Math.min(box.bottom, area.bottom) - Math.max(box.top, area.top);
+      out.push({ kind: match[1], line: Number(match[2]), top: box.top, half: shown >= box.height / 2 - 0.5 });
     }
-    return best;
+    return out.sort((a, b) => a.top - b.top);
   }, path);
+  // The row at the top as the plugin counts it (pr-files.tsx's viewability): at least half shown.
+  const topRow = async () => (await rowsInView()).find((row) => row.half) ?? null;
   const { width, height } = page.viewportSize();
-  let top = null;
-  for (let i = 0; i < 200; i++) {
+  // Scroll the file until a line of `kind` (20 to 60, the replaced block) is the row at the top, then
+  // check that line stays in view (as itself: removed stays removed) through every size.
+  const place = async (kind) => {
+    if (compact) await button("Show the file list").click();
+    await button(`Jump to ${path}`).click();
+    await settle(page, 800);
+    let top = null;
+    for (let i = 0; i < 200; i++) {
+      top = await topRow();
+      if (top?.kind === kind && top.line >= 20) break;
+      await page.mouse.move(width / 2, height / 2);
+      await page.mouse.wheel(0, 150);
+      await page.waitForTimeout(40);
+    }
+    await settle(page, 800);
     top = await topRow();
-    if (top?.kind === "Added" && top.line >= 20) break;
-    await page.mouse.move(width / 2, height / 2);
-    await page.mouse.wheel(0, 150);
-    await page.waitForTimeout(40);
-  }
-  await settle(page, 800);
-  top = await topRow();
-  if (top?.kind !== "Added" || top.line < 20 || top.line > 60) throw new Error(`${label}: the diff's top row isn't an added line of the replaced block in ${path} (${JSON.stringify(top)}); is FAKE_GH_REPLACED_CARDS on?`);
-  const line = top.line;
-  const topLine = async () => JSON.stringify(await topRow());
-  const same = async () => {
-    const shown = await page.evaluate(({ file, n }) => {
-      for (const el of document.querySelectorAll("[aria-label]")) {
-        const label = el.getAttribute("aria-label") ?? "";
-        if (label !== `Added ${n} of ${file}` && label !== `New line ${n} of ${file}` && label !== `Line ${n} of ${file}`) continue;
-        const box = el.getBoundingClientRect();
-        if (box.height > 0 && box.bottom > 0 && box.top < innerHeight) return true;
-      }
-      return false;
-    }, { file: path, n: line });
-    if (!shown) throw new Error(`line ${line} of ${path} isn't in view (the top line is ${await topLine()})`);
+    if (top?.kind !== kind || top.line < 20 || top.line > 60) throw new Error(`${label}: the diff's top row isn't a line of the replaced block ${kind.toLowerCase()} (${JSON.stringify(top)}); is FAKE_GH_REPLACED_CARDS on?`);
+    const line = top.line;
+    const names = kind === "Added" ? ["Added", "New line"] : ["Removed", "Old line"];
+    await rotateThrough(page, label, `a long diff with ${kind.toLowerCase()} line ${line} at the top`, async () => {
+      const rows = await rowsInView();
+      if (!rows.some((row) => row.line === line && names.includes(row.kind))) throw new Error(`${kind.toLowerCase()} line ${line} of ${path} isn't in the diff's view (it shows ${rows.slice(0, 3).map((row) => `${row.kind} ${row.line}`).join(", ")}…)`);
+    }, { shots: kind === "Added" ? "pr-place" : null });
   };
-  await rotateThrough(page, label, `a long diff scrolled to line ${line}`, same, { shots: "pr-place" });
+  await place("Added");
+  await place("Removed");
+  // Back to the unified default for the steps after this one.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await settle(page, 1000);
+  await button("Show unified diff").click().catch(() => {});
+  await page.setViewportSize(SIZES[label]);
+  await settle(page, 800);
   await page.goBack().catch(() => {});
   await settle(page, 400);
 }

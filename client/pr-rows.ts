@@ -125,10 +125,18 @@ function lineOn(row: Row, side: Side): number | null {
   return null;
 }
 
-export function anchorOf(row: Row): RowAnchor {
+// `prefer`: the side to name for a split row that has both (a replacement's removed line beside the
+// added one): the side the place had, so a removed line stays removed through a split diff and back.
+export function anchorOf(row: Row, prefer: Side = "RIGHT"): RowAnchor {
   const { path } = row;
   if (row.type === "line") return row.line.kind === "del" ? { path, at: "line", side: "LEFT", line: row.line.old! } : { path, at: "line", side: "RIGHT", line: row.line.new! };
-  if (row.type === "split") return row.right?.new != null ? { path, at: "line", side: "RIGHT", line: row.right.new } : row.left?.old != null ? { path, at: "line", side: "LEFT", line: row.left.old } : { path, at: "file" };
+  if (row.type === "split") {
+    const left = row.left?.old ?? null;
+    const right = row.right?.new ?? null;
+    if (left !== null && (prefer === "LEFT" || right === null)) return { path, at: "line", side: "LEFT", line: left };
+    if (right !== null) return { path, at: "line", side: "RIGHT", line: right };
+    return { path, at: "file" };
+  }
   if (row.type === "hunk") return { path, at: "hunk", hunk: row.hunkIndex };
   if (row.type === "threads") {
     const thread = row.threads[0];

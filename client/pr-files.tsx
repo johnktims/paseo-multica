@@ -138,12 +138,20 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
   // The row at the top, as the list scrolls; at the very top, no row (rememberAnchor's null).
   const place = useRef({ key: placeKey });
   place.current.key = placeKey;
+  // A restored place is kept as it came (its side included) until the top row changes; the side a
+  // place names carries on to the rows after it, so a split row names the half the place was on.
+  const held = useRef<{ anchor: RowAnchor; index: number } | null>(null);
+  const side = useRef<Side>(pendingPlace && "side" in pendingPlace ? pendingPlace.side : "RIGHT");
   const onViewable = useRef(({ viewableItems }: { viewableItems: { index: number | null; item: Row }[] }) => {
     const first = viewableItems.filter((entry) => entry.index !== null).sort((a, b) => a.index! - b.index!)[0];
     if (!first) return;
     topIndex.current = first.index;
     if (restoring.current) return;
-    rememberAnchor(place.current.key, scrolledY.current <= 0 ? null : anchorOf(first.item));
+    if (held.current && held.current.index === first.index) return rememberAnchor(place.current.key, held.current.anchor);
+    held.current = null;
+    const anchor = scrolledY.current <= 0 ? null : anchorOf(first.item, side.current);
+    if (anchor && "side" in anchor) side.current = anchor.side;
+    rememberAnchor(place.current.key, anchor);
   }).current;
   // After a flip, back to the row that was at the top, once the rows are there.
   const restored = useRef(false);
@@ -157,19 +165,24 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
     }
     // Without measured rows a jump to the index lands on FlatList's estimate. So: to the index; then,
     // from where that landed, by the height per row measured so far, until the row is near the top
-    // (its neighbours rendered and measured); then to the index once more. At most a couple of seconds.
+    // (its neighbours rendered and measured); then to the index once more. At most four seconds.
+    // Rows above it are measured after it arrives and push it down, so it must stay there a moment
+    // (four checks in a row) before the restore ends.
     let tries = 0;
+    let steady = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const go = () => {
       const top = topIndex.current;
-      if (top === at || tries++ >= 10) {
+      steady = top === at ? steady + 1 : 0;
+      if (steady >= 4 || tries++ >= 20) {
         restoring.current = false;
-        const row = top !== null ? rows[top] : undefined;
-        if (row) rememberAnchor(placeKey, anchorOf(row));
+        // The place as it came, not the row it landed on: a split row would name its added half.
+        held.current = { anchor: pendingPlace, index: top ?? at };
+        rememberAnchor(placeKey, pendingPlace);
         return;
       }
       if (top !== null && top > 0 && Math.abs(top - at) > 3) listRef.current?.scrollToOffset({ offset: (scrolledY.current * at) / top, animated: false });
-      else listRef.current?.scrollToIndex({ index: at, animated: false, viewPosition: 0 });
+      else if (top !== at) listRef.current?.scrollToIndex({ index: at, animated: false, viewPosition: 0 });
       timer = setTimeout(go, 200);
     };
     requestAnimationFrame(go);

@@ -159,6 +159,23 @@ test("a replacement's added and removed lines of the same number stay apart, and
   const splitRow = split[splitAt]!;
   assert.equal(splitRow.type === "split" && splitRow.right?.new, 221);
   assert.equal(anchorIndex(unified, anchorOf(splitRow)), added221);
+  // Round trips through the split diff keep the side the place came with: the split row of a
+  // replacement holds removed 221 and added 221, and names the half it is asked for.
+  const viaSplit = (from: number, side: "LEFT" | "RIGHT") => {
+    const row = split[anchorIndex(split, anchorOf(unified[from]!))]!;
+    return anchorIndex(unified, anchorOf(row, side));
+  };
+  assert.equal(viaSplit(removed221, "LEFT"), removed221);
+  assert.equal(viaSplit(added221, "RIGHT"), added221);
+  // Without the side, the split row names its added half (the old behaviour this guards against).
+  assert.equal(viaSplit(removed221, "RIGHT"), added221);
+  // And split → unified → split lands on the same split row from either side.
+  const pair = split.findIndex((row) => row.type === "split" && row.left?.old === 221 && row.right?.new === 221);
+  assert.ok(pair >= 0);
+  for (const side of ["LEFT", "RIGHT"] as const) {
+    const there = anchorIndex(unified, anchorOf(split[pair]!, side));
+    assert.equal(anchorIndex(split, anchorOf(unified[there]!)), pair);
+  }
   // A split row with only an old side names it, and finds the removed line.
   assert.equal(anchorIndex(unified, { path: "cards.ts", at: "line", side: "LEFT", line: 221 }), removed221);
   // The second hunk's header, not the file's.
