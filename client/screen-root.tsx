@@ -41,7 +41,7 @@ export function ScreenRoot({ screenHost, source, pin, keys, paseo, chat, linkChi
   const screenKey = keys ? homeId(screenHost, chat?.params ?? {}) : null;
   useEffect(() => {
     if (!screenKey) return;
-    screenMounted(screenKey, justFlipped(Date.now(), FLIP_MOUNT_MS));
+    screenMounted(screenKey);
     return () => screenUnmounted(screenKey, justFlipped(Date.now(), FLIP_MOUNT_MS));
   }, []);
   // Chips under text bodies open pull requests and tickets with the screen's openScreen (issue #126).

@@ -81,7 +81,7 @@ function useRestore(pending: unknown, step: () => Promise<boolean | null>, done:
 // A scroll view that mounts later than right after the flip (the Files sheet opened again, a tab
 // shown again) starts at its top: that is the place now, and an older one must not come back.
 const ATTACH_MS = 1500;
-function useAttach(key: string, node: { current: ScrollView | null }, restoring: { current: boolean }, stop: () => void) {
+function useAttach(key: string, node: { current: ScrollView | null }, restoring: { current: boolean }, stop: () => void, reset: () => void) {
   const mountedAt = useRef(Date.now());
   const keyRef = useRef(key);
   keyRef.current = key;
@@ -91,6 +91,8 @@ function useAttach(key: string, node: { current: ScrollView | null }, restoring:
     if (!fresh) return;
     if (restoring.current && Date.now() - mountedAt.current <= ATTACH_MS) return;
     stop();
+    // Nothing from the scroll view before it (its offset, a measuring still queued) counts here.
+    reset();
     rememberAnchor(keyRef.current, null);
   }, []);
 }
@@ -114,7 +116,7 @@ export function useKeptOffset(key: string): KeptScrollProps & { input: object } 
     },
     () => rememberAnchor(key, pending),
   );
-  const ref = useAttach(key, node, restoring, stop);
+  const ref = useAttach(key, node, restoring, stop, () => void (y.current = 0));
   return {
     ref,
     scrollEventThrottle: 32,
@@ -202,7 +204,10 @@ export function useKeptPlace(key: string): KeptScrollProps & { input: object; re
     }, 120);
   }, [key]);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const ref = useAttach(key, node, restoring, stop);
+  const ref = useAttach(key, node, restoring, stop, () => {
+    y.current = 0;
+    clearTimeout(timer.current);
+  });
   // Another tab in the same scroll view (Conversation to Checks): its place is wherever that leaves it.
   const shownKey = useRef(key);
   useEffect(() => {

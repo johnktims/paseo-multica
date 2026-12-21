@@ -9588,6 +9588,62 @@ async function rotatePrScroll(page, label, compact) {
   await settle(page, 400);
 }
 
+// Back from a ticket that narrowing opened, then the window widened and narrowed again (desktop):
+// a Back long after the flip leaves the board, so the next narrowing opens no ticket; a Back right
+// after the flip counts too, so a ticket opened in place afterwards opens on the next narrowing.
+async function rotateBackNarrow(page, label) {
+  const wide = { width: 1440, height: 900 };
+  const narrow = { width: 390, height: 844 };
+  const serverId = readFileSync(join(home, "server-id"), "utf8").trim();
+  const comment = () => page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true });
+  const ticketShown = async (what) => {
+    await comment().first().waitFor({ timeout: 10_000 }).catch(() => {});
+    if (!(await comment().count())) throw new Error(`${label}: ${what}: LUM-1 isn't shown`);
+  };
+  const boardShown = async (what) => {
+    await page.waitForTimeout(2500);
+    if (await comment().count()) throw new Error(`${label}: ${what}: a ticket opened (LUM-1 again) instead of the board`);
+    await boardReady(page);
+  };
+  await page.setViewportSize(wide);
+  await page.goto(`${url}h/${encodeURIComponent(serverId)}/plugin/multica/surface/board?${new URLSearchParams({ "param.section": "board" })}`);
+  await settle(page, 1500);
+  await boardReady(page);
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  await page.setViewportSize(narrow);
+  await ticketShown("narrowed with LUM-1 open in place");
+  // Back 2.3 s after the flip, widen, narrow again: the board, not LUM-1.
+  await page.waitForTimeout(2300);
+  await page.goBack();
+  await page.waitForTimeout(2100);
+  await page.setViewportSize(wide);
+  await page.waitForTimeout(2000);
+  await boardReady(page);
+  await page.setViewportSize(narrow);
+  await boardShown("Back, widened and narrowed again");
+  // Wide again with LUM-1 in place; narrow; Back 650 ms after the flip; widen; LUM-1 in place again;
+  // narrow: LUM-1.
+  await page.setViewportSize(wide);
+  await settle(page, 2000);
+  await boardReady(page);
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  await page.setViewportSize(narrow);
+  await page.waitForTimeout(650);
+  await page.goBack();
+  await page.waitForTimeout(2100);
+  await page.setViewportSize(wide);
+  await settle(page, 2000);
+  await boardReady(page);
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  await page.waitForTimeout(2000);
+  await page.setViewportSize(narrow);
+  await ticketShown("Back 650 ms after a narrowing, LUM-1 opened in place again and narrowed");
+  console.log(`${label}: Back from a ticket narrowing opened, long after the flip and 650 ms after it, then narrowing again`);
+  await page.goBack().catch(() => {});
+  await page.setViewportSize(wide);
+  await settle(page, 1000);
+}
+
 // The section shown (the inbox) and the ticket open in its pane stay after every size.
 async function rotateSection(page, label, compact) {
   const v = (locator) => visibleOf(page, locator);
@@ -9795,6 +9851,7 @@ async function shootRotateSteps(context, page, label, compact) {
     await rotateSection(page, label, compact);
     await rotatePr(page, label, compact);
     await rotateChat(page, label, compact);
+    await rotateBackNarrow(page, label);
     return;
   }
   await rotatePickers(page, label, compact);

@@ -42,7 +42,7 @@ import { paletteOf } from "./palette";
 import { perfMark } from "./perf";
 
 import { RAIL_WIDTH } from "./pane-layout";
-import { FLIP_MOUNT_MS, homeId, isTop, narrowOpens, recallPane, rememberPane } from "./screen-top";
+import { FLIP_MOUNT_MS, forgetPane, homeId, isTop, narrowOpens, recallPane, rememberPane } from "./screen-top";
 import { justFlipped } from "./layout-flip";
 
 type OpenScreen = (input: PluginOpenScreenInput) => void;
@@ -196,8 +196,11 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   const flipMount = useRef(justFlipped(Date.now(), FLIP_MOUNT_MS));
   const openedOn = paramSection === "navigation" ? "inbox" : paramSection;
   useEffect(() => {
-    if (!layout.compact || !flipMount.current || !isTop(me)) return;
-    const opens = narrowOpens(recallPane<OpenTicket, OpenPr>(me), openedOn);
+    if (!layout.compact) return;
+    const pane = recallPane<OpenTicket, OpenPr>(me);
+    forgetPane(me);
+    if (!flipMount.current || !isTop(me)) return;
+    const opens = narrowOpens(pane, openedOn);
     if (opens.length === 0) return;
     for (const item of opens) {
       if (item.kind === "section") open(here, { screenId: "board", params: { section: item.section, at: String(Date.now()) } });
@@ -206,15 +209,13 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
       else showPr(item.pr.source, { repo: item.pr.repo, number: item.pr.number, issueId: item.pr.issueId ?? undefined }, item.pr.from);
     }
   }, []);
-  // A wide home's pane, whenever you change it (and as it opens, unless that's a flip's mount).
+  // A wide home's pane, as it opens (a flip's mount too: it shows its section then) and whenever you
+  // change it.
   const [inboxPane, setInboxPane] = useState<OpenTicket | null>(null);
-  const paneSeen = useRef(false);
+  const firstSection = useRef(chosenSection);
   useEffect(() => {
     if (layout.compact) return;
-    const first = !paneSeen.current;
-    paneSeen.current = true;
-    if (first && flipMount.current) return;
-    rememberPane(me, { section: chosenSection, ticket, pr, inbox: inboxPane });
+    rememberPane(me, { section: chosenSection, opened: firstSection.current, ticket, pr, inbox: inboxPane });
   }, [chosenSection, ticket, pr, inboxPane]);
 
   // A pull request opens on its own host: in place here on wide layouts, else as its own screen.
