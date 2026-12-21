@@ -30,6 +30,7 @@ interface State {
   // Multica's screens in Paseo's stack, bottom first, as they mounted.
   stack: Entry[];
   panes: Map<string, Pane<unknown, unknown>>;
+  opened?: number;
 }
 
 function state(): State {
@@ -48,7 +49,10 @@ export function screenMounted(id: string, now = Date.now()) {
   current.stack = current.stack.filter((entry) => entry.leftAt === null || now - entry.leftAt < REMOUNT_MS);
   const back = current.stack.find((entry) => entry.id === id && entry.leftAt !== null);
   if (back) back.leftAt = null;
-  else current.stack.push({ id, leftAt: null });
+  else {
+    current.stack.push({ id, leftAt: null });
+    current.opened = (current.opened ?? 0) + 1;
+  }
 }
 
 // A screen unmounts. Outside a flip that is a Back: it leaves the stack. During a flip it keeps its
@@ -60,6 +64,12 @@ export function screenUnmounted(id: string, duringFlip: boolean, now = Date.now(
   if (!entry) return;
   if (duringFlip) entry.leftAt = now;
   else stack.splice(stack.indexOf(entry), 1);
+}
+
+// How many screens have mounted as opened (not brought back by a flip): a home opening several
+// screens waits for each before the next, so the browser keeps one history entry for each.
+export function openedCount(): number {
+  return state().opened ?? 0;
 }
 
 // The top screen: one unmounted and not (yet) mounted again doesn't count.

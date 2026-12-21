@@ -42,7 +42,12 @@ import { paletteOf } from "./palette";
 import { perfMark } from "./perf";
 
 import { RAIL_WIDTH } from "./pane-layout";
-import { FLIP_MOUNT_MS, forgetPane, homeId, isTop, narrowOpens, recallPane, rememberPane } from "./screen-top";
+import { FLIP_MOUNT_MS, forgetPane, homeId, isTop, narrowOpens, openedCount, recallPane, rememberPane } from "./screen-top";
+
+// A narrowing home's opens: the next one waits for the screen before it to mount, at most this long,
+// then this long more.
+const NEXT_OPEN_MAX_MS = 2000;
+const NEXT_OPEN_SETTLE_MS = 150;
 import { justFlipped } from "./layout-flip";
 
 type OpenScreen = (input: PluginOpenScreenInput) => void;
@@ -202,12 +207,32 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
     if (!flipMount.current || !isTop(me)) return;
     const opens = narrowOpens(pane, openedOn);
     if (opens.length === 0) return;
-    for (const item of opens) {
+    // One at a time: each after the screen before it has mounted (and a moment more, for Paseo to
+    // put it in the browser's history), so browser Back goes through each, as the header's Back does.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelled = false;
+    const openNext = (index: number) => {
+      if (cancelled || index >= opens.length) return;
+      const item = opens[index];
+      const before = openedCount();
       if (item.kind === "section") open(here, { screenId: "board", params: { section: item.section, at: String(Date.now()) } });
       else if (item.kind === "ticket") showTicket(item.ticket);
       else if (item.kind === "inbox") open(item.ticket.hostId, { screenId: "issue", params: { issueId: item.ticket.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(item.ticket) } });
       else showPr(item.pr.source, { repo: item.pr.repo, number: item.pr.number, issueId: item.pr.issueId ?? undefined }, item.pr.from);
-    }
+      const started = Date.now();
+      const wait = () => {
+        if (cancelled) return;
+        if (openedCount() > before || Date.now() - started > NEXT_OPEN_MAX_MS) timer = setTimeout(() => openNext(index + 1), NEXT_OPEN_SETTLE_MS);
+        else timer = setTimeout(wait, 50);
+      };
+      wait();
+    };
+    openNext(0);
+    // This home stays mounted under what it opens; only a flip back (a new mount) stops the rest.
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, []);
   // A wide home's pane, as it opens (a flip's mount too: it shows its section then) and whenever you
   // change it.

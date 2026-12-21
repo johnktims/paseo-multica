@@ -9644,6 +9644,64 @@ async function rotateBackNarrow(page, label) {
   await settle(page, 1000);
 }
 
+// Narrowing from Issues (opened in place from the Inbox) with LUM-1 and its pull request #101 shown
+// opens three screens: Back, the browser's or the header's, goes through the PR, LUM-1 and Issues in
+// turn (desktop).
+async function rotateBackOrder(page, label) {
+  const wide = { width: 1440, height: 900 };
+  const narrow = { width: 390, height: 844 };
+  const serverId = readFileSync(join(home, "server-id"), "utf8").trim();
+  const visible = (locator) => locator.filter({ visible: true });
+  const expectPr = async (what) => {
+    await visible(page.getByLabel("Pull request overview")).first().waitFor({ timeout: 10_000 }).catch(() => {});
+    if (!(await visible(page.getByLabel("Pull request overview")).count())) throw new Error(`${label}: ${what}: checkout-web#101 isn't shown`);
+  };
+  const expectTicket = async (what) => {
+    await visible(page.getByRole("textbox", { name: "Comment", exact: true })).first().waitFor({ timeout: 10_000 }).catch(() => {});
+    if (!(await visible(page.getByRole("textbox", { name: "Comment", exact: true })).count()) || (await visible(page.getByLabel("Pull request overview")).count())) throw new Error(`${label}: ${what}: LUM-1 isn't shown`);
+  };
+  const expectIssues = async (what) => {
+    await settle(page, 1200);
+    if (await visible(page.getByRole("textbox", { name: "Comment", exact: true })).count()) throw new Error(`${label}: ${what}: still a ticket, not Issues`);
+    if (await visible(page.getByRole("tab", { name: /^Snoozed/ })).count()) throw new Error(`${label}: ${what}: the Inbox, not Issues`);
+    await boardReady(page);
+  };
+  // Paseo's header Back: the button at the top left.
+  const headerBack = async () => {
+    const at = await page.evaluate(() => {
+      const button = [...document.querySelectorAll("button, [role=button]")].find((el) => {
+        const box = el.getBoundingClientRect();
+        return box.width > 0 && box.left < 70 && box.top < 70 && getComputedStyle(el).visibility !== "hidden";
+      });
+      if (!button) return null;
+      const box = button.getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    });
+    if (!at) throw new Error(`${label}: no Back button in Paseo's header`);
+    await page.mouse.click(at.x, at.y);
+  };
+  for (const [name, back] of [["the browser's Back", () => page.goBack()], ["the header's Back", headerBack]]) {
+    await page.setViewportSize(wide);
+    await page.goto(`${url}h/${encodeURIComponent(serverId)}/plugin/multica/surface/board?${new URLSearchParams({ "param.section": "inbox" })}`);
+    await settle(page, 1500);
+    await navTo(page, false, /^Issues/);
+    await boardReady(page);
+    await openTicket(page, TICKET, "Understood, timeouts only");
+    await page.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 101" }).filter({ visible: true }).first().click();
+    await expectPr("wide, in place");
+    await page.setViewportSize(narrow);
+    await page.waitForTimeout(2400);
+    await expectPr("narrowed");
+    await back();
+    await expectTicket(`${name} from the PR`);
+    await back();
+    await expectIssues(`${name} from LUM-1`);
+    console.log(`${label}: ${name} after narrowing goes PR, LUM-1, Issues`);
+  }
+  await page.setViewportSize(wide);
+  await settle(page, 1000);
+}
+
 // The section shown (the inbox) and the ticket open in its pane stay after every size.
 async function rotateSection(page, label, compact) {
   const v = (locator) => visibleOf(page, locator);
@@ -9852,6 +9910,7 @@ async function shootRotateSteps(context, page, label, compact) {
     await rotatePr(page, label, compact);
     await rotateChat(page, label, compact);
     await rotateBackNarrow(page, label);
+    await rotateBackOrder(page, label);
     return;
   }
   await rotatePickers(page, label, compact);
