@@ -9319,6 +9319,16 @@ async function rotateChatPage(page, label, compact) {
   await add().click();
   await chip().waitFor({ timeout: 5_000 });
   await message().fill("");
+  // Closed (the phone by Esc, the wide panel by its X): no layout opens the chat again by itself.
+  if (compact) await page.keyboard.press("Escape");
+  else await v(page.getByRole("button", { name: "Close chat", exact: true })).click();
+  await message().waitFor({ state: "hidden", timeout: 5_000 });
+  const closed = async () => {
+    await v(page.getByText("Understood, timeouts only", { exact: false })).waitFor({ timeout: 1500 });
+    await page.waitForTimeout(1500);
+    if (await message().isVisible().catch(() => false)) throw new Error("the chat closed before the rotation is open again");
+  };
+  await rotateThrough(page, label, "the ticket with the chat closed", closed);
 }
 
 // A pull request's line comment, on the same pull request and file after every size.

@@ -110,7 +110,13 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
     if (options.startNew) setNewRequest(Date.now());
     else if (!compact) setFocusRequest(Date.now());
   };
-  const close = () => (compact ? setSheetOpen(false) : updatePanel({ kind: "close" }));
+  // Closing the phone's sheet (its X, Esc, Android's Back) closes the wide panel too, so neither layout
+  // opens the chat again after a rotation.
+  const dismissSheet = () => {
+    setSheetOpen(false);
+    updatePanel({ kind: "close" });
+  };
+  const close = () => (compact ? dismissSheet() : updatePanel({ kind: "close" }));
   const toggle = () => (open ? close() : openChat());
 
   // From outside this screen: the Command Center, the plugin's sidebar view, the keys on another Paseo screen.
@@ -131,7 +137,7 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
   useEffect(() => {
     if (!compact || !open) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      setSheetOpen(false);
+      dismissSheet();
       return true;
     });
     return () => subscription.remove();
