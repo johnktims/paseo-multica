@@ -9331,6 +9331,54 @@ async function rotateChatPage(page, label, compact) {
   await rotateThrough(page, label, "the ticket with the chat closed", closed);
 }
 
+// The rest typed but not sent: a ticket's command (not run), a pull request's Quick comment (not
+// sent) and the connection form's name and profile (not added), each the same after every size.
+async function rotateTyped(page, label, compact) {
+  const v = (locator) => visibleOf(page, locator);
+  if (!compact) {
+    const serverId = readFileSync(join(home, "server-id"), "utf8").trim();
+    await page.goto(`${url}h/${encodeURIComponent(serverId)}/plugin/multica/surface/board?${new URLSearchParams({ "param.section": "inbox" })}`);
+    await settle(page, 1500);
+  }
+  await navTo(page, compact, /^Issues/);
+  await boardReady(page);
+  await openTicket(page, TICKET, "Understood, timeouts only");
+  await openCommandBox(page);
+  const command = () => v(page.getByRole("textbox", { name: "Command", exact: true }));
+  await command().fill("ls -la half typed");
+  await rotateThrough(page, label, "a ticket's command not run", async () => {
+    await v(page.getByText("Understood, timeouts only", { exact: false })).waitFor({ timeout: 1500 });
+    await expectValue(command(), "ls -la half typed", "the command");
+  });
+  await command().fill("");
+  await v(page.getByRole("button", { name: "Hide Run a command" })).click();
+  await page.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 101" }).filter({ visible: true }).first().click();
+  // An earlier step may have left #101 on another tab.
+  await v(page.getByText(/^Conversation( \d+)?$/)).click({ timeout: 30_000 });
+  await v(page.getByLabel("Pull request overview")).waitFor({ timeout: 30_000 });
+  if (compact) await v(page.getByRole("button", { name: "More pull request actions", exact: true })).click();
+  await v(page.getByRole("button", { name: "Quick comment to the PR and the agent", exact: true })).click();
+  const quick = () => v(page.getByRole("textbox", { name: "Quick comment", exact: true }));
+  await quick().fill("Half a quick comment that stays");
+  await rotateThrough(page, label, "a pull request's Quick comment", async () => {
+    await v(page.getByText("checkout-web#101", { exact: false })).waitFor({ timeout: 1500 });
+    await expectValue(quick(), "Half a quick comment that stays", "the Quick comment");
+  });
+  await quick().fill("");
+  await openSettingsTab(page, "connections");
+  await page.getByTestId("multica-connections").waitFor({ timeout: 30_000 });
+  await fillSetting(page, "multica-connection-label", "Half a name");
+  await fillSetting(page, "multica-connection-profile", "half-profile");
+  const field = (id) => page.getByTestId(id).locator("input, textarea").first();
+  await rotateThrough(page, label, "the connection form's name and profile", async () => {
+    await expectValue(field("multica-connection-label"), "Half a name", "the connection's name");
+    await expectValue(field("multica-connection-profile"), "half-profile", "the connection's profile");
+  });
+  if (await page.locator("[data-testid^=\"multica-connection-half-a-name\"]").count()) throw new Error(`${label}: the connection was added`);
+  await fillSetting(page, "multica-connection-label", "");
+  await fillSetting(page, "multica-connection-profile", "");
+}
+
 // A pull request's line comment, on the same pull request and file after every size.
 async function rotatePr(page, label, compact) {
   const v = (locator) => visibleOf(page, locator);
@@ -9966,6 +10014,7 @@ async function shootRotateSteps(context, page, label, compact) {
     await rotateBackNarrow(page, label);
     await rotateBackOrder(page, label);
     await rotateChatPage(page, label, compact);
+    await rotateTyped(page, label, compact);
     return;
   }
   await rotatePickers(page, label, compact);
@@ -9978,6 +10027,7 @@ async function shootRotateSteps(context, page, label, compact) {
   await rotateFilterName(page, label, compact);
   await rotateChat(page, label, compact);
   await rotateChatPage(page, label, compact);
+  await rotateTyped(page, label, compact);
 }
 
 // The Updates read action: "Mark 2 updates as read on Laptop", or disabled with nothing to mark.
