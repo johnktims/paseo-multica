@@ -2,16 +2,19 @@
 // diff scrolls on a phone. Tap a line to comment (shift-click or long-press then tap for a range).
 import { countRender } from "./perf";
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "./source";
+import { sourceKey, useRpc, useSource } from "./source";
 import { FlatList, Icon, ScrollView as HostScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { Modal } from "./modal";
-import { memo, useCallback, useMemo, useRef, useState, type Dispatch } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch } from "react";
 import { Pressable, ScrollView, Text, View, type FlatList as NativeFlatList, type GestureResponderEvent } from "react-native";
 import { prFileLinesRpc, type PrPage, type ReviewThread } from "../shared/contracts";
 import { expandAbove, isSelected, sideOf, type LineSelection, type PatchFile, type PatchLine, type Side } from "../shared/pr-diff";
 import { updatePrPrefs, usePrPrefs } from "./pr-prefs";
 import type { ReviewAction } from "./pr-review-state";
-import { buildRows, fileIndex, longestLine, setViewed, viewedKey, type Row } from "./pr-rows";
+import { anchorIndex, anchorOf, buildRows, fileIndex, longestLine, setViewed, viewedKey, type Row, type RowAnchor } from "./pr-rows";
+import { prDraftKey } from "./drafts";
+import { recallAnchor, rememberAnchor } from "./layout-flip";
+import { useStoredState } from "./use-stored";
 import { ThreadCard } from "./pr-thread";
 import { Button, MONO, Pill, Tint } from "./pr-ui";
 import { font, iconSize, mono, radii, space } from "./tokens";
@@ -40,6 +43,8 @@ function shiftHeld(event: GestureResponderEvent): boolean {
   return Boolean((event.nativeEvent as unknown as { shiftKey?: boolean }).shiftKey);
 }
 
+const VIEWABILITY = { itemVisiblePercentThreshold: 50 };
+
 const STATUS_LABEL: Record<PatchFile["status"], string | null> = { added: "added", deleted: "deleted", renamed: "renamed", modified: null };
 
 export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads, onResolve, onDeletePending, header }: PrFilesProps) {
@@ -49,7 +54,17 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
   const toast = useToast();
   const listRef = useRef<NativeFlatList<Row>>(null);
   const fabInset = useFabInset();
-  const [collapsedPaths, setCollapsed] = useState<Set<string>>(() => new Set());
+  // Kept across a layout flip (issue #187): the files folded by hand, and the row at the list's top.
+  const kept = prDraftKey(sourceKey(useSource()), page.pr.repo, page.pr.number);
+  const [collapsedList, setCollapsedList] = useStoredState<string[]>(`${kept}:files-collapsed`, [], { afterFlip: true });
+  const collapsedPaths = useMemo(() => new Set(collapsedList), [collapsedList]);
+  const setCollapsed = useCallback((change: (current: Set<string>) => Set<string>) => setCollapsedList((current) => [...change(new Set(current))]), [kept]);
+  const placeKey = `${kept}:files-place`;
+  const [pendingPlace] = useState(() => recallAnchor<RowAnchor>(placeKey));
+  const scrolledY = useRef(0);
+  const topIndex = useRef<number | null>(null);
+  // While a restore is on its way, the rows it passes aren't a place to remember.
+  const restoring = useRef(pendingPlace !== null);
   // Files grown by "show hidden lines", for this head commit only.
   const [expanded, setExpanded] = useState<{ sha: string; files: Record<string, PatchFile> }>({ sha: page.pr.headSha, files: {} });
   const [fileListOpen, setFileListOpen] = useState(false);
@@ -106,8 +121,23 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
     [getLines, page.pr.repo, page.pr.headSha, page.files, toast],
   );
 
+  // A restored place is kept as it came (its side included) until the top row changes.
+  const held = useRef<{ anchor: RowAnchor; index: number } | null>(null);
+  // Restoring the place after a flip runs for a few seconds. Anything you do to move the list (a jump
+  // to a file, a wheel, a drag) ends it at once, and with it any scroll still queued for it.
+  const restoreTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const scrollGen = useRef(0);
+  const stopRestore = useCallback(() => {
+    clearTimeout(restoreTimer.current);
+    scrollGen.current += 1;
+    if (!restoring.current && !held.current) return;
+    restoring.current = false;
+    held.current = null;
+  }, []);
+
   const jump = useCallback(
     (path: string) => {
+      stopRestore();
       setFileListOpen(false);
       setCollapsed((current) => {
         const next = new Set(current);
@@ -117,8 +147,61 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
       const at = index.get(path);
       if (at !== undefined) requestAnimationFrame(() => listRef.current?.scrollToIndex({ index: at, animated: true, viewPosition: 0 }));
     },
-    [index],
+    [index, stopRestore],
   );
+
+  // The row at the top, as the list scrolls; at the very top, no row (rememberAnchor's null).
+  const place = useRef({ key: placeKey });
+  place.current.key = placeKey;
+  // The side a place names carries on to the rows after it, so a split row names the half the place was on.
+  const side = useRef<Side>(pendingPlace && "side" in pendingPlace ? pendingPlace.side : "RIGHT");
+  const onViewable = useRef(({ viewableItems }: { viewableItems: { index: number | null; item: Row }[] }) => {
+    const first = viewableItems.filter((entry) => entry.index !== null).sort((a, b) => a.index! - b.index!)[0];
+    if (!first) return;
+    topIndex.current = first.index;
+    if (restoring.current) return;
+    if (held.current && held.current.index === first.index) return rememberAnchor(place.current.key, held.current.anchor);
+    held.current = null;
+    const anchor = scrolledY.current <= 0 ? null : anchorOf(first.item, side.current);
+    if (anchor && "side" in anchor) side.current = anchor.side;
+    rememberAnchor(place.current.key, anchor);
+  }).current;
+  // After a flip, back to the row that was at the top, once the rows are there.
+  const restored = useRef(false);
+  useEffect(() => {
+    if (restored.current || !pendingPlace || rows.length === 0) return;
+    restored.current = true;
+    const at = anchorIndex(rows, pendingPlace);
+    if (at < 0) {
+      restoring.current = false;
+      return;
+    }
+    // Without measured rows a jump to the index lands on FlatList's estimate. So: to the index; then,
+    // from where that landed, by the height per row measured so far, until the row is near the top
+    // (its neighbours rendered and measured); then to the index once more. At most four seconds.
+    // Rows above it are measured after it arrives and push it down, so it must stay there a moment
+    // (four checks in a row) before the restore ends.
+    let tries = 0;
+    let steady = 0;
+    const gen = scrollGen.current;
+    const go = () => {
+      if (gen !== scrollGen.current) return;
+      const top = topIndex.current;
+      steady = top === at ? steady + 1 : 0;
+      if (steady >= 4 || tries++ >= 20) {
+        restoring.current = false;
+        // The place as it came, not the row it landed on: a split row would name its added half.
+        held.current = { anchor: pendingPlace, index: top ?? at };
+        rememberAnchor(placeKey, pendingPlace);
+        return;
+      }
+      if (top !== null && top > 0 && Math.abs(top - at) > 3) listRef.current?.scrollToOffset({ offset: (scrolledY.current * at) / top, animated: false });
+      else if (top !== at) listRef.current?.scrollToIndex({ index: at, animated: false, viewPosition: 0 });
+      restoreTimer.current = setTimeout(go, 200);
+    };
+    requestAnimationFrame(go);
+    return () => clearTimeout(restoreTimer.current);
+  }, [rows.length > 0]);
 
   const renderItem = useCallback(
     ({ item }: { item: Row }) => {
@@ -190,9 +273,21 @@ export function PrFiles({ theme, compact, page, selection, dispatch, busyThreads
       windowSize={11}
       removeClippedSubviews={!wrap ? false : undefined}
       keyboardShouldPersistTaps="handled"
+      onScroll={(event: { nativeEvent: { contentOffset: { y: number } } }) => {
+        scrolledY.current = event.nativeEvent.contentOffset.y;
+        if (scrolledY.current <= 0 && !restoring.current) rememberAnchor(placeKey, null);
+      }}
+      scrollEventThrottle={64}
+      onViewableItemsChanged={onViewable}
+      viewabilityConfig={VIEWABILITY}
+      // Your own scrolling (a drag on a phone, a wheel or touch on the web) ends a restore.
+      onScrollBeginDrag={stopRestore}
+      {...({ onWheel: stopRestore, onTouchMove: stopRestore } as object)}
       onScrollToIndexFailed={(info) => {
         listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
-        setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, animated: false }), 100);
+        // A retry left over from a restore or a jump that has since been superseded does nothing.
+        const gen = scrollGen.current;
+        setTimeout(() => gen === scrollGen.current && listRef.current?.scrollToIndex({ index: info.index, animated: false }), 100);
       }}
       style={wrap ? { flex: 1 } : { width: contentWidth, height: size.height }}
       ListHeaderComponent={header ? <>{header}</> : undefined}

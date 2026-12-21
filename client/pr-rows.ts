@@ -1,6 +1,6 @@
 // Flattens a PR's files, hunks, lines and review threads into the rows one virtualised list renders.
 import type { ReviewThread } from "../shared/contracts.ts";
-import { gapAbove, hunkHeader, lineKey, placeThreads, splitHunk, type PatchFile, type PatchLine } from "../shared/pr-diff.ts";
+import { gapAbove, hunkHeader, lineKey, placeThreads, splitHunk, type PatchFile, type PatchLine, type Side } from "../shared/pr-diff.ts";
 
 export type Row =
   | { key: string; type: "file"; path: string; file: PatchFile; collapsed: boolean; viewed: boolean; threads: number }
@@ -104,4 +104,74 @@ export function setViewed(all: Record<string, string[]>, key: string, path: stri
   const keys = Object.keys(next);
   for (const stale of keys.slice(0, Math.max(0, keys.length - limit))) delete next[stale];
   return next;
+}
+
+// Where in a diff a row sits, the same for its split and unified rows (layout-flip.ts rememberAnchor):
+// a line by its side and number (a replacement's added line 221 and removed line 221 are different
+// rows), a hunk by its index, a thread row by the line it is on, anything else by its file.
+export type RowAnchor =
+  | { path: string; at: "file" }
+  | { path: string; at: "line"; side: Side; line: number }
+  | { path: string; at: "hunk"; hunk: number }
+  | { path: string; at: "threads"; side: Side; line: number };
+
+// The number a line or split row has on `side`, if it has that side.
+function lineOn(row: Row, side: Side): number | null {
+  if (row.type === "line") {
+    if (side === "LEFT") return row.line.kind !== "add" ? row.line.old : null;
+    return row.line.kind !== "del" ? row.line.new : null;
+  }
+  if (row.type === "split") return side === "LEFT" ? (row.left?.old ?? null) : (row.right?.new ?? null);
+  return null;
+}
+
+// `prefer`: the side to name for a split row that has both (a replacement's removed line beside the
+// added one): the side the place had, so a removed line stays removed through a split diff and back.
+export function anchorOf(row: Row, prefer: Side = "RIGHT"): RowAnchor {
+  const { path } = row;
+  if (row.type === "line") return row.line.kind === "del" ? { path, at: "line", side: "LEFT", line: row.line.old! } : { path, at: "line", side: "RIGHT", line: row.line.new! };
+  if (row.type === "split") {
+    const left = row.left?.old ?? null;
+    const right = row.right?.new ?? null;
+    if (left !== null && (prefer === "LEFT" || right === null)) return { path, at: "line", side: "LEFT", line: left };
+    if (right !== null) return { path, at: "line", side: "RIGHT", line: right };
+    return { path, at: "file" };
+  }
+  if (row.type === "hunk") return { path, at: "hunk", hunk: row.hunkIndex };
+  if (row.type === "threads") {
+    const thread = row.threads[0];
+    const line = thread?.line ?? thread?.originalLine ?? null;
+    if (thread && line !== null) return { path, at: "threads", side: thread.side, line };
+  }
+  return { path, at: "file" };
+}
+
+// The index of the row `anchor` names: the line itself on its side (a thread row: the threads under
+// it), else the nearest line after it on that side, else the file's header; -1 when the file is gone.
+export function anchorIndex(rows: readonly Row[], anchor: RowAnchor): number {
+  let header = -1;
+  let exact = -1;
+  let after = -1;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    if (row.path !== anchor.path) continue;
+    if (header < 0) header = i;
+    if (anchor.at === "file") return header;
+    if (anchor.at === "hunk") {
+      if (row.type === "hunk" && row.hunkIndex === anchor.hunk) return i;
+      continue;
+    }
+    const at = lineOn(row, anchor.side);
+    if (at === null) continue;
+    if (at === anchor.line) {
+      exact = i;
+      break;
+    }
+    if (after < 0 && at > anchor.line) after = i;
+  }
+  if (exact >= 0) {
+    const next = rows[exact + 1];
+    return anchor.at === "threads" && next?.type === "threads" && next.path === anchor.path ? exact + 1 : exact;
+  }
+  return after >= 0 ? after : header;
 }

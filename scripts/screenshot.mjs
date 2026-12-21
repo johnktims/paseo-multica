@@ -9270,6 +9270,26 @@ async function rotatePr(page, label, compact) {
   await openTicket(page, TICKET, "Understood, timeouts only");
   await page.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 101" }).click();
   await v(page.getByLabel("Pull request overview")).waitFor({ timeout: 30_000 });
+  // The merge choices at the end of the conversation: a method and a way to merge other than the
+  // defaults, the update by rebase and deleting the branch. react-native-web leaves aria-checked off
+  // these radios, so they are read from the buttons they name and the checkbox's tick.
+  const mergeBox = v(page.getByLabel("Merge status", { exact: true }));
+  await mergeBox.scrollIntoViewIfNeeded();
+  const radio = (name) => v(page.getByRole("radio", { name, exact: true }));
+  await radio("Rebase and merge").click();
+  await radio("Merge as admin, bypassing the branch rules").click();
+  await radio("Update with a rebase").click();
+  const deleteBox = () => v(page.getByRole("checkbox", { name: /^Delete .* after merging$/ }));
+  const ticked = () => deleteBox().evaluate((el) => el.querySelector("svg") !== null);
+  if (!(await ticked())) await deleteBox().click();
+  await settle(page, 300);
+  const merge = async () => {
+    await v(page.getByText("Rebase and merge as admin", { exact: false })).waitFor({ timeout: 1500 });
+    await v(page.getByText("Rebase branch", { exact: false })).waitFor({ timeout: 1500 });
+    if (!(await ticked())) throw new Error("Delete the branch after merging isn't ticked");
+  };
+  await merge();
+  await rotateThrough(page, label, "a pull request's merge choices", merge);
   await v(page.getByRole("tab", { name: /^Show Files/ })).click();
   if (compact) await button("Show the file list").click();
   await button("Jump to src/payments/retry.ts").click();
@@ -9294,6 +9314,128 @@ async function rotatePr(page, label, compact) {
   await page.keyboard.press("Escape");
   await settle(page, 400);
   await page.goBack().catch(() => {});
+}
+
+// A long diff scrolled into a replaced block (checkout-web#102 with FAKE_GH_REPLACED_CARDS) comes back
+// at the same line after every size, with an added and then a removed line at the top, through split
+// rows on the wide sizes and unified ones on the phone.
+async function rotatePrPlace(page, label, compact) {
+  const v = (locator) => visibleOf(page, locator);
+  const button = (name) => v(page.getByRole("button", { name, exact: true }));
+  const path = "src/checkout/test-cards.ts";
+  await navTo(page, compact, /^Pull requests, \d+ need your review$/);
+  await v(page.getByRole("button", { name: /^Open pull request lumen-demo\/checkout-web number 102: / })).click();
+  await v(page.getByLabel("Pull request overview")).waitFor({ timeout: 30_000 });
+  await v(page.getByRole("tab", { name: /^Show Files/ })).click();
+  // The wide layouts show the split diff (a setting kept in the browser), so each flip goes from
+  // unified rows to split ones and back, where a removed and an added line share a row.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await settle(page, 1000);
+  if (await page.getByRole("button", { name: "Show split diff", exact: true }).filter({ visible: true }).count()) await button("Show split diff").click();
+  await button("Show unified diff").waitFor({ timeout: 5000 });
+  await page.setViewportSize(SIZES[label]);
+  await settle(page, 1000);
+  // The rotate set's fake replaces the file's first 60 cards (FAKE_GH_REPLACED_CARDS): 60 removed lines,
+  // then 60 added ones with the same numbers. Rows count as shown only inside the diff's own scroll
+  // area (the header and tabs above it clip it).
+  const rowsInView = () => page.evaluate((file) => {
+    const pattern = new RegExp(`^(Added|Removed|Line|New line|Old line) (\\d+) of ${file.replace(/[.]/g, "\\.")}$`);
+    const clip = (el) => {
+      let top = 0;
+      let bottom = innerHeight;
+      for (let up = el.parentElement; up; up = up.parentElement) {
+        const overflow = getComputedStyle(up).overflowY;
+        if (overflow !== "auto" && overflow !== "scroll") continue;
+        const box = up.getBoundingClientRect();
+        top = Math.max(top, box.top);
+        bottom = Math.min(bottom, box.bottom);
+      }
+      return { top, bottom };
+    };
+    const out = [];
+    for (const el of document.querySelectorAll("[aria-label]")) {
+      const match = pattern.exec(el.getAttribute("aria-label") ?? "");
+      if (!match) continue;
+      const box = el.getBoundingClientRect();
+      const area = clip(el);
+      if (box.height === 0 || box.bottom <= area.top || box.top >= area.bottom) continue;
+      const shown = Math.min(box.bottom, area.bottom) - Math.max(box.top, area.top);
+      out.push({ kind: match[1], line: Number(match[2]), top: box.top, half: shown >= box.height / 2 - 0.5 });
+    }
+    return out.sort((a, b) => a.top - b.top);
+  }, path);
+  // The row at the top as the plugin counts it (pr-files.tsx's viewability): at least half shown.
+  const topRow = async () => (await rowsInView()).find((row) => row.half) ?? null;
+  const { width, height } = page.viewportSize();
+  // Scroll the file until a line of `kind` (20 to 60, the replaced block) is the row at the top, then
+  // check that line stays in view (as itself: removed stays removed) through every size.
+  const scrollTo = async (kind) => {
+    if (await page.getByRole("button", { name: "Show the file list", exact: true }).filter({ visible: true }).count()) await button("Show the file list").click();
+    await button(`Jump to ${path}`).click();
+    await settle(page, 800);
+    let top = null;
+    for (let i = 0; i < 200; i++) {
+      top = await topRow();
+      if (top?.kind === kind && top.line >= 20) break;
+      await page.mouse.move(width / 2, height / 2);
+      await page.mouse.wheel(0, 150);
+      await page.waitForTimeout(40);
+    }
+    await settle(page, 800);
+    top = await topRow();
+    if (top?.kind !== kind || top.line < 20 || top.line > 60) throw new Error(`${label}: the diff's top row isn't a line of the replaced block ${kind.toLowerCase()} (${JSON.stringify(top)}); is FAKE_GH_REPLACED_CARDS on?`);
+    return top.line;
+  };
+  const place = async (kind) => {
+    const line = await scrollTo(kind);
+    const names = kind === "Added" ? ["Added", "New line"] : ["Removed", "Old line"];
+    await rotateThrough(page, label, `a long diff with ${kind.toLowerCase()} line ${line} at the top`, async () => {
+      const rows = await rowsInView();
+      if (!rows.some((row) => row.line === line && names.includes(row.kind))) throw new Error(`${kind.toLowerCase()} line ${line} of ${path} isn't in the diff's view (it shows ${rows.slice(0, 3).map((row) => `${row.kind} ${row.line}`).join(", ")}…)`);
+    }, { shots: kind === "Added" ? "pr-place" : null });
+  };
+  await place("Added");
+  await place("Removed");
+  // What you do while the place is being restored wins over it: a jump to another file made right
+  // after a flip stays on that file once the restore's retries would have finished.
+  const other = "src/checkout/checkout-form.tsx";
+  const otherInView = () => page.evaluate((file) => {
+    const area = [...document.querySelectorAll("[aria-label]")].find((el) => el.getAttribute("aria-label") === `Collapse ${file}` || el.getAttribute("aria-label")?.endsWith(` of ${file}`));
+    if (!area) return false;
+    const box = area.getBoundingClientRect();
+    return box.height > 0 && box.bottom > 0 && box.top < innerHeight;
+  }, other);
+  const jumpWhileRestoring = async (size) => {
+    await page.setViewportSize(size);
+    // As soon as the file list can be reached, while the restore is still scrolling.
+    await page.getByRole("button", { name: /^(Show the file list|Jump to src\/checkout\/checkout-form\.tsx)$/ }).filter({ visible: true }).first().waitFor({ timeout: 5000 });
+    await page.waitForTimeout(150);
+    if (await page.getByRole("button", { name: "Show the file list", exact: true }).filter({ visible: true }).count()) await button("Show the file list").click();
+    await button(`Jump to ${other}`).click();
+    await page.waitForTimeout(5000);
+    if (!(await otherInView())) {
+      const rows = await rowsInView();
+      throw new Error(`${label}: after a jump to ${other} right after a flip to ${size.width}x${size.height}, the diff went back to ${path} (${rows.slice(0, 3).map((row) => `${row.kind} ${row.line}`).join(", ")}…)`);
+    }
+  };
+  // Both ways: from this size to the wide one, then back (scrolled into the block at this size, so
+  // the wide one restores it and the flip back restores it again).
+  await scrollTo("Removed");
+  await jumpWhileRestoring({ width: 844, height: 390 });
+  await page.setViewportSize(SIZES[label]);
+  await settle(page, 1500);
+  await scrollTo("Added");
+  await page.setViewportSize({ width: 844, height: 390 });
+  await settle(page, 3000);
+  await jumpWhileRestoring(SIZES[label]);
+  // Back to the unified default for the steps after this one.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await settle(page, 1000);
+  await button("Show unified diff").click().catch(() => {});
+  await page.setViewportSize(SIZES[label]);
+  await settle(page, 800);
+  await page.goBack().catch(() => {});
+  await settle(page, 400);
 }
 
 // The section shown (the inbox) and the ticket open in its pane stay after every size.
@@ -9501,6 +9643,7 @@ async function shootRotateSteps(context, page, label, compact) {
   await rotateTicket(page, label, compact);
   await rotateSection(page, label, compact);
   await rotatePr(page, label, compact);
+  await rotatePrPlace(page, label, compact);
   await rotateFilterName(page, label, compact);
   await rotateChat(page, label, compact);
 }

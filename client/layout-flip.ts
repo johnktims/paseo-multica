@@ -10,6 +10,8 @@ interface Flip {
   // Where each page was scrolled to, as a fraction of its content (the other layout wraps text
   // differently, so the same offset in pixels would land somewhere else).
   scrolls: Map<string, { fraction: number; before: number; at: number }>;
+  // A virtualized list's place, as the rows at its top lately (rememberAnchor).
+  anchors?: Map<string, { anchor: unknown; at: number }[]>;
 }
 
 function flip(): Flip {
@@ -47,4 +49,32 @@ export function recallScroll(key: string, now = Date.now()): number | null {
   const fromFlip = saved.fraction === 0 && Math.abs(saved.at - flip().flippedAt) < 3000;
   const fraction = fromFlip ? saved.before : saved.fraction;
   return fraction > 0 ? fraction : null;
+}
+
+// For a virtualized list (a pull request's diff), whose content height is only estimated: the row at
+// its top, which the other layout can find again even where its rows differ (a split diff on wide
+// layouts, unified on a phone). `null` is the top of the list. Resizing the window makes the old list
+// report other rows (the top, or the end as its height changes) as it goes, before the flip is noted,
+// so the place is the last row it had at least SETTLED_MS before the flip.
+const SETTLED_MS = 500;
+const KEPT_ANCHORS = 20;
+
+export function rememberAnchor<T>(key: string, anchor: T | null, now = Date.now()) {
+  const state = flip();
+  const anchors = (state.anchors ??= new Map());
+  const list = anchors.get(key) ?? [];
+  list.push({ anchor, at: now });
+  if (list.length > KEPT_ANCHORS) list.splice(0, list.length - KEPT_ANCHORS);
+  anchors.set(key, list);
+}
+
+// The row `key`'s list had at its top, only for a mount that follows a layout flip.
+export function recallAnchor<T>(key: string, now = Date.now()): T | null {
+  const state = flip();
+  if (!justFlipped(now)) return null;
+  const list = state.anchors?.get(key) ?? [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i]!.at <= state.flippedAt - SETTLED_MS) return (list[i]!.anchor as T | null) ?? null;
+  }
+  return null;
 }
