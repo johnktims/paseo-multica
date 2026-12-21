@@ -31,7 +31,7 @@ import { WorkingView } from "./working-view";
 import { useShortcut } from "./shortcut-runtime";
 import { SearchView, type SearchOpen } from "./search-view";
 import { selectionKey } from "./picker";
-import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
+import { INBOX_TICKET_SCOPE, ISSUES_LIST, LIST_PARAM } from "./screen-title";
 import { boardSectionFromParams, workspaceSection } from "./nav-sections";
 import { ChatHome } from "./chat-view";
 import { useChatHost, useFabInset, useOpenChat } from "./chat-panel";
@@ -42,6 +42,8 @@ import { paletteOf } from "./palette";
 import { perfMark } from "./perf";
 
 import { RAIL_WIDTH } from "./pane-layout";
+import { FLIP_MOUNT_MS, homeId, isTop, narrowOpens, recallPane, rememberPane } from "./screen-top";
+import { justFlipped } from "./layout-flip";
 
 type OpenScreen = (input: PluginOpenScreenInput) => void;
 
@@ -188,6 +190,33 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
 
   showTicketRef.current = showTicket;
 
+  // Narrowing (a rotation, an iPad split) keeps what a wide layout showed in place: the home on top
+  // opens it as the phone's screens (screen-top.ts).
+  const me = homeId(here, params);
+  const flipMount = useRef(justFlipped(Date.now(), FLIP_MOUNT_MS));
+  const openedOn = paramSection === "navigation" ? "inbox" : paramSection;
+  useEffect(() => {
+    if (!layout.compact || !flipMount.current || !isTop(me)) return;
+    const opens = narrowOpens(recallPane<OpenTicket, OpenPr>(me), openedOn);
+    if (opens.length === 0) return;
+    for (const item of opens) {
+      if (item.kind === "section") open(here, { screenId: "board", params: { section: item.section, at: String(Date.now()) } });
+      else if (item.kind === "ticket") showTicket(item.ticket);
+      else if (item.kind === "inbox") open(item.ticket.hostId, { screenId: "issue", params: { issueId: item.ticket.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(item.ticket) } });
+      else showPr(item.pr.source, { repo: item.pr.repo, number: item.pr.number, issueId: item.pr.issueId ?? undefined }, item.pr.from);
+    }
+  }, []);
+  // A wide home's pane, whenever you change it (and as it opens, unless that's a flip's mount).
+  const [inboxPane, setInboxPane] = useState<OpenTicket | null>(null);
+  const paneSeen = useRef(false);
+  useEffect(() => {
+    if (layout.compact) return;
+    const first = !paneSeen.current;
+    paneSeen.current = true;
+    if (first && flipMount.current) return;
+    rememberPane(me, { section: chosenSection, ticket, pr, inbox: inboxPane });
+  }, [chosenSection, ticket, pr, inboxPane]);
+
   // A pull request opens on its own host: in place here on wide layouts, else as its own screen.
   function showPr(source: Source, row: { repo: string; number: number; issueId?: string | undefined }, from: string) {
     setMovedNote(false);
@@ -276,7 +305,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
     // A phone's Chat screen (the navigation's Chat); elsewhere the chat is the sheet or the panel.
     content = <ChatHome theme={theme} compact mode="screen" newRequest={chatNewRequest} onOpenTicket={(source, issueId) => showTicket({ ...source, issueId, scope: "all" })} />;
   } else if (section === "inbox") {
-    content = <InboxScreenView key={inboxEntry} onOpenNavigation={layout.compact ? () => open(here, { screenId: "board", params: { section: "navigation" } }) : undefined} onNewIssue={newIssue} theme={theme} compact={layout.compact} openScreen={openScreen} />;
+    content = <InboxScreenView key={inboxEntry} onPaneTicket={(picked) => setInboxPane(picked ? { ...picked, scope: INBOX_TICKET_SCOPE } : null)} onOpenNavigation={layout.compact ? () => open(here, { screenId: "board", params: { section: "navigation" } }) : undefined} onNewIssue={newIssue} theme={theme} compact={layout.compact} openScreen={openScreen} />;
   } else if (section === "working") {
     content = <WorkingView theme={theme} compact={layout.compact} onOpen={(target) => showTicket({ ...target, scope: "all" })} />;
   } else if (section === "prs") {

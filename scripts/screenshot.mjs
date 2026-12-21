@@ -9202,7 +9202,7 @@ async function nearView(page, locator, where) {
 // A half-typed ticket comment and a thread reply, on the same ticket after every size.
 async function rotateTicket(page, label, compact) {
   const v = (locator) => visibleOf(page, locator);
-  if (compact) await navTo(page, compact, /^Issues/);
+  await navTo(page, compact, /^Issues/);
   await boardReady(page);
   await openTicket(page, TICKET, "Understood, timeouts only");
   const comment = v(page.getByRole("textbox", { name: "Comment", exact: true }));
@@ -9232,11 +9232,27 @@ async function rotateTicket(page, label, compact) {
   await rotateThrough(page, label, "a ticket's title and description being edited", editing);
   await v(page.getByRole("button", { name: "Cancel editing", exact: true })).click();
   await closeTicket(page, compact);
+  // A phone's Back from the ticket is the board: nothing was opened over the ticket, nor a second copy
+  // of it under it, as the layout flipped.
+  if (compact) {
+    await boardReady(page);
+    await page.waitForTimeout(800);
+    if (await page.getByLabel("Ticket title", { exact: true }).filter({ visible: true }).count()) throw new Error(`${label}: Back from the ticket shows a ticket again after the rotations`);
+    if (await page.getByRole("textbox", { name: "Comment", exact: true }).filter({ visible: true }).count()) throw new Error(`${label}: Back from the ticket shows a ticket again after the rotations`);
+  }
 }
 
 // A half-typed chat message in an open chat, then in a chat not made yet (New chat).
 async function rotateChat(page, label, compact) {
   const v = (locator) => visibleOf(page, locator);
+  // Wide: from a section alone, so the chat has no page in view to be about.
+  if (!compact) {
+    // The steps before opened screens over one another as the window narrowed; the Inbox opened
+    // afresh is the one screen.
+    const serverId = readFileSync(join(home, "server-id"), "utf8").trim();
+    await page.goto(`${url}h/${encodeURIComponent(serverId)}/plugin/multica/surface/board?${new URLSearchParams({ "param.section": "inbox" })}`);
+    await settle(page, 1500);
+  }
   await openChatSection(page, compact);
   await v(page.getByRole("button", { name: /^Chat What to check in a payments PR with Reviewer/ })).click();
   await v(page.getByText("Amounts", { exact: false })).waitFor({ timeout: 15_000 });
@@ -9265,7 +9281,7 @@ async function rotateChat(page, label, compact) {
 async function rotatePr(page, label, compact) {
   const v = (locator) => visibleOf(page, locator);
   const button = (name) => v(page.getByRole("button", { name, exact: true }));
-  if (compact) await navTo(page, compact, /^Issues/);
+  await navTo(page, compact, /^Issues/);
   await boardReady(page);
   await openTicket(page, TICKET, "Understood, timeouts only");
   await page.getByRole("button", { name: "Open pull request lumen-demo/checkout-web number 101" }).click();
@@ -9579,13 +9595,17 @@ async function rotateSection(page, label, compact) {
   await v(page.getByRole("button", { name: /^Push notifications arrive twice.*, (un)?read$/ })).click();
   await v(page.getByRole("button", { name: /^Archive this ticket|Mark this ticket/ })).waitFor({ timeout: 15_000 }).catch(() => {});
   await settle(page, 800);
+  // The ticket itself, not only its row in the list: its own Archive or Mark button.
   const same = async () => {
     await v(page.getByText("Push notifications arrive twice", { exact: false })).waitFor({ timeout: 1500 });
-    if (!compact && !(await v(page.getByRole("tab", { name: /^Snoozed/ }).or(page.getByText("Snoozed", { exact: true }))).isVisible().catch(() => false))) {
-      // Phone-layout screens name themselves in Paseo's header instead of the tabs.
-    }
+    await v(page.getByRole("button", { name: /^Archive this ticket|Mark this ticket/ })).waitFor({ timeout: 1500 });
   };
   await rotateThrough(page, label, "the inbox ticket shown", same, { shots: "inbox" });
+  // Wide: narrowing opened the ticket as the phone's screen, still on top; back to the Inbox under it.
+  if (!compact) {
+    await page.goBack().catch(() => {});
+    await settle(page, 800);
+  }
 }
 
 // The inbox filter's "Save current filter" name.
@@ -9768,10 +9788,15 @@ async function shootRotate(context, page, label, compact) {
 async function shootRotateSteps(context, page, label, compact) {
   await rotateNewIssue(page, label, compact);
   if (!compact) await rotateSnoozeRow(page, label, compact);
-  // A ticket opened in place on a wide layout has no phone equivalent to come back to (the phone shows
-  // screens), so the screens below start from a phone. The phone pass crosses into the wide layout
-  // (844, 932 and 678 wide) and back, so each is checked on both layouts there.
-  if (!compact) return;
+  // The desktop pass starts each of these on the wide layout, with the ticket, inbox ticket or pull
+  // request shown in place, so narrowing opens them as the phone's screens (screen-top.ts).
+  if (!compact) {
+    await rotateTicket(page, label, compact);
+    await rotateSection(page, label, compact);
+    await rotatePr(page, label, compact);
+    await rotateChat(page, label, compact);
+    return;
+  }
   await rotatePickers(page, label, compact);
   await rotateSnooze(page, label, compact);
   await rotateTicket(page, label, compact);
