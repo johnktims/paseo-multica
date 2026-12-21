@@ -7,7 +7,7 @@ import { endSession, sidebarSearchSession } from "./search-session";
 import { applyNavTarget } from "./nav";
 import { selectionKey } from "./picker";
 import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, Pressable, Text, View } from "react-native";
 import { CHAT_INBOX_PREFIX, isNoticeId, type RecentTicket } from "../shared/contracts";
 import { PriorityDrawer, RunningDrawer } from "./priority-drawer";
@@ -44,6 +44,9 @@ export interface InboxViewProps {
   presentTicket?(params: PluginScreenParams): void;
   // The sidebar on a wide screen: a hardware keyboard drives its Search.
   keyboard?: boolean;
+  // Wide: the ticket the pane shows (a notification's or a chat's row: none), for a narrowing window
+  // to open as the phone's screen (screen.tsx, screen-top.ts).
+  onPaneTicket?(ticket: TicketRef | null): void;
 }
 
 let sidebarActive = false;
@@ -62,7 +65,7 @@ export function InboxScreenView(props: InboxViewProps) {
 
 // Wide layouts show a list and a ticket side by side. On a phone the sidebar presents a ticket
 // over the drawer, while the standalone Inbox opens the ticket as another screen.
-export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNavigation, beforeOpen, presentTicket, keyboard = false }: InboxViewProps) {
+export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNavigation, beforeOpen, presentTicket, keyboard = false, onPaneTicket }: InboxViewProps) {
   const colors = paletteOf(theme);
   const split = useSplitInbox();
   const [active, setActiveState] = useState(() => Boolean(beforeOpen) && sidebarActive);
@@ -169,6 +172,11 @@ export function InboxView({ theme, compact, openScreen, onNewIssue, onOpenNaviga
   const shown = selected?.issueId.startsWith(CHAT_INBOX_PREFIX) && !rows.some((row) => row.key === selectedRowKey) ? null : selected;
   // A chat's row has no ticket to give the inbox to: the list stays.
   const panes = inboxPanes(width, Boolean(shown) && !shown!.issueId.startsWith(CHAT_INBOX_PREFIX));
+  const paneTicket = !compact && shown && !shown.issueId.startsWith(CHAT_INBOX_PREFIX) && !isNoticeId(shown.issueId) ? shown : null;
+  const paneKey = paneTicket ? rowKey(paneTicket.hostId, paneTicket.issueId, paneTicket.connection) : null;
+  useEffect(() => {
+    if (!compact) onPaneTicket?.(paneTicket);
+  }, [paneKey, compact]);
   const listAlone = !compact && panes.mode === "list";
   // A local chat's row (its agent asks a permission, issue #106) opens that chat in the panel or the
   // sheet, where the permission is answered.

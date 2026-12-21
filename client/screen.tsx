@@ -31,7 +31,7 @@ import { WorkingView } from "./working-view";
 import { useShortcut } from "./shortcut-runtime";
 import { SearchView, type SearchOpen } from "./search-view";
 import { selectionKey } from "./picker";
-import { ISSUES_LIST, LIST_PARAM } from "./screen-title";
+import { INBOX_TICKET_SCOPE, ISSUES_LIST, LIST_PARAM } from "./screen-title";
 import { boardSectionFromParams, workspaceSection } from "./nav-sections";
 import { ChatHome } from "./chat-view";
 import { useChatHost, useFabInset, useOpenChat } from "./chat-panel";
@@ -42,6 +42,13 @@ import { paletteOf } from "./palette";
 import { perfMark } from "./perf";
 
 import { RAIL_WIDTH } from "./pane-layout";
+import { FLIP_MOUNT_MS, forgetPane, homeId, isTop, narrowOpens, openedCount, recallPane, rememberPane } from "./screen-top";
+
+// A narrowing home's opens: the next one waits for the screen before it to mount, at most this long,
+// then this long more.
+const NEXT_OPEN_MAX_MS = 2000;
+const NEXT_OPEN_SETTLE_MS = 150;
+import { justFlipped } from "./layout-flip";
 
 type OpenScreen = (input: PluginOpenScreenInput) => void;
 
@@ -188,6 +195,54 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
 
   showTicketRef.current = showTicket;
 
+  // Narrowing (a rotation, an iPad split) keeps what a wide layout showed in place: the home on top
+  // opens it as the phone's screens (screen-top.ts).
+  const me = homeId(here, params);
+  const flipMount = useRef(justFlipped(Date.now(), FLIP_MOUNT_MS));
+  const openedOn = paramSection === "navigation" ? "inbox" : paramSection;
+  useEffect(() => {
+    if (!layout.compact) return;
+    const pane = recallPane<OpenTicket, OpenPr>(me);
+    forgetPane(me);
+    if (!flipMount.current || !isTop(me)) return;
+    const opens = narrowOpens(pane, openedOn);
+    if (opens.length === 0) return;
+    // One at a time: each after the screen before it has mounted (and a moment more, for Paseo to
+    // put it in the browser's history), so browser Back goes through each, as the header's Back does.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelled = false;
+    const openNext = (index: number) => {
+      if (cancelled || index >= opens.length) return;
+      const item = opens[index];
+      const before = openedCount();
+      if (item.kind === "section") open(here, { screenId: "board", params: { section: item.section, at: String(Date.now()) } });
+      else if (item.kind === "ticket") showTicket(item.ticket);
+      else if (item.kind === "inbox") open(item.ticket.hostId, { screenId: "issue", params: { issueId: item.ticket.issueId, scope: INBOX_TICKET_SCOPE, ...sourceParams(item.ticket) } });
+      else showPr(item.pr.source, { repo: item.pr.repo, number: item.pr.number, issueId: item.pr.issueId ?? undefined }, item.pr.from);
+      const started = Date.now();
+      const wait = () => {
+        if (cancelled) return;
+        if (openedCount() > before || Date.now() - started > NEXT_OPEN_MAX_MS) timer = setTimeout(() => openNext(index + 1), NEXT_OPEN_SETTLE_MS);
+        else timer = setTimeout(wait, 50);
+      };
+      wait();
+    };
+    openNext(0);
+    // This home stays mounted under what it opens; only a flip back (a new mount) stops the rest.
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, []);
+  // A wide home's pane, as it opens (a flip's mount too: it shows its section then) and whenever you
+  // change it.
+  const [inboxPane, setInboxPane] = useState<OpenTicket | null>(null);
+  const firstSection = useRef(chosenSection);
+  useEffect(() => {
+    if (layout.compact) return;
+    rememberPane(me, { section: chosenSection, opened: firstSection.current, ticket, pr, inbox: inboxPane });
+  }, [chosenSection, ticket, pr, inboxPane]);
+
   // A pull request opens on its own host: in place here on wide layouts, else as its own screen.
   function showPr(source: Source, row: { repo: string; number: number; issueId?: string | undefined }, from: string) {
     setMovedNote(false);
@@ -276,7 +331,7 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
     // A phone's Chat screen (the navigation's Chat); elsewhere the chat is the sheet or the panel.
     content = <ChatHome theme={theme} compact mode="screen" newRequest={chatNewRequest} onOpenTicket={(source, issueId) => showTicket({ ...source, issueId, scope: "all" })} />;
   } else if (section === "inbox") {
-    content = <InboxScreenView key={inboxEntry} onOpenNavigation={layout.compact ? () => open(here, { screenId: "board", params: { section: "navigation" } }) : undefined} onNewIssue={newIssue} theme={theme} compact={layout.compact} openScreen={openScreen} />;
+    content = <InboxScreenView key={inboxEntry} onPaneTicket={(picked) => setInboxPane(picked ? { ...picked, scope: INBOX_TICKET_SCOPE } : null)} onOpenNavigation={layout.compact ? () => open(here, { screenId: "board", params: { section: "navigation" } }) : undefined} onNewIssue={newIssue} theme={theme} compact={layout.compact} openScreen={openScreen} />;
   } else if (section === "working") {
     content = <WorkingView theme={theme} compact={layout.compact} onOpen={(target) => showTicket({ ...target, scope: "all" })} />;
   } else if (section === "prs") {

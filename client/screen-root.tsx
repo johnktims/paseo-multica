@@ -12,7 +12,8 @@ import { SourceProvider, type Source } from "./source";
 import { PaseoNavProvider, type PaseoNavInput } from "./paseo-nav";
 import { ChatHost, type ChatHostProps } from "./chat-host";
 import { LinkOpenProvider } from "./link-chips";
-import { noteLayout } from "./layout-flip";
+import { justFlipped, noteLayout } from "./layout-flip";
+import { FLIP_MOUNT_MS, homeId, screenMounted, screenUnmounted } from "./screen-top";
 
 // Every surface of the plugin renders under this: the hosts the navigation shows, and the source
 // its components read from. A screen that shows one record (a ticket, a PR) passes `source`, from
@@ -36,6 +37,13 @@ export function ScreenRoot({ screenHost, source, pin, keys, paseo, chat, linkChi
   useActiveTickets();
   usePriorityTickets();
   useOutboxRuntime(cache);
+  // Which screen is on top, for a narrowing window (screen-top.ts): a screen, not the sidebar view.
+  const screenKey = keys ? homeId(screenHost, chat?.params ?? {}) : null;
+  useEffect(() => {
+    if (!screenKey) return;
+    screenMounted(screenKey);
+    return () => screenUnmounted(screenKey, justFlipped(Date.now(), FLIP_MOUNT_MS));
+  }, []);
   // Chips under text bodies open pull requests and tickets with the screen's openScreen (issue #126).
   const links = useMemo(() => (chat && linkChips ? { openScreen: chat.openScreen, screenHost, compact: chat.compact } : null), [chat?.openScreen, screenHost, chat?.compact, linkChips]);
   const body = (

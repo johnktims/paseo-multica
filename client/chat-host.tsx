@@ -10,6 +10,8 @@ import { useLayer } from "./layers";
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { justFlipped } from "./layout-flip";
+import { FLIP_MOUNT_MS, homeId, isTop } from "./screen-top";
 import { BackHandler, View } from "react-native";
 import type { ChatPage } from "../shared/chat-page";
 import { useChatLists, useChatPrefs } from "./chat-data";
@@ -74,6 +76,22 @@ export function ChatHost({ theme, compact, params, openScreen, viewHost: recordH
   const [hostWidth, setHostWidth] = useState(0);
   const ticketOpener = useRef<((source: Source, issueId: string) => void) | null>(null);
 
+  // The wide layout's panel was open when the window narrowed (a rotation, an iPad split): the screen
+  // on top opens the phone's sheet (screen-top.ts), so the chat stays in view.
+  const screenHost = hosts.screenHost;
+  const wasWide = useRef<boolean | null>(null);
+  useEffect(() => {
+    const flipped = compact && (wasWide.current === true || (wasWide.current === null && justFlipped(Date.now(), FLIP_MOUNT_MS)));
+    wasWide.current = !compact;
+    // A phone's Chat screen is the chat already.
+    if (!flipped || !prefs.open || params?.section === "chat") return;
+    const me = homeId(screenHost, params ?? {});
+    // After the screens a narrowing home opens have mounted.
+    const timer = setTimeout(() => {
+      if (isTop(me)) setSheetOpen(true);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [compact]);
   const open = available && (compact ? sheetOpen : prefs.open);
   const expanded = open && !compact && prefs.expanded;
 
