@@ -279,6 +279,15 @@ seed_paseo() {
   runs=$(ws "$FAKE_MULTICA_WORKDIRS/$slug" "Agent runs")
   "$paseo_bin" --host "$host" terminal create --workspace "$notes" --name "dev server" --json >/dev/null
   "$paseo_bin" --host "$host" terminal create --workspace "$runs" --name "logs" --json >/dev/null
+  # A Paseo that makes managed workspaces (0.22 and later) also gets one in no project, which the
+  # Paseo section lists under "No project"; the marker tells `screenshot.mjs --only paseo` to check it.
+  rm -f "$home/paseo-no-project"
+  if "$paseo_bin" workspace create --help 2>/dev/null | grep -q managed; then
+    if ! "$paseo_bin" --host "$host" workspace ls --json | node -e 'process.exit(JSON.parse(require("fs").readFileSync(0)).some((w) => w.name === "Scratch pad") ? 0 : 1)'; then
+      "$paseo_bin" --host "$host" workspace create --title "Scratch pad" --json >/dev/null
+    fi
+    touch "$home/paseo-no-project"
+  fi
   echo "seeded Paseo workspaces and terminals in $home"
 }
 
