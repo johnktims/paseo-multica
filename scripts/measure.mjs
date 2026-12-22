@@ -103,7 +103,9 @@ async function passOnboarding(page, compact) {
     const allow = page.getByTestId("plugin-execution-approval-allow");
     if (await skip.isVisible().catch(() => false)) await skip.click({ timeout: 2000 }).catch(() => {});
     else if (await allow.isVisible().catch(() => false)) await allow.click({ timeout: 2000 }).catch(() => {});
-    else if (compact || (await sidebarItem.isVisible().catch(() => false))) {
+    // Paseo adds the item once the plugin is allowed to run. A phone keeps it in the closed drawer, so
+    // there it only has to exist: no approval on screen yet can mean its sheet is still to come.
+    else if (compact ? (await sidebarItem.count()) > 0 : await sidebarItem.isVisible().catch(() => false)) {
       await page.waitForTimeout(500);
       if (!(await skip.isVisible().catch(() => false)) && !(await allow.isVisible().catch(() => false))) return;
     }
