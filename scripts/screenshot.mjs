@@ -7179,16 +7179,16 @@ async function shootLocalChat(context, label, compact) {
     await visible(/Fake agent is replying/).waitFor({ timeout: 15_000 });
     await say(second);
     await page.getByLabel("Your message, queued").filter({ visible: true }).first().waitFor({ timeout: 15_000 });
-    await settle(page, 300);
+    // Each reply is timed the moment it shows, whatever the script does meanwhile. settle() has no place
+    // before the clock is read: on a page that never goes network-idle it waits out Playwright's 30 s,
+    // and replies shown long before were measured as 25 s late (SWE-2870).
+    const shown = Promise.all([first, second].map((text) => visible(`Done: ${text}`).waitFor({ timeout: 40_000 }).then(() => Date.now())));
+    shown.catch(() => {}); // Awaited below; a failed shot must not leave it unhandled.
+    await page.waitForTimeout(300);
     await shoot(page, `${label}-local-chat-replying`);
-    const latencies = [];
-    for (const text of [first, second]) {
-      await visible(`Done: ${text}`).waitFor({ timeout: 40_000 });
-      const shownAt = Date.now();
-      const { lines } = await localChatLines(client, first);
-      const reply = lines.find((entry) => entry.line === `assistant: Done: ${text}`);
-      latencies.push(shownAt - reply.at);
-    }
+    const shownAt = await shown;
+    const { lines } = await localChatLines(client, first);
+    const latencies = [first, second].map((text, index) => shownAt[index] - lines.find((entry) => entry.line === `assistant: Done: ${text}`).at);
     console.log(`${label}: replies showed ${latencies.join(" ms and ")} ms after their turns ended`);
     if (latencies.some((ms) => ms > 1000)) throw new Error(`a reply took ${Math.max(...latencies)} ms to show`);
     await waitForLocalChat(client, first, answeredInOrder([first, second]), "two messages during a turn");
