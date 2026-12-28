@@ -7,7 +7,9 @@
 #   scripts/dev-daemon.sh stop
 #
 # Everything lives in $PASEO_DEV_HOME (default: $TMPDIR/paseo-multica-dev). It never touches
-# ~/.paseo or the daemon on 6767. Real services require explicit opt-in.
+# ~/.paseo or the daemon on 6767. Real services require explicit opt-in. HOME is $PASEO_DEV_HOME/user
+# for the daemon and everything it starts, since Paseo updates the skills it finds in ~/.agents,
+# ~/.claude, ~/.gemini and ~/.codex at startup whatever PASEO_HOME says.
 # Env: PASEO_DEV_PORT (default: first free port from 6800), KEEP_STATE=1 to keep fixture edits,
 # PASEO_DEV_BIN (default: `paseo` on PATH) to run another Paseo release's CLI, daemon and web UI,
 # PASEO_DEV_NO_MULTICA=1 for a host without Multica (the plugin's default connection is then local).
@@ -42,6 +44,30 @@ if [ "$home" = "$HOME/.paseo" ] || [ "$home" = "$HOME" ]; then
   exit 1
 fi
 
+# The home directory of whoever runs this: only the real gh and multica (the opt-ins) get it back.
+real_home=$HOME
+# With another HOME a version manager's shims (asdf, mise) no longer know which node to run, so the
+# node they pick now goes first.
+node_dir=$(node -p 'require("node:path").dirname(process.execPath)')
+# Found before PATH changes, so it is the one the caller's PATH names.
+paseo_bin=$(command -v "$paseo_bin" || echo "$paseo_bin")
+case "$paseo_bin" in */*) paseo_bin="$(cd "$(dirname "$paseo_bin")" && pwd)/$(basename "$paseo_bin")" ;; esac
+real_multica_bin=$(command -v "${MULTICA_CLI_PATH:-multica}" || true)
+# The gh the plugin picks by itself (GH_CANDIDATES in server/gh.ts).
+real_gh_bin=
+for candidate in /opt/homebrew/bin/gh /usr/local/bin/gh /usr/bin/gh "$(command -v gh || true)"; do
+  if [ -x "$candidate" ]; then real_gh_bin=$candidate; break; fi
+done
+export PATH="$node_dir:$PATH"
+export HOME="$home/user"
+
+# Writes $home/real-<name>/<name>, which runs the real CLI with the real home directory (its login).
+real_cli() {
+  mkdir -p "$home/real-$1"
+  printf '#!/usr/bin/env bash\nexport HOME=%q\nexec %q "$@"\n' "$real_home" "$2" >"$home/real-$1/$1"
+  chmod +x "$home/real-$1/$1"
+}
+
 # Never inherit a selector that points the paseo CLI at another daemon.
 unset PASEO_HOST PASEO_PASSWORD
 export PASEO_HOME="$home"
@@ -61,7 +87,9 @@ if [ "${PASEO_DEV_PERF:-}" = 1 ]; then export PASEO_MULTICA_PERF="$home/perf.jso
 if [ -n "${PASEO_DEV_SNOOZE_SECONDS:-}" ]; then export PASEO_MULTICA_SNOOZE_SECONDS="$PASEO_DEV_SNOOZE_SECONDS"; else unset PASEO_MULTICA_SNOOZE_SECONDS; fi
 unset PASEO_MULTICA_WORKSPACE_ID
 if [ "$real_multica" = 1 ]; then
-  unset PASEO_MULTICA_CONFIG
+  export PASEO_MULTICA_BIN="$home/real-multica/multica"
+  export PASEO_MULTICA_CONFIG="$real_home/.multica/config.json"
+  export PATH="$home/real-multica:$PATH"
 elif [ "$no_multica" = 1 ]; then
   # A host without Multica: the plugin's CLI and config point at paths that don't exist, so its
   # default connection is the local (Paseo) one. No fake API server either.
@@ -73,7 +101,8 @@ else
   export PATH="$fake:$PATH"
 fi
 if [ "$real_gh" = 1 ]; then
-  unset PASEO_GH_BIN
+  export PASEO_GH_BIN="$home/real-gh/gh"
+  export PATH="$home/real-gh:$PATH"
 else
   # The plugin prefers PASEO_GH_BIN over /usr/bin/gh and friends; PATH covers anything else.
   export PASEO_GH_BIN="$fake_gh/gh"
@@ -98,12 +127,7 @@ paseo_dev() { "$paseo_bin" --home "$home" "$@"; }
 
 # The plugin's update runs this home's paseo CLI (server/plugin-update.ts takes PASEO_CLI first), so
 # with PASEO_DEV_BIN it is that release's, never the one a parent Paseo put in the environment.
-if [ -n "${PASEO_DEV_BIN:-}" ]; then
-  case "$paseo_bin" in /*) export PASEO_CLI="$paseo_bin" ;; *) export PASEO_CLI="$(command -v "$paseo_bin")" ;; esac
-else
-  cli_path=$(command -v "$paseo_bin" || true)
-  if [ -n "$cli_path" ]; then export PASEO_CLI="$cli_path"; else unset PASEO_CLI; fi
-fi
+case "$paseo_bin" in /*) export PASEO_CLI="$paseo_bin" ;; *) unset PASEO_CLI ;; esac
 
 install_plugin() {
   # Install refuses an ID that is already configured, so drop this home's copy first (a no-op on start).
@@ -162,14 +186,21 @@ break_src() {
 }
 
 start() {
-  mkdir -p "$home/fake-multica" "$home/fake-gh" "$home/fake-agent"
+  mkdir -p "$home/fake-multica" "$home/fake-gh" "$home/fake-agent" "$HOME"
+  # Without one, zsh opens its first-run questions in every terminal.
+  touch "$HOME/.zshrc"
   if [ "$real_multica" = 1 ]; then
     # Use the same executable for discovery and for the plugin, even on a host with several CLIs.
-    PASEO_MULTICA_BIN=${MULTICA_CLI_PATH:-$(command -v multica)} || { echo "multica CLI not found" >&2; exit 1; }
-    PASEO_MULTICA_WORKSPACE_ID=$(node "$repo/scripts/real-multica.mjs")
+    [ -n "$real_multica_bin" ] || { echo "multica CLI not found" >&2; exit 1; }
+    real_cli multica "$real_multica_bin"
+    PASEO_MULTICA_WORKSPACE_ID=$(MULTICA_CLI_PATH="$PASEO_MULTICA_BIN" node "$repo/scripts/real-multica.mjs")
     [ -n "$PASEO_MULTICA_WORKSPACE_ID" ] || { echo "Refusing real Multica mode without a workspace id." >&2; exit 1; }
-    export PASEO_MULTICA_BIN PASEO_MULTICA_WORKSPACE_ID
+    export PASEO_MULTICA_WORKSPACE_ID
     echo "Real Multica on localhost, workspace ${PASEO_DEV_REAL_WORKSPACE:-testbed}" >&2
+  fi
+  if [ "$real_gh" = 1 ]; then
+    [ -n "$real_gh_bin" ] || { echo "gh not found" >&2; exit 1; }
+    real_cli gh "$real_gh_bin"
   fi
   if alive "$home/daemon.pid"; then
     if [ "${PASEO_MULTICA_WORKSPACE_ID:-}" != "$(cat "$home/real-workspace" 2>/dev/null || true)" ]; then
