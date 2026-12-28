@@ -18,7 +18,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { loadavg, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -130,6 +130,12 @@ async function attempt(set, size) {
     const script = join(dir, "scripts/dev-daemon.sh");
     if (set === "attachments") env.FAKE_MULTICA_ATTACHMENTS = "1";
     if (set === "rotate") Object.assign(env, { FAKE_GH_REPLACED_CARDS: "1", FAKE_GH_WIDE_PR: "1" });
+    // The dev-daemon.sh of an old checkout leaves HOME alone, and Paseo updates the skills it finds there.
+    if (dir !== repo) {
+      const user = join(home, "user");
+      mkdirSync(user, { recursive: true });
+      env = { ...env, HOME: user, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH}` };
+    }
     const result = spawnSync(script, ["start"], { cwd: dir, env: { ...process.env, PASEO_DEV_HOME: home, PASEO_DEV_PORT: String(port), ...env }, encoding: "utf8", timeout: 300_000 });
     started.push([dir, home, port]);
     if (result.status !== 0) throw new Error(`dev-daemon start failed: ${(result.stderr || result.stdout || "").trim().split("\n").slice(-2).join(" ")}`);
