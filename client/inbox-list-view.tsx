@@ -23,6 +23,7 @@ import { justFlipped } from "./layout-flip";
 import { useStored } from "./use-stored";
 import { usePresets } from "./inbox-preset-data";
 import { EMPTY_FILTERS } from "../shared/inbox-presets";
+import { LIST_MIN } from "./pane-layout";
 import { parseSourceKey, sourceKey } from "./source-key";
 import { useShownHosts } from "./hosts";
 import { bulkNeedsConfirm, nextAfter, EMPTY_TEXT, FILTERED_EMPTY, TAB_LABELS, menuActions, ROW_ACTION_LABELS, unreadCount, type BulkAction, type HostRow } from "./inbox-list";
@@ -83,6 +84,9 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   const tabs: readonly InboxPage[] = split ? ["inbox", "updates", "snoozed", "archived"] : INBOX_TABS;
   const [tabWidth, setTabWidth] = useState(0);
   const foldTabs = sidebar && (split || hosts.multi) && tabWidth < 450;
+  // A list pane under its minimum (a small window with Paseo's sidebar open) can't fit a tab beside the
+  // buttons: they take a line of their own under the tabs.
+  const stackActions = !sidebar && !compact && tabWidth > 0 && tabWidth < LIST_MIN;
   // At the narrowest phone width, Chat's tap target takes more space than the tabs can spare.
   const chatInToolbar = Boolean(foldTabs && tabWidth <= 340 && onOpenNavigation);
   const secondaryLabel = page === "snoozed" || page === "archived" ? TAB_LABELS[page] : undefined;
@@ -433,7 +437,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
   const oldHosts = notes.some((note) => note.includes("needs a plugin update")) ? [...new Set([...[...list.catalogs.legacy, ...list.olderSources].map((key) => parseSourceKey(key).hostId), ...list.all.filter((row) => row.legacy).map((row) => row.hostId)])] : [];
   const listActions = (
     // 44 pt icon targets on a phone need no gap between them (SWE-1677: the row fits at 320).
-    <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 0 : space[1.5] }}>
+    <View style={{ flexDirection: "row", alignItems: "center", alignSelf: stackActions ? "flex-end" : undefined, gap: compact ? 0 : space[1.5] }}>
       <Pressable accessibilityRole="button" accessibilityLabel="Create ticket" onPress={onNewIssue} style={{ padding: compact ? (heights.tap - iconSize.md) / 2 : space[1.5], borderRadius: radii.md, ...hover }}>
         <Icon name="Plus" size={iconSize.md} color={colors.textMuted} />
       </Pressable>
@@ -477,8 +481,8 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
                 <View style={{ flexDirection: "row", alignItems: "center", gap: foldTabs ? space[0.5] : space[1], height: heights.button, paddingHorizontal: foldTabs ? space[0.5] : sidebar ? space[1] : split ? space[1.5] : space[2], borderRadius: radii.md, backgroundColor: selected ? colors.selected : "transparent", ...hover }}>
                   <Text numberOfLines={foldTabs ? 1 : undefined} style={{ flexShrink: foldTabs ? 1 : undefined, color: selected ? colors.text : colors.textMuted, ...(foldTabs ? font.label : font.body), fontWeight: weight.semibold }}>{label}</Text>
                   {count > 0 && <Text style={{ color: colors.unread, ...(foldTabs ? font.label : font.body), fontWeight: weight.semibold }}>{count}</Text>}
-                  {/* The sidebar leaves "n of m" to the filter line's chips: it would wrap the tabs. */}
-                  {selected && list.filtered && !list.loading && !sidebar ? (
+                  {/* The sidebar and a pane this narrow leave "n of m" to the filter line's chips: it would wrap the tabs. */}
+                  {selected && list.filtered && !list.loading && !sidebar && !stackActions ? (
                     <Text accessibilityLabel={`${rows.length} of ${list.all.length} shown`} style={{ color: colors.textMuted, ...font.caption, fontVariant: ["tabular-nums"] }}>
                       {countText(rows.length, list.all.length)}
                     </Text>
@@ -515,9 +519,9 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
       )}
 
       <View
-        onLayout={sidebar ? (event) => setTabWidth(event.nativeEvent.layout.width) : undefined}
+        onLayout={sidebar || !compact ? (event) => setTabWidth(event.nativeEvent.layout.width) : undefined}
         style={{
-          flexDirection: "row",
+          flexDirection: stackActions ? "column" : "row",
           alignItems: sidebar || !compact ? "flex-start" : "center",
           justifyContent: "space-between",
           paddingLeft: compact ? space[2] : space[3],
