@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ActivityEvent, RunEntry, Thread } from "../shared/contracts.ts";
-import { buildTimeline, commentRunHint, formatElapsed, formatTokens, runDuration, runRowModel, waitingRunIds, workingLabel } from "./ticket-timeline.ts";
+import { formatTime } from "./format.ts";
+import { buildTimeline, commentRunHint, formatElapsed, formatTokens, runDetail, runDuration, runRowModel, runTime, waitingRunIds, workingLabel } from "./ticket-timeline.ts";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 12, minute)).toISOString();
 
@@ -141,4 +142,16 @@ test("an item's weight counts the lines of its code blocks", async () => {
   const coded = { ...long, root: { ...long.root, content: "```\nx\n```" }, replies: [{ ...long.root, id: "r1", content: "ok" }] };
   assert.equal(itemWeight({ kind: "thread", id: "t1", at: at(1), thread: coded, live: [] }), 2 + CODE_LINE_WEIGHT);
   assert.equal(itemWeight({ kind: "lines", id: "l1", lines: [], collapsed: true }), 1);
+});
+
+test("an execution log row says when its run started, or was queued, and how it went", () => {
+  const start = Date.parse(at(10));
+  assert.equal(runTime(run("r", "completed", 9, { startedAt: at(10) })), formatTime(at(10)));
+  assert.equal(runTime(run("q", "queued", 9, { startedAt: null })), formatTime(at(9)));
+  assert.equal(runDetail(run("r", "completed", 10, { completedAt: at(22), tokens: 12_900 }), start), "12m 0s · 13k tokens");
+  assert.equal(runDetail(run("r", "failed", 10, { completedAt: at(11) }), start), "1m 0s");
+  assert.equal(runDetail(run("r", "cancelled", 10, { startedAt: null }), start), null);
+  assert.equal(runDetail(run("r", "running", 10), start + 75_000), "1m 15s");
+  assert.equal(runDetail(run("r", "running", 10), start + 75_000, true), "Waiting on you");
+  assert.equal(runDetail(run("q", "queued", 10, { startedAt: null }), start), "Queued");
 });
