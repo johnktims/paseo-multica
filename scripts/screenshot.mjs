@@ -6290,6 +6290,7 @@ async function shootBoard(context, label, compact) {
   await openBoard(page, compact);
   if (compact) {
     await checkSwitcher(page, label, "board");
+    await checkHeaderTargets(page, label);
     await checkPhoneTitles(page, label);
   } else {
     await checkBoardColumns(page, label);
@@ -6361,6 +6362,55 @@ async function checkSwitcher(page, label, name) {
     if (row.strip < minStrip || row.whole.length < 2) throw new Error(`${label}: the ${name}'s status tabs get ${row.strip} px at ${width}, ${row.whole.length} whole: ${JSON.stringify(row)}`);
     console.log(`${label}: at ${width} wide the ${name}'s status tabs get ${row.strip} px (${row.whole.join(" | ")} whole), the chip ${row.chip ?? "none"} px (${row.chipLabel ?? "-"})`);
     await shoot(page, `${label}-${name}-switcher-${width}`);
+  }
+  await page.setViewportSize(original);
+  await settle(page, 600);
+}
+
+// The phone board's controls (SWE-3030): each at least 44x44, in the viewport, clear of the others, and
+// a tap anywhere in that box, its corners included, lands on it. Measured on the page, as a browser
+// ignores hitSlop. A status tab scrolled out of its strip is only measured for size.
+async function checkHeaderTargets(page, label) {
+  const original = page.viewportSize();
+  for (const [width, height] of [[390, 844], [360, 740], [320, 640]]) {
+    await page.setViewportSize({ width, height });
+    await settle(page, 800);
+    const controls = await page.evaluate(() => {
+      const shown = (el) => el.getBoundingClientRect().width > 0;
+      const wanted = [/^Choose project or folder$/, /^View: /, /^Filter by assignee/, /(working|waiting).*, show (them|all issues)$/, /^New ticket in /];
+      const buttons = [...document.querySelectorAll("[role=button][aria-label]")].filter(shown);
+      const found = wanted.map((name) => buttons.find((el) => name.test(el.getAttribute("aria-label"))) ?? String(name));
+      const missing = found.filter((el) => typeof el === "string");
+      const tabs = [...document.querySelectorAll("[role=tab][aria-label]")].filter((el) => shown(el) && /, \d+$/.test(el.getAttribute("aria-label")));
+      if (!tabs.length) missing.push("status tabs");
+      if (missing.length) return { missing };
+      let strip = tabs[0].parentElement;
+      while (!/(auto|scroll)/.test(getComputedStyle(strip).overflowX)) strip = strip.parentElement;
+      const clip = strip.getBoundingClientRect();
+      const boxes = [...found, ...tabs].map((el) => {
+        const { left, top, right, bottom, width, height } = el.getBoundingClientRect();
+        const whole = !tabs.includes(el) || (left >= clip.left - 0.5 && right <= clip.right + 0.5);
+        const points = [[(left + right) / 2, (top + bottom) / 2], [left + 2, top + 2], [right - 2, top + 2], [left + 2, bottom - 2], [right - 2, bottom - 2]];
+        const misses = whole ? points.map(([x, y]) => document.elementFromPoint(x, y)).filter((hit) => !hit || !el.contains(hit)).map((hit) => hit?.closest("[aria-label]")?.getAttribute("aria-label") ?? "nothing") : [];
+        return { name: el.getAttribute("aria-label"), left, top, right, bottom, width, height, whole, misses };
+      });
+      return { missing, boxes };
+    });
+    const fail = (what, detail) => {
+      throw new Error(`${label}: board controls at ${width}: ${what}: ${JSON.stringify(detail)}`);
+    };
+    if (controls.missing.length) fail("not shown", controls.missing);
+    const small = controls.boxes.filter((box) => box.width < 44 || box.height < 44);
+    if (small.length) fail("under 44x44", small.map((box) => `${box.name} ${Math.round(box.width)}x${Math.round(box.height)}`));
+    const whole = controls.boxes.filter((box) => box.whole);
+    for (const box of whole) {
+      if (box.left < -0.5 || box.right > width + 0.5) fail("off screen", box);
+      if (box.misses.length) fail(`a tap on ${box.name} lands on`, box.misses);
+      const over = whole.find((other) => other !== box && box.left + 0.5 < other.right && other.left + 0.5 < box.right && box.top + 0.5 < other.bottom && other.top + 0.5 < box.bottom);
+      if (over) fail("overlap", [box, over]);
+    }
+    console.log(`${label}: at ${width} wide all ${controls.boxes.length} board controls are at least 44x44 and apart (${controls.boxes.map((box) => `${box.name} ${Math.round(box.width)}x${Math.round(box.height)}`).join(" | ")})`);
+    if (width === 320) await shoot(page, `${label}-board-targets-320`);
   }
   await page.setViewportSize(original);
   await settle(page, 600);
