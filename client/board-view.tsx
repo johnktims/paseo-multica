@@ -15,7 +15,7 @@ import { timeAgo } from "./format";
 import { useShortcut, useShortcutScope } from "./shortcut-runtime";
 
 import { BOARD_STEP, COLUMN_GAP, COLUMN_LABELS, columnsToRight, columnWidthFor, groupByCategory, settledCount, shortCardAge } from "./board";
-import { TapTarget } from "./tap-target";
+import { TapFace, TapTarget } from "./tap-target";
 import { avatarSize, cardMetrics, font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 import { countRender } from "./perf";
@@ -300,12 +300,13 @@ function ColumnPill({ theme, category, count, selected, onPress }: { theme: Plug
   const colors = paletteOf(theme);
   const label = COLUMN_LABELS[category] ?? category;
   return (
-    <Pressable
+    <TapFace
+      compact
       accessibilityRole="tab"
       accessibilityLabel={`${label}, ${count}`}
       accessibilityState={{ selected }}
       onPress={onPress}
-      style={{
+      face={() => ({
         flexDirection: "row",
         alignItems: "center",
         gap: space[1],
@@ -315,12 +316,12 @@ function ColumnPill({ theme, category, count, selected, onPress }: { theme: Plug
         borderWidth: 1,
         borderColor: selected ? colors.border : "transparent",
         backgroundColor: selected ? colors.surface : colors.control,
-      }}
+      })}
     >
       <StatusIcon theme={theme} category={category} size={iconSize.xs} />
       <Text style={{ color: selected ? colors.text : colors.textMuted, ...font.caption, fontWeight: selected ? weight.semibold : weight.regular }}>{label}</Text>
       <Text style={{ color: colors.textMuted, ...font.caption }}>{count}</Text>
-    </Pressable>
+    </TapFace>
   );
 }
 
@@ -377,11 +378,12 @@ export function BoardView({ theme, compact, issues, showDone, limit, onShowMore,
     const hidden = Math.max(0, active.issues.length - limit);
     if (moreRef) moreRef.current = hidden > 0 ? onShowMore : null;
     return (
-      <View style={{ gap: space[2] }}>
+      <View>
         {/* One row (issue #111): the status tabs, then the accessory (the working chip) and New in the
             active column. The tabs get the width those leave and clip to it, so pills never slide
             under them; a fade marks that there is more to scroll to. The selected tab names the
-            column and its count, so no row of its own repeats them. */}
+            column and its count, so no row of its own repeats them. Every control is a 44 pt target
+            drawn smaller, so the row needs no gap under it, and New's box starts where the chip's ends. */}
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1.5], zIndex: 20 }}>
           <View style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
             <HostScrollView ref={tabsRef} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space[1], paddingRight: FADE_WIDTH }}>
@@ -393,7 +395,7 @@ export function BoardView({ theme, compact, issues, showDone, limit, onShowMore,
           </View>
           {switcherAccessory}
           {onCreateInColumn && (
-            <TapTarget size={heights.chip} label={`New ticket in ${COLUMN_LABELS[active.category] ?? active.category}`} onPress={() => onCreateInColumn(active.category)} face={(pressed) => ({ borderRadius: radii.md, backgroundColor: pressed ? paletteOf(theme).pressed : "transparent" })}>
+            <TapTarget size={heights.chip} label={`New ticket in ${COLUMN_LABELS[active.category] ?? active.category}`} onPress={() => onCreateInColumn(active.category)} style={{ marginLeft: -space[1.5] }} face={(pressed) => ({ borderRadius: radii.md, backgroundColor: pressed ? paletteOf(theme).pressed : "transparent" })}>
               <Icon name="Plus" size={iconSize.md} color={paletteOf(theme).textMuted} />
             </TapTarget>
           )}

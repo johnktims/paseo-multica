@@ -7,22 +7,24 @@ import { Avatar } from "./avatar";
 import { VIEW_LABELS, workingChipText } from "./views";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { TAP_SIZE, TapFace } from "./tap-target";
 
 const VIEW_ICONS: Record<BoardViewName, string> = { all: "LayoutGrid", mine: "UserRound", working: "Activity" };
 
 // "All issues ▾": a small menu of the board's views, anchored under the button.
-export function ViewSwitcher({ theme, view, onChange }: { theme: PluginTheme; view: BoardViewName; onChange(view: BoardViewName): void }) {
+export function ViewSwitcher({ theme, view, compact = false, onChange }: { theme: PluginTheme; view: BoardViewName; compact?: boolean; onChange(view: BoardViewName): void }) {
   const colors = paletteOf(theme);
   const [open, setOpen] = useState(false);
   return (
     <View style={{ zIndex: 30 }}>
-      <Pressable
+      <TapFace
+        compact={compact}
         accessibilityRole="button"
         accessibilityLabel={`View: ${VIEW_LABELS[view]}`}
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen(!open)}
         hitSlop={4}
-        style={({ pressed }) => ({
+        face={(pressed) => ({
           flexDirection: "row",
           alignItems: "center",
           gap: space[1],
@@ -39,13 +41,14 @@ export function ViewSwitcher({ theme, view, onChange }: { theme: PluginTheme; vi
           {VIEW_LABELS[view]}
         </Text>
         <Icon name={open ? "ChevronUp" : "ChevronDown"} size={iconSize.sm} color={colors.textMuted} />
-      </Pressable>
+      </TapFace>
       {open && (
         <View
           accessibilityRole="menu"
           style={{
             position: "absolute",
-            top: 34,
+            // 6 under the button as drawn.
+            top: (compact ? (TAP_SIZE + heights.button) / 2 : heights.button) + 6,
             left: 0,
             minWidth: 170,
             paddingVertical: space[1],
@@ -92,19 +95,21 @@ export function ViewSwitcher({ theme, view, onChange }: { theme: PluginTheme; vi
 // "N working" with the busiest agent's avatar; "1 waiting · 2 working" when an agent is waiting on
 // you (its count in the warning colour). Tapping it toggles the Working view. `compact` (a phone's
 // status-tab row, issue #154): the avatar and the count of agents at work, with a warning dot when one
-// waits on you, so the status tabs keep the row; its label still says it all.
-export function WorkingChip({ theme, count, waiting = 0, agentName, selected, compact = false, onPress }: { theme: PluginTheme; count: number; waiting?: number; agentName?: string; selected: boolean; compact?: boolean; onPress(): void }) {
+// waits on you, so the status tabs keep the row; its label still says it all. `tap`: a phone's 44 pt
+// target around it (a squeezed wide header is `compact` too, without it).
+export function WorkingChip({ theme, count, waiting = 0, agentName, selected, compact = false, tap = false, onPress }: { theme: PluginTheme; count: number; waiting?: number; agentName?: string; selected: boolean; compact?: boolean; tap?: boolean; onPress(): void }) {
   const colors = paletteOf(theme);
   if (count + waiting === 0) return null;
   const text = workingChipText(count, waiting);
   return (
-    <Pressable
+    <TapFace
+      compact={tap}
       accessibilityRole="button"
       accessibilityLabel={selected ? `${text}, show all issues` : `${text}, show them`}
       accessibilityState={{ selected }}
       onPress={onPress}
       hitSlop={4}
-      style={({ pressed }) => ({
+      face={(pressed) => ({
         flexDirection: "row",
         alignItems: "center",
         gap: space[1],
@@ -139,6 +144,6 @@ export function WorkingChip({ theme, count, waiting = 0, agentName, selected, co
           ) : null}
         </>
       )}
-    </Pressable>
+    </TapFace>
   );
 }

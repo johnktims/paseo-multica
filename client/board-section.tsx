@@ -316,12 +316,13 @@ export function BoardSection({ theme, layout, onInbox, onShowTicket, pickerReque
       agentName={workingAgent && (agentEmojiFor(visibleIssues ?? [], workingAgent) ?? workingAgent)}
       selected={view === "working"}
       compact={layout.compact || tight}
+      tap={layout.compact}
       onPress={() => setView(view === "working" ? "all" : "working")}
     />
   );
   // When the board last loaded: the filter's hint and the top of its dialog, not a line of its own.
   const updated = active.dataUpdatedAt > 0 && !error ? `Updated ${formatTime(active.dataUpdatedAt)}` : undefined;
-  const filterButton = boardData && me ? <AssigneeFilterButton theme={theme} issues={boardData} me={me} updated={updated} /> : null;
+  const filterButton = boardData && me ? <AssigneeFilterButton theme={theme} issues={boardData} me={me} updated={updated} compact={layout.compact} /> : null;
   const favorites =
     pinnedIds.size > 0 && tree.data ? (
       <HostScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space[1.5], alignItems: "center", paddingHorizontal: layout.compact ? space[2] : 0, paddingVertical: layout.compact ? space[1] : 0 }}>
@@ -411,7 +412,8 @@ export function BoardSection({ theme, layout, onInbox, onShowTicket, pickerReque
       <View style={{ gap: space[2], ...(layout.compact ? null : { flex: 1, minHeight: 0 }) }}>
       {layout.compact ? (
         // On phones the pickers and status tabs scroll under the fixed actions.
-        <View style={{ zIndex: 20 }}>
+        // Their 44 pt boxes hold the space around them, so the status tabs' row follows without the gap.
+        <View style={{ zIndex: 20, marginBottom: -space[2] }}>
           <Picker
             theme={theme}
             tree={tree.data}
@@ -423,7 +425,7 @@ export function BoardSection({ theme, layout, onInbox, onShowTicket, pickerReque
             openRequest={pickerRequest}
             accessory={
               <>
-                <ViewSwitcher theme={theme} view={view} onChange={setView} />
+                <ViewSwitcher theme={theme} view={view} compact onChange={setView} />
                 {filterButton}
               </>
             }

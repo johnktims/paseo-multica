@@ -11,6 +11,7 @@ import { assigneeOptions, DEFAULT_ASSIGNEE_FILTER, matchesAssignees, selectedKey
 import { useUpdateViewPrefs, useViewPrefs } from "./view-prefs";
 import { font, heights, iconSize, radii, space } from "./tokens";
 import { paletteOf } from "./palette";
+import { TapFace } from "./tap-target";
 
 export function useMe(): Me | undefined {
   const qk = useKey();
@@ -68,7 +69,7 @@ export function AssigneeChips({ theme, issues, me, onToggle, wrap = false }: { t
 // The board's single filter button: opens the assignee chips in a sheet (phone) or dialog (wide).
 // Marked with an accent dot while it hides someone. `updated` ("Updated 03:29 AM", when the board
 // last loaded) is its hint and the dialog's first line; the header has no room for it.
-export function AssigneeFilterButton({ theme, issues, me, updated }: { theme: PluginTheme; issues: IssueCard[]; me: Me; updated?: string }) {
+export function AssigneeFilterButton({ theme, issues, me, updated, compact = false }: { theme: PluginTheme; issues: IssueCard[]; me: Me; updated?: string; compact?: boolean }) {
   const updateViewPrefs = useUpdateViewPrefs();
   const colors = paletteOf(theme);
   const [open, setOpen] = useState(false);
@@ -87,13 +88,17 @@ export function AssigneeFilterButton({ theme, issues, me, updated }: { theme: Pl
   );
   return (
     <>
-      <Pressable
+      <TapFace
+        compact={compact}
         accessibilityRole="button"
         accessibilityLabel={narrowed ? "Filter by assignee, filtered" : "Filter by assignee"}
         accessibilityHint={updated}
         onPress={() => setOpen(true)}
         hitSlop={4}
-        style={({ pressed }) => ({
+        // At the end of the phone's row: it reaches over the row's gap and into the page's margin, so the
+        // button is drawn in line with the cards' edge.
+        style={{ alignItems: "center", marginLeft: -space[1], marginRight: -space[2] }}
+        face={(pressed) => ({
           width: heights.button,
           height: heights.button,
           alignItems: "center",
@@ -105,7 +110,7 @@ export function AssigneeFilterButton({ theme, issues, me, updated }: { theme: Pl
         })}
       >
         <Icon name="ListFilter" size={iconSize.md} color={narrowed ? colors.brand : colors.textMuted} />
-      </Pressable>
+      </TapFace>
       <Modal title="Filter by assignee" icon={<Icon name="ListFilter" size={iconSize.lg} color={colors.text} />} open={open} onOpenChange={setOpen}>
         <Modal.Content style={{ backgroundColor: colors.dialog }}>
           {updated ? <Text style={{ ...font.caption, color: colors.textMuted }}>Board {updated.charAt(0).toLowerCase() + updated.slice(1)}</Text> : null}

@@ -8,6 +8,7 @@ import { searchTree } from "./fuzzy";
 import { StarIcon } from "./star";
 import { font, heights, iconSize, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
+import { TapFace } from "./tap-target";
 
 export type Selection = { kind: "all" } | { kind: "folder"; id: string } | { kind: "project"; id: string };
 
@@ -227,15 +228,15 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
   return (
     <View style={fit ? { maxWidth: FIT_MAX_WIDTH, flexShrink: 1, minWidth: FIT_MIN_WIDTH, zIndex: 40 } : undefined}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
-      <Pressable
+      <TapFace
+        compact={!fit}
         accessibilityRole="button"
         accessibilityLabel="Choose project or folder"
         accessibilityState={{ expanded: open }}
         onPress={openPicker}
-        style={{
-          flex: fit ? undefined : 1,
-          flexShrink: 1,
-          minWidth: 0,
+        style={{ flex: 1, minWidth: 0 }}
+        face={() => ({
+          ...(fit ? { flexShrink: 1, minWidth: 0 } : null),
           flexDirection: "row",
           alignItems: "center",
           gap: fit ? space[1] : space[2],
@@ -245,13 +246,13 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
           borderColor: open && fit ? colors.selectedBorder : colors.border,
           borderRadius: fit ? radii.md : radii.lg,
           backgroundColor: colors.surface,
-        }}
+        })}
       >
         <Text numberOfLines={1} style={{ ...(fit ? font.label : font.body), flex: fit ? undefined : 1, flexShrink: 1, color: colors.text, fontWeight: weight.semibold }}>
           {selectionLabel(tree, selection)}
         </Text>
         <Icon name={open ? "ChevronUp" : "ChevronDown"} size={fit ? iconSize.sm : iconSize.md} color={colors.textMuted} />
-      </Pressable>
+      </TapFace>
       {accessory}
       </View>
       {open && tree && (
@@ -271,7 +272,7 @@ export function Picker({ theme, tree, selection, onSelect, pinnedIds, onTogglePi
                   maxHeight: FIT_LIST_MAX_HEIGHT,
                   ...colors.popoverShadow,
                 }
-              : { marginTop: space[1] }),
+              : null),
           }}
         >
           <ListFrame fit={fit}>
