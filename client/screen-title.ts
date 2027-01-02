@@ -3,7 +3,7 @@
 // sub-issues elsewhere), so on a phone it names the list it was opened from ("Inbox", "Issues") and
 // the page's own context row names the ticket shown. Older links (no `list`) keep "KEY · title".
 
-import { boardSectionFromParams } from "./nav-sections.ts";
+import { boardSectionFromParams, type Section } from "./nav-sections.ts";
 
 export const INBOX_TICKET_SCOPE = "inbox-ticket";
 // The param a phone's ticket openers set to the list's name.
@@ -27,7 +27,8 @@ export function titleKey(params: Record<string, string | undefined>): string | u
 }
 
 // The board screen's title (issue #154): a phone shows it in Paseo's header bar, so each section names
-// itself, and a screen the host picker moved keeps "Multica".
+// itself, and a screen the host picker moved keeps "Multica". `shown`: the section a wide layout
+// switched to in place (wide-sections.ts), instead of the one it was opened with.
 
 const SECTION_TITLES: Record<string, string> = {
   search: "Search",
@@ -43,9 +44,9 @@ export function sectionTitle(section: string | undefined): string {
   return (section && SECTION_TITLES[section]) ?? "Multica";
 }
 
-export function boardScreenTitle(params: Record<string, string | undefined>, opts: { moved: boolean; inboxInSidebar?: boolean }): string {
+export function boardScreenTitle(params: Record<string, string | undefined>, opts: { moved: boolean; inboxInSidebar?: boolean; shown?: Section }): string {
   if (opts.moved) return "Multica";
-  const section = boardSectionFromParams(params);
+  const section = opts.shown ?? boardSectionFromParams(params);
   if (opts.inboxInSidebar && section === "inbox") return "Multica";
   return sectionTitle(section);
 }

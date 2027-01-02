@@ -20,6 +20,7 @@ import { updateViewSettings } from "./client/view-prefs";
 import { movedByPicker } from "./client/routing";
 import { ownHostId } from "./client/host-links";
 import { boardScreenTitle, issueScreenTitle } from "./client/screen-title";
+import { onWideSectionChange, wideSectionOf } from "./client/wide-sections";
 import { SettingsChatRow } from "./client/chat-sidebar";
 import { PASEO_THEMES, usePaletteTheme } from "./client/palette";
 import { usePaletteSource } from "./client/appearance";
@@ -59,25 +60,33 @@ export default function contribute(client: PluginClientContext) {
   const stopLink = registerInstallation(client);
   // Paseo works a screen's title out once per contribution and params, and on a cold link that is
   // before the sidebar view mounts and takes the Inbox. So when the sidebar takes or releases it,
-  // the two screens whose titles depend on it are added again, and Paseo asks their titles anew.
-  const addTitledScreens = () => [
+  // the two screens whose titles depend on it are added again, and Paseo asks their titles anew. The
+  // board screen is also added again when a wide layout switches its section in place.
+  const addBoardScreen = () =>
     client.addScreen({
       id: "board",
       // A phone shows the title in its header bar: each section names itself (issue #154).
-      title: (params) => boardScreenTitle(params, { moved: movedHere(params), inboxInSidebar: inboxSidebarNow() }),
+      title: (params) => boardScreenTitle(params, { moved: movedHere(params), inboxInSidebar: inboxSidebarNow(), shown: wideSectionOf(params) }),
       Component: BoardScreen,
-    }),
+    });
+  const addIssueScreen = () =>
     client.addScreen({
       id: "issue",
       title: (params) => issueScreenTitle(params, { moved: movedHere(params), inboxList: isInboxScope(params.scope), inboxInSidebar: inboxSidebarNow() }),
       Component: TicketScreen,
-    }),
-  ];
-  let titledScreens = addTitledScreens();
-  const stopTitles = onInboxSidebarChange(() => {
-    for (const stop of titledScreens) stop();
-    titledScreens = addTitledScreens();
+    });
+  let stopBoard = addBoardScreen();
+  let stopIssue = addIssueScreen();
+  const retitleBoard = () => {
+    stopBoard();
+    stopBoard = addBoardScreen();
+  };
+  const stopSidebarTitles = onInboxSidebarChange(() => {
+    retitleBoard();
+    stopIssue();
+    stopIssue = addIssueScreen();
   });
+  const stopSectionTitles = onWideSectionChange(retitleBoard);
   // A phone shows the title in its header bar, so it names the pull request ("checkout-web#101").
   client.addScreen({ id: "pr", title: (params) => (movedHere(params) ? "Pull requests" : params.repo && params.number ? `${params.repo.split("/").pop()}#${params.number}` : "Pull request"), Component: themed((props) => <PrScreen {...props} openScreen={client.openScreen} />) });
   client.addSidebarHeaderItem({ id: "board", title: "Multica", Component: MulticaItem });
@@ -133,8 +142,10 @@ export default function contribute(client: PluginClientContext) {
   const stopThemes = typeof client.addTheme === "function" ? PASEO_THEMES.map((theme) => client.addTheme({ ...theme, colors: { ...theme.colors } })) : [];
   const stopLive = connectLive();
   return () => {
-    stopTitles();
-    for (const stop of titledScreens) stop();
+    stopSidebarTitles();
+    stopSectionTitles();
+    stopBoard();
+    stopIssue();
     for (const stop of stopThemes) stop();
     stopShortcuts();
     stopLive();
