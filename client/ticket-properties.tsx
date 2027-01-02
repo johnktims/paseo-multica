@@ -13,7 +13,7 @@ import { StatusIcon } from "./status-icon";
 import { TicketDetails, type FieldRequest } from "./ticket-details";
 import { ArchiveWorkspace } from "./ticket-heading";
 import { useIsLocal } from "./local";
-import { formatTokens, isActive, runDuration } from "./ticket-timeline";
+import { isActive, runDetail, runTime } from "./ticket-timeline";
 import { font, heights, iconSize, panels, radii, space, weight } from "./tokens";
 import { paletteOf } from "./palette";
 
@@ -115,28 +115,30 @@ export function TicketProperties({ theme, compact = false, issue, runs, waiting,
       {newestFirst.map((run) => {
         const active = isActive(run);
         const waits = active && run.status !== "queued" && Boolean(waiting?.has(run.id));
-        const duration = runDuration(run, now);
-        const detail = active
-          ? run.status === "queued"
-            ? "Queued"
-            : waits
-              ? "Waiting on you"
-              : duration
-          : [duration, run.tokens !== null ? formatTokens(run.tokens) : null].filter(Boolean).join(" · ");
+        const time = runTime(run);
+        const detail = runDetail(run, now, waits);
+        // Two lines, so a narrow panel has room for what started the run and when.
         return (
-          <View key={run.id} accessibilityLabel={`${run.trigger}, ${run.agentName}, ${waits ? "waiting on you" : run.status}`} style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: heights.button }}>
-            {waits ? (
-              <Icon name="ShieldAlert" size={iconSize.sm} color={colors.warning} />
-            ) : active && run.status !== "queued" ? (
-              <Spinner size={iconSize.sm} color={colors.working} />
-            ) : (
-              <Icon name={RUN_STATE_ICONS[run.status] ?? "Circle"} size={iconSize.sm} color={run.status === "failed" ? colors.danger : colors.textMuted} />
-            )}
-            <Text numberOfLines={1} style={{ flex: 1, color: colors.text, ...font.label }}>
-              {run.trigger}
-              <Text style={{ color: colors.textMuted }}> · {run.agentName}</Text>
-            </Text>
-            {detail ? <Text style={{ color: waits ? colors.warningText : colors.textMuted, ...font.caption, fontVariant: ["tabular-nums"] }}>{detail}</Text> : null}
+          <View key={run.id} accessibilityLabel={`${run.trigger}, ${time}, ${run.agentName}, ${waits ? "waiting on you" : run.status}`} style={{ flexDirection: "row", gap: space[2], paddingVertical: space[1] }}>
+            <View style={{ height: font.label.lineHeight, justifyContent: "center" }}>
+              {waits ? (
+                <Icon name="ShieldAlert" size={iconSize.sm} color={colors.warning} />
+              ) : active && run.status !== "queued" ? (
+                <Spinner size={iconSize.sm} color={colors.working} />
+              ) : (
+                <Icon name={RUN_STATE_ICONS[run.status] ?? "Circle"} size={iconSize.sm} color={run.status === "failed" ? colors.danger : colors.textMuted} />
+              )}
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text numberOfLines={2} style={{ color: colors.text, ...font.label }}>
+                {run.trigger}
+                <Text style={{ color: colors.textMuted }}> · {run.agentName}</Text>
+              </Text>
+              <Text style={{ color: colors.textMuted, ...font.caption, fontVariant: ["tabular-nums"] }}>
+                {time}
+                {detail ? <Text style={{ color: waits ? colors.warningText : colors.textMuted }}> · {detail}</Text> : null}
+              </Text>
+            </View>
           </View>
         );
       })}

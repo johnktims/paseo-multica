@@ -40,7 +40,8 @@ const { values } = parseArgs({
 // fixtures, `--second-home`), two+paseo (the same, both seeded with seed-paseo), paseo (one daemon,
 // seed-paseo), local (a host without Multica, seed-local), local-bare (the same, not seeded), local+snooze
 // (the same with a 20 s snooze), seeded (a Multica host and seed-local), old (a second host running the
-// plugin from before #141), scaled (one fake daemon with FAKE_MULTICA_SCALE=500), update (issue #189:
+// plugin from before #141), scaled (one fake daemon with FAKE_MULTICA_SCALE=500), heavy (one with
+// FAKE_MULTICA_HEAVY=1 and FAKE_MULTICA_SCALE=80), update (issue #189:
 // this host installed from a Git repository one commit behind, `install-git` then `bump`; Build box
 // with the Operations fixtures on a folder install, `--second-home`; Old box on the plugin from before
 // #189, `--third-home`).
@@ -53,6 +54,7 @@ const SETS = {
   "inbox-home": "plain", notices: "plain", rotate: "plain", uploads: "plain",
   "chat-everywhere": "paseo",
   board: "scaled",
+  "run-log": "heavy",
   attachments: "two", hosts: "two", down: "two", search: "two", hop: "two", "slow-host": "two",
   paseo: "two+paseo", command: "two+paseo",
   local: "seeded",
@@ -165,7 +167,7 @@ async function attempt(set, size) {
       startAt(old, homeB, ports[1], { FAKE_MULTICA_FIXTURES: "ops" });
       startAt(repo, homeA, ports[0]);
     } else {
-      startAt(repo, homeA, ports[0], { ...(noMultica ? { PASEO_DEV_NO_MULTICA: "1" } : {}), ...snooze, ...(kind === "scaled" ? { FAKE_MULTICA_SCALE: "500" } : {}) });
+      startAt(repo, homeA, ports[0], { ...(noMultica ? { PASEO_DEV_NO_MULTICA: "1" } : {}), ...snooze, ...(kind === "scaled" ? { FAKE_MULTICA_SCALE: "500" } : {}), ...(kind === "heavy" ? { FAKE_MULTICA_HEAVY: "1", FAKE_MULTICA_SCALE: "80" } : {}) });
       if (kind === "two" || kind === "two+paseo") startAt(repo, homeB, ports[1], { FAKE_MULTICA_FIXTURES: "ops" });
     }
     if (kind === "paseo" || kind === "two+paseo") {

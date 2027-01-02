@@ -404,6 +404,40 @@ async function shootCommentPaging(page, label) {
   console.log(`${label}: a 240-comment ticket opened with a bounded window, jumped to the newest one and loaded an older page`);
 }
 
+// The execution log on a ticket with 40 finished runs, one running and one queued (SWE-3029): every
+// row whole, with its time, and no two alike. Use FAKE_MULTICA_HEAVY=1 and FAKE_MULTICA_SCALE=80.
+async function shootRunLog(page, label, compact) {
+  const state = fakeState();
+  const long = state.issues.find((issue) => issue.title === "Long thread: roll out payment retries");
+  if (!long) throw new Error("Start the dev daemon with FAKE_MULTICA_HEAVY=1 and FAKE_MULTICA_SCALE=80");
+  const finished = state.runs.filter((run) => run.issue_id === long.id);
+  const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const live = (id, status, started) => ({ ...finished[0], id, status, usage: [], created_at: ago(3), started_at: started, completed_at: null });
+  state.runs.push(live("run-log-running", "running", ago(2)), live("run-log-queued", "queued", null));
+  writeFileSync(join(home, "fake-multica", "state.json"), JSON.stringify(state));
+  const serverId = readFileSync(join(home, "server-id"), "utf8").trim();
+  const params = new URLSearchParams({ "param.issueId": long.id, "param.scope": "all", "param.connection": "default" });
+  await page.goto(`${url}h/${serverId}/plugin/multica/surface/issue?${params}`);
+  if (compact) await page.getByRole("button", { name: "Show properties" }).click({ timeout: 30_000 });
+  const heading = page.getByText("Execution log", { exact: true }).filter({ visible: true }).first();
+  await heading.waitFor({ timeout: 30_000 });
+  const rows = page.getByLabel(/, (Builder|Reviewer), (completed|failed|running|queued)$/).filter({ visible: true });
+  await waitUntil(async () => (await rows.count()) === finished.length + 2, `the log lists ${finished.length + 2} runs`);
+  const seen = await rows.evaluateAll((items) => items.map((row) => ({
+    text: row.innerText.replace(/\s+/g, " "),
+    cut: [row, ...row.querySelectorAll("*")].some((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0 || el.scrollHeight > el.clientHeight + 1 && el.clientHeight > 0),
+  })));
+  const cut = seen.filter((row) => row.cut);
+  if (cut.length) throw new Error(`${cut.length} of ${seen.length} execution log rows are cut, such as ${JSON.stringify(cut[0].text)}`);
+  const timeless = seen.filter((row) => !/\d{1,2}:\d{2}/.test(row.text));
+  if (timeless.length) throw new Error(`${timeless.length} execution log rows don't say when they ran, such as ${JSON.stringify(timeless[0].text)}`);
+  if (new Set(seen.map((row) => row.text)).size !== seen.length) throw new Error("two execution log rows read the same");
+  console.log(`${label}: ${seen.length} execution log rows, each whole and different: ${JSON.stringify(seen.slice(0, 3).map((row) => row.text))}`);
+  await heading.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await settle(page, 600);
+  await shoot(page, `${label}-run-log`);
+}
+
 // The ticket page: LUM-1 has a running agent, LUM-3 older activities and a review thread.
 async function checkReplyRow(page, label, compact) {
   await openTicket(page, TICKET, "Understood, timeouts only");
@@ -6982,12 +7016,19 @@ async function shootLocalWaiting(context, label, compact) {
   await page.waitForTimeout(2500);
   if ((await waitingRow.innerText()) !== rowText) throw new Error(`the waiting run row changed: ${JSON.stringify(rowText)} then ${JSON.stringify(await waitingRow.innerText())}`);
   if (/\d+s\b/.test(rowText)) throw new Error(`the waiting run row shows a time: ${JSON.stringify(rowText)}`);
-  // The execution log, where the ticket shows its properties beside it.
-  const log = await visible("Execution log").isVisible().catch(() => false);
-  if (log) await page.getByLabel(/, Fake agent, waiting on you$/).filter({ visible: true }).first().waitFor({ timeout: 5_000 });
-  console.log(`${label}: the thread's run row, the line under the comment${log ? " and the execution log" : ""} wait, still`);
   await settle(page, 1000);
   await shoot(page, `${label}-local-waiting-ticket`);
+  // The execution log's row, with the properties shown: when the run started, and that it waits.
+  await page.getByRole("button", { name: "Show properties" }).filter({ visible: true }).first().click();
+  const logRow = page.getByLabel(/, Fake agent, waiting on you$/).filter({ visible: true }).first();
+  await logRow.waitFor({ timeout: 5_000 });
+  const logText = (await logRow.innerText()).replace(/\s+/g, " ");
+  if (!/\d{1,2}:\d{2}.* · Waiting on you$/.test(logText)) throw new Error(`the waiting run's execution log row reads ${JSON.stringify(logText)}`);
+  await logRow.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await settle(page, 600);
+  await shoot(page, `${label}-local-waiting-log`);
+  await page.getByRole("button", { name: "Hide properties" }).filter({ visible: true }).first().click();
+  console.log(`${label}: the thread's run row, the line under the comment and the execution log (${JSON.stringify(logText)}) wait, still`);
   agentControl({ delayMs: 15_000 });
   try {
     const clicked = Date.now();
@@ -10962,6 +11003,11 @@ try {
     }
     if (only === "comment-paging") {
       await shootCommentPaging(page, label);
+      await context.close();
+      continue;
+    }
+    if (only === "run-log") {
+      await shootRunLog(page, label, compact);
       await context.close();
       continue;
     }

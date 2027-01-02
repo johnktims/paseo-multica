@@ -1,6 +1,7 @@
 // Pure model of the ticket page's Activity section: comments, system events and runs merged in
 // time order, runs of consecutive events grouped, and the small formatting the live run row needs.
 import type { ActivityEvent, RunEntry, Thread } from "../shared/contracts.ts";
+import { formatTime } from "./format.ts";
 
 export const ACTIVE_RUN_STATUSES = ["queued", "dispatched", "running", "waiting_local_directory"];
 
@@ -153,11 +154,26 @@ export function workingLabel(runs: RunEntry[]): string | null {
   return names.length === 1 ? `${names[0]} is working` : `${names.length} agents working`;
 }
 
-// One line per run in the execution log; finished runs show their duration and tokens.
+// How long a run has taken, or took; null before it starts.
 export function runDuration(run: RunEntry, now = Date.now()): string | null {
   if (!run.startedAt) return null;
   const end = run.completedAt ? Date.parse(run.completedAt) : now;
   return formatElapsed(end - Date.parse(run.startedAt));
+}
+
+// When an execution log row's run started, or was queued when it hasn't.
+export function runTime(run: RunEntry): string {
+  return formatTime(run.startedAt ?? run.createdAt);
+}
+
+// The rest of an execution log row's second line, after its time: a finished run's duration and
+// tokens, or what one in flight is doing. `waiting`: it waits on you for a permission.
+export function runDetail(run: RunEntry, now = Date.now(), waiting = false): string | null {
+  if (run.status === "queued") return "Queued";
+  if (waiting) return "Waiting on you";
+  const duration = runDuration(run, now);
+  if (isActive(run)) return duration;
+  return [duration, run.tokens !== null ? formatTokens(run.tokens) : null].filter(Boolean).join(" · ") || null;
 }
 
 // The timeline line for a finished run, after the agent's name.
