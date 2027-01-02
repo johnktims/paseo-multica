@@ -10118,6 +10118,28 @@ async function checkToolbarFits(page, names, extra, what, within = null) {
   }
 }
 
+// Every Inbox tab on a wide layout is whole and clickable (SWE-3027: Archived was cut through beside
+// Create, in a sideways strip a mouse can't scroll), and so are the row's buttons. A box alone doesn't
+// show clipping or overlap, so points across each one must land on it, and no two may overlap.
+async function checkWideTabs(page, names, what) {
+  const targets = [
+    ...names.map((name) => [`Show ${name}`, page.getByRole("tab", { name: `Show ${name}`, exact: true })]),
+    ...["Create ticket", "Inbox actions"].map((name) => [name, page.getByRole("button", { name, exact: true })]),
+  ];
+  const boxes = [];
+  for (const [name, locator] of targets) {
+    const box = await locator.filter({ visible: true }).first().boundingBox();
+    if (!box) throw new Error(`${what}: ${name} isn't shown`);
+    const hits = await page.evaluate((points) => points.map(([x, y]) => document.elementFromPoint(x, y)?.closest("[aria-label]")?.getAttribute("aria-label") ?? null),
+      [3, box.width / 2, box.width - 3].map((x) => [box.x + x, box.y + box.height / 2]));
+    if (hits.some((hit) => hit !== name)) throw new Error(`${what}: ${name} is cut off or covered: ${JSON.stringify({ box, hits })}`);
+    for (const other of boxes) {
+      if (box.x + 0.5 < other.x + other.width && other.x + 0.5 < box.x + box.width && box.y + 0.5 < other.y + other.height && other.y + 0.5 < box.y + box.height) throw new Error(`${what}: ${name} and ${other.name} overlap: ${JSON.stringify([box, other])}`);
+    }
+    boxes.push({ name, ...box });
+  }
+}
+
 // One fresh pair per size. Check the device counts against the rows, then check
 // both hosts' actual writes and the entire still-unread side.
 async function shootNeedsMe(context, label, compact) {
@@ -10172,6 +10194,38 @@ async function shootNeedsMe(context, label, compact) {
     }
     await page.setViewportSize(SIZES.phone);
     await settle(page, 300);
+  }
+  if (!compact) {
+    // 600 is the narrowest wide layout; with Paseo's own sidebar open too, the list pane is narrower still.
+    const paseoMenu = page.getByTestId("menu-button").filter({ visible: true }).first();
+    const unreadOnly = page.getByLabel("Unread only", { exact: true }).filter({ visible: true }).first();
+    for (const sidebar of ["open", "closed"]) {
+      if (sidebar === "closed") await paseoMenu.click();
+      for (const width of [1440, 1280, 1024, 768, 600]) {
+        await page.setViewportSize({ width, height: 900 });
+        await settle(page, 400);
+        for (const name of ["Needs me", "Updates"]) {
+          await tab(name).click();
+          await settle(page, 200);
+          await checkWideTabs(page, ["Needs me", "Updates", "Snoozed", "Archived"], `Inbox tabs on ${name} at ${width}, sidebar ${sidebar}`);
+          // The Unread filter adds "n of m" to the tab.
+          await unreadOnly.click();
+          await settle(page, 200);
+          await checkWideTabs(page, ["Needs me", "Updates", "Snoozed", "Archived"], `Inbox tabs on ${name}, Unread only, at ${width}, sidebar ${sidebar}`);
+          await unreadOnly.click();
+          await settle(page, 200);
+        }
+        if (width === 600) await shoot(page, `${label}-needs-me-narrow${sidebar === "open" ? "-sidebar" : ""}`);
+      }
+    }
+    await page.setViewportSize(SIZES.desktop);
+    await paseoMenu.click();
+    await settle(page, 300);
+    for (const name of ["Archived", "Updates"]) {
+      await tab(name).click();
+      await settle(page, 300);
+      if (await tab(name).getAttribute("aria-selected") !== "true") throw new Error(`A click on ${name} didn't select it`);
+    }
   }
   const markSays = `Mark ${updates} updates as read on ${secondHome ? "Laptop and Build box" : "Laptop"}`;
   if (await mark.getAttribute("aria-label") !== markSays) throw new Error(`Mark read doesn't count or name its sources: ${await mark.getAttribute("aria-label")}`);
