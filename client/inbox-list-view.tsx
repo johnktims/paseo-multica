@@ -518,7 +518,7 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
         onLayout={sidebar ? (event) => setTabWidth(event.nativeEvent.layout.width) : undefined}
         style={{
           flexDirection: "row",
-          alignItems: sidebar ? "flex-start" : "center",
+          alignItems: sidebar || !compact ? "flex-start" : "center",
           justifyContent: "space-between",
           paddingLeft: compact ? space[2] : space[3],
           paddingRight: space[1],
@@ -527,8 +527,9 @@ export function InboxList({ theme, compact, page, split, list, onTab, onNewIssue
           borderBottomColor: colors.divider,
         }}
       >
-        {sidebar ? (
-          // A sidebar has no room for a sideways strip a mouse can't scroll: every tab stays in view.
+        {sidebar || !compact ? (
+          // No sideways strip where a mouse can't scroll it (a sidebar, a wide layout's list pane): every
+          // tab stays in view, on a second line when the pane is too narrow for one.
           <View style={{ flexDirection: "row", flexWrap: foldTabs ? "nowrap" : "wrap", flexShrink: 1, columnGap: space[0.5] }}>
             {tabItems}
             {foldTabs && (
