@@ -44,6 +44,7 @@ test("a phone's board screen names its section", () => {
   assert.equal(title({ section: "my-issues" }), "Issues");
   assert.equal(title({ section: "board", entry: "all" }), "Issues");
   assert.equal(boardScreenTitle({ section: "inbox" }, { moved: true }), "Multica");
+  assert.equal(boardScreenTitle({ section: "inbox" }, { moved: true, shown: "agents" }), "Multica");
   // A ticket opened from a section names it.
   assert.equal(sectionTitle("working"), "Working");
 });
@@ -52,6 +53,8 @@ test("a screen asked for the Inbox is titled Multica while the sidebar holds the
   assert.equal(boardScreenTitle({ section: "inbox" }, { moved: false, inboxInSidebar: true }), "Multica");
   assert.equal(boardScreenTitle({ section: "inbox" }, { moved: false, inboxInSidebar: false }), "Inbox");
   assert.equal(boardScreenTitle({ section: "prs" }, { moved: false, inboxInSidebar: true }), "Pull requests");
+  assert.equal(boardScreenTitle({ section: "inbox" }, { moved: false, inboxInSidebar: true, shown: "inbox" }), "Multica");
+  assert.equal(boardScreenTitle({ section: "inbox" }, { moved: false, inboxInSidebar: true, shown: "board" }), "Issues");
   assert.equal(issueScreenTitle({ scope: "inbox-list" }, { moved: false, inboxList: true, inboxInSidebar: true }), "Multica");
   assert.equal(issueScreenTitle({ scope: "inbox-list" }, { moved: false, inboxList: true }), "Inbox");
   // A ticket the sidebar put in the workspace names itself.

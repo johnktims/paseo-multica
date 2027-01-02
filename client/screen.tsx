@@ -33,6 +33,7 @@ import { SearchView, type SearchOpen } from "./search-view";
 import { selectionKey } from "./picker";
 import { INBOX_TICKET_SCOPE, ISSUES_LIST, LIST_PARAM } from "./screen-title";
 import { boardSectionFromParams, workspaceSection } from "./nav-sections";
+import { useWideSection } from "./wide-sections";
 import { ChatHome } from "./chat-view";
 import { useChatHost, useFabInset, useOpenChat } from "./chat-panel";
 import { keepActive } from "./active-tickets";
@@ -95,6 +96,8 @@ export function MulticaHome({ theme, layout, params, openScreen }: Pick<PluginSc
   const wideChat = paramSection === "chat" && !layout.compact;
   const incomingSection = !layout.compact && paramSection === "navigation" ? "inbox" : paramSection;
   const [chosenSection, setSectionState] = useState<Section>(wideChat ? wideSection(rememberedSection) : incomingSection);
+  // Paseo's title bar names the section shown, a ticket or pull request in it included.
+  useWideSection(params, layout.compact ? null : chosenSection);
   const inboxInSidebar = useInboxSidebar();
   const section = workspaceSection(chosenSection, inboxInSidebar, layout.compact);
   const [inboxEntry, setInboxEntry] = useState(0);

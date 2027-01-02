@@ -6261,8 +6261,41 @@ async function shootBoard(context, label, compact) {
     await checkBoardColumns(page, label);
     await checkCreateNote(page, label);
     await checkRailHighlight(page, label);
+    // Last: it leaves the board on one project.
+    await checkWideTitles(page, label);
   }
   await page.close();
+}
+
+// Wide layouts switch sections in place, and Paseo's title bar names the one shown (SWE-3026).
+async function checkWideTitles(page, label) {
+  // Paseo's own sidebar has a Search too, so every click is in the rail.
+  const inRail = async (name) => {
+    await page.getByTestId("multica-workspace-navigation").getByRole("button", { name }).filter({ visible: true }).first().click();
+    await settle(page, 500);
+  };
+  const sections = [[/^Inbox, \d+ unread$/, "Inbox"], ["Open Search", "Search"], [/^Working, /, "Working"], [/^Agents$/, "Agents"], [/^Pull requests/, "Pull requests"], [/^Issues/, "Issues"]];
+  for (const [entry, title] of sections) {
+    await inRail(entry);
+    await expectSurfaceTitle(page, title, `${label}: ${title} in the rail`);
+    await shoot(page, `${label}-wide-title-${title.toLowerCase().replace(" ", "-")}`);
+  }
+  // A project is the board on that project.
+  await page.getByRole("button", { name: "Choose project or folder", exact: true }).filter({ visible: true }).first().waitFor();
+  await inRail(/^Inbox, \d+ unread$/);
+  await inRail("Project Checkout revamp");
+  await expectSurfaceTitle(page, "Issues", `${label}: a project in the rail`);
+  await shoot(page, `${label}-wide-title-project`);
+  await inRail(/^Issues/);
+  // A ticket in place keeps the name of the section the rail highlights, and so does Back.
+  await boardReady(page);
+  await page.locator('[aria-label="Column Todo"]').getByRole("button", { name: /^LUM-\d+: / }).filter({ visible: true }).first().click();
+  await page.getByRole("button", { name: "Back to board" }).waitFor({ timeout: 30_000 });
+  await expectSurfaceTitle(page, "Issues", `${label}: a ticket opened from Issues`);
+  await shoot(page, `${label}-wide-title-ticket`);
+  await closeTicket(page, false);
+  await expectSurfaceTitle(page, "Issues", `${label}: back from the ticket`);
+  console.log(`${label}: ${sections.map(([, title]) => title).join(", ")} and a ticket from Issues are each named in Paseo's title bar`);
 }
 
 // A phone's status switcher row (issue #154): the tabs keep most of the row, the working chip is its
